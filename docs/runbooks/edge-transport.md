@@ -215,9 +215,9 @@ policy separately. Adding the first policy implicitly denies every omitted
 source, even when TCP was healthy during preflight. After rollout, verify
 the original TCP endpoint and an HTTPS request alongside the UDP checks.
 
-The pod has no account token and reads only the activation directory and
-one configured authority's immutable Caddy certificate generations, including
-the private key. Keep this consumer within the same node trust boundary.
+The pod has no account token. It reads the activation directory and the
+configured Caddy certificate generations, including private keys. Keep this
+consumer within the same node trust boundary.
 
 The listener chooses the certificate actually served by the selected
 Worker after a nonce-bound route check. Check the pod's private /readyz,
@@ -230,14 +230,20 @@ Worker sees HTTP/1.1 on this local PROXY+TLS hop. No upstream connection
 is shared between requests or retried after a POST. Requests on a migrated
 connection use the current peer address.
 
-This lane does not advertise Alt-Svc. A new activation, missing certificate
-or lost proof closes admission. In-flight exchanges retain a separate Worker
-socket visible to its retirement inventory. The bootstrap guard refuses to
-roll an existing listener. For replacement, first withdraw discovery,
-wait for its cache lifetime, close new admission, and require zero active
-requests and connections before retiring the old listener through the
-declarative release lane. Rebind and reverify with the new activation before
-enabling discovery. Do not use a forced pod restart for this transition.
+The listener never sets Alt-Svc itself. Existing listeners require the exact
+previous DaemonSet, pod, image, Service and ready endpoint. Use RollingUpdate
+with maxUnavailable 0 and maxSurge 1. Check the active TCP Front has access
+to both Worker ports even when this is the first policy selecting the Worker.
+Before replacing a listener with active clients, withdraw discovery, wait
+for the advertised lifetime and confirm the connections have drained.
+Do not force a pod restart.
+
+By default a new activation closes admission. Where both fixed slots share
+the same read-only certificate sources, set `FUGUE_HTTP3_WORKER_TRANSPORT`
+to the selected Front's exact fixed/v2 declaration. A newer generation must
+pass the Front's own rotation checks before new handshakes or requests can
+select it. Invalidate all old proofs. Existing exchanges keep their Worker
+sockets, visible to the retirement inventory.
 
 ### Shared certificate consumers
 
@@ -257,3 +263,21 @@ must agree with the HTTP authority. Certificates, connections and
 scheduling are scoped to the node, with no per-domain pod or listener.
 This preparation step never changes an existing TCP selector or enables
 automatic discovery. Test from outside the node for each advertised address.
+
+### Discovery on the selected Worker
+
+After verifying external QUIC, expose the listener's readiness port 7834
+only through a local ClusterIP Service selecting the same ready pods.
+Set `FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS=true`,
+`FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT=443` and
+`FUGUE_EDGE_CADDY_HTTP3_READY_URL=http://<service>.<namespace>.svc:7834/readyz`
+on the replacement Worker. A loopback QUIC test port is optional.
+
+The Worker checks readiness every five seconds. The listener must support
+multiple authorities and match the live group, node, slot, generation,
+release and image. The gate closes on a failed check or at proof expiry,
+with a maximum local lifetime of ten seconds. Active routes advertise
+`h3=":443"; ma=60` on TCP responses, including cache hits. The header is
+excluded from cached objects and removed on the public HTTP/3 hop. Check
+new TCP connections after handoff. Clients may cache a previous announcement
+for up to one minute.

@@ -77,11 +77,52 @@ func TestEdgeHTTP3ExplicitTransport(t *testing.T) {
 	if !bytes.Contains(data, []byte(`h3=\":443\"; ma=60`)) {
 		t.Fatal("missing public Alt-Svc")
 	}
-	for _, bad := range []struct{ addr, public, mode string }{{"", "443", caddyTLSModeInternal}, {":19443", "0", caddyTLSModeInternal}, {":19443", "443\r\n", caddyTLSModeInternal}, {":19443", "65536", caddyTLSModeInternal}, {":19443", "443", caddyTLSModeOff}, {"bad:1", "", caddyTLSModeInternal}} {
+	s.Config.CaddyHTTP3ListenAddr = ""
+	s.Config.CaddyHTTP3ExternalIngress = true
+	s.Config.CaddyHTTP3ReadyURL = "http://edge-health.system.svc:7834/readyz"
+	s.Config.EdgeGroupID = "group-one"
+	s.Config.EdgeID = "edge-one"
+	s.Config.EdgeSlot = "a"
+	s.Config.EdgeReleaseEpoch = strings.Repeat("a", 40)
+	s.RouteBundleSource.ActivationStateFile = "/activation/activation.json"
+	data, _, err = s.buildCaddyConfig(b)
+	mustNoErr(t, err)
+	if bytes.Contains(data, []byte("Alt-Svc")) {
+		t.Fatal("advertisement before external readiness")
+	}
+	s.http3ReadyUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	data, _, err = s.buildCaddyConfig(b)
+	mustNoErr(t, err)
+	if bytes.Contains(data, []byte("Alt-Svc")) || bytes.Contains(data, []byte(`"fugue_http3"`)) {
+		t.Fatal("external discovery must never be baked into a static Caddy configuration")
+	}
+	for _, bad := range []struct {
+		addr, public, mode string
+		external           bool
+	}{
+		{"", "443", caddyTLSModeInternal, false},
+		{":19443", "0", caddyTLSModeInternal, false},
+		{":19443", "443\r\n", caddyTLSModeInternal, false},
+		{":19443", "65536", caddyTLSModeInternal, false},
+		{":19443", "443", caddyTLSModeOff, false},
+		{"bad:1", "", caddyTLSModeInternal, false},
+		{"", "", caddyTLSModeInternal, true},
+	} {
 		s.Config.CaddyHTTP3ListenAddr, s.Config.CaddyHTTP3AdvertisePort, s.Config.CaddyTLSMode = bad.addr, bad.public, bad.mode
+		s.Config.CaddyHTTP3ExternalIngress = bad.external
+		s.Config.CaddyHTTP3ReadyURL = ""
+		if bad.external {
+			s.Config.CaddyHTTP3ReadyURL = "http://edge-health.system.svc:7834/readyz"
+		}
 		if _, _, err := s.buildCaddyConfig(b); err == nil {
 			t.Fatalf("invalid HTTP/3 binding accepted: %+v", bad)
 		}
+	}
+	s.Config.CaddyHTTP3ExternalIngress = true
+	s.Config.CaddyHTTP3ReadyURL = ""
+	s.Config.CaddyHTTP3AdvertisePort = "443"
+	if _, _, err := s.buildCaddyConfig(b); err == nil {
+		t.Fatal("external HTTP/3 advertisement accepted without a readiness endpoint")
 	}
 }
 

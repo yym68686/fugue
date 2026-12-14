@@ -11,12 +11,8 @@
   "listener": {
     "controller": "bd5a0cc8-366d-4e19-8cd3-00c600533709",
     "service": "7988dd19-56b1-457e-9c31-3c427f6fe461",
-    "pod": "0881c0d0-5792-44aa-b7f1-de5f6a10a7e0",
-    "source": "c188a25219e5977b49fff02370b5f854e489e5d0",
-    "digest": "sha256:7719d90692776c4b4675e84748e2a2e86b948d50b58cc1e7a9157b613f818051"
-  },
-  "restoreFrontAccess": {
-    "policyUID": "95019f66-bff1-41b7-b9ba-3621fcd38dea",
-    "generation": 1
+    "pod": "8d07410c-27e0-4482-b31a-b1035a95c58e",
+    "source": "2c6e7dbbaba46b2b34121e420c46a9d4f705dc9f",
+    "digest": "sha256:a7b5b043c9a1049e818fefdc555cc2112b10405a35a4873fa367e526088b9205"
   }
 }

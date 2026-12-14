@@ -269,7 +269,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	tlsMode := s.normalizedCaddyTLSMode()
 
 	hosts := s.uniqueBundleHosts(bundle)
-	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers(), s.Config.CaddyHTTP3AdvertisePort)
+	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers(), s.localHTTP3AdvertisePort())
 	server := map[string]any{
 		"listen":    []string{listenAddr},
 		"protocols": caddyHTTPProtocols(),
@@ -669,7 +669,9 @@ func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, er
 		"hosts=" + strings.Join(s.uniqueBundleHosts(bundle), ","),
 		"listen=" + strings.TrimSpace(s.Config.CaddyListenAddr),
 		"h3_listen=" + s.Config.CaddyHTTP3ListenAddr,
-		"h3_public_port=" + s.Config.CaddyHTTP3AdvertisePort,
+		"h3_public_port=" + s.localHTTP3AdvertisePort(),
+		fmt.Sprintf("h3_external_ingress=%t", s.Config.CaddyHTTP3ExternalIngress),
+		"h3_ready_url=" + s.Config.CaddyHTTP3ReadyURL,
 		"http_challenge_listen=" + strings.TrimSpace(s.Config.CaddyHTTPListenAddr),
 		"protocols=" + strings.Join(caddyHTTPProtocols(), ","),
 		"proxy=" + caddyProxyDialAddress(s.Config.CaddyProxyListenAddr),
@@ -719,24 +721,51 @@ func caddyHTTPProtocols() []string {
 
 func (s *Service) validateHTTP3() error {
 	addr, public := s.Config.CaddyHTTP3ListenAddr, s.Config.CaddyHTTP3AdvertisePort
-	if addr == "" && public == "" {
+	external := s.Config.CaddyHTTP3ExternalIngress
+	if addr == "" && public == "" && !external && s.Config.CaddyHTTP3ReadyURL == "" {
 		return nil
 	}
 	if s.normalizedCaddyTLSMode() == caddyTLSModeOff || !s.Config.CaddyEnabled {
 		return errors.New("HTTP/3 requires a TLS-enabled Caddy listener")
 	}
-	host, port, err := net.SplitHostPort(addr)
 	validPort := func(value string) bool {
 		n, err := strconv.ParseUint(value, 10, 16)
 		return err == nil && n > 0 && strconv.FormatUint(n, 10) == value
 	}
-	if err != nil || (host != "" && net.ParseIP(host) == nil) || !validPort(port) {
-		return errors.New("FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR requires a UDP address and port")
+	if external && public != "443" {
+		return errors.New("external HTTP/3 ingress requires public UDP 443")
+	}
+	if external {
+		if err := validateExternalHTTP3ReadyURL(s.Config.CaddyHTTP3ReadyURL); err != nil {
+			return err
+		}
+		if s.Config.EdgeGroupID == "" || s.Config.EdgeID == "" ||
+			(s.Config.EdgeSlot != "a" && s.Config.EdgeSlot != "b") ||
+			s.RouteBundleSource.ActivationStateFile == "" || !physicalSource.MatchString(s.Config.EdgeReleaseEpoch) {
+			return errors.New("external HTTP/3 advertisement requires the exact Worker group, node, slot and release identity")
+		}
+	} else if s.Config.CaddyHTTP3ReadyURL != "" {
+		return errors.New("FUGUE_EDGE_CADDY_HTTP3_READY_URL requires external HTTP/3 ingress")
+	}
+	if addr != "" {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || (host != "" && net.ParseIP(host) == nil) || !validPort(port) {
+			return errors.New("FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR requires a UDP address and port")
+		}
+	} else if public != "" && !external {
+		return errors.New("HTTP/3 advertisement requires a local listener or an external ingress declaration")
 	}
 	if public != "" && !validPort(public) {
 		return errors.New("FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT requires a verified public UDP port")
 	}
 	return nil
+}
+
+func (s *Service) localHTTP3AdvertisePort() string {
+	if s.Config.CaddyHTTP3ExternalIngress {
+		return ""
+	}
+	return s.Config.CaddyHTTP3AdvertisePort
 }
 
 // Caddy replaces this header on its loopback-only data connection. Never

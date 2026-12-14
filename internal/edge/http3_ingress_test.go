@@ -6,10 +6,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +41,35 @@ func ingressFixture(t *testing.T, host, cert, key string) *http3Ingress {
 	if !roots.AppendCertsFromPEM([]byte(cert)) {
 		t.Fatal("invalid fixture certificate")
 	}
-	return &http3Ingress{name: host, node: "edge-one", activationFile: file, certDir: dir, expected: state.Current, roots: roots}
+	return &http3Ingress{name: host, node: "edge-one", activationFile: file, certDir: dir, nodeIP: netip.MustParseAddr("127.0.0.1"), expected: state.Current, roots: roots}
+}
+
+func TestHTTP3IngressFollowsMonotonicWorkerActivation(t *testing.T) {
+	cert, key := testCaddyTLSKeyPair(t, "app.example.test")
+	g := ingressFixture(t, "app.example.test", cert, key)
+	g.workerTransport = fmt.Sprintf(`{"schema":"fugue.worker-transport-fixed/v2","group":"%s","node":"%s","retained":[{"slot":"a","source":"%s","image":"%s"},{"slot":"b","source":"%s","image":"%s"}]}`, g.expected.GroupID, g.node, g.expected.WorkerSourceCommit, g.expected.WorkerImageDigest, strings.Repeat("c", 40), "sha256:"+strings.Repeat("d", 64))
+	old := g.expected
+	g.store(g.name, g.expected.Generation, &http3Proof{cert: &tls.Certificate{}, until: time.Now().Add(time.Minute), generation: g.expected.Generation})
+	_, err := edgegroupfront.ApplyActivationCAS(g.activationFile, edgegroupfront.ActivationCASRequest{
+		GroupID: g.expected.GroupID, ExpectedGeneration: g.expected.Generation, ExpectedSlot: "a", TargetSlot: "b",
+		Operation: edgegroupfront.ActivationOperationPromote, BundleGeneration: "bundle-2",
+		WorkerSourceCommit: strings.Repeat("c", 40), WorkerImageDigest: "sha256:" + strings.Repeat("d", 64),
+		Reason: "test activation follow"}, time.Now().UTC())
+	mustNoErr(t, err)
+	decl := g.workerTransport
+	g.workerTransport = strings.Replace(decl, strings.Repeat("d", 64), strings.Repeat("e", 64), 1)
+	if g.followSelectedActivation() == nil {
+		t.Fatal("accepted an unbound Worker image")
+	}
+	g.workerTransport = decl
+	if err := g.followSelectedActivation(); err != nil {
+		t.Fatal(err)
+	}
+	g.store(g.name, old.Generation, &http3Proof{generation: old.Generation})
+	state, target := g.activation()
+	if state.ActiveSlot != "b" || state.Generation != 2 || target != "127.0.0.1:28443" || g.cached(g.name) != nil {
+		t.Fatalf("activation was not followed atomically: generation=%d slot=%s target=%s", state.Generation, state.ActiveSlot, target)
+	}
 }
 
 func TestHTTP3IngressAuthority(t *testing.T) {
@@ -53,7 +83,7 @@ func TestHTTP3IngressAuthority(t *testing.T) {
 	}
 	match, err := g.matchingPair(host, pair.Certificate[0])
 	mustNoErr(t, err)
-	g.store(host, &http3Proof{match, time.Now().Add(time.Minute)})
+	g.store(host, g.expected.Generation, &http3Proof{cert: match, until: time.Now().Add(time.Minute), generation: g.expected.Generation})
 	if _, err := g.certificate(&tls.ClientHelloInfo{ServerName: "other.example.test"}); err == nil {
 		t.Fatal("unexpected SNI selected a certificate")
 	}
@@ -77,11 +107,11 @@ func TestHTTP3IngressAuthority(t *testing.T) {
 			t.Fatalf("%s %s status=%d expected %d", tc.method, tc.host, w.Code, tc.status)
 		}
 	}
-	g.store(host, &http3Proof{match, time.Now().Add(-time.Second)})
+	g.store(host, g.expected.Generation, &http3Proof{cert: match, until: time.Now().Add(-time.Second), generation: g.expected.Generation})
 	if g.current(host) != nil {
 		t.Fatal("expired route still accepted")
 	}
-	g.store(host, &http3Proof{match, time.Now().Add(time.Minute)})
+	g.store(host, g.expected.Generation, &http3Proof{cert: match, until: time.Now().Add(time.Minute), generation: g.expected.Generation})
 	mustNoErr(t, os.Remove(g.activationFile))
 	if g.current(host) != nil {
 		t.Fatal("missing activation still accepted")
@@ -260,7 +290,7 @@ func TestHTTP3IngressWorkerAuthorities(t *testing.T) {
 		}
 	}
 	deny.Store(true)
-	g.store(tenant, &http3Proof{cert: &cc, until: time.Now().Add(-time.Second)})
+	g.store(tenant, g.expected.Generation, &http3Proof{generation: g.expected.Generation, cert: &cc, until: time.Now().Add(-time.Second)})
 	if g.lookup(ctx, tenant) != nil || g.current(platform) == nil {
 		t.Fatal("route withdrawal isolation failed")
 	}

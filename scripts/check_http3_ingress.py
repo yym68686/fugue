@@ -139,9 +139,21 @@ def check_repair(previous, live, desired, pin, front_labels, ports):
             "recovery must preserve existing access and restore both Front ports")
 
 
+def listener_service(resources, workload):
+    services = [r for r in resources if r["kind"] == "Service"]
+    udp = one((r for r in services if r["metadata"]["name"] == workload), "HTTP/3 Service")
+    if len(services) > 1:
+        health = one((r for r in services if r is not udp), "internal HTTP/3 readiness Service")
+        require(health["metadata"]["name"] == workload + "-health" and health["spec"] == {
+            "type": "ClusterIP", "internalTrafficPolicy": "Local", "selector": udp["spec"]["selector"],
+            "ports": [{"name": "health", "protocol": "TCP", "port": 7834, "targetPort": 7834}]},
+            "readiness must select only local ready listeners without a public address")
+    return udp
+
+
 def check_binding(resources, pins, node, services, pods, endpoints, namespace, workload):
     ds = one((r for r in resources if r["kind"] == "DaemonSet"), "HTTP/3 DaemonSet")
-    service = one((r for r in resources if r["kind"] == "Service"), "HTTP/3 Service")
+    service = listener_service(resources, workload)
     pod = ds["spec"]["template"]["spec"]
     listener = one(pod["containers"], "HTTP/3 listener")
     env = {e["name"]: e.get("value") for e in listener["env"]}
@@ -189,6 +201,12 @@ def check_binding(resources, pins, node, services, pods, endpoints, namespace, w
             and any(c["name"] == "edge-front" and c["image"] == pins["frontImage"] for c in front["spec"]["containers"]),
             "Front selection or image changed")
     service_endpoint(tcp, endpoints, pins["frontUID"], require_ready=not repair)
+    if "FUGUE_HTTP3_WORKER_TRANSPORT" in env:
+        transport = one((e["value"] for c in front["spec"]["containers"] if c["name"] == "edge-front"
+                         for e in c["env"] if e["name"] == "FUGUE_EDGE_FRONT_WORKER_TRANSPORT"), "Front transport")
+        require(env["FUGUE_HTTP3_WORKER_TRANSPORT"] == transport
+                and json.loads(transport)["schema"] == "fugue.worker-transport-fixed/v2",
+                "HTTP/3 rotation must use the selected Front's exact fixed transport")
     worker = check_pod(pods, pins["workerUID"], name, namespace, activation["worker_source_commit"])
     require(any(o["uid"] == pins["workerController"] and o.get("controller") for o in worker["metadata"]["ownerReferences"])
             and worker["metadata"]["labels"]["fugue.io/edge-slot"] == activation["active_slot"]

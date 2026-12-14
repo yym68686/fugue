@@ -39,9 +39,12 @@ import (
 // no ability to publish routes, write activation, issue certificates or
 // choose a different transport in response to a client header.
 type http3Ingress struct {
-	name, node, target, activationFile, certDir string
-	expected                                    edgegroupfront.ActivationState
-	roots                                       *x509.CertPool
+	name, node, activationFile, certDir string
+	expected                            edgegroupfront.ActivationState
+	target                              string
+	nodeIP                              netip.Addr
+	workerTransport                     string
+	roots                               *x509.CertPool
 	// An empty staticDir preserves the single-authority mount contract.
 	staticDir                             string
 	mu                                    sync.Mutex
@@ -54,13 +57,21 @@ type http3Ingress struct {
 }
 
 type http3Proof struct {
-	cert  *tls.Certificate
-	until time.Time
+	cert       *tls.Certificate
+	until      time.Time
+	generation uint64
 }
 
-func (g *http3Ingress) selected() bool {
+func (g *http3Ingress) selectedAt(expected edgegroupfront.ActivationState, target string) bool {
 	live, ok, err := edgegroupfront.ReadActivationState(g.activationFile)
-	return err == nil && ok && live == g.expected
+	current, currentTarget := g.activation()
+	return err == nil && ok && live == expected && current == expected && currentTarget == target
+}
+
+func (g *http3Ingress) activation() (edgegroupfront.ActivationState, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.expected, g.target
 }
 
 func (g *http3Ingress) cached(name string) *http3Proof {
@@ -69,9 +80,12 @@ func (g *http3Ingress) cached(name string) *http3Proof {
 	return g.proofs[name]
 }
 
-func (g *http3Ingress) store(name string, proof *http3Proof) {
+func (g *http3Ingress) store(name string, generation uint64, proof *http3Proof) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if generation != g.expected.Generation {
+		return
+	}
 	if proof == nil {
 		delete(g.proofs, name)
 		return
@@ -83,8 +97,10 @@ func (g *http3Ingress) store(name string, proof *http3Proof) {
 }
 
 func (g *http3Ingress) current(name string) *http3Proof {
+	expected, target := g.activation()
 	p := g.cached(name)
-	if p == nil || g.draining.Load() || !time.Now().Before(p.until) || !g.selected() {
+	if p == nil || p.generation != expected.Generation || g.draining.Load() ||
+		!time.Now().Before(p.until) || !g.selectedAt(expected, target) {
 		return nil
 	}
 	return p
@@ -123,6 +139,12 @@ func (g *http3Ingress) lookup(ctx context.Context, name string) *http3Proof {
 }
 
 func (g *http3Ingress) refresh(ctx context.Context) error {
+	if err := g.followSelectedActivation(); err != nil {
+		g.mu.Lock()
+		g.proofs = nil
+		g.mu.Unlock()
+		return err
+	}
 	g.mu.Lock()
 	now := time.Now()
 	for host, p := range g.proofs {
@@ -132,6 +154,47 @@ func (g *http3Ingress) refresh(ctx context.Context) error {
 	}
 	g.mu.Unlock()
 	return g.check(ctx, g.name)
+}
+
+// Only a fixed-rotation Front can authorize slot reuse. Resolve the same
+// bootstrap pins and sealed journals as the TCP path. A slot letter by
+// itself cannot distinguish a fixed listener from an overlap listener.
+func (g *http3Ingress) followSelectedActivation() error {
+	expected, _ := g.activation()
+	live, ok, err := edgegroupfront.ReadActivationState(g.activationFile)
+	if err != nil || !ok {
+		return errors.New("Worker activation is unavailable")
+	}
+	if live == expected {
+		return nil
+	}
+	if g.workerTransport == "" || live.GroupID != expected.GroupID || live.Generation <= expected.Generation {
+		return errors.New("Worker activation changed")
+	}
+	cfg := edgegroupfront.Config{
+		EdgeID: g.node, EdgeGroupID: expected.GroupID, ActiveSlotFile: g.activationFile,
+		RequireActivationState: true, WorkerTransport: g.workerTransport, NodeHost: g.nodeIP.String(),
+		Slots: map[string]edgegroupfront.SlotTargets{},
+	}
+	for _, slot := range []string{"a", "b"} {
+		ports := edgegroupfront.FixedWorkerPorts(slot)
+		cfg.Slots[slot] = edgegroupfront.SlotTargets{
+			HTTPAddress:  netip.AddrPortFrom(g.nodeIP, ports[0]).String(),
+			HTTPSAddress: netip.AddrPortFrom(g.nodeIP, ports[1]).String(),
+		}
+	}
+	bound, err := edgegroupfront.ObserveFixedWorkerRotation(cfg, edgegroupfront.NativeRecipient{Node: g.node, Group: expected.GroupID})
+	if err != nil || bound != live {
+		return errors.New("HTTP/3 Worker not bound to the Front transport")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.expected != expected {
+		return errors.New("concurrent Worker change")
+	}
+	g.expected, g.target = live, cfg.Slots[live.ActiveSlot].HTTPSAddress
+	g.proofs = nil
+	return nil
 }
 
 // Match the public certificate actually served by this Worker. A directory
@@ -221,10 +284,14 @@ func (g *http3Ingress) transport(name string, peer *net.TCPAddr, proof *http3Pro
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			if !g.selected() {
+			expected, target := g.activation()
+			if proof != nil && proof.generation != expected.Generation {
+				return nil, errors.New("route proof belongs to a previous Worker activation")
+			}
+			if !g.selectedAt(expected, target) {
 				return nil, errors.New("Worker activation changed")
 			}
-			raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", g.target)
+			raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
 			if err != nil {
 				return nil, err
 			}
@@ -249,13 +316,14 @@ func (g *http3Ingress) transport(name string, peer *net.TCPAddr, proof *http3Pro
 				conn.Close()
 				return nil, err
 			}
-			if !g.selected() {
+			if !g.selectedAt(expected, target) {
 				conn.Close()
 				return nil, errors.New("Worker activation changed during handshake")
 			}
 			if proof != nil {
 				current := g.current(name)
-				if current == nil || current.cert != proof.cert || !bytes.Equal(conn.ConnectionState().PeerCertificates[0].Raw, current.cert.Certificate[0]) {
+				if current == nil || current.generation != expected.Generation || current.cert != proof.cert ||
+					!bytes.Equal(conn.ConnectionState().PeerCertificates[0].Raw, current.cert.Certificate[0]) {
 					conn.Close()
 					return nil, errors.New("Worker or certificate changed before dispatch")
 				}
@@ -269,13 +337,18 @@ func (g *http3Ingress) transport(name string, peer *net.TCPAddr, proof *http3Pro
 }
 
 func (g *http3Ingress) check(ctx context.Context, name string) (err error) {
+	expected, target := g.activation()
 	defer func() {
 		if err != nil {
-			g.store(name, nil)
+			g.store(name, expected.Generation, nil)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+
+	if !g.selectedAt(expected, target) {
+		return errors.New("Worker activation changed before route proof")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+name+"/", nil)
 	if err != nil {
 		return err
@@ -298,7 +371,7 @@ func (g *http3Ingress) check(ctx context.Context, name string) (err error) {
 	}
 	until, err := time.Parse(time.RFC3339Nano, h.Get(routeproof.ExpiryHeader))
 	if err != nil || !until.After(now) || resp.StatusCode != http.StatusNoContent || h.Get(routeproof.NonceHeader) != nonce ||
-		h.Get(routeproof.EdgeHeader) != g.node || h.Get(routeproof.GroupHeader) != g.expected.GroupID ||
+		h.Get(routeproof.EdgeHeader) != g.node || h.Get(routeproof.GroupHeader) != expected.GroupID ||
 		h.Get(routeproof.ModeHeader) != "" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 {
 		return errors.New("missing fresh route proof from selected Worker")
 	}
@@ -313,7 +386,10 @@ func (g *http3Ingress) check(ctx context.Context, name string) (err error) {
 	if limit := now.Add(45 * time.Second); limit.Before(until) {
 		until = limit
 	}
-	g.store(name, &http3Proof{pair, until})
+	if !g.selectedAt(expected, target) {
+		return errors.New("Worker activation changed during route proof")
+	}
+	g.store(name, expected.Generation, &http3Proof{cert: pair, until: until, generation: expected.Generation})
 	return nil
 }
 
@@ -408,11 +484,16 @@ func (g *http3Ingress) health() http.Handler {
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		p := g.current(g.name)
-		if p == nil {
+		activation, target := g.activation()
+		if p == nil || p.generation != activation.Generation || !g.selectedAt(activation, target) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ready", "generation": g.expected.Generation, "slot": g.expected.ActiveSlot, "worker": g.expected.WorkerSourceCommit, "valid_until": p.until})
+		_ = json.NewEncoder(w).Encode(http3Readiness{
+			Status: "ready", Group: activation.GroupID, Node: g.node, Generation: activation.Generation,
+			Slot: activation.ActiveSlot, Worker: activation.WorkerSourceCommit, Image: activation.WorkerImageDigest,
+			Authorities: g.staticDir != "", ValidUntil: p.until,
+		})
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "fugue_http3_connections %d\nfugue_http3_requests_active %d\nfugue_http3_responses_total %d\nfugue_http3_forward_errors_total %d\n", g.connections.Load(), g.active.Load(), g.served.Load(), g.failures.Load())
@@ -454,6 +535,8 @@ func RunHTTP3Ingress(ctx context.Context) error {
 	if err = json.Unmarshal([]byte(os.Getenv("FUGUE_HTTP3_ACTIVATION")), &g.expected); err != nil || edgegroupfront.FixedWorkerPorts(g.expected.ActiveSlot)[1] == 0 {
 		return errors.New("HTTP/3 requires the declared live Worker")
 	}
+	g.workerTransport = os.Getenv("FUGUE_HTTP3_WORKER_TRANSPORT")
+	g.nodeIP = ip
 	g.target = netip.AddrPortFrom(ip, edgegroupfront.FixedWorkerPorts(g.expected.ActiveSlot)[1]).String()
 	sock, err := net.ListenPacket("udp4", ":8443")
 	if err != nil {
@@ -466,11 +549,20 @@ func RunHTTP3Ingress(ctx context.Context) error {
 	errs := make(chan error, 2)
 	go func() { errs <- health.ListenAndServe() }()
 	go func() { errs <- srv.Serve(sock) }()
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var next time.Time
+	var observed uint64
 	for {
-		if err := g.refresh(ctx); err != nil {
-			log.Printf("HTTP/3 readiness withheld: %v", err)
+		// A new generation gets an immediate check. A failed proof for an
+		// unchanged selection retains the normal refresh interval.
+		live, _, _ := edgegroupfront.ReadActivationState(g.activationFile)
+		if live.Generation != observed || !time.Now().Before(next) {
+			observed = live.Generation
+			if err := g.refresh(ctx); err != nil {
+				log.Printf("HTTP/3 readiness withheld: %v", err)
+			}
+			next = time.Now().Add(15 * time.Second)
 		}
 		select {
 		case <-ctx.Done():

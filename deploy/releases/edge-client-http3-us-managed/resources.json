@@ -123,6 +123,10 @@
                   {
                     "name": "FUGUE_HTTP3_AUTHORITIES",
                     "value": "worker"
+                  },
+                  {
+                    "name": "FUGUE_HTTP3_WORKER_TRANSPORT",
+                    "value": "{\"schema\":\"fugue.worker-transport-fixed/v2\",\"group\":\"edge-group-country-us\",\"node\":\"86eabf26-42a9-4f9d-998a-754115f8b829\",\"retained\":[{\"slot\":\"a\",\"source\":\"86460476e4a1ca2e0075164aead4f04dda7934c2\",\"image\":\"sha256:225fc110af84e64f71da4abbe170048342168ae25814b479b537ea99742c760f\"},{\"slot\":\"b\",\"source\":\"664f552db3470a8cf37016d2424e6b4dce3b1b8c\",\"image\":\"sha256:194360677aaed0db67a3b72e812e9d590b511bdac1e2f636fa078b467be88ea1\"}]}"
                   }
                 ],
                 "securityContext": {
@@ -275,6 +279,31 @@
               {
                 "protocol": "TCP",
                 "port": 18443
+              }
+            ]
+          },
+          {
+            "to": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-worker-us-managed-fixed-b",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829"
+                  }
+                }
+              },
+              {
+                "ipBlock": {
+                  "cidr": "154.51.41.196/32"
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 28443
               }
             ]
           }
@@ -451,6 +480,40 @@
             "protocol": "UDP",
             "port": 443,
             "targetPort": 8443
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "fugue-edge-http3-us-managed-health",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-managed",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "internalTrafficPolicy": "Local",
+        "selector": {
+          "app.kubernetes.io/component": "edge-client-http3-us-managed",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        },
+        "ports": [
+          {
+            "name": "health",
+            "protocol": "TCP",
+            "port": 7834,
+            "targetPort": 7834
           }
         ]
       }

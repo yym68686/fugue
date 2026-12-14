@@ -110,6 +110,9 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	if !retained && expectedState == "" {
+		s.advertiseHTTP3(w.Header(), now)
+	}
 	w.Header().Set(routeproof.DigestHeader, digest)
 	w.Header().Set(routeproof.NonceHeader, r.Header.Get(routeproof.NonceHeader))
 	w.Header().Set(routeproof.VersionHeader, version)

@@ -1,9 +1,22 @@
 import unittest
 
-from scripts.check_http3_ingress import check_pod, check_port, check_repair, service_endpoint
+from scripts.check_http3_ingress import (check_pod, check_port, check_repair,
+                                         listener_service, service_endpoint)
 
 
 class IngressGuard(unittest.TestCase):
+    def test_readiness_has_no_public_or_nonlocal_path(self):
+        selector = {"component": "listener"}
+        udp = {"kind": "Service", "metadata": {"name": "listener"}, "spec": {"selector": selector}}
+        health = {"kind": "Service", "metadata": {"name": "listener-health"}, "spec": {
+            "type": "ClusterIP", "internalTrafficPolicy": "Local", "selector": selector,
+            "ports": [{"name": "health", "protocol": "TCP", "port": 7834, "targetPort": 7834}]}}
+        self.assertIs(listener_service([health, udp], "listener"), udp)
+        for change in ({"externalIPs": ["192.0.2.1"]}, {"type": "NodePort"}, {"publishNotReadyAddresses": True},
+                       {"internalTrafficPolicy": "Cluster"}, {"selector": {}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                listener_service([udp, dict(health, spec={**health["spec"], **change})], "listener")
+
     def test_policy_recovery_is_bound_to_previous_access_and_both_tcp_ports(self):
         labels = {"app.kubernetes.io/component": "front", "node": "one"}
         previous = {"podSelector": {"matchLabels": {"app": "worker"}}, "ingress": [

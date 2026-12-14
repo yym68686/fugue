@@ -140,6 +140,7 @@ type Service struct {
 	frontNetworkDiag         FrontNetworkObservationStatus
 	frontNetworkInFlight     atomic.Bool
 	frontNetworkLast         atomic.Int64
+	http3ReadyUntil          atomic.Int64
 	cacheRevalidating        map[string]struct{}
 	bodyBufferActiveMu       sync.Mutex
 	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
@@ -703,6 +704,12 @@ func (s *Service) Run(ctx context.Context) error {
 				_ = relayServer.Close()
 			}
 		}()
+	}
+
+	if s.Config.CaddyHTTP3ExternalIngress {
+		monitor, stopMonitor := context.WithCancel(ctx)
+		defer stopMonitor()
+		go s.monitorHTTP3Readiness(monitor)
 	}
 
 	proxyShutdown, err := s.startProxyServer()
@@ -1503,6 +1510,9 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	observeEdgeProxyRequestBody(r, &observed, flow)
 	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
 	observedWriter.flow = flow
+	if s.Config.CaddyHTTP3ExternalIngress {
+		observedWriter.http3Discovery = s
+	}
 	observed.Proxied = true
 	if cacheDecision.Enabled {
 		cacheLookupStarted := time.Now()
@@ -5452,6 +5462,7 @@ func staleAgeSeconds(stale bool, lastSuccessAt *time.Time, now time.Time) float6
 }
 
 type edgeProxyObservationResponseWriter struct {
+	http3Discovery *Service
 	http.ResponseWriter
 	flow           *edgeFlow
 	startedAt      time.Time
@@ -5523,7 +5534,14 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 			observed.StatusCode = statusCode
 		})
 	}
+	if w.http3Discovery != nil {
+		// Discovery belongs to this edge, never to an origin or a cache entry.
+		w.Header().Del("Alt-Svc")
+	}
 	w.headerSnapshot = cloneHTTPHeader(w.ResponseWriter.Header())
+	if w.http3Discovery != nil && !w.observation.FallbackHit && w.observation.Protocol != "HTTP/3.0" {
+		w.http3Discovery.advertiseHTTP3(w.Header(), writeStarted)
+	}
 	if w.observation != nil && w.observation.TTFB == 0 && !w.startedAt.IsZero() {
 		w.observation.TTFB = time.Since(w.startedAt)
 	}

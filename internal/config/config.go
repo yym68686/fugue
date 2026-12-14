@@ -334,6 +334,8 @@ type EdgeConfig struct {
 	CaddyListenAddr                 string
 	CaddyHTTP3ListenAddr            string
 	CaddyHTTP3AdvertisePort         string
+	CaddyHTTP3ExternalIngress       bool
+	CaddyHTTP3ReadyURL              string
 	CaddyHTTPListenAddr             string
 	ACMEChallengeAPIURL             string
 	CaddyTLSMode                    string
@@ -772,6 +774,8 @@ func EdgeFromEnv() EdgeConfig {
 		CaddyListenAddr:             getenv("FUGUE_EDGE_CADDY_LISTEN_ADDR", "127.0.0.1:18080"),
 		CaddyHTTP3ListenAddr:        getenv("FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR", ""),
 		CaddyHTTP3AdvertisePort:     getenv("FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT", ""),
+		CaddyHTTP3ExternalIngress:   getenvBool("FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS", false),
+		CaddyHTTP3ReadyURL:          getenv("FUGUE_EDGE_CADDY_HTTP3_READY_URL", ""),
 		CaddyHTTPListenAddr:         strings.TrimSpace(os.Getenv("FUGUE_EDGE_CADDY_HTTP_LISTEN_ADDR")),
 		ACMEChallengeAPIURL:         strings.TrimSpace(os.Getenv("FUGUE_EDGE_ACME_CHALLENGE_API_URL")),
 		CaddyTLSMode:                getenv("FUGUE_EDGE_CADDY_TLS_MODE", "off"),
