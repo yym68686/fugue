@@ -68,14 +68,10 @@ func TestAssignedDNSArtifactGoTransportAndContention(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		func() {
 			if busy {
-				for i := 0; i < cap(signedDNSGzipActive); i++ {
-					signedDNSGzipActive <- struct{}{}
+				for range cap(signedDNSWriters) {
+					writer := <-signedDNSWriters
+					defer func() { signedDNSWriters <- writer }()
 				}
-				defer func() {
-					for i := 0; i < cap(signedDNSGzipActive); i++ {
-						<-signedDNSGzipActive
-					}
-				}()
 			}
 			resp := testkit.Must(srv.Client().Get(srv.URL))(t)
 			defer resp.Body.Close()

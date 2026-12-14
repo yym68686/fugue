@@ -21,6 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
+var robustnessWriters = newPrivateJSONWriters(1)
+
 func (s *Server) handleGetRobustnessStatus(w http.ResponseWriter, r *http.Request) {
 	principal, ok := requirePlatformAdmin(w, r)
 	if !ok {
@@ -31,7 +33,7 @@ func (s *Server) handleGetRobustnessStatus(w http.ResponseWriter, r *http.Reques
 		s.writeStoreError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, model.RobustnessStatusResponse{Status: status})
+	robustnessWriters.write(w, r, model.RobustnessStatusResponse{Status: status})
 }
 
 func (s *Server) handleCheckRobustnessSubject(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +46,7 @@ func (s *Server) handleCheckRobustnessSubject(w http.ResponseWriter, r *http.Req
 		s.writeStoreError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, model.RobustnessStatusResponse{Status: status})
+	robustnessWriters.write(w, r, model.RobustnessStatusResponse{Status: status})
 }
 
 func (s *Server) handleListRobustnessIncidents(w http.ResponseWriter, r *http.Request) {

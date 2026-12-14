@@ -3274,7 +3274,17 @@ paths:
             minimum: 1
       responses:
         '200':
-          description: Successful response
+          description: Complete private status. The server may gzip an explicitly accepted response. Both encodings contain identical checks and evidence.
+          headers:
+            Content-Encoding:
+              description: Optional transport coding negotiated with the client.
+              schema: {type: string, enum: [gzip]}
+            Vary:
+              description: Response varies on Accept-Encoding.
+              schema: {type: string}
+            Cache-Control:
+              description: Status and evidence must not be cached.
+              schema: {type: string, enum: ["private, no-store"]}
           content:
             application/json:
               schema:
@@ -3302,7 +3312,17 @@ paths:
             type: string
       responses:
         '200':
-          description: Successful response
+          description: Complete private status. The server may gzip an explicitly accepted response. Both encodings contain identical checks and evidence.
+          headers:
+            Content-Encoding:
+              description: Optional transport coding negotiated with the client.
+              schema: {type: string, enum: [gzip]}
+            Vary:
+              description: Response varies on Accept-Encoding.
+              schema: {type: string}
+            Cache-Control:
+              description: Status and evidence must not be cached.
+              schema: {type: string, enum: ["private, no-store"]}
           content:
             application/json:
               schema:

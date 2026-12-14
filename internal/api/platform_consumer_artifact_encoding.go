@@ -1,10 +1,8 @@
 package api
 
 import (
-	"compress/gzip"
 	"container/list"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,11 +14,7 @@ import (
 	"fugue/internal/platformsafety"
 )
 
-// Limit concurrent encoders and retained scratch independently. Contended
-// requests still receive the original identity representation. Never pool a
-// response, authenticated payload, or transport destination.
-var signedDNSGzipActive = make(chan struct{}, 2)
-var signedDNSGzipIdle = make(chan *gzip.Writer, 2)
+var signedDNSWriters = newPrivateJSONWriters(2)
 
 // rawContentPlatformArtifact mirrors model.PlatformArtifact field-for-field,
 // substituting precomputed deterministic encoding/json bytes for Content so
@@ -209,43 +203,11 @@ func writeVerifiedAssignedConsumerArtifact(w http.ResponseWriter, r *http.Reques
 
 func writeAssignedConsumerArtifactWithVerifiedDigest(w http.ResponseWriter, r *http.Request, result consumerArtifactLookup, verifiedDigest bool) {
 	payload := consumerArtifactResponsePayloadWithVerifiedDigest(result, verifiedDigest)
-	tag := strconv.Quote(result.Artifact.ContentHash)
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("ETag", tag)
+	w.Header().Set("ETag", strconv.Quote(result.Artifact.ContentHash))
 	if result.Artifact.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
-		w.Header().Add("Vary", "Accept-Encoding")
-		// Exactly the opt-in produced by Go's default HTTP transport. Complex
-		// preference lists, duplicates and exclusions use legacy behavior.
-		values := r.Header.Values("Accept-Encoding")
-		if len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "gzip") && r.Header.Get("Range") == "" {
-			select {
-			case signedDNSGzipActive <- struct{}{}:
-				defer func() { <-signedDNSGzipActive }()
-				var z *gzip.Writer
-				select {
-				case z = <-signedDNSGzipIdle:
-					z.Reset(w)
-				default:
-					z, _ = gzip.NewWriterLevel(w, gzip.BestSpeed)
-				}
-				defer func() {
-					z.Reset(io.Discard)
-					select {
-					case signedDNSGzipIdle <- z:
-					default:
-					}
-				}()
-				w.Header().Set("ETag", "W/"+tag)
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Content-Encoding", "gzip")
-				w.WriteHeader(http.StatusOK)
-				if err := json.NewEncoder(z).Encode(payload); err == nil {
-					_ = z.Close()
-				}
-				return
-			default:
-			}
-		}
+		signedDNSWriters.write(w, r, payload)
+		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, http.StatusOK, payload)
 }
