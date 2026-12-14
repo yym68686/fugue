@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationview/contract"
+	"fugue/internal/store/operationread"
 )
 
 // OperationViews hands out only the Store-owned read capabilities. Do not
@@ -18,6 +19,12 @@ type operationViews struct{ store *Store }
 
 func (r operationViews) GetOperation(id string) (model.Operation, error) {
 	return r.store.GetOperation(id)
+}
+
+// AppOperationSummary never loads the desired spec or source.
+func (r operationViews) AppOperationSummary(ctx context.Context, tenant, app, id string) (model.Operation, error) {
+	op, err := scanOperation(r.store.db.QueryRowContext(ctx, `SELECT `+operationread.AliasedColumns(false)+` FROM fugue_operations o WHERE o.id=$1 AND o.app_id=$2 AND o.tenant_id=$3`, id, app, tenant))
+	return op, mapDBErr(err)
 }
 
 func (r operationViews) GetApp(id string) (model.App, error) {

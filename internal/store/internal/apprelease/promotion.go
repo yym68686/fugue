@@ -12,8 +12,37 @@ import (
 	storecontract "fugue/internal/store/contract"
 )
 
-// InitializeTraffic never replaces a policy created while the initial stable
-// release was being resolved. A read through the API may race a real writer.
+// Initial traffic and the requested change share a transaction. A rejected
+// command cannot leave an orphan release or publish a default route.
+func (s Repository) trafficForChange(ctx context.Context, tx *sql.Tx, appID, tenantID string, initial *model.AppRelease) (model.AppTrafficPolicy, error) {
+	policy, err := s.trafficForApp(ctx, tx, appID, tenantID)
+	if !errors.Is(err, storecontract.ErrNotFound) || initial == nil {
+		return policy, err
+	}
+	if initial.TenantID != tenantID || initial.AppID != appID || initial.Role != model.AppReleaseRoleStable || initial.RevisionWorkload != nil || initial.ID != "" {
+		return policy, s.invalidInput
+	}
+	var stableID string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM fugue_app_releases
+		WHERE tenant_id=$1 AND app_id=$2 AND role=$3 AND status<>$4 AND retired_at IS NULL
+		ORDER BY created_at DESC,id DESC LIMIT 1`, tenantID, appID, model.AppReleaseRoleStable, model.AppReleaseStatusRetired).Scan(&stableID)
+	if errors.Is(err, sql.ErrNoRows) {
+		stable, err := s.NormalizeRelease(*initial)
+		if err != nil {
+			return policy, err
+		}
+		stable, err = s.CreateTx(ctx, tx, stable)
+		if err != nil {
+			return policy, err
+		}
+		stableID = stable.ID
+	} else if err != nil {
+		return policy, err
+	}
+	return model.AppTrafficPolicy{TenantID: tenantID, AppID: appID, Mode: model.AppTrafficModeSingle, StableReleaseID: stableID, StableWeight: 100, StickyCookie: "Fugue-Release-Stickiness"}, nil
+}
+
+// InitializeTraffic never replaces a policy committed by another writer.
 func (s Repository) InitializeTraffic(ctx context.Context, initial model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -45,7 +74,7 @@ func (s Repository) PatchTraffic(ctx context.Context, principal model.Principal,
 		return model.AppTrafficPolicy{}, err
 	}
 	defer tx.Rollback()
-	current, err := s.trafficForApp(ctx, tx, app.ID, app.TenantID)
+	current, err := s.trafficForChange(ctx, tx, app.ID, app.TenantID, patch.InitialStable)
 	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
@@ -119,13 +148,17 @@ func (s Repository) Promote(ctx context.Context, req releasevalues.Promotion) (m
 	if releasevalues.IsRetired(release) || release.RetiredAt != nil {
 		return model.AppTrafficPolicy{}, storecontract.ErrConflict
 	}
-	policy, err := s.trafficForApp(ctx, tx, req.AppID, req.TenantID)
+	policy, err := s.trafficForChange(ctx, tx, req.AppID, req.TenantID, req.InitialStable)
 	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
 	// A stale Controller canary step must preserve the previously promoted
 	// release and its original rollback ancestry.
 	if (releasevalues.Promoted{Policy: policy, Release: release}).Serving() {
+		if policy.ID == "" {
+			policy.UpdatedByType, policy.UpdatedByID = req.ActorType, req.ActorID
+			return s.CommitTrafficChange(ctx, tx, policy)
+		}
 		return policy, nil
 	}
 	if req.Weight < 100 {
@@ -193,7 +226,7 @@ func (s Repository) RestoreTraffic(ctx context.Context, req releasevalues.Traffi
 		return model.AppTrafficPolicy{}, err
 	}
 	defer tx.Rollback()
-	policy, err := s.trafficForApp(ctx, tx, req.AppID, req.TenantID)
+	policy, err := s.trafficForChange(ctx, tx, req.AppID, req.TenantID, req.InitialStable)
 	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
@@ -260,9 +293,45 @@ func (s Repository) CommitTrafficChange(ctx context.Context, tx *sql.Tx, policy 
 	return updated, nil
 }
 
+// ReadTraffic returns the persisted intent and release inventory at the same
+// instant. Only the absence of a policy is an uninitialized app.
+func (s Repository) ReadTraffic(ctx context.Context, tenantID, appID string) ([]model.AppRelease, *model.AppTrafficPolicy, error) {
+	if tenantID == "" || appID == "" {
+		return nil, nil, s.invalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	releases, err := s.list(ctx, tx, model.AppReleaseFilter{TenantID: tenantID, AppID: appID}, FullSpec, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	policy, err := s.trafficForApp(ctx, tx, appID, tenantID)
+	if errors.Is(err, storecontract.ErrNotFound) {
+		return releases, nil, tx.Commit()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return releases, &policy, tx.Commit()
+}
+
 // ReadPromoted cannot mix a policy from before a traffic change with release
 // metadata from after it. No locks are held across external observations.
 func (s Repository) ReadPromoted(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
+	return s.readSelection(ctx, tenantID, appID, FullSpec)
+}
+
+// ReadSelectionMetadata is for diagnostic views that cannot consume the executable spec.
+func (s Repository) ReadSelectionMetadata(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
+	return s.readSelection(ctx, tenantID, appID, NoSpec)
+}
+
+func (s Repository) readSelection(ctx context.Context, tenantID, appID string, projection SpecProjection) (releasevalues.Promoted, error) {
 	var out releasevalues.Promoted
 	if tenantID == "" || appID == "" {
 		return out, s.invalidInput
@@ -279,10 +348,14 @@ func (s Repository) ReadPromoted(ctx context.Context, tenantID, appID string) (r
 		return out, err
 	}
 	if out.Single() {
-		out.Release, err = s.releaseForApp(ctx, tx, appID, tenantID, out.Policy.StableReleaseID)
+		releases, err := s.list(ctx, tx, model.AppReleaseFilter{TenantID: tenantID, AppID: appID, IncludeRetired: true}, projection, []string{out.Policy.StableReleaseID})
 		if err != nil {
 			return out, err
 		}
+		if len(releases) != 1 {
+			return out, storecontract.ErrNotFound
+		}
+		out.Release = releases[0]
 	}
 	return out, tx.Commit()
 }

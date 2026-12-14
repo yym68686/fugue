@@ -111,6 +111,22 @@ type ExecutionPlan struct {
 	PlanDigest          string         `json:"planDigest"`
 }
 
+// Wire codes in the validated execution receipt. FailureDetail holds the
+// operator-facing description and never determines an action.
+const (
+	ReasonWorkerDrain       = "inactive-worker-before-write"
+	reasonLKGUnproven       = "lkg-unproven"
+	reasonRepairLKGUnproven = "continuous-repair-lkg-unproven"
+)
+
+func (r ExecutionResult) UnprovenRepairLKG() bool {
+	return r.Status == "recovery-required" && r.Reason == reasonRepairLKGUnproven && r.LKGApplyCount == 1
+}
+
+func (r ExecutionResult) UnprovenRolloutLKG() bool {
+	return r.Status == "recovery-required" && r.Reason == reasonLKGUnproven
+}
+
 type ExecutionResult struct {
 	APIVersion          string      `json:"apiVersion"`
 	Kind                string      `json:"kind"`
@@ -897,7 +913,7 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 		result.Final = lkgObservation
 		return sealResult(result)
 	}
-	result.Reason = "lkg-unproven"
+	result.Reason = reasonLKGUnproven
 	rollbackDetail := lkgFailureDetail(lkgHealthErr, lkgConvergedErr, lkgObservation, prepared.LKG, release)
 	if rollbackErr != nil {
 		rollbackDetail = "LKG apply: " + boundedFailureDetail(rollbackErr.Error()) + "; " + rollbackDetail
@@ -1639,6 +1655,6 @@ func sealResult(result ExecutionResult) ExecutionResult {
 func WorkerDrainWait(prepared ExecutionPlan, reason error) ExecutionResult {
 	return sealResult(ExecutionResult{APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionResultKind,
 		Component: prepared.Component, ConfigSHA: prepared.ConfigSHA, ExecutionPlanDigest: prepared.PlanDigest,
-		Status: "failed-no-write", Reason: "inactive-worker-before-write", FailureClass: "connection_drain",
+		Status: "failed-no-write", Reason: ReasonWorkerDrain, FailureClass: "connection_drain",
 		FailureDetail: boundedFailureDetail(reason.Error())})
 }

@@ -28,14 +28,22 @@ func (c *CLI) newAppTrafficCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		result := map[string]any{"schema_version": 1, "state": response.State, "app_id": response.AppID, "releases": response.Releases, "evidence_kind": "control_plane_intent", "observed_state": "unknown"}
+		if response.Traffic != nil {
+			result["traffic"] = response.Traffic
+		}
 		if observed {
 			samples := c.observeAppRoute(client, app)
-			return c.renderResourceResult(map[string]any{"schema_version": 1, "traffic": response.Traffic, "releases": response.Releases, "evidence_kind": "control_plane_intent", "observed_state": samples.State, "observations": samples, "measured_global_split": "unknown"})
+			result["observed_state"], result["observations"], result["measured_global_split"] = samples.State, samples, "unknown"
+			return c.renderResourceResult(result)
 		}
 		if c.wantsJSON() {
-			return c.writeJSON(map[string]any{"schema_version": 1, "traffic": response.Traffic, "releases": response.Releases, "evidence_kind": "control_plane_intent", "observed_state": "unknown"})
+			return c.writeJSON(result)
 		}
-		if err := writeTrafficPolicySummary(c.stdout, response.Traffic); err != nil {
+		if response.Traffic == nil {
+			return writeKVs(c.stdout, "state", response.State, "traffic", "no persisted policy")
+		}
+		if err := writeTrafficPolicySummary(c.stdout, *response.Traffic); err != nil {
 			return err
 		}
 		return writeKVs(c.stdout, "evidence_kind", "control_plane_intent", "observed_state", "unknown (inspect route/consumer evidence separately)")

@@ -65,8 +65,26 @@ func TestDeploymentHealthSeparatesDrainingPredecessorWithoutHidingFailures(t *te
 			evidence, err := store.oneWorkloadHealth(context.Background(), release, target, "deployment", "service")
 			if scenario == "draining predecessor" {
 				testkit.Requiref(t, !(health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].ReplicaSetUID != "predecessor-uid" || evidence.RetiredPods[0].DeploymentUID != "deployment-uid"), "normal drain was not attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
+			} else if scenario == "missing ReplicaSet" {
+				layers := testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)
+				layers.Local = health
+				d := Classify(testDigest, testDigest, layers)
+				if err == nil || health.State != HealthUnknown || d.State != StateRecoveryRequired || d.RepairEligible || d.RollbackEligible {
+					t.Fatalf("missing ownership observation allowed recovery: %+v, %v", d, err)
+				}
 			} else if health.State != HealthDegraded || err == nil {
 				t.Fatalf("required health constraint was bypassed: health=%+v err=%v", health, err)
+			}
+			if scenario == "incomplete rollout" {
+				for _, prose := range []string{health.Reason, "", "health daemonset/worker-a rollout is incomplete ", "正在更新"} {
+					health.Reason = prose
+					layers := testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)
+					layers.Local = health
+					d := Classify(testDigest, testDigest, layers)
+					if d.State != StateRollbackPending || !d.RollbackEligible || d.RepairEligible {
+						t.Fatalf("ordinary deployment decision changed with prose: %+v", d)
+					}
+				}
 			}
 			for _, action := range client.Actions() {
 				testkit.Requiref(t, !(action.GetVerb() != "get" && action.GetVerb() != "list"), "health inspection modified cluster: %v", action)

@@ -369,10 +369,10 @@ func buildDiagnosticTimeline(app model.App, operations []model.Operation, podInv
 		entries = append(entries, diagnosticTimelineEntry{At: app.CreatedAt.UTC(), Kind: "app", Ref: strings.TrimSpace(app.ID), Status: "created", Message: "app object created"})
 	}
 	if app.Status.CurrentReleaseStartedAt != nil && !app.Status.CurrentReleaseStartedAt.IsZero() {
-		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseStartedAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "started", Message: "current release started"})
+		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseStartedAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "started", Message: "effective release timestamp (not deployment start)"})
 	}
 	if app.Status.CurrentReleaseReadyAt != nil && !app.Status.CurrentReleaseReadyAt.IsZero() {
-		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseReadyAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "ready", Message: "current release became ready"})
+		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseReadyAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "ready", Message: "effective release readiness recorded"})
 	}
 	for _, operation := range operations {
 		entries = append(entries, diagnosticTimelineEntry{

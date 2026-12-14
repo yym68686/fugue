@@ -33,12 +33,12 @@ func checkPublicDelivery(ctx context.Context, c *Client, a model.App, r *appRout
 	policy, pe := c.GetAppTrafficPolicy(a.ID)
 	explain, ee := c.ExplainRoute(a.Route.Hostname)
 	response := httpx.ObservePublicRoute(ctx, a.Route.PublicURL, nil)
-	if pe == nil && policy.Traffic.AppID == a.ID && policy.Traffic.TenantID == a.TenantID {
+	if pe == nil && policy.Traffic != nil && policy.Traffic.AppID == a.ID && policy.Traffic.TenantID == a.TenantID {
 		d.Stable = policy.Traffic.StableReleaseID
 	}
 	if d.Stable != "" && ee == nil {
 		current, err := c.GetAppTrafficPolicy(a.ID)
-		if err != nil || current.Traffic != policy.Traffic {
+		if err != nil || current.Traffic == nil || *current.Traffic != *policy.Traffic {
 			d.Reason = "stable traffic selection changed or could not be reconfirmed"
 			ee = fmt.Errorf("%s", d.Reason)
 		}

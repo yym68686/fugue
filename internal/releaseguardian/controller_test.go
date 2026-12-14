@@ -20,7 +20,11 @@ func testLayer(state HealthState, reason string, now time.Time) LayerHealth {
 }
 
 func testHealth(local, dependency, route HealthState, now time.Time) HealthSnapshot {
-	return HealthSnapshot{Local: testLayer(local, "local", now), Dependency: testLayer(dependency, "dependency", now), Route: testLayer(route, "route", now)}
+	layer := testLayer(local, "local", now)
+	if local == HealthDegraded {
+		layer.Workload = WorkloadFault{Kind: "Deployment", Name: "service", Role: primary, Code: runtimeFailure, ConfigSHA: testSHA}
+	}
+	return HealthSnapshot{Local: layer, Dependency: testLayer(dependency, "dependency", now), Route: testLayer(route, "route", now)}
 }
 
 func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
@@ -61,9 +65,12 @@ func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
 			testkit.Requiref(t, !(decision.State != test.state || decision.RolloutEligible || decision.RollbackEligible), "decision=%+v", decision)
 		})
 	}
-	settledInactive := Classify(testDigest, testDigest, HealthSnapshot{Local: testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now), Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthHealthy, "", now)})
+	standby := testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now)
+	standby.Local.Workload = WorkloadFault{Kind: "DaemonSet", Name: "worker-a", Role: inactive, Code: rolloutIncomplete, ConfigSHA: testSHA}
+	settledInactive := Classify(testDigest, testDigest, standby)
 	testkit.Requiref(t, settledInactive.State == StateStable, "healthy serving LKG with inactive candidate was not settled: %+v", settledInactive)
-	degradedInactive := Classify(testDigest, testDigest, HealthSnapshot{Local: testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now), Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthDegraded, "public route is degraded", now)})
+	standby.Route.State = HealthDegraded
+	degradedInactive := Classify(testDigest, testDigest, standby)
 	testkit.Requiref(t, !(degradedInactive.State != StateDegraded || degradedInactive.RollbackEligible), "degraded route with inactive candidate incorrectly enabled rollback: %+v", degradedInactive)
 }
 
@@ -139,7 +146,7 @@ func TestShadowNeverExecutesProductionMutation(t *testing.T) {
 func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
 	now := time.Unix(25, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), otherDigest)
-	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: service probe failed", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Fence: LKGUnproven, Reason: "lkg-unproven: service probe failed", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
@@ -241,7 +248,7 @@ func TestWriteModeDoesNotTreatUnrelatedUnknownRouteAsVerification(t *testing.T) 
 func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
 	now := time.Unix(26, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
-	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Fence: LKGUnproven, Reason: "lkg-unproven", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
@@ -258,12 +265,12 @@ func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
 func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 	now := time.Unix(27, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
-	snapshot.Health.Local.Reason = "health DaemonSet/edge-worker-a release identity differs from the stable record"
+	snapshot.Health.Local.Workload = WorkloadFault{Kind: "DaemonSet", Name: "worker-a", Role: inactive, Code: identityMismatch, ConfigSHA: testSHA}
 	snapshot.Bundle.Prepared.DegradedPredecessor = true
 	snapshot.Bundle.Prepared.Component = snapshot.Key.Component
 	snapshot.Bundle.Prepared.ConfigSHA = snapshot.Record.ConfigSHA
 	snapshot.Bundle.Prepared.Forward.ConfigSHA = snapshot.Record.ConfigSHA
-	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: failed candidate is fenced", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Fence: LKGUnproven, Reason: "lkg-unproven: failed candidate is fenced", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{rollout: &ExecutionReceipt{Status: "recovery-required", Reason: "retry still blocked", RecordDigest: otherDigest, ReceiptDigest: testDigest}}
@@ -280,8 +287,8 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 func TestWriteModeRestoresFencedLKGWhenCandidateRolloutIsIncomplete(t *testing.T) {
 	now := time.Unix(28, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
-	snapshot.Health.Local.Reason = "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0 generation=7 observed=7"
-	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "rollout result is unknown: stale execution plan", ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
+	snapshot.Health.Local.Workload = WorkloadFault{Kind: "DaemonSet", Name: "worker-a", Role: inactive, Code: rolloutIncomplete, ConfigSHA: testSHA}
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Fence: RolloutUnknown, Reason: "opaque", ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
@@ -306,7 +313,7 @@ func TestWriteModeRollsBackOnlyLocalFailure(t *testing.T) {
 func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testing.T) {
 	now := time.Unix(35, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), "")
-	snapshot.Health.Local.Reason = "Deployment release identity differs from the stable record"
+	snapshot.Health.Local.Workload.Code = identityMismatch
 	snapshot.CurrentRecordDigest = snapshot.Record.RecordDigest
 	snapshot.LastSuccessfulLKG = snapshot.Record.RecordDigest
 	store := &fakeStore{snapshot: snapshot}
@@ -318,19 +325,23 @@ func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testi
 }
 
 func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T) {
-	for _, reason := range []string{"required Edge Pod release identity differs from the stable record", "health DaemonSet/edge-worker-a release identity differs from the stable record", "health Deployment/worker-b release identity differs from the stable record"} {
+	for _, fault := range []WorkloadFault{
+		{Kind: "DaemonSet", Name: "worker", Role: member, Code: edgePodMismatch, ConfigSHA: testSHA},
+		{Kind: "DaemonSet", Name: "worker", Role: member, Code: identityMismatch, ConfigSHA: testSHA},
+		{Kind: "Deployment", Name: "worker", Role: member, Code: identityMismatch, ConfigSHA: testSHA},
+	} {
 		now := time.Now().UTC()
 		snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), "")
-		snapshot.Health.Local.Reason = reason
+		snapshot.Health.Local.Workload = fault
 		snapshot.CurrentRecordDigest, snapshot.LastSuccessfulLKG = snapshot.Record.RecordDigest, snapshot.Record.RecordDigest
 		store, executor := &fakeStore{snapshot: snapshot}, &fakeExecutor{}
 		controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 		controller.now = func() time.Time { return now }
 		mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-		testkit.Require(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable), "secondary workload drift walked an older LKG", reason, executor, store.status)
+		testkit.Require(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable), "secondary workload drift walked an older LKG", fault, executor, store.status)
 	}
 	for _, reason := range []string{"health DaemonSet/worker runtime failed", "health Other/worker release identity differs from the stable record", "health DaemonSet/worker release identity differs from the stable record; unknown", "health DaemonSet/ release identity differs from the stable record"} {
-		testkit.Require(t, !stableIdentityDrift(reason), "unrelated degradation admitted as identity repair", reason)
+		testkit.Require(t, !(LayerHealth{State: HealthDegraded, Reason: reason}).identityDrift(), "unrelated degradation admitted as identity repair", reason)
 	}
 }
 
@@ -351,7 +362,7 @@ func TestWriteModeRollsBackAStableRecordWithRuntimeFailure(t *testing.T) {
 func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.T) {
 	now := time.Unix(37, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), "")
-	snapshot.Health.Local.Reason = "Deployment release identity differs from the stable record"
+	snapshot.Health.Local.Workload.Code = identityMismatch
 	snapshot.CurrentRecordDigest = snapshot.Record.RecordDigest
 	snapshot.LastSuccessfulLKG = snapshot.Record.RecordDigest
 	store := &fakeStore{snapshot: snapshot}

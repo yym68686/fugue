@@ -98,13 +98,39 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 	testkit.Requiref(t, strings.Contains(stdoutStr, "already_current=true"), "expected final retry result, got %q", stdoutStr)
 }
 
+func TestTrafficShowUninitialized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("traffic show attempted a write")
+			w.WriteHeader(405)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/apps":
+			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","name":"demo","tenant_id":"tenant_123","project_id":"project_123"}]}`))
+		case "/v1/apps/app_123/traffic":
+			_, _ = w.Write([]byte(`{"app_id":"app_123","state":"uninitialized"}`))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "traffic", "show", "demo", "--json")
+	var view map[string]any
+	mustNoErr(t, json.Unmarshal([]byte(out), &view))
+	if _, ok := view["traffic"]; ok || view["state"] != "uninitialized" || view["observed_state"] != "unknown" {
+		t.Fatalf("invented policy or delivery: %s", out)
+	}
+}
+
 func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 	t.Parallel()
 	var gotPatch appTrafficPatchCLIRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/traffic":
-			_, _ = w.Write([]byte(`{"app_id":"app_123","traffic":{"id":"tp_123","tenant_id":"tenant_123","app_id":"app_123","mode":"canary","stable_release_id":"apprel_old","candidate_release_id":"apprel_candidate","stable_weight":50,"candidate_weight":50}}`))
+			t.Error("traffic set must leave omitted IDs to the locked writer")
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/traffic":
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotPatch))
 			_, _ = w.Write([]byte(`{"app_id":"app_123","traffic":{"id":"tp_123","tenant_id":"tenant_123","app_id":"app_123","mode":"single","stable_release_id":"apprel_stable","stable_weight":100,"candidate_weight":0}}`))
@@ -116,6 +142,6 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 	}))
 	defer server.Close()
 	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "traffic", "set", "demo", "--stable-release", "apprel_stable", "--stable", "100", "--candidate", "0", "--mode", "single", "--json")
-	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
+	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
 	testkit.Requiref(t, strings.Contains(stdoutStr, `"stable_release_id": "apprel_stable"`), "expected JSON output to include stable release, got %s", stdoutStr)
 }

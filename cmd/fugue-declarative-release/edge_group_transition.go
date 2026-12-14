@@ -210,6 +210,9 @@ func (cluster *kubectlCluster) applyEdgeGroupAB(ctx context.Context, release dec
 	if release.Transition == nil || release.Transition.EdgeGroupAB == nil || !target.Present {
 		return errors.New("edge group transition is not fully bound")
 	}
+	if _, err := release.OwnedResources(manifest); err != nil {
+		return err
+	}
 	if err := requireEdgeGroupOnDelete(release.Workload.Namespace, *release.Transition.EdgeGroupAB, manifest); err != nil {
 		return err
 	}
@@ -392,7 +395,7 @@ func validateCommittedEdgeGroupState(state edgeGroupState, current releaseguardi
 }
 
 func (cluster *kubectlCluster) committedEdgeNonWorkerResourcesConverged(ctx context.Context, release declarativerelease.PlanRelease, transition declarativerelease.EdgeGroupABTransition, manifest []byte) error {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -1612,6 +1615,9 @@ func (cluster *kubectlCluster) applyEdgeCandidateResources(ctx context.Context, 
 func (cluster *kubectlCluster) applyEdgeSharedResources(ctx context.Context, release declarativerelease.PlanRelease, transition declarativerelease.EdgeGroupABTransition, manifest []byte) error {
 	identities, err := edgeSharedResourceIdentities(manifest, transition)
 	if err != nil {
+		return err
+	}
+	if err := declarativerelease.CheckConfigMapOwnership(release.ComponentID, identities); err != nil {
 		return err
 	}
 	for _, identity := range identities {

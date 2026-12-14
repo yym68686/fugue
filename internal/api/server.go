@@ -1098,7 +1098,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if principal.ActorType != model.ActorTypeWorkload {
-		app = s.overlayManagedAppStatus(r.Context(), app)
+		app = s.observedAppWithExplanation(r.Context(), app)
 		app = s.overlayCurrentResourceUsageOnApp(r.Context(), app)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"app": appViewForPrincipal(principal, app)})

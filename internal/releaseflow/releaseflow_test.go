@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fugue/internal/model"
+	releasevalues "fugue/internal/releaseflow/contract"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
@@ -26,9 +27,8 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 		ServiceURLForApp: func(context.Context, model.App) string { return "http://stable.internal:8080" },
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
-	stable, err := service.EnsureStableRelease(context.Background(), app)
-	testkit.NoErrf(t, err, "ensure stable: %v", err)
-	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
+	initial := testkit.Must(service.PatchTrafficPolicy(t.Context(), principal, app, releasevalues.TrafficPatch{}))(t)
+	stable := testkit.Must(stateStore.GetAppRelease(app.TenantID, false, initial.StableReleaseID))(t)
 	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
 	policy, err := service.PromoteRelease(context.Background(), principal, app, candidate, 100)
@@ -62,7 +62,6 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 		ServiceURLForApp: func(context.Context, model.App) string { return "http://stable.internal:8080" },
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
-	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
 	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
 	testkit.NoErr(t, testkit.Err(service.PromoteRelease(context.Background(), principal, app, candidate, 5)), "start candidate canary")
@@ -81,7 +80,7 @@ func TestAppReleasePromotionRollsBackWhenTrafficWriteFails(t *testing.T) {
 	app := seedReleaseflowApp(t, state, releaseflowTestApp())
 	service := AppReleaseService{Store: state}
 	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
-	policy, err := service.EnsureStableTrafficPolicy(t.Context(), actor, app)
+	policy, err := service.PatchTrafficPolicy(t.Context(), actor, app, releasevalues.TrafficPatch{})
 	testkit.NoErr(t, err)
 	candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady})
 	testkit.NoErr(t, err)

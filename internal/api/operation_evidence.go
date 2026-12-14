@@ -113,6 +113,7 @@ func (s *Server) operationDebugBundle(r *http.Request, principal model.Principal
 	var appPtr *model.App
 	if appFound {
 		appCopy := redactAppForDebugBundle(app)
+		appCopy.ReleaseExplanation = s.observedAppWithExplanation(r.Context(), app).ReleaseExplanation
 		appPtr = &appCopy
 	}
 	trackingPtr, trackingChecks := s.appImageTrackingDebugBundleState(principal, appPtr)
@@ -248,6 +249,7 @@ func (s *Server) handleGetAppReleaseAttemptDebugBundle(w http.ResponseWriter, r 
 	var appPtr *model.App
 	if app, err := s.store.GetApp(attempt.AppID); err == nil {
 		appCopy := redactAppForDebugBundle(app)
+		appCopy.ReleaseExplanation = s.observedAppWithExplanation(r.Context(), app).ReleaseExplanation
 		appPtr = &appCopy
 	}
 	trackingPtr, trackingChecks := s.appImageTrackingDebugBundleState(principal, appPtr)

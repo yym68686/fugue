@@ -185,7 +185,7 @@ func (executor *ProcessExecutor) execute(ctx context.Context, snapshot Snapshot,
 	if result.Component != snapshot.Key.Component || result.ConfigSHA != snapshot.Bundle.Prepared.ConfigSHA || result.ReceiptDigest == "" {
 		return ExecutionReceipt{}, errors.New("Guardian executor receipt binding is invalid")
 	}
-	if result.Reason == "inactive-worker-before-write" {
+	if result.Reason == declarativerelease.ReasonWorkerDrain {
 		release := snapshot.Bundle.Release
 		if runErr != nil || (operation != "execute" && operation != "resume-worker-drain") ||
 			release.Transition == nil || release.Transition.EdgeGroupAB == nil || release.Delivery == nil || release.Delivery.Writer != "guardian" ||
@@ -198,8 +198,7 @@ func (executor *ProcessExecutor) execute(ctx context.Context, snapshot Snapshot,
 	}
 	// A canonical verified workload receipt accompanied by a non-zero
 	// process result does not prove the monitor CAS and Lease finalized.
-	degradedLKGRestored := operation == "repair-monitor" && result.Status == "recovery-required" &&
-		result.Reason == "continuous-repair-lkg-unproven" && result.LKGApplyCount == 1
+	degradedLKGRestored := operation == "repair-monitor" && result.UnprovenRepairLKG()
 	monitorOperation := operation == "repair-monitor" || operation == "restore-monitor" || operation == "adopt-committed-monitor"
 	if runErr != nil && (result.Status == "verified" || monitorOperation && (result.Status == "compensated" || degradedLKGRestored)) {
 		return ExecutionReceipt{}, fmt.Errorf("Guardian %s terminal metadata is unproven: %w: %s", operation, runErr, strings.TrimSpace(stderr.String()))
@@ -215,7 +214,7 @@ func (executor *ProcessExecutor) execute(ctx context.Context, snapshot Snapshot,
 	if ((operation == "repair-monitor" || operation == "restore-monitor") && result.Status == "compensated") || degradedLKGRestored {
 		recordDigest = snapshot.Record.LKGRecordDigest
 	}
-	return ExecutionReceipt{Status: result.Status, Reason: guardianTerminalReason(result), FailureCode: strings.TrimSpace(result.FailureClass), RecordDigest: recordDigest, ReceiptDigest: result.ReceiptDigest}, nil
+	return ExecutionReceipt{Status: result.Status, Reason: guardianTerminalReason(result), LKGUnproven: result.UnprovenRolloutLKG(), FailureCode: strings.TrimSpace(result.FailureClass), RecordDigest: recordDigest, ReceiptDigest: result.ReceiptDigest}, nil
 }
 
 func trustedCurrentArtifact(data map[string]string) (string, error) {

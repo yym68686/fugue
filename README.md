@@ -222,6 +222,49 @@ When `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured on the API, `fugue ad
 
 `build-cli` packages CLI archives on relevant pushes to `main`, and `release-cli` publishes them as GitHub Release assets when a `v*` tag is pushed.
 
+## Reading release evidence
+
+`fugue app status APP --json` includes `app.release_explanation` on the app
+detail path. Read `first_unmet`, `category` and `next` together. The app in
+an operation or release debug bundle explains the current app at collection
+time, even when the bundle describes an older attempt.
+
+- Compare `operation_id` with `revision_operation_id` before attributing
+  operation times to the selected release. Effective release timestamps can
+  both describe the instant the deployment completed.
+- Compare `runtime_release_id` and `stable_release_id` with their observation
+  and policy timestamps. An Edge verification applies only to that policy
+  version. Proving delivery takes an independently correlated request.
+- `fugue app traffic show APP` and the releases list are read-only.
+  `state=uninitialized` omits the traffic object. A successful deployment or
+  explicit traffic command initializes the policy. Clients should omit
+  unchanged target IDs on PATCH so the writer uses the locked selection.
+- `fugue explain COMPONENT --run RUN_ID` reports evidence retained by that
+  Actions attempt. Check live API endpoints, Controller execution or Guardian
+  reconciliation separately. In DNS inventory, compare the selected backend
+  observation against inventory heartbeat time.
+
+### Release compatibility
+
+Guardian stores `decision-v1.json` alongside `status.json` in one conditional
+write. The status digest covers the decision through local evidence. An old
+status can still be read. An unresolved legacy attempt cannot authorize
+recovery through its message. Check the exact monitor and terminal receipt
+before issuing a predecessor-bound successor. Retire legacy reads only once
+all writers and retained unresolved statuses carry structured evidence.
+
+Rollout recovery still recognizes a serving candidate with its original
+policy from pre-atomic promotion writers. It must pass a fresh gate. Remove
+this case after those writers and all resumable split promotions are gone.
+Drop the CLI fallback for a configured response without `state` when all
+supported API versions return it.
+
+For public ConfigMap rotation update the component declaration and its
+independent exact grant in `internal/declarativerelease/public_configmaps.json`.
+Retain predecessor grants while a rollback can reference them. No manifest
+can grant itself access. Run the issuer binding and conditional rollback
+tests with the new inventory.
+
 ## Deploying the control plane
 
 Normal remote control-plane releases go through [`.github/workflows/deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml). Push to `main` or run that workflow manually; it builds and pushes the `fugue-api` and `fugue-controller` images, then upgrades the control plane on the self-hosted runner.

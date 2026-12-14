@@ -72,14 +72,33 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), model.OperationEvidenceTypeOperationCreated) || !strings.Contains(recorder.Body.String(), recorded.ID)), "expected timeline to include operation and evidence, got %s", recorder.Body.String())
 	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline?include_payload=true", apiKey, nil)
 	testkit.Requiref(t, !(recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation timeline payload was not deeply redacted: status=%d body=%s", recorder.Code, recorder.Body.String())
+	var detail struct {
+		App model.App `json:"app"`
+	}
+	mustDecodeJSON(t, mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK), &detail)
+	assertExplanation := func() {
+		t.Helper()
+		var result struct {
+			Bundle struct {
+				App model.App `json:"app"`
+			} `json:"bundle"`
+		}
+		mustDecodeJSON(t, recorder, &result)
+		got, want := result.Bundle.App.ReleaseExplanation, detail.App.ReleaseExplanation
+		if got == nil || want == nil || got.FirstUnmet != want.FirstUnmet || got.Category != want.Category || got.Next != want.Next || got.OperationID != want.OperationID || got.RequestEvidence != want.RequestEvidence {
+			t.Fatalf("debug bundle and detail disagree: got %+v want %+v", got, want)
+		}
+	}
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "operation_debug_bundle") || !strings.Contains(recorder.Body.String(), recorded.ID)), "expected debug bundle metadata/evidence, got %s", recorder.Body.String())
 	testkit.Requiref(t, !strings.Contains(recorder.Body.String(), evidencePayloadSecret), "operation debug bundle leaked evidence payload secret: %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
+	assertExplanation()
 	attempt := testkit.Must(stateStore.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorUser, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusCompleted, Confidence: model.OperationEvidenceConfidenceConfirmed, Summary: "completed", DesiredSource: map[string]any{"values": "redacted"}}))(t)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/release-attempts/"+attempt.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "release_debug_bundle") || !strings.Contains(recorder.Body.String(), attempt.ID)), "expected release debug bundle metadata/attempt, got %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
+	assertExplanation()
 	otherTenant := mustCreateTenant(t, stateStore, "Other Tenant")
 	_, otherKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "reader", []string{"app.read"})
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", otherKey, nil, http.StatusForbidden)

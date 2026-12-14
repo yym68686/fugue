@@ -276,7 +276,7 @@ func (store *KubeStore) loadRelease(ctx context.Context, target TargetConfig) (s
 	if status, statusErr := configMaps.Get(ctx, statusName(target.Key), metav1.GetOptions{}); statusErr == nil {
 		statusRV = status.ResourceVersion
 		var decoded ReleaseStatus
-		if err := decodeStrict([]byte(status.Data["status.json"]), &decoded); err != nil || decoded.Key() != target.Key {
+		if err := readStatus(status.Data, &decoded); err != nil || decoded.Key() != target.Key {
 			return storedRelease{}, errors.New("release status payload is invalid")
 		}
 		observedAt, err := time.Parse(time.RFC3339Nano, decoded.ObservedAt)
@@ -392,16 +392,19 @@ func (store *KubeStore) localHealth(ctx context.Context, release declarativerele
 		raw, _ := declarativerelease.CanonicalJSON(evidence)
 		return LayerHealth{State: HealthHealthy, EvidenceDigest: digest(raw), ObservedAt: now.Format(time.RFC3339Nano)}
 	}
-	degraded := func(reason string) LayerHealth {
-		return LayerHealth{State: HealthDegraded, Reason: reason, EvidenceDigest: digest([]byte(reason)), ObservedAt: now.Format(time.RFC3339Nano)}
-	}
-	workloadFailure := func(err error) LayerHealth {
-		layer := degraded(err.Error())
-		if errors.Is(err, errHeldEdgeCoverageUnproven) {
+	failure := func(err error) LayerHealth {
+		var observed *workloadFailure
+		if !errors.As(err, &observed) {
+			observed = observedFailure(release.Workload.Kind, release.Workload.Name, primary, target.ConfigSHA, err)
+		}
+		layer := healthy(observed.fault)
+		layer.State, layer.Workload, layer.Reason = HealthDegraded, observed.fault, err.Error()
+		if !layer.Workload.valid() {
 			layer.State = HealthUnknown
 		}
 		return layer
 	}
+	degraded := func(reason string) LayerHealth { return failure(errors.New(reason)) }
 	var selector labels.Selector
 	var daemonSet *appsv1.DaemonSet
 	var deployment *appsv1.Deployment
@@ -411,10 +414,10 @@ func (store *KubeStore) localHealth(ctx context.Context, release declarativerele
 	case "Deployment":
 		workload, err := store.client.AppsV1().Deployments(release.Workload.Namespace).Get(ctx, release.Workload.Name, metav1.GetOptions{})
 		if err != nil {
-			return degraded("read Deployment: " + err.Error())
+			return failure(fmt.Errorf("read Deployment: %w: %v", errObservation, err))
 		}
 		if err := workloadIdentityMatchesDeployment(workload, release, target); err != nil {
-			return degraded(err.Error())
+			return failure(err)
 		}
 		deployment = workload
 		selector, err = podTemplateLabelSelector(workload.Spec.Template.Labels)
@@ -427,18 +430,18 @@ func (store *KubeStore) localHealth(ctx context.Context, release declarativerele
 	case "DaemonSet":
 		workload, err := store.client.AppsV1().DaemonSets(release.Workload.Namespace).Get(ctx, release.Workload.Name, metav1.GetOptions{})
 		if err != nil {
-			return degraded("read DaemonSet: " + err.Error())
+			return failure(fmt.Errorf("read DaemonSet: %w: %v", errObservation, err))
 		}
 		if err := workloadIdentityMatchesDaemonSet(workload, release, target); err != nil {
-			return degraded(err.Error())
+			return failure(err)
 		}
 		if evidence, handled, err := store.heldEdgeWorkloadHealth(ctx, release, target, workload); handled {
 			if err != nil {
-				return workloadFailure(err)
+				return failure(err)
 			}
 			members, err := store.componentWorkloadHealth(ctx, release, target, manifest)
 			if err != nil {
-				return workloadFailure(err)
+				return failure(err)
 			}
 			return healthy(map[string]any{"requiredWorkload": evidence, "componentWorkloads": members, "membership": "explicit-release-hold"})
 		}
@@ -453,18 +456,18 @@ func (store *KubeStore) localHealth(ctx context.Context, release declarativerele
 		return degraded("unsupported workload kind")
 	}
 	if desired < 1 || updated != desired || ready != desired || available != desired || observed != generation {
-		return degraded(fmt.Sprintf("rollout is incomplete desired=%d updated=%d ready=%d available=%d generation=%d observed=%d", desired, updated, ready, available, generation, observed))
+		return failure(fmt.Errorf("%w desired=%d updated=%d ready=%d available=%d generation=%d observed=%d", errRollout, desired, updated, ready, available, generation, observed))
 	}
 	pods, err := store.client.CoreV1().Pods(release.Workload.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
 	if err != nil {
-		return degraded("cannot read workload pod inventory")
+		return failure(fmt.Errorf("cannot read workload pod inventory: %w", errObservation))
 	}
 	activePods, retiredPods, err := store.workloadHealthPods(ctx, pods.Items, daemonSet)
 	if err == nil && deployment != nil {
 		activePods, retiredPods, err = store.deploymentHealthPods(ctx, activePods, deployment)
 	}
 	if err != nil {
-		return degraded("cannot classify workload pod inventory: " + err.Error())
+		return failure(fmt.Errorf("cannot classify workload pod inventory: %w: %v", errObservation, err))
 	}
 	if len(activePods) != int(desired) {
 		return degraded("workload pod inventory is incomplete")
@@ -481,7 +484,7 @@ func (store *KubeStore) localHealth(ctx context.Context, release declarativerele
 	}
 	componentWorkloads, err := store.componentWorkloadHealth(ctx, release, target, manifest)
 	if err != nil {
-		return workloadFailure(err)
+		return failure(err)
 	}
 	return healthy(map[string]any{
 		"desired": desired, "updated": updated, "ready": ready, "available": available,
@@ -533,7 +536,7 @@ func (store *KubeStore) componentWorkloadHealth(ctx context.Context, release dec
 		result = append(result, evidence)
 	}
 	if len(result) == 0 {
-		return nil, errors.New("component health contract has no workload probe")
+		return nil, fmt.Errorf("%w: component health contract has no workload probe", errObservation)
 	}
 	return result, nil
 }
@@ -546,19 +549,19 @@ func (store *KubeStore) edgeGroupComponentWorkloadHealth(ctx context.Context, re
 	}
 	current, _, _, err := authorities.LoadCurrent(ctx, transition.GroupID)
 	if err != nil {
-		return nil, fmt.Errorf("read Edge CurrentAuthority: %w", err)
+		return nil, fmt.Errorf("read Edge CurrentAuthority: %w: %v", errObservation, err)
 	}
 	separator := strings.LastIndex(target.ImageRef, "@")
 	if current.CurrentWorkerSourceSHA != target.ConfigSHA || separator < 1 ||
 		current.CurrentWorkerImageDigest != target.ImageRef[separator+1:] ||
 		current.PreviousRecordDigest == "" || current.PreviousWorkerSlot == current.CurrentWorkerSlot ||
 		current.PreviousWorkerSourceSHA == "" || current.PreviousWorkerImageDigest == "" {
-		return nil, errors.New("Edge CurrentAuthority does not bind the stable current/previous workloads")
+		return nil, fmt.Errorf("%w: Edge CurrentAuthority does not bind the stable current/previous workloads", errObservation)
 	}
 	previous := declarativerelease.TargetIdentity{Present: true, ConfigSHA: current.PreviousWorkerSourceSHA,
 		ManifestSHA: current.PreviousWorkerSourceSHA, OCIRevision: current.PreviousWorkerSourceSHA,
 		ImageRef: target.ImageRef[:separator+1] + current.PreviousWorkerImageDigest}
-	var inactivePending error
+	var inactivePending *workloadFailure
 	seen := map[string]bool{}
 	result := make([]workloadHealthEvidence, 0, len(release.Health))
 	for _, probe := range release.Health {
@@ -581,13 +584,14 @@ func (store *KubeStore) edgeGroupComponentWorkloadHealth(ctx context.Context, re
 				desiredTarget = previous
 			}
 		default:
-			return nil, fmt.Errorf("Edge health DaemonSet/%s is not authority-bound", probe.Name)
+			return nil, fmt.Errorf("%w: Edge health DaemonSet/%s is not authority-bound", errObservation, probe.Name)
 		}
 		evidence, err := store.oneWorkloadHealth(ctx, release, desiredTarget, probe.Type, probe.Name)
 		// Verify the serving pair even when the inactive slot appears first.
-		if errors.Is(err, errHeldEdgePodNotReady) && ((probe.Name == transition.WorkerAName && current.PreviousWorkerSlot == AuthoritySlotA) ||
-			(probe.Name == transition.WorkerBName && current.PreviousWorkerSlot == AuthoritySlotB)) {
-			inactivePending = fmt.Errorf("health daemonset/%s rollout is incomplete because %w", probe.Name, err)
+		isPrevious := (probe.Name == transition.WorkerAName && current.PreviousWorkerSlot == AuthoritySlotA) ||
+			(probe.Name == transition.WorkerBName && current.PreviousWorkerSlot == AuthoritySlotB)
+		if isPrevious && (errors.Is(err, errHeldEdgePodNotReady) || errors.Is(err, errRollout) || errors.Is(err, errMemberIdentity)) {
+			inactivePending = observedFailure("DaemonSet", probe.Name, inactive, previous.ConfigSHA, err)
 			continue
 		}
 		if err != nil {
@@ -599,7 +603,7 @@ func (store *KubeStore) edgeGroupComponentWorkloadHealth(ctx context.Context, re
 		return nil, inactivePending
 	}
 	if len(result) != 3 {
-		return nil, errors.New("Edge health contract does not cover Front and both Worker slots")
+		return nil, fmt.Errorf("%w: Edge health contract does not cover Front and both Worker slots", errObservation)
 	}
 	return result, nil
 }
@@ -660,7 +664,7 @@ func interfaceSlice(value any) []any {
 	return result
 }
 
-func (store *KubeStore) oneWorkloadHealth(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, probeType, name string) (workloadHealthEvidence, error) {
+func (store *KubeStore) oneWorkloadHealth(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, probeType, name string) (_ workloadHealthEvidence, failure error) {
 	var selector labels.Selector
 	var daemonSet *appsv1.DaemonSet
 	var deployment *appsv1.Deployment
@@ -668,11 +672,16 @@ func (store *KubeStore) oneWorkloadHealth(ctx context.Context, release declarati
 	var generation, observed int64
 	var podNamespace string
 	kind := "DaemonSet"
+	defer func() {
+		if failure != nil {
+			failure = observedFailure(kind, name, member, target.ConfigSHA, failure)
+		}
+	}()
 	if probeType == "deployment" {
 		kind = "Deployment"
 		workload, err := store.client.AppsV1().Deployments(release.Workload.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return workloadHealthEvidence{}, fmt.Errorf("read health Deployment/%s: %w", name, err)
+			return workloadHealthEvidence{}, fmt.Errorf("read health Deployment/%s: %w: %v", name, errObservation, err)
 		}
 		if err := workloadReleaseIdentity(release, target, "Deployment", name, workload.Annotations, workload.Spec.Template.Annotations, workload.Spec.Template.Spec.Containers, workload.Spec.Template.Spec.InitContainers); err != nil {
 			return workloadHealthEvidence{}, err
@@ -687,7 +696,7 @@ func (store *KubeStore) oneWorkloadHealth(ctx context.Context, release declarati
 	} else {
 		workload, err := store.client.AppsV1().DaemonSets(release.Workload.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return workloadHealthEvidence{}, fmt.Errorf("read health DaemonSet/%s: %w", name, err)
+			return workloadHealthEvidence{}, fmt.Errorf("read health DaemonSet/%s: %w: %v", name, errObservation, err)
 		}
 		if err := workloadReleaseIdentity(release, target, "DaemonSet", name, workload.Annotations, workload.Spec.Template.Annotations, workload.Spec.Template.Spec.Containers, workload.Spec.Template.Spec.InitContainers); err != nil {
 			return workloadHealthEvidence{}, err
@@ -704,18 +713,18 @@ func (store *KubeStore) oneWorkloadHealth(ctx context.Context, release declarati
 		generation, observed, podNamespace = workload.Generation, workload.Status.ObservedGeneration, workload.Namespace
 	}
 	if desired < 1 || updated != desired || ready != desired || available != desired || observed != generation {
-		return workloadHealthEvidence{}, fmt.Errorf("health %s/%s rollout is incomplete desired=%d updated=%d ready=%d available=%d generation=%d observed=%d", probeType, name, desired, updated, ready, available, generation, observed)
+		return workloadHealthEvidence{}, fmt.Errorf("health %s/%s %w desired=%d updated=%d ready=%d available=%d generation=%d observed=%d", probeType, name, errRollout, desired, updated, ready, available, generation, observed)
 	}
 	pods, err := store.client.CoreV1().Pods(podNamespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
 	if err != nil {
-		return workloadHealthEvidence{}, fmt.Errorf("read health %s/%s Pod inventory: %w", probeType, name, err)
+		return workloadHealthEvidence{}, fmt.Errorf("read health %s/%s Pod inventory: %w: %v", probeType, name, errObservation, err)
 	}
 	activePods, retiredPods, err := store.workloadHealthPods(ctx, pods.Items, daemonSet)
 	if err == nil && deployment != nil {
 		activePods, retiredPods, err = store.deploymentHealthPods(ctx, activePods, deployment)
 	}
 	if err != nil {
-		return workloadHealthEvidence{}, fmt.Errorf("health %s/%s Pod placement: %w", probeType, name, err)
+		return workloadHealthEvidence{}, fmt.Errorf("health %s/%s Pod placement: %w: %v", probeType, name, errObservation, err)
 	}
 	if len(activePods) != int(desired) {
 		return workloadHealthEvidence{}, fmt.Errorf("health %s/%s Pod inventory is incomplete", probeType, name)
@@ -846,7 +855,7 @@ func nonTerminalPods(pods []corev1.Pod) []corev1.Pod {
 
 func workloadReleaseIdentity(release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, kind, name string, annotations, templateAnnotations map[string]string, containers, initContainers []corev1.Container) error {
 	if annotations["fugue.pro/production-config-sha"] != target.ConfigSHA || templateAnnotations["fugue.pro/oci-revision"] != target.OCIRevision {
-		return fmt.Errorf("health %s/%s release identity differs from the stable record", kind, name)
+		return fmt.Errorf("health %s/%s %w", kind, name, errMemberIdentity)
 	}
 	for container, containerType := range artifactTargetContainers(release, kind, name) {
 		values := containers
@@ -897,14 +906,14 @@ func immutableContainerStatus(statuses []corev1.ContainerStatus, name string) er
 
 func workloadIdentityMatchesDeployment(workload *appsv1.Deployment, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity) error {
 	if workload == nil || workload.Annotations["fugue.pro/production-config-sha"] != target.ConfigSHA || workload.Spec.Template.Annotations["fugue.pro/oci-revision"] != target.OCIRevision {
-		return errors.New("Deployment release identity differs from the stable record")
+		return errDeploymentIdentity
 	}
 	return containerImageMatches(workload.Spec.Template.Spec.Containers, release.Workload.Container, target.ImageRef)
 }
 
 func workloadIdentityMatchesDaemonSet(workload *appsv1.DaemonSet, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity) error {
 	if workload == nil || workload.Annotations["fugue.pro/production-config-sha"] != target.ConfigSHA || workload.Spec.Template.Annotations["fugue.pro/oci-revision"] != target.OCIRevision {
-		return errors.New("DaemonSet release identity differs from the stable record")
+		return errDaemonSetIdentity
 	}
 	return containerImageMatches(workload.Spec.Template.Spec.Containers, release.Workload.Container, target.ImageRef)
 }
@@ -913,7 +922,7 @@ func containerImageMatches(containers []corev1.Container, name, image string) er
 	for _, container := range containers {
 		if container.Name == name {
 			if container.Image != image {
-				return errors.New("workload image differs from the stable record")
+				return errImageIdentity
 			}
 			return nil
 		}
@@ -994,6 +1003,10 @@ func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, sta
 		return err
 	}
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(snapshot.Key), Namespace: target.Namespace, Labels: guardianLabels(snapshot.Key)}, Data: map[string]string{"status.json": string(raw)}}
+	desired.Data[decisionKey], err = status.decisionData()
+	if err != nil {
+		return err
+	}
 	if status.State == StateLKGStable && status.RolloutReceiptDigest != "" && status.CurrentRecordDigest == status.TargetRecordDigest &&
 		status.CurrentRecordDigest == snapshot.Record.LKGRecordDigest && snapshot.Record.RecordDigest == snapshot.Desired.RecordDigest && snapshot.Desired.Validate() == nil {
 		failure := failedCandidate{Candidate: snapshot.Desired, Restored: status.CurrentRecordDigest, Reason: status.Reason, Receipt: status.RolloutReceiptDigest,

@@ -2,7 +2,11 @@
 // loads a cluster configuration or submits a candidate.
 package releasequery
 
-import "fugue/internal/declarativerelease"
+import (
+	"strings"
+
+	"fugue/internal/declarativerelease"
+)
 
 type Attempt struct {
 	Component        string `json:"component"`
@@ -23,6 +27,9 @@ type Attempt struct {
 
 type Explanation struct {
 	guardianConfirmed bool
+	LastConfirmed     string         `json:"lastConfirmed,omitempty"`
+	Category          string         `json:"category,omitempty"`
+	EvidenceSource    string         `json:"evidenceSource,omitempty"`
 	Stages            []Stage        `json:"stages"`
 	FirstUnmet        string         `json:"firstUnmet,omitempty"`
 	BuildReceipt      string         `json:"buildReceiptDigest,omitempty"`
@@ -63,7 +70,8 @@ type Stage struct {
 func (v *Explanation) describeStages(buildReceipt string) {
 	a := v.Attempt
 	v.BuildReceipt = buildReceipt
-	v.FirstUnmet = ""
+	v.FirstUnmet, v.LastConfirmed, v.Category = "", "", ""
+	v.EvidenceSource = "github_actions_release_artifacts"
 	intent := Stage{"intent", "unverified", "need a revision-bound release plan or preflight report"}
 	build := Stage{"build", "unverified", "need the selected attempt's immutable image receipt and execution plan"}
 	rollout := Stage{"rollout", "unverified", "need a terminal receipt for this revision and plan"}
@@ -93,11 +101,44 @@ func (v *Explanation) describeStages(buildReceipt string) {
 			rollout = Stage{"rollout", "confirmed", "terminal receipt at release time"}
 		}
 	}
-	v.Stages = []Stage{intent, build, rollout, selection, dispatch, drain}
+	v.Stages = []Stage{intent, build, rollout}
+	switch {
+	case a.Component == "controller":
+		v.Stages = append(v.Stages, Stage{"execution_progress", "unverified", "check the current leader lease and a reconciliation or operation completed by this revision"})
+	case a.Component == "release-guardian":
+		v.Stages = append(v.Stages, Stage{"reconciliation", "unverified", "check a fresh managed target status and canary bound to the current monitor"})
+	case a.Component == "schema":
+		v.Stages = append(v.Stages, Stage{"schema_adoption", "unverified", "verify the installed schema revision and a reader using that revision"})
+	case strings.HasPrefix(a.Component, "edge-client-dns-"):
+		v.Stages = append(v.Stages, selection, Stage{"dns_adoption", "unverified", "check selected backend and adopted bundle identity"}, Stage{"dns_answer", "unverified", "verify a live answer separately from backend readiness"}, drain)
+	case strings.HasPrefix(a.Component, "edge-worker-"), strings.HasPrefix(a.Component, "edge-control-"):
+		v.Stages = append(v.Stages, selection, Stage{"dns_adoption", "unverified", "check the adopted DNS bundle independently of Worker selection"}, dispatch, drain)
+	case strings.HasSuffix(a.Component, "-worker"), a.Component == "tls-issuer", a.Component == "edge-image-gc":
+		v.Stages = append(v.Stages, Stage{"execution_progress", "unverified", "verify writer ownership or standby role and a recent task or observation for this revision"})
+	case a.Component == "direct-observation", a.Component == "observation-identity", a.Component == "telemetry":
+		v.Stages = append(v.Stages, selection, Stage{"observation", "unverified", "verify a fresh observation from the intended producer and reader"})
+	case a.Component == "runtime-agent-canary":
+		v.Stages = append(v.Stages, Stage{"agent_heartbeat", "unverified", "verify the intended node reports this revision in its latest heartbeat"})
+	case a.Component == "api":
+		v.Stages = append(v.Stages, Stage{"consumer_selection", "unverified", "verify live API endpoints select this revision"}, Stage{"traffic", "unverified", "correlate a successful API response with a serving pod of this revision"})
+	default:
+		v.Stages = append(v.Stages, selection, dispatch, drain)
+	}
 	for _, stage := range v.Stages {
 		if stage.State != "confirmed" {
 			v.FirstUnmet = stage.Name
+			v.Category = "insufficient_evidence"
+			if stage.State == "waiting" {
+				v.Category = "waiting"
+			}
+			if stage.State == "blocked" {
+				v.Category = "blocked"
+			}
+			if v.Attempt.Next == "" || v.LastConfirmed == "rollout" {
+				v.Attempt.Next = stage.Evidence
+			}
 			break
 		}
+		v.LastConfirmed = stage.Name
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	releasevalues "fugue/internal/releaseflow/contract"
-	"fugue/internal/store"
 )
 
 type appReleaseCreateRequest struct {
@@ -50,6 +49,13 @@ type appTrafficPatchRequest struct {
 	CandidateWeight    *int   `json:"candidate_weight,omitempty"`
 	StickyHeader       string `json:"sticky_header,omitempty"`
 	StickyCookie       string `json:"sticky_cookie,omitempty"`
+}
+
+type appTrafficView struct {
+	AppID    string                  `json:"app_id"`
+	State    string                  `json:"state"`
+	Traffic  *model.AppTrafficPolicy `json:"traffic,omitempty"`
+	Releases []model.AppRelease      `json:"releases,omitempty"`
 }
 
 type appTrafficResponse struct {
@@ -107,24 +113,26 @@ func (s *Server) handleListAppReleases(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	releases, err := s.store.ListAppReleases(model.AppReleaseFilter{
-		TenantID:      principal.TenantID,
-		AppID:         app.ID,
-		PlatformAdmin: principal.IsPlatformAdmin(),
-	})
+	view, err := s.readAppTraffic(r.Context(), app)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	var traffic *model.AppTrafficPolicy
-	if policy, err := s.store.GetAppTrafficPolicy(principal.TenantID, principal.IsPlatformAdmin(), app.ID); err == nil {
-		traffic = &policy
-	} else if !errors.Is(err, store.ErrNotFound) {
-		s.writeStoreError(w, err)
-		return
+	httpx.WriteJSON(w, http.StatusOK, appReleaseListResponse{AppID: app.ID, Releases: view.Releases, Traffic: view.Traffic})
+}
+
+func (s *Server) readAppTraffic(ctx context.Context, app model.App) (appTrafficView, error) {
+	view := appTrafficView{AppID: app.ID, State: "uninitialized"}
+	releases, policy, err := s.store.ReadAppTraffic(ctx, app.TenantID, app.ID)
+	if err != nil {
+		return view, err
 	}
-	s.projectAppReleaseTrafficEvidence(r.Context(), releases, traffic)
-	httpx.WriteJSON(w, http.StatusOK, appReleaseListResponse{AppID: app.ID, Releases: releases, Traffic: traffic})
+	view.Releases, view.Traffic = releases, policy
+	if policy != nil {
+		view.State = "configured"
+	}
+	s.projectAppReleaseTrafficEvidence(ctx, releases, policy)
+	return view, nil
 }
 
 func (s *Server) projectAppReleaseTrafficEvidence(ctx context.Context, releases []model.AppRelease, policy *model.AppTrafficPolicy) {
@@ -212,18 +220,12 @@ func (s *Server) handleGetAppTrafficPolicy(w http.ResponseWriter, r *http.Reques
 	if !allowed {
 		return
 	}
-	policy, err := s.ensureAppStableTrafficPolicy(r.Context(), principal, app)
+	view, err := s.readAppTraffic(r.Context(), app)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	releases, err := s.store.ListAppReleases(model.AppReleaseFilter{TenantID: principal.TenantID, AppID: app.ID, PlatformAdmin: principal.IsPlatformAdmin()})
-	if err != nil {
-		s.writeStoreError(w, err)
-		return
-	}
-	s.projectAppReleaseTrafficEvidence(r.Context(), releases, &policy)
-	httpx.WriteJSON(w, http.StatusOK, appTrafficResponse{AppID: app.ID, Traffic: policy, Releases: releases})
+	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) writeTrafficError(w http.ResponseWriter, err error) {
@@ -416,8 +418,4 @@ func (s *Server) loadAuthorizedAppRelease(w http.ResponseWriter, r *http.Request
 		return model.App{}, model.AppRelease{}, false
 	}
 	return app, release, true
-}
-
-func (s *Server) ensureAppStableTrafficPolicy(ctx context.Context, principal model.Principal, app model.App) (model.AppTrafficPolicy, error) {
-	return s.appReleaseService().EnsureStableTrafficPolicy(ctx, principal, app)
 }

@@ -160,7 +160,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	fenced := snapshot
 	fenced.Record = ReleaseRecord{Component: key.Component, Group: key.Group, RecordDigest: otherDigest}
 	fenced.Desired.RecordDigest = otherDigest
-	fenced.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateDegraded, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Reason: "desired rollout is fenced because the current release dependencies are degraded"}
+	fenced.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateDegraded, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Fence: DependencyFence, Reason: "arbitrary"}
 	bundle.Release.RetrySameLKG = true
 	testkit.Require(t, !(!fencedDesiredReplacementEligible(fenced, bundle, record) || !publishDesiredEligible(fenced, bundle, record)), "exact fenced DesiredRelease replacement was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
@@ -182,7 +182,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	failedImageDigest := "sha256:" + strings.Repeat("e", 64)
 	bundle.Prepared.Forward.ImageRef = repository + "@" + failedImageDigest
 	localFenced.Record = ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: failedImageDigest, RecordDigest: otherDigest}
-	localFenced.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Reason: "desired rollout is fenced because the current component is degraded"}
+	localFenced.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Fence: LocalFence, Reason: "arbitrary"}
 	bundle.Release.RetrySameLKG = false
 	bundle.Release.SupersedesFailedConfigSHA = targetSHA
 	bundle.Prepared.Prewrite = declarativerelease.Observation{Present: true, ConfigSHA: targetSHA, ManifestSHA: targetSHA, OCIRevision: targetSHA, ImageRef: bundle.Prepared.Forward.ImageRef}
@@ -200,7 +200,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 			value.Prepared.Prewrite.ImageRef = repository + "@" + otherDigest
 		},
 		"ordinary recovery": func(value *Snapshot, _ *ExecutionBundle) {
-			value.PreviousStatus.Reason = "another recovery-required reason"
+			value.PreviousStatus.Fence = ""
 		},
 	} {
 		t.Run("local fenced "+name, func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	failedDesired := snapshot
 	failedDesired.Record = ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: failedImageDigest, LKGRecordDigest: testDigest, RecordDigest: otherDigest}
 	failedDesired.Desired.RecordDigest = otherDigest
-	failedDesired.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Reason: "lkg-unproven: public route health remains degraded", RolloutReceiptDigest: testDigest}
+	failedDesired.PreviousStatus = &ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest, Fence: LKGUnproven, Reason: "arbitrary", RolloutReceiptDigest: testDigest}
 	successor := bundle
 	successor.Prepared.ConfigSHA = strings.Repeat("4", 40)
 	successor.Prepared.Forward.ConfigSHA = successor.Prepared.ConfigSHA
@@ -257,10 +257,10 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	successor.Release.SupersedesFailedConfigSHA = targetSHA
 	testkit.Require(t, !(!failedDesiredReplacementEligible(failedDesired, successor, record) || !publishDesiredEligible(failedDesired, successor, record)), "exact failed DesiredRelease successor was rejected")
 	for name, mutate := range map[string]func(*Snapshot, *ExecutionBundle){
-		"missing rollout receipt": func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RolloutReceiptDigest = "" },
-		"rollback receipt":        func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RollbackReceiptDigest = testDigest },
-		"wrong state":             func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.State = StateDegraded },
-		"wrong reason":            func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.Reason = "another recovery reason" },
+		"missing rollout receipt":   func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RolloutReceiptDigest = "" },
+		"rollback receipt":          func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.RollbackReceiptDigest = testDigest },
+		"wrong state":               func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.State = StateDegraded },
+		"missing recovery evidence": func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.Fence = "" },
 		"wrong failed SHA": func(_ *Snapshot, value *ExecutionBundle) {
 			value.Release.SupersedesFailedConfigSHA = strings.Repeat("5", 40)
 		},
@@ -491,7 +491,7 @@ func TestWaitForTerminalDoesNotTreatInterruptedDeploymentAsSuccess(t *testing.T)
 	raw, err := declarativerelease.CanonicalJSON(interrupted)
 	mustNoErr(t, err)
 	const namespace = "fugue-system"
-	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace}, Data: map[string]string{"status.json": string(raw)}})
+	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace}, Data: map[string]string{"status.json": string(raw), decisionKey: testkit.Must(interrupted.decisionData())(t)}})
 	store, err := NewKubeStore(client, []TargetConfig{{Key: s.Key, Namespace: namespace, MonitorComponent: s.Key.Component, DependencyService: "test-service"}})
 	mustNoErr(t, err)
 	store.now = func() time.Time { return now }

@@ -232,7 +232,7 @@ func runtimeDriftedDesiredEdgeRecoveryEligibleWithStableBinding(snapshot Snapsho
 	prepared, release := bundle.Prepared, bundle.Release
 	if !snapshot.Managed || previous == nil || previous.Key() != snapshot.Key ||
 		previous.State != StateRecoveryRequired || previous.RolloutReceiptDigest != "" || previous.RollbackReceiptDigest != "" ||
-		!strings.HasPrefix(previous.Reason, "desired rollout is fenced because the current component is degraded") ||
+		previous.Fence != LocalFence || !snapshot.Health.complete() ||
 		snapshot.Health.Local.State != HealthDegraded || snapshot.Health.Dependency.State != HealthHealthy || snapshot.Health.Route.State != HealthHealthy ||
 		stableRecord.Key() != snapshot.Key || snapshot.Record.Key() != snapshot.Key || !stableLKGRecordEquivalent ||
 		snapshot.CurrentRecordDigest != stableRecord.RecordDigest || snapshot.LastSuccessfulLKG != stableRecord.RecordDigest ||
@@ -347,10 +347,10 @@ func fencedDesiredReplacementEligible(snapshot Snapshot, bundle ExecutionBundle,
 		prepared.Prewrite.MatchesSupersededFailedAtom(release) &&
 		prepared.Prewrite.ImageRef == release.Artifact.Repository+"@"+snapshot.Record.ImageDigest
 	dependencyFenced := previous.State == StateDegraded &&
-		strings.HasPrefix(previous.Reason, "desired rollout is fenced because the current release dependencies are degraded") &&
+		previous.Fence == DependencyFence &&
 		(release.RetrySameLKG || supersededDesired)
 	componentFenced := previous.State == StateRecoveryRequired &&
-		strings.HasPrefix(previous.Reason, "desired rollout is fenced because the current component is degraded") && supersededDesired
+		previous.Fence == LocalFence && supersededDesired
 	if !dependencyFenced && !componentFenced {
 		return false
 	}
@@ -375,7 +375,7 @@ func failedDesiredReplacementEligible(snapshot Snapshot, bundle ExecutionBundle,
 	prepared, release := bundle.Prepared, bundle.Release
 	if !knownDegradedHealth(snapshot.Health) || previous == nil || previous.Key() != snapshot.Key ||
 		previous.State != StateRecoveryRequired || previous.RolloutReceiptDigest == "" || previous.RollbackReceiptDigest != "" ||
-		!unprovenLKGReason(previous.Reason) {
+		previous.Fence != LKGUnproven {
 		return false
 	}
 	supersededDesired := release.SupersedesFailedConfigSHA != "" &&
@@ -397,14 +397,8 @@ func failedDesiredReplacementEligible(snapshot Snapshot, bundle ExecutionBundle,
 		prepared.LKG.OCIRevision == stableRecord.ConfigSHA && prepared.LKG.ImageRef == release.Artifact.Repository+"@"+stableRecord.ImageDigest
 }
 
-func unprovenLKGReason(reason string) bool {
-	return reason == "lkg-unproven" || strings.HasPrefix(reason, "lkg-unproven: ") ||
-		strings.HasPrefix(reason, "failed candidate is fenced while LKG health awaits complete evidence") ||
-		strings.HasPrefix(reason, "rollout result is unknown:")
-}
-
 func knownDegradedHealth(health HealthSnapshot) bool {
-	return health.Local.State != HealthUnknown && health.Dependency.State != HealthUnknown && health.Route.State != HealthUnknown &&
+	return health.complete() &&
 		(health.Local.State == HealthDegraded || health.Dependency.State == HealthDegraded || health.Route.State == HealthDegraded)
 }
 
@@ -459,7 +453,7 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 		if err == nil {
 			statusReadErr = nil
 			var status ReleaseStatus
-			if decodeStrict([]byte(value.Data["status.json"]), &status) == nil && status.Key() == key && status.Validate(store.now().UTC()) == nil {
+			if readStatus(value.Data, &status) == nil && status.Key() == key && status.Validate(store.now().UTC()) == nil {
 				observedAt, _ := time.Parse(time.RFC3339Nano, status.ObservedAt)
 				if !observedAt.Before(started) {
 					drainWait = ReleaseStatus{}

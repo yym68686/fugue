@@ -1,0 +1,20 @@
+[
+  {"component":"direct-observation","name":"fugue-direct-observation-scrape"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-1"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-2"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-3"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-4"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-5"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-6"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-7"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-8"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-9"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-10"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-11"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-12"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-13"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-14"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-compare-4"}
+]

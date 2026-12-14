@@ -96,6 +96,77 @@ func controllerProjectionPostgres(t *testing.T) (*store.Store, *sql.DB, *atomic.
 	return state, db, &received
 }
 
+func TestSafeRolloutRecoveryBoundsHistoryTransfer(t *testing.T) {
+	state, db, received := controllerProjectionPostgres(t)
+	tenant := mustCreateTenant(t, state, model.NewID("recovery"))
+	t.Cleanup(func() {
+		testkit.CheckNoErr(t, testkit.Err(db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)))
+	})
+	project := mustCreateProject(t, state, tenant.ID, "recovery", "")
+	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}}))(t)
+	op := model.Operation{ID: model.NewID("op"), AppID: app.ID, TenantID: tenant.ID}
+	s := &Service{Store: state}
+	large := strings.Repeat("x", 16<<10)
+	measure := func(count int) {
+		t.Helper()
+		before := received.Load()
+		resumed, err := s.resumeSafeRollout(t.Context(), op, app, app)
+		mustNoErr(t, err)
+		if resumed != nil {
+			t.Fatal("resumed unrelated history")
+		}
+		bytes := received.Load() - before
+		t.Logf("retired=%d received=%d", count, bytes)
+		if bytes >= 16<<10 {
+			t.Fatalf("history read transferred %d bytes", bytes)
+		}
+	}
+	measure(0)
+	for i := 1; i <= 64; i++ {
+		testkit.Must(state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleRetired, Status: model.AppReleaseStatusRetired, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, SpecSnapshot: &model.AppSpec{Image: app.Spec.Image, Env: map[string]string{"CONFIG": large}}}))(t)
+		if i == 8 || i == 64 {
+			measure(i)
+		}
+	}
+	stable := testkit.Must(state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, UpstreamURL: "http://service.example.test", SpecSnapshot: &app.Spec}))(t)
+	testkit.Must(storetest.SetTraffic(state, model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}))(t)
+	candidate := testkit.Must(s.createSafeRolloutCandidate(op, app, stable))(t)
+	before := received.Load()
+	recovered := testkit.Must(s.resumeSafeRollout(t.Context(), op, app, app))(t)
+	if recovered == nil || recovered.Candidate.ID != candidate.ID || recovered.StableRelease.ID != stable.ID {
+		t.Fatal("candidate lost before receipt")
+	}
+	if n := received.Load() - before; n >= 32<<10 {
+		t.Fatalf("recovery transferred unrelated history: %d", n)
+	} else {
+		t.Logf("retired=64 with candidate received=%d", n)
+	}
+
+	// Persisted receipt conflicts must be evaluated by the PostgreSQL recovery path,
+	// including when several records point at the same operation.
+	for i, candidateID := range []string{candidate.ID, candidate.ID, candidate.ID, candidate.ID, "z_conflicting_candidate"} {
+		attempt := testkit.Must(state.CreateReleaseAttempt(model.ReleaseAttempt{
+			ID: model.NewID("recovery_attempt"), TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID,
+			TriggerType: model.ReleaseAttemptTriggerManualDeploy, SourceOperationID: op.ID,
+		}))(t)
+		_, err := state.RecordReleaseStep(model.ReleaseStep{
+			TenantID: tenant.ID, ReleaseAttemptID: attempt.ID, OperationID: op.ID,
+			Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted,
+			Payload: map[string]any{"phase": "candidate_create", "candidate_release_id": candidateID, "stable_release_id": stable.ID, "ordinal": i},
+		})
+		mustNoErr(t, err)
+		if candidateID == candidate.ID {
+			matching := testkit.Must(s.resumeSafeRollout(t.Context(), op, app, app))(t)
+			if matching == nil || matching.Candidate.ID != candidate.ID {
+				t.Fatal("matching receipt did not recover the same candidate")
+			}
+		}
+	}
+	if _, err := s.resumeSafeRollout(t.Context(), op, app, app); err == nil {
+		t.Fatal("recovery accepted multiple candidates when the conflicting identity followed several matching receipts")
+	}
+}
+
 func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 	state, db, received := controllerProjectionPostgres(t)
 	tenant := mustCreateTenant(t, state, model.NewID("release_projection"))

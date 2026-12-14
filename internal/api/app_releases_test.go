@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/operationqueue/queuetest"
 	releasevalues "fugue/internal/releaseflow/contract"
+	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +19,7 @@ import (
 
 func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	st, s, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-	mustJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", key, nil, http.StatusOK)
+	mustJSONRequest(t, s, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", key, appTrafficPatchRequest{}, http.StatusOK)
 	ctx := context.Background()
 	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
@@ -37,6 +39,14 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || raw.Status != model.AppReleaseStatusServing), "legacy Controller lifecycle changed: %v %v", raw.Status, err)
 	check := func(wantVerified bool) {
 		t.Helper()
+		var detail struct {
+			App model.App `json:"app"`
+		}
+		mustDecodeJSON(t, mustJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID, key, nil, http.StatusOK), &detail)
+		x := detail.App.ReleaseExplanation
+		if x == nil || x.StableReleaseID != r.ID || x.RevisionOperationID != op.ID || (x.EdgeVerifiedAt != nil) != wantVerified || x.RequestEvidence != "unknown" {
+			t.Fatalf("app detail disagrees with release and policy evidence: %+v", x)
+		}
 		for _, path := range []string{"releases", "traffic"} {
 			res := mustJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID+"/"+path, key, nil, http.StatusOK)
 			var out appReleaseListResponse
@@ -71,7 +81,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 
 func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 	_, s, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-	get := mustJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", key, nil, http.StatusOK)
+	get := mustJSONRequest(t, s, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", key, appTrafficPatchRequest{}, http.StatusOK)
 	var before appTrafficResponse
 	mustDecodeJSON(t, get, &before)
 	policy, err := s.store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
@@ -119,12 +129,31 @@ func TestPromotionAuditUsesCommittedSelection(t *testing.T) {
 
 func TestAppReleaseTrafficAPI(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-	getTraffic := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", apiKey, nil, http.StatusOK)
+	db, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
+	path := "/v1/apps/" + app.ID + "/"
+	assertEmpty := func() {
+		t.Helper()
+		releases := testkit.Must(db.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}))(t)
+		if len(releases) != 0 {
+			t.Fatal("unexpected release initialization")
+		}
+		if _, err := db.GetAppTrafficPolicy(app.TenantID, false, app.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unexpected policy, err=%v", err)
+		}
+	}
+	assertEmpty()
+	for range 2 {
+		mustJSONRequest(t, server, http.MethodGet, path+"releases", apiKey, nil, http.StatusOK)
+		var view appTrafficView
+		mustDecodeJSON(t, mustJSONRequest(t, server, http.MethodGet, path+"traffic", apiKey, nil, http.StatusOK), &view)
+		if view.State != "uninitialized" || view.Traffic != nil || len(view.Releases) != 0 || view.AppID != app.ID {
+			t.Fatalf("invented traffic: %+v", view)
+		}
+		assertEmpty()
+	}
+	mustJSONRequest(t, server, http.MethodPatch, path+"traffic", apiKey, appTrafficPatchRequest{CandidateReleaseID: "missing"}, http.StatusBadRequest)
+	assertEmpty()
 	var trafficResponse appTrafficResponse
-	mustDecodeJSON(t, getTraffic, &trafficResponse)
-	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 100 || trafficResponse.Traffic.CandidateWeight != 0), "expected stable-only default traffic, got %+v", trafficResponse.Traffic)
-	testkit.Requiref(t, trafficResponse.Traffic.StableReleaseID != "", "expected stable release id: %+v", trafficResponse.Traffic)
 	createCandidate := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases", apiKey, appReleaseCreateRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal", Status: model.AppReleaseStatusReady})
 	mustStatus(t, createCandidate, http.StatusCreated)
 	var releaseResponse appReleaseResponse
@@ -135,13 +164,22 @@ func TestAppReleaseTrafficAPI(t *testing.T) {
 	mustStatus(t, patchTraffic, http.StatusOK)
 	mustDecodeJSON(t, patchTraffic, &trafficResponse)
 	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 90 || trafficResponse.Traffic.CandidateWeight != 10), "unexpected patched traffic: %+v", trafficResponse.Traffic)
+	before := testkit.Must(db.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}))(t)
+	var view appTrafficView
+	mustDecodeJSON(t, mustJSONRequest(t, server, http.MethodGet, path+"traffic", apiKey, nil, http.StatusOK), &view)
+	after := testkit.Must(db.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}))(t)
+	current := testkit.Must(db.GetAppTrafficPolicy(app.TenantID, false, app.ID))(t)
+	if len(before) != 2 || !reflect.DeepEqual(before, after) || view.State != "configured" || view.Traffic == nil || *view.Traffic != trafficResponse.Traffic || current != *view.Traffic || current.StableReleaseID == "" {
+		t.Fatal("GET changed persisted selection or first PATCH did not initialize one stable release")
+	}
+
 	testkit.Requiref(t, trafficResponse.Traffic.CandidateReleaseID == releaseResponse.Release.ID, "expected candidate release %q, got %+v", releaseResponse.Release.ID, trafficResponse.Traffic)
 }
 
 func TestAppTrafficPatchPreservesVersionForIdenticalIntent(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-	response := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", apiKey, nil, http.StatusOK)
+	response := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{}, http.StatusOK)
 	var before appTrafficResponse
 	mustDecodeJSON(t, response, &before)
 	response = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{}, http.StatusOK)

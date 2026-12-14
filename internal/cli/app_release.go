@@ -198,9 +198,6 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 			if opts.Traffic < 0 || opts.Traffic > 100 {
 				return fmt.Errorf("--traffic must be between 0 and 100")
 			}
-			if _, err := client.GetAppTrafficPolicy(app.ID); err != nil {
-				return err
-			}
 			status := model.AppReleaseStatusReady
 			if strings.TrimSpace(opts.UpstreamURL) == "" {
 				status = model.AppReleaseStatusCreating
@@ -254,10 +251,6 @@ func (c *CLI) newAppReleaseTrafficCommand() *cobra.Command {
 		Short: "Set stable/candidate traffic weights",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			current, err := client.GetAppTrafficPolicy(app.ID)
-			if err != nil {
-				return err
-			}
 			stable := opts.StableWeight
 			candidate := opts.CandidateWeight
 			if stable < 0 && candidate < 0 {
@@ -272,12 +265,10 @@ func (c *CLI) newAppReleaseTrafficCommand() *cobra.Command {
 			if stable < 0 || candidate < 0 || stable+candidate != 100 {
 				return fmt.Errorf("stable and candidate weights must be non-negative and sum to 100")
 			}
-			stableReleaseID := firstNonEmpty(opts.StableReleaseID, current.Traffic.StableReleaseID)
-			candidateReleaseID := firstNonEmpty(opts.CandidateReleaseID, current.Traffic.CandidateReleaseID)
 			response, err := client.PatchAppTrafficPolicy(app.ID, appTrafficPatchCLIRequest{
 				Mode:               opts.Mode,
-				StableReleaseID:    stableReleaseID,
-				CandidateReleaseID: candidateReleaseID,
+				StableReleaseID:    opts.StableReleaseID,
+				CandidateReleaseID: opts.CandidateReleaseID,
 				StableWeight:       intPtr(stable),
 				CandidateWeight:    intPtr(candidate),
 			})

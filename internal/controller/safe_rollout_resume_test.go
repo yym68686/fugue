@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/queuetest"
+	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
@@ -163,10 +164,10 @@ func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
 
 func TestSafeRolloutOperationReleaseIDIsLabelSafeAndScoped(t *testing.T) {
 	op := model.Operation{ID: "operation", TenantID: "tenant", AppID: "app"}
-	id := safeRolloutOperationReleaseID(op)
-	testkit.Require(t, !(len(id) > 63 || id != safeRolloutOperationReleaseID(op)), "invalid deterministic release id", id)
+	id := releasevalues.CandidateID(op)
+	testkit.Require(t, !(len(id) > 63 || id != releasevalues.CandidateID(op)), "invalid deterministic release id", id)
 	for _, changed := range []model.Operation{{ID: "other", TenantID: op.TenantID, AppID: op.AppID}, {ID: op.ID, TenantID: "other", AppID: op.AppID}, {ID: op.ID, TenantID: op.TenantID, AppID: "other"}} {
-		testkit.Require(t, safeRolloutOperationReleaseID(changed) != id, "release identity is not scoped")
+		testkit.Require(t, releasevalues.CandidateID(changed) != id, "release identity is not scoped")
 	}
 }
 

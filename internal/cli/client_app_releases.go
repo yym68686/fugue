@@ -67,8 +67,20 @@ func (c *Client) ListAppReleases(appID string) (appReleaseListCLIResponse, error
 	return doOpenAPI[appReleaseListCLIResponse](c, opListAppReleases, nil, appID)
 }
 
-func (c *Client) GetAppTrafficPolicy(appID string) (appTrafficCLIResponse, error) {
-	return doOpenAPI[appTrafficCLIResponse](c, opGetAppTrafficPolicy, nil, appID)
+type appTrafficView struct {
+	AppID    string                  `json:"app_id"`
+	State    string                  `json:"state"`
+	Traffic  *model.AppTrafficPolicy `json:"traffic,omitempty"`
+	Releases []model.AppRelease      `json:"releases,omitempty"`
+}
+
+func (c *Client) GetAppTrafficPolicy(appID string) (appTrafficView, error) {
+	view, err := doOpenAPI[appTrafficView](c, opGetAppTrafficPolicy, nil, appID)
+	// Older API versions always returned a configured policy without state.
+	if view.State == "" && view.Traffic != nil {
+		view.State = "configured"
+	}
+	return view, err
 }
 
 func (c *Client) PatchAppTrafficPolicy(appID string, req appTrafficPatchCLIRequest) (appTrafficCLIResponse, error) {

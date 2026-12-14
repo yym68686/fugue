@@ -1723,22 +1723,37 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 	}
 	testkit.Require(t, len(bindings) > 0, "production issuer has no immutable binding")
 	binding := bindings[len(bindings)-1]
-	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
+	testkit.NoErr(t, declarativerelease.CheckConfigMapOwnership("observation-identity", identities))
+	testkit.WantErr(t, declarativerelease.CheckConfigMapOwnership("direct-observation", identities), "issuer bindings accepted for another component")
+	foreign := declarativerelease.PlanRelease{ComponentID: "direct-observation"}
+	unconnected := &kubectlCluster{}
+	empty := declarativerelease.Observation{}
+	for name, err := range map[string]error{
+		"write":                unconnected.applyResourceSet(ctx, foreign, resources, false),
+		"delete":               unconnected.Delete(ctx, foreign, resources, empty),
+		"conditional rollback": unconnected.DeleteCreated(ctx, foreign, resources, empty, empty),
+		"monitor":              unconnected.MonitorConverged(ctx, foreign, resources),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "release ownership") {
+			t.Fatalf("%s did not check ownership before cluster access: %v", name, err)
+		}
+	}
+	other := binding
+	other.Name += "-undeclared"
+	testkit.WantErr(t, declarativerelease.CheckConfigMapOwnership("observation-identity", append(identities, other)), "a manifest authorized its own extra binding")
+	{
 		for _, id := range bindings {
-			if got, err := route(id); got != want || err != nil {
+			if got, err := resourceGVR(id); got != want || err != nil {
 				t.Fatalf("production binding %s has no scoped read/rollback mapping: %+v %v", id.Name, got, err)
 			}
 		}
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-15"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
 			{APIVersion: "v1", Kind: "Secret", Namespace: binding.Namespace, Name: binding.Name},
 		} {
-			testkit.WantErrf(t, testkit.Err(route(other)), "unrelated credential or ConfigMap entered the release allowlist: %+v", other)
+			testkit.WantErrf(t, testkit.Err(resourceGVR(other)), "unrelated credential or ConfigMap entered the release allowlist: %+v", other)
 		}
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
@@ -1764,12 +1779,12 @@ func TestDirectObservationScrapeConfigIsReadThroughExactReleaseAllowlist(t *test
 	ctx := t.Context()
 	config := declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-direct-observation-scrape"}
 	want := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
-		if got, err := route(config); err != nil || got != want {
+	{
+		if got, err := resourceGVR(config); err != nil || got != want {
 			t.Fatalf("direct observation ConfigMap lacks exact read/rollback mapping: %+v %v", got, err)
 		}
 		for _, unrelated := range []declarativerelease.ResourceIdentity{{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: config.Name}, {APIVersion: "v1", Kind: "ConfigMap", Namespace: config.Namespace, Name: "unreviewed-config"}, {APIVersion: "v1", Kind: "Secret", Namespace: config.Namespace, Name: config.Name}} {
-			testkit.WantErrf(t, testkit.Err(route(unrelated)), "unrelated resource entered the direct observation read/rollback allowlist: %+v", unrelated)
+			testkit.WantErrf(t, testkit.Err(resourceGVR(unrelated)), "unrelated resource entered the direct observation read/rollback allowlist: %+v", unrelated)
 		}
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())

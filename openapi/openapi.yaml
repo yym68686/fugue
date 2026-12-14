@@ -9240,7 +9240,8 @@ paths:
   /v1/apps/{id}/traffic:
     get:
       operationId: getAppTrafficPolicy
-      summary: Get App Traffic Policy
+      summary: Read app traffic intent
+      description: Read-only. An uninitialized app returns state uninitialized and no traffic object. No release, policy or routing revision is created. A configured policy describes intent only.
       tags: [Apps]
       x-fugue-handler: handleGetAppTrafficPolicy
       security:
@@ -9253,7 +9254,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AppTrafficResponse"
+                $ref: "#/components/schemas/AppTrafficView"
         default:
           $ref: "#/components/responses/ErrorResponse"
     patch:
@@ -26936,11 +26937,68 @@ components:
         min_samples:
           type: integer
           format: int32
+    AppReleaseExplanation:
+      type: object
+      additionalProperties: false
+      description: >-
+        Read-only app detail and debug projection. Execution times belong to the last operation
+        and describe the selected release only when revision_operation_id matches operation_id.
+        Runtime observation and persisted traffic policy have separate timestamps.
+        Edge verification refers to the recorded release and policy revision at that time.
+        No historical receipt establishes current request delivery.
+      required: [first_unmet, category, next, request_evidence]
+      properties:
+        first_unmet:
+          type: string
+        category:
+          type: string
+        next:
+          type: string
+        operation_id:
+          type: string
+        operation_type:
+          type: string
+        operation_status:
+          type: string
+        operation_started_at:
+          type: string
+          format: date-time
+        operation_completed_at:
+          type: string
+          format: date-time
+        operation_updated_at:
+          type: string
+          format: date-time
+        runtime_phase:
+          type: string
+        runtime_source:
+          type: string
+        runtime_observed_at:
+          type: string
+          format: date-time
+        runtime_release_id:
+          type: string
+        traffic_mode:
+          type: string
+        policy_updated_at:
+          type: string
+          format: date-time
+        stable_release_id:
+          type: string
+        revision_operation_id:
+          type: string
+        edge_verified_at:
+          type: string
+          format: date-time
+        request_evidence:
+          type: string
     App:
       type: object
       additionalProperties: false
       required: [id, tenant_id, project_id, name, description, spec, status, created_at, updated_at]
       properties:
+        release_explanation:
+          $ref: "#/components/schemas/AppReleaseExplanation"
         id:
           type: string
         tenant_id:
@@ -30115,6 +30173,23 @@ components:
           type: string
         sticky_cookie:
           type: string
+    AppTrafficView:
+      type: object
+      additionalProperties: false
+      required: [app_id, state]
+      properties:
+        app_id:
+          type: string
+        state:
+          type: string
+          enum: [uninitialized, configured]
+          description: Only configured views have a persisted traffic object.
+        traffic:
+          $ref: "#/components/schemas/AppTrafficPolicy"
+        releases:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppRelease"
     AppTrafficResponse:
       type: object
       additionalProperties: false

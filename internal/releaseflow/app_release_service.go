@@ -17,17 +17,14 @@ type AppReleaseStore interface {
 	PromoteAppRelease(context.Context, releasevalues.Promotion) (model.AppTrafficPolicy, error)
 	RestoreAppReleaseTraffic(context.Context, releasevalues.TrafficRestoration) (model.AppTrafficPolicy, error)
 	GetAppRelease(tenantID string, platformAdmin bool, releaseID string) (model.AppRelease, error)
-	ListAppReleases(model.AppReleaseFilter) ([]model.AppRelease, error)
 	GetAppTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error)
-	InitializeAppTrafficPolicy(context.Context, model.AppTrafficPolicy) (model.AppTrafficPolicy, error)
 	PatchAppTrafficPolicy(context.Context, model.Principal, model.App, releasevalues.TrafficPatch) (model.AppTrafficPolicy, error)
 }
 
 type AppReleaseService struct {
-	Store             AppReleaseStore
-	Now               func() time.Time
-	ServiceURLForApp  func(context.Context, model.App) string
-	DefaultStickyName string
+	Store            AppReleaseStore
+	Now              func() time.Time
+	ServiceURLForApp func(context.Context, model.App) string
 }
 
 type CreateReleaseRequest struct {
@@ -46,51 +43,11 @@ type CreateReleaseRequest struct {
 	SpecSnapshot     *model.AppSpec
 }
 
-func (s AppReleaseService) EnsureStableTrafficPolicy(ctx context.Context, principal model.Principal, app model.App) (model.AppTrafficPolicy, error) {
-	if s.Store == nil {
-		return model.AppTrafficPolicy{}, fmt.Errorf("app release store is nil")
-	}
-	if policy, err := s.Store.GetAppTrafficPolicy(principal.TenantID, principal.IsPlatformAdmin(), app.ID); err == nil {
-		return policy, nil
-	} else if !errors.Is(err, storecontract.ErrNotFound) {
-		return model.AppTrafficPolicy{}, err
-	}
-	stable, err := s.EnsureStableRelease(ctx, app)
-	if err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	stickyCookie := strings.TrimSpace(s.DefaultStickyName)
-	if stickyCookie == "" {
-		stickyCookie = "Fugue-Release-Stickiness"
-	}
-	return s.Store.InitializeAppTrafficPolicy(ctx, model.AppTrafficPolicy{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		Mode:            model.AppTrafficModeSingle,
-		StableReleaseID: stable.ID,
-		StableWeight:    100,
-		CandidateWeight: 0,
-		StickyCookie:    stickyCookie,
-		UpdatedByType:   principal.ActorType,
-		UpdatedByID:     principal.ActorID,
-	})
-}
-
-func (s AppReleaseService) EnsureStableRelease(ctx context.Context, app model.App) (model.AppRelease, error) {
-	if s.Store == nil {
-		return model.AppRelease{}, fmt.Errorf("app release store is nil")
-	}
-	releases, err := s.Store.ListAppReleases(model.AppReleaseFilter{
-		TenantID:      app.TenantID,
-		AppID:         app.ID,
-		Role:          model.AppReleaseRoleStable,
-		PlatformAdmin: true,
-	})
-	if err != nil {
-		return model.AppRelease{}, err
-	}
-	if len(releases) > 0 {
-		return releases[0], nil
+// Resolve the service address outside the write transaction only for first
+// use. Storage rechecks both the policy and stable release under the app lock.
+func (s AppReleaseService) initialStable(ctx context.Context, app model.App) (*model.AppRelease, error) {
+	if _, err := s.Store.GetAppTrafficPolicy(app.TenantID, false, app.ID); !errors.Is(err, storecontract.ErrNotFound) {
+		return nil, err
 	}
 	status := model.AppReleaseStatusReady
 	if app.Status.CurrentReplicas <= 0 {
@@ -98,7 +55,7 @@ func (s AppReleaseService) EnsureStableRelease(ctx context.Context, app model.Ap
 	}
 	now := s.now()
 	spec := app.Spec
-	return s.Store.CreateAppRelease(CanonicalStableTarget(app, model.AppRelease{
+	initial := CanonicalStableTarget(app, model.AppRelease{
 		TenantID:         app.TenantID,
 		AppID:            app.ID,
 		Role:             model.AppReleaseRoleStable,
@@ -109,7 +66,11 @@ func (s AppReleaseService) EnsureStableRelease(ctx context.Context, app model.Ap
 		Status:           status,
 		SpecSnapshot:     &spec,
 		ReadyAt:          &now,
-	}))
+	})
+	if status == model.AppReleaseStatusCreating {
+		initial.ReadyAt = nil
+	}
+	return &initial, nil
 }
 
 func (s AppReleaseService) CreateRelease(ctx context.Context, app model.App, req CreateReleaseRequest) (model.AppRelease, error) {
@@ -159,9 +120,11 @@ func (s AppReleaseService) CreateRelease(ctx context.Context, app model.App, req
 }
 
 func (s AppReleaseService) PatchTrafficPolicy(ctx context.Context, principal model.Principal, app model.App, patch releasevalues.TrafficPatch) (model.AppTrafficPolicy, error) {
-	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
+	initial, err := s.initialStable(ctx, app)
+	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
+	patch.InitialStable = initial
 	return s.Store.PatchAppTrafficPolicy(ctx, principal, app, patch)
 }
 
@@ -176,12 +139,14 @@ func (s AppReleaseService) PromoteRelease(ctx context.Context, principal model.P
 	if current.AppID != app.ID || releasevalues.IsRetired(current) {
 		return model.AppTrafficPolicy{}, storecontract.ErrConflict
 	}
-	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
+	initial, err := s.initialStable(ctx, app)
+	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
 	now := s.now()
 	return s.Store.PromoteAppRelease(ctx, releasevalues.Promotion{
-		TenantID: app.TenantID, AppID: app.ID, ReleaseID: current.ID,
+		InitialStable: initial,
+		TenantID:      app.TenantID, AppID: app.ID, ReleaseID: current.ID,
 		ActorType: principal.ActorType, ActorID: principal.ActorID,
 		Weight: candidateWeight, At: now, RetentionUntil: releaseRetentionUntil(app, now),
 	})
@@ -196,11 +161,13 @@ func (s AppReleaseService) RestoreStableTraffic(ctx context.Context, principal m
 }
 
 func (s AppReleaseService) restoreReleaseTraffic(ctx context.Context, principal model.Principal, app model.App, releaseID string, markFailed bool, reason string) (model.AppTrafficPolicy, error) {
-	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
+	initial, err := s.initialStable(ctx, app)
+	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
 	return s.Store.RestoreAppReleaseTraffic(ctx, releasevalues.TrafficRestoration{
-		TenantID: app.TenantID, AppID: app.ID, AbortedReleaseID: releaseID,
+		InitialStable: initial,
+		TenantID:      app.TenantID, AppID: app.ID, AbortedReleaseID: releaseID,
 		ActorType: principal.ActorType, ActorID: principal.ActorID, MarkFailed: markFailed, Reason: reason,
 	})
 }

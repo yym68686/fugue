@@ -2437,26 +2437,27 @@ type AppObservedStatus struct {
 }
 
 type App struct {
-	ID                   string              `json:"id"`
-	TenantID             string              `json:"tenant_id"`
-	ProjectID            string              `json:"project_id"`
-	Name                 string              `json:"name"`
-	Description          string              `json:"description"`
-	Source               *AppSource          `json:"source,omitempty"`
-	OriginSource         *AppSource          `json:"origin_source,omitempty"`
-	BuildSource          *AppSource          `json:"build_source,omitempty"`
-	Route                *AppRoute           `json:"route,omitempty"`
-	InternalService      *AppInternalService `json:"internal_service,omitempty"`
-	Spec                 AppSpec             `json:"spec"`
-	Status               AppStatus           `json:"status"`
-	StoredStatus         *AppStatus          `json:"stored_status,omitempty"`
-	ObservedStatus       *AppObservedStatus  `json:"observed_status,omitempty"`
-	CurrentResourceUsage *ResourceUsage      `json:"current_resource_usage,omitempty"`
-	Bindings             []ServiceBinding    `json:"bindings,omitempty"`
-	BackingServices      []BackingService    `json:"backing_services,omitempty"`
-	TechStack            []AppTechnology     `json:"tech_stack,omitempty"`
-	CreatedAt            time.Time           `json:"created_at"`
-	UpdatedAt            time.Time           `json:"updated_at"`
+	ReleaseExplanation   *AppReleaseExplanation `json:"release_explanation,omitempty"`
+	ID                   string                 `json:"id"`
+	TenantID             string                 `json:"tenant_id"`
+	ProjectID            string                 `json:"project_id"`
+	Name                 string                 `json:"name"`
+	Description          string                 `json:"description"`
+	Source               *AppSource             `json:"source,omitempty"`
+	OriginSource         *AppSource             `json:"origin_source,omitempty"`
+	BuildSource          *AppSource             `json:"build_source,omitempty"`
+	Route                *AppRoute              `json:"route,omitempty"`
+	InternalService      *AppInternalService    `json:"internal_service,omitempty"`
+	Spec                 AppSpec                `json:"spec"`
+	Status               AppStatus              `json:"status"`
+	StoredStatus         *AppStatus             `json:"stored_status,omitempty"`
+	ObservedStatus       *AppObservedStatus     `json:"observed_status,omitempty"`
+	CurrentResourceUsage *ResourceUsage         `json:"current_resource_usage,omitempty"`
+	Bindings             []ServiceBinding       `json:"bindings,omitempty"`
+	BackingServices      []BackingService       `json:"backing_services,omitempty"`
+	TechStack            []AppTechnology        `json:"tech_stack,omitempty"`
+	CreatedAt            time.Time              `json:"created_at"`
+	UpdatedAt            time.Time              `json:"updated_at"`
 }
 
 type AppRelease struct {

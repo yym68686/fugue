@@ -65,6 +65,13 @@ func TestDaemonSetHealthSeparatesRetiredPlacementWithoutIgnoringRequiredPods(t *
 			evidence, err := store.oneWorkloadHealth(context.Background(), release, target, "daemonset", "worker")
 			if scenario == "retired" {
 				testkit.Requiref(t, !(health.State != HealthHealthy || err != nil || len(evidence.RetiredPods) != 1 || evidence.RetiredPods[0].PodUID != "retiring-uid" || evidence.RetiredPods[0].NodeResourceVersion != "20"), "retired placement was not independently attributed: health=%+v evidence=%+v err=%v", health, evidence, err)
+			} else if scenario == "missing node" || scenario == "unidentified node" {
+				layers := testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)
+				layers.Local = health
+				d := Classify(testDigest, testDigest, layers)
+				if err == nil || health.State != HealthUnknown || d.State != StateRecoveryRequired || d.RepairEligible || d.RollbackEligible {
+					t.Fatalf("missing placement evidence allowed recovery: %+v, %v", d, err)
+				}
 			} else if health.State != HealthDegraded || err == nil {
 				t.Fatalf("required health constraint was bypassed: health=%+v err=%v", health, err)
 			}

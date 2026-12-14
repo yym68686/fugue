@@ -156,11 +156,20 @@ func (c *CLI) newAdminDNSFullZoneCommand() *cobra.Command {
 	return cmd
 }
 
+func dnsServingFacts(node model.DNSNode) (source, state, observed, backend string) {
+	o := node.ServingObservation
+	if o == nil {
+		return "-", "unknown", "-", "-"
+	}
+	return firstNonEmpty(o.Source, "-"), firstNonEmpty(o.State, "unknown"), formatOptionalTime(o.ObservedAt), firstNonEmpty(o.BackendPodUID, "-")
+}
+
 func writeDNSNodeTable(w io.Writer, nodes []model.DNSNode) error {
 	return writeTabTable(w,
-		"ID\tGROUP\tSTATUS\tHEALTHY\tZONE\tBUNDLE\tRECORDS\tCACHE\tUDP\tTCP\tQUERIES\tERRORS\tLAST_SEEN", func(tw *errWriter) {
+		"ID\tGROUP\tSTATUS\tHEALTHY\tZONE\tBUNDLE\tRECORDS\tCACHE\tUDP\tTCP\tQUERIES\tERRORS\tSERVING_SOURCE\tSERVING_STATE\tSERVING_OBSERVED\tINVENTORY_LAST_SEEN", func(tw *errWriter) {
 			for _, node := range nodes {
-				tw.Printf("%s\t%s\t%s\t%t\t%s\t%s\t%d\t%s\t%t\t%t\t%d\t%d\t%s\n",
+				source, state, observed, _ := dnsServingFacts(node)
+				tw.Printf("%s\t%s\t%s\t%t\t%s\t%s\t%d\t%s\t%t\t%t\t%d\t%d\t%s\t%s\t%s\t%s\n",
 					node.ID,
 					node.EdgeGroupID,
 					node.Status,
@@ -172,14 +181,15 @@ func writeDNSNodeTable(w io.Writer, nodes []model.DNSNode) error {
 					node.UDPListen,
 					node.TCPListen,
 					node.QueryCount,
-					node.QueryErrorCount,
+					node.QueryErrorCount, source, state, observed,
 					formatOptionalTime(node.LastSeenAt))
 			}
 		})
 }
 
 func writeDNSNode(w io.Writer, node model.DNSNode) error {
-	return writeKVs(w, "id", node.ID, "edge_group", node.EdgeGroupID, "zone", node.Zone, "status", node.Status, "healthy", fmt.Sprintf("%t", node.Healthy), "public_hostname", firstNonEmpty(node.PublicHostname, "-"), "public_ipv4", firstNonEmpty(node.PublicIPv4, "-"), "public_ipv6", firstNonEmpty(node.PublicIPv6, "-"), "mesh_ip", firstNonEmpty(node.MeshIP, "-"), "dns_bundle_version", firstNonEmpty(node.DNSBundleVersion, "-"), "record_count", fmt.Sprintf("%d", node.RecordCount), "cache_status", firstNonEmpty(node.CacheStatus, "-"), "cache_write_errors", fmt.Sprintf("%d", node.CacheWriteErrors), "cache_load_errors", fmt.Sprintf("%d", node.CacheLoadErrors), "bundle_sync_errors", fmt.Sprintf("%d", node.BundleSyncErrors), "query_count", fmt.Sprintf("%d", node.QueryCount), "query_error_count", fmt.Sprintf("%d", node.QueryErrorCount), "listen_addr", firstNonEmpty(node.ListenAddr, "-"), "udp_addr", firstNonEmpty(node.UDPAddr, "-"), "tcp_addr", firstNonEmpty(node.TCPAddr, "-"), "udp_listen", fmt.Sprintf("%t", node.UDPListen), "tcp_listen", fmt.Sprintf("%t", node.TCPListen), "last_error", firstNonEmpty(node.LastError, "-"), "last_seen", formatOptionalTime(node.LastSeenAt), "last_heartbeat", formatOptionalTime(node.LastHeartbeatAt), "created", formatTime(node.CreatedAt), "updated", formatTime(node.UpdatedAt))
+	source, state, observed, backend := dnsServingFacts(node)
+	return writeKVs(w, "serving_source", source, "serving_state", state, "serving_observed_at", observed, "backend_pod_uid", backend, "id", node.ID, "edge_group", node.EdgeGroupID, "zone", node.Zone, "status", node.Status, "healthy", fmt.Sprintf("%t", node.Healthy), "public_hostname", firstNonEmpty(node.PublicHostname, "-"), "public_ipv4", firstNonEmpty(node.PublicIPv4, "-"), "public_ipv6", firstNonEmpty(node.PublicIPv6, "-"), "mesh_ip", firstNonEmpty(node.MeshIP, "-"), "dns_bundle_version", firstNonEmpty(node.DNSBundleVersion, "-"), "record_count", fmt.Sprintf("%d", node.RecordCount), "cache_status", firstNonEmpty(node.CacheStatus, "-"), "cache_write_errors", fmt.Sprintf("%d", node.CacheWriteErrors), "cache_load_errors", fmt.Sprintf("%d", node.CacheLoadErrors), "bundle_sync_errors", fmt.Sprintf("%d", node.BundleSyncErrors), "query_count", fmt.Sprintf("%d", node.QueryCount), "query_error_count", fmt.Sprintf("%d", node.QueryErrorCount), "listen_addr", firstNonEmpty(node.ListenAddr, "-"), "udp_addr", firstNonEmpty(node.UDPAddr, "-"), "tcp_addr", firstNonEmpty(node.TCPAddr, "-"), "udp_listen", fmt.Sprintf("%t", node.UDPListen), "tcp_listen", fmt.Sprintf("%t", node.TCPListen), "last_error", firstNonEmpty(node.LastError, "-"), "inventory_last_seen", formatOptionalTime(node.LastSeenAt), "last_heartbeat", formatOptionalTime(node.LastHeartbeatAt), "created", formatTime(node.CreatedAt), "updated", formatTime(node.UpdatedAt))
 }
 
 func writeDNSDelegationPreflight(w io.Writer, response model.DNSDelegationPreflightResponse) error {

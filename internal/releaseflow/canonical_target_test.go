@@ -3,6 +3,7 @@ package releaseflow
 import (
 	"context"
 	"fugue/internal/model"
+	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"reflect"
@@ -56,7 +57,8 @@ func TestCanonicalStableTargetRequiresCompleteOwnedReference(t *testing.T) {
 	app = seedReleaseflowApp(t, s, app)
 	upstream = "http://" + runtime.RuntimeAppServiceName(app) + "." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local:8080"
 	service := AppReleaseService{Store: s, ServiceURLForApp: func(context.Context, model.App) string { return upstream }}
-	r, err := service.EnsureStableRelease(context.Background(), app)
+	initial := testkit.Must(service.PatchTrafficPolicy(t.Context(), model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "operator"}, app, releasevalues.TrafficPatch{}))(t)
+	r, err := s.GetAppRelease(app.TenantID, false, initial.StableReleaseID)
 	testkit.Require(t, !(err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app) || r.ServiceName != runtime.RuntimeAppServiceName(app)), "stable initializer omitted identity", err)
 	r, err = service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleStable, ResolvedImageRef: app.Spec.Image, Status: model.AppReleaseStatusReady})
 	testkit.Require(t, !(err != nil || r.DeploymentName != runtime.RuntimeAppResourceName(app)), "stable create omitted canonical identity", err)

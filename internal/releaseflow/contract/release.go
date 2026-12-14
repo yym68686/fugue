@@ -9,6 +9,7 @@ import (
 )
 
 type Promotion struct {
+	InitialStable  *model.AppRelease
 	TenantID       string
 	AppID          string
 	ReleaseID      string
@@ -20,6 +21,7 @@ type Promotion struct {
 }
 
 type TrafficRestoration struct {
+	InitialStable    *model.AppRelease
 	TenantID         string
 	AppID            string
 	ActorType        string
@@ -77,6 +79,7 @@ type InvalidTrafficInput string
 func (e InvalidTrafficInput) Error() string { return string(e) }
 
 type TrafficPatch struct {
+	InitialStable      *model.AppRelease
 	Mode               string
 	StableReleaseID    string
 	CandidateReleaseID string

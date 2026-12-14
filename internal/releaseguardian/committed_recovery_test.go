@@ -11,21 +11,21 @@ import (
 
 func interruptedCommitSnapshot(t *testing.T, now time.Time) Snapshot {
 	s := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
-	s.Health.Local.Reason = "DaemonSet release identity differs from the stable record"
+	s.Health.Local.Workload = WorkloadFault{Kind: "DaemonSet", Name: "front", Role: primary, Code: identityMismatch, ConfigSHA: testSHA}
 	s.Bundle.Prepared.ConfigSHA = s.Record.ConfigSHA
-	s.Bundle.Release = declarativerelease.PlanRelease{ComponentID: s.Key.Component, Delivery: &declarativerelease.Delivery{Writer: "guardian", Group: s.Key.Group}, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "group-a"}}}
-	s.PreviousStatus = &ReleaseStatus{Component: s.Key.Component, Group: s.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: s.CurrentRecordDigest, TargetRecordDigest: s.Desired.RecordDigest, LastSuccessfulLKG: s.LastSuccessfulLKG, Reason: "desired rollout is fenced because the current component is degraded; local=DaemonSet release identity differs from the stable record"}
+	s.Bundle.Release = declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Kind: "DaemonSet", Name: "front"}, ComponentID: s.Key.Component, Delivery: &declarativerelease.Delivery{Writer: "guardian", Group: s.Key.Group}, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "group-a"}}}
+	s.PreviousStatus = &ReleaseStatus{Fence: LocalFence, Health: s.Health, Component: s.Key.Component, Group: s.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: s.CurrentRecordDigest, TargetRecordDigest: s.Desired.RecordDigest, LastSuccessfulLKG: s.LastSuccessfulLKG, Reason: "desired rollout is fenced because the current component is degraded; local=DaemonSet release identity differs from the stable record"}
 	return s
 }
 
 func interruptedDeploymentSnapshot(t *testing.T, now time.Time) Snapshot {
 	s := interruptedCommitSnapshot(t, now)
 	s.Bundle.Release.Transition = nil
-	s.Bundle.Release.Workload = declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", RolloutMode: "rolling"}
+	s.Bundle.Release.Workload = declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Name: "service", RolloutMode: "rolling"}
 	s.Bundle.Release.ExpectedPreviousPresent = true
 	s.Bundle.Prepared.Prewrite = declarativerelease.Observation{Present: true, UID: "deployment-uid", Generation: 4}
 	s.Bundle.Prepared.LKG.Present = true
-	s.Health.Local.Reason = interruptedDeploymentIdentity
+	s.Health.Local.Workload.Kind, s.Health.Local.Workload.Name = "Deployment", "service"
 	s.PreviousStatus.Health = s.Health
 	s.PreviousStatus.Reason = Classify(s.CurrentRecordDigest, s.Desired.RecordDigest, s.Health).Reason
 	return s
@@ -72,10 +72,10 @@ func TestCommittedRecoveryRequiresExactCandidateAndHealthyServingLayers(t *testi
 		"different failed target": func(s *Snapshot) { s.PreviousStatus.TargetRecordDigest = otherDigest },
 		"receipt exists":          func(s *Snapshot) { s.PreviousStatus.RolloutReceiptDigest = testDigest },
 		"rollback exists":         func(s *Snapshot) { s.PreviousStatus.RollbackReceiptDigest = testDigest },
-		"unrelated failure":       func(s *Snapshot) { s.PreviousStatus.Reason = "ordinary failure" },
+		"unrelated failure":       func(s *Snapshot) { s.PreviousStatus.Fence = "" },
 		"route degraded":          func(s *Snapshot) { s.Health.Route.State = HealthDegraded },
 		"dependency unknown":      func(s *Snapshot) { s.Health.Dependency.State = HealthUnknown },
-		"wrong local reason":      func(s *Snapshot) { s.Health.Local.Reason = "crashloop" },
+		"wrong local code":        func(s *Snapshot) { s.Health.Local.Workload.Code = runtimeFailure },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := interruptedCommitSnapshot(t, now)

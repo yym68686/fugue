@@ -81,7 +81,7 @@ func runRepairMonitorContext(parent context.Context, args []string, output io.Wr
 	defer finalizeCancel()
 	var activateErr error
 	lkgMetadataRestored := result.Status == "compensated"
-	if result.Status == "recovery-required" && result.Reason == "continuous-repair-lkg-unproven" && result.LKGApplyCount == 1 &&
+	if result.UnprovenRepairLKG() &&
 		result.Final.Matches(currentBundle.Prepared.LKG, release, true) &&
 		errors.Join(cluster.MonitorConverged(finalizeCtx, release, currentBundle.LKG), cluster.VerifyOwnershipConverged(finalizeCtx, release, currentBundle.LKG)) == nil {
 		// The predecessor can be byte-exact and ownership-converged while its

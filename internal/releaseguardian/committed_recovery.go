@@ -7,8 +7,6 @@ import (
 	"fugue/internal/declarativerelease"
 )
 
-const interruptedDeploymentIdentity = "Deployment release identity differs from the stable record"
-
 // SupportsCommittedDeploymentRecovery restricts metadata recovery to an existing
 // rolling Deployment with no additional transition or degraded-write authority.
 func SupportsCommittedDeploymentRecovery(r declarativerelease.PlanRelease, p declarativerelease.ExecutionPlan) bool {
@@ -35,7 +33,7 @@ func CommittedMonitorRecoveryEligible(s Snapshot) bool {
 	if SupportsCommittedDeploymentRecovery(r, s.Bundle.Prepared) {
 		return s.Record.LKGRecordDigest == s.CurrentRecordDigest && p != nil &&
 			interruptedDeploymentStatus(*p, s.Desired) && p.CurrentRecordDigest == s.CurrentRecordDigest &&
-			s.Health.Local.State == HealthDegraded && s.Health.Local.Reason == interruptedDeploymentIdentity
+			s.Health.Local.primaryDrift("Deployment") && s.Health.Local.Workload == p.Health.Local.Workload && s.Health.Local.Workload.Name == r.Workload.Name
 	}
 	if r.Transition == nil || r.Transition.Type != "edge-group-ab" || r.Transition.EdgeGroupAB == nil {
 		return false
@@ -48,16 +46,15 @@ func CommittedMonitorRecoveryEligible(s Snapshot) bool {
 	return s.Record.LKGRecordDigest == s.CurrentRecordDigest && p != nil && p.Key() == s.Key && p.State == StateRecoveryRequired &&
 		p.CurrentRecordDigest == s.CurrentRecordDigest && p.TargetRecordDigest == s.Desired.RecordDigest && p.LastSuccessfulLKG == s.CurrentRecordDigest &&
 		p.RolloutReceiptDigest == "" && p.RollbackReceiptDigest == "" &&
-		p.Reason == "desired rollout is fenced because the current component is degraded; local=DaemonSet release identity differs from the stable record" &&
-		s.Health.Local.State == HealthDegraded && s.Health.Local.Reason == "DaemonSet release identity differs from the stable record"
+		p.Fence == LocalFence && p.Health.Local.primaryDrift("DaemonSet") && s.Health.Local.primaryDrift("DaemonSet") &&
+		s.Health.Local.Workload == p.Health.Local.Workload && s.Health.Local.Workload.Name == r.Workload.Name && p.Health.Dependency.State == HealthHealthy && p.Health.Route.State == HealthHealthy
 }
 
 func interruptedDeploymentStatus(status ReleaseStatus, target DesiredRelease) bool {
 	return status.Key() == target.Key() && status.State == StateRecoveryRequired &&
 		status.TargetRecordDigest == target.RecordDigest && status.CurrentRecordDigest != status.TargetRecordDigest &&
 		status.LastSuccessfulLKG == status.CurrentRecordDigest && status.RolloutReceiptDigest == "" && status.RollbackReceiptDigest == "" &&
-		status.Reason == "desired rollout is fenced because the current component is degraded; local="+interruptedDeploymentIdentity &&
-		status.Health.Local.State == HealthDegraded && status.Health.Local.Reason == interruptedDeploymentIdentity &&
+		status.Fence == LocalFence && status.Health.Local.primaryDrift("Deployment") &&
 		status.Health.Dependency.State == HealthHealthy && status.Health.Route.State == HealthHealthy
 }
 

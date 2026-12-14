@@ -316,12 +316,10 @@ func committedGuardianCandidateFenced(snapshot releaseguardian.Snapshot, key rel
 		return true
 	}
 	status := snapshot.PreviousStatus
-	unproven := status != nil && (status.Reason == "lkg-unproven" || strings.HasPrefix(status.Reason, "lkg-unproven: ") ||
-		strings.HasPrefix(status.Reason, "failed candidate is fenced while LKG health awaits complete evidence"))
 	return snapshot.Managed && candidate.Validate() == nil && candidate.Key() == key && snapshot.Record == candidate &&
 		snapshot.Desired.Key() == key && snapshot.Desired.RecordDigest == candidate.RecordDigest &&
 		candidate.LKGRecordDigest == snapshot.CurrentRecordDigest && snapshot.LastSuccessfulLKG == snapshot.CurrentRecordDigest &&
-		status != nil && status.Key() == key && status.State == releaseguardian.StateRecoveryRequired && unproven &&
+		status != nil && status.Key() == key && status.State == releaseguardian.StateRecoveryRequired && status.Fence == releaseguardian.LKGUnproven &&
 		status.CurrentRecordDigest == snapshot.CurrentRecordDigest && status.LastSuccessfulLKG == snapshot.CurrentRecordDigest &&
 		status.TargetRecordDigest == candidate.RecordDigest && status.RolloutReceiptDigest != "" && status.RollbackReceiptDigest == ""
 }

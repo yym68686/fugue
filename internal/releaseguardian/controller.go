@@ -60,6 +60,7 @@ type Store interface {
 }
 
 type ExecutionReceipt struct {
+	LKGUnproven           bool
 	Status                string
 	Reason                string
 	FailureCode           string
@@ -162,6 +163,11 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 	if err := snapshot.Validate(now); err != nil {
 		return err
 	}
+	// An old or ambiguous failure can neither authorize a recovery nor
+	// silently consume a new rollout. Keep it intact for a proven successor.
+	if controller.mode == ModeWrite && snapshot.Managed && unresolvedRecovery(snapshot) {
+		return errors.New("unresolved Guardian attempt has no recovery evidence")
+	}
 	// A crash can lose the terminal receipt after authority commits. Reconcile
 	// that exact immutable forward target before considering another rollout.
 	if controller.mode == ModeWrite && CommittedMonitorRecoveryEligible(snapshot) {
@@ -190,7 +196,7 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 		Component: key.Component, Group: key.Group, State: decision.State,
 		CurrentRecordDigest: snapshot.CurrentRecordDigest, TargetRecordDigest: snapshot.Desired.RecordDigest,
 		LastSuccessfulLKG: snapshot.LastSuccessfulLKG, Health: snapshot.Health,
-		Reason: decision.Reason, ObservedAt: now.Format(time.RFC3339Nano),
+		Reason: decision.Reason, Fence: decision.Fence, ObservedAt: now.Format(time.RFC3339Nano),
 	}
 	// Health changes and periodic reconciliation can enqueue the same key
 	// many times. Persist the first wait across restarts; do not launch a
@@ -235,6 +241,7 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 	if controller.mode == ModeWrite && snapshot.Managed && pendingUnprovenLKG && !recoveredPredecessorRetry {
 		status.State = StateRecoveryRequired
 		status.RolloutReceiptDigest = snapshot.PreviousStatus.RolloutReceiptDigest
+		status.Fence = snapshot.PreviousStatus.Fence
 		status.Reason = joinedReason("lkg-unproven: failed candidate is fenced while LKG health awaits complete evidence", snapshot.Health)
 		if lkgRecoveryExecutionEligible(snapshot) {
 			receipt, executeErr := controller.executor.Rollback(ctx, snapshot)
@@ -274,6 +281,9 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 				status.Reason = "LKG health is verified and the failed candidate DesiredRelease was rolled back by CAS"
 			}
 		}
+		if status.State != StateRecoveryRequired || status.TargetRecordDigest == status.CurrentRecordDigest || status.RollbackReceiptDigest != "" {
+			status.Fence = ""
+		}
 		sealed, err := status.Seal()
 		if err != nil {
 			return err
@@ -285,6 +295,7 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 		if controller.mode == ModeWrite && !snapshot.Managed {
 			prefix = "unmanaged: "
 		}
+		status.Fence = ""
 		status.Reason = prefix + status.Reason
 		sealed, sealErr := status.Seal()
 		if sealErr != nil {
@@ -294,9 +305,11 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 	}
 	if decision.RolloutEligible || degradedPredecessorRollout || degradedEdgeRouteRecovery {
 		status.State = StateRolling
+		status.Fence = ""
 		receipt, executeErr := controller.executor.Rollout(ctx, snapshot)
 		if executeErr != nil {
 			status.State = StateRecoveryRequired
+			status.Fence = RolloutUnknown
 			status.Reason = "rollout result is unknown: " + executeErr.Error()
 		} else {
 			status.RolloutReceiptDigest = receipt.ReceiptDigest
@@ -325,6 +338,9 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 				}
 			case "recovery-required":
 				status.State = StateRecoveryRequired
+				if receipt.LKGUnproven || recoveredPredecessorRetry {
+					status.Fence = LKGUnproven
+				}
 				if recoveredPredecessorRetry {
 					status.Reason = "lkg-unproven: bounded predecessor retry: " + receipt.Reason
 				}
@@ -401,20 +417,21 @@ func degradedEdgeRouteRecoveryEligible(snapshot Snapshot, bundle ExecutionBundle
 		release.SupersedesFailedConfigSHA == "" || snapshot.CurrentRecordDigest != snapshot.Record.LKGRecordDigest ||
 		snapshot.LastSuccessfulLKG != snapshot.CurrentRecordDigest || snapshot.CurrentRecordDigest == snapshot.Record.RecordDigest ||
 		snapshot.Desired.RecordDigest != snapshot.Record.RecordDigest || snapshot.Health.Dependency.State != HealthHealthy ||
-		snapshot.Health.Route.State == HealthHealthy {
+		snapshot.Health.Route.State != HealthDegraded || !snapshot.Health.complete() {
 		return false
 	}
 	edgeWorkerRecovery := snapshot.Health.Local.State == HealthDegraded && release.Transition != nil &&
 		release.Transition.Type == "edge-group-ab" && release.Transition.EdgeGroupAB != nil
 	edgeControlRecovery := snapshot.Health.Local.State != HealthUnknown && release.Transition == nil &&
 		strings.HasPrefix(snapshot.Key.Component, "edge-control-")
-	return (edgeWorkerRecovery || edgeControlRecovery) &&
-		release.SupersedesFailedConfigSHA != "" && snapshot.CurrentRecordDigest == snapshot.Record.LKGRecordDigest &&
-		snapshot.LastSuccessfulLKG == snapshot.CurrentRecordDigest
+	return edgeWorkerRecovery || edgeControlRecovery
 }
 
 func degradedPredecessorRolloutEligible(snapshot Snapshot) bool {
 	prepared := snapshot.Bundle.Prepared
+	if !snapshot.Health.complete() {
+		return false
+	}
 	return prepared.DegradedPredecessor && prepared.Component == snapshot.Key.Component &&
 		prepared.ConfigSHA == snapshot.Record.ConfigSHA && prepared.Forward.ConfigSHA == snapshot.Record.ConfigSHA &&
 		snapshot.Desired.RecordDigest == snapshot.Record.RecordDigest &&
@@ -422,17 +439,24 @@ func degradedPredecessorRolloutEligible(snapshot Snapshot) bool {
 		snapshot.LastSuccessfulLKG == snapshot.Record.LKGRecordDigest
 }
 
+func unresolvedRecovery(s Snapshot) bool {
+	p := s.PreviousStatus
+	return p != nil && p.Fence == "" && p.State == StateRecoveryRequired && p.Key() == s.Key &&
+		p.TargetRecordDigest == s.Desired.RecordDigest && p.CurrentRecordDigest == s.CurrentRecordDigest &&
+		p.CurrentRecordDigest != p.TargetRecordDigest
+}
+
 func pendingUnprovenLKGRecovery(snapshot Snapshot) bool {
 	previous := snapshot.PreviousStatus
 	if previous == nil || previous.State != StateRecoveryRequired || previous.Key() != snapshot.Key ||
-		(previous.RolloutReceiptDigest == "" && !strings.HasPrefix(previous.Reason, "rollout result is unknown:")) ||
+		(previous.RolloutReceiptDigest == "" && previous.Fence != RolloutUnknown) ||
 		snapshot.CurrentRecordDigest == snapshot.Desired.RecordDigest ||
 		snapshot.Desired.RecordDigest != snapshot.Record.RecordDigest || snapshot.CurrentRecordDigest != snapshot.Record.LKGRecordDigest ||
 		previous.CurrentRecordDigest != snapshot.CurrentRecordDigest || previous.TargetRecordDigest != snapshot.Desired.RecordDigest ||
 		previous.LastSuccessfulLKG != snapshot.CurrentRecordDigest {
 		return false
 	}
-	return unprovenLKGReason(previous.Reason)
+	return previous.Fence == RolloutUnknown || previous.Fence == LKGUnproven
 }
 
 // recoveredPredecessorRetryEligible permits one retry of the exact immutable
@@ -448,8 +472,8 @@ func recoveredPredecessorRetryEligible(snapshot Snapshot) bool {
 		snapshot.Health.Local.State != HealthDegraded {
 		return false
 	}
-	reason := strings.ToLower(strings.TrimSpace(snapshot.Health.Local.Reason))
-	return strings.HasPrefix(reason, "health daemonset/") && strings.Contains(reason, " release identity differs from the stable record")
+	fault := snapshot.Health.Local.Workload
+	return fault.valid() && fault.Role == inactive && fault.Code == identityMismatch
 }
 
 func pendingTargetCanaryVerification(snapshot Snapshot) bool {
@@ -477,6 +501,5 @@ func lkgRecoveryExecutionEligible(snapshot Snapshot) bool {
 	if snapshot.Health.Local.State != HealthDegraded || snapshot.Health.Dependency.State != HealthHealthy || snapshot.Health.Route.State != HealthHealthy {
 		return false
 	}
-	reason := strings.TrimSpace(snapshot.Health.Local.Reason)
-	return strings.HasPrefix(reason, "health daemonset/") && strings.Contains(reason, " rollout is incomplete ")
+	return snapshot.Health.Local.inactiveRollout()
 }

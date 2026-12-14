@@ -274,7 +274,7 @@ func (cluster *kubectlCluster) ValidateEmergencyRollbackDrift(ctx context.Contex
 	for index, resource := range current.Resources {
 		observed[resource.Identity] = index
 	}
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil || len(identities) != len(observed) {
 		return declarativerelease.Observation{}, errors.New("emergency rollback resource inventory is inconsistent")
 	}
@@ -736,8 +736,8 @@ func (cluster *kubectlCluster) requireReferencedSecrets(ctx context.Context, rel
 	return nil
 }
 
-func (cluster *kubectlCluster) Delete(ctx context.Context, _ declarativerelease.PlanRelease, manifest []byte, observation declarativerelease.Observation) error {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+func (cluster *kubectlCluster) Delete(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte, observation declarativerelease.Observation) error {
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -815,28 +815,14 @@ func (cluster *kubectlCluster) Delete(ctx context.Context, _ declarativerelease.
 	return nil
 }
 
-func (cluster *kubectlCluster) DeleteCreated(ctx context.Context, _ declarativerelease.PlanRelease, forwardManifest []byte, before, after declarativerelease.Observation) error {
-	return cluster.deleteCreated(ctx, forwardManifest, nil, before, after)
-}
-
-func (cluster *kubectlCluster) deleteCreated(ctx context.Context, forwardManifest []byte, preserve map[declarativerelease.ResourceIdentity]struct{}, before, after declarativerelease.Observation) error {
-	identities, err := declarativerelease.ResourceSetIdentities(forwardManifest)
+func (cluster *kubectlCluster) DeleteCreated(ctx context.Context, release declarativerelease.PlanRelease, forwardManifest []byte, before, after declarativerelease.Observation) error {
+	identities, err := release.OwnedResources(forwardManifest)
 	if err != nil {
 		return err
 	}
 	deletions, err := createdResourceDeletions(identities, before, after)
 	if err != nil {
 		return err
-	}
-	if len(preserve) > 0 {
-		filtered := deletions[:0]
-		for _, deletion := range deletions {
-			if _, keep := preserve[deletion.Identity]; keep {
-				continue
-			}
-			filtered = append(filtered, deletion)
-		}
-		deletions = filtered
 	}
 	config, err := loadComponentLeaseClientConfig()
 	if err != nil {
@@ -931,34 +917,15 @@ func createdResourceDeletions(identities []declarativerelease.ResourceIdentity, 
 }
 
 func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error) {
-	// These public ConfigMaps belong to exact resource sets. Read them for
-	// prewrite CAS and allow conditional rollback only when the executor
-	// created the object. External trust/material stays outside this lane.
-	if identity.APIVersion == "v1" && identity.Kind == "ConfigMap" && identity.Namespace == "fugue-system" {
-		switch identity.Name {
-		case "fugue-direct-observation-scrape":
-			return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
-		case "fugue-observation-identity-bindings-r1",
-			"fugue-observation-identity-bindings-r1-worker-v2",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-1",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-2",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-3",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-4",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-5",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-6",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-7",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-8",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-9",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-10",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-11",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-12",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-13",
-			"fugue-observation-identity-bindings-r1-worker-v2-standby-14",
-			"fugue-observation-identity-bindings-r1-worker-v2-compare-4":
-			return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
-		}
+	if identity.Kind == "ConfigMap" && declarativerelease.ConfigMapOwner(identity) == "" {
+		return schema.GroupVersionResource{}, fmt.Errorf("ConfigMap %s/%s is not release-owned", identity.Namespace, identity.Name)
 	}
+	return resourceType(identity)
+}
+
+func resourceType(identity declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error) {
 	known := map[string]schema.GroupVersionResource{
+		"v1/ConfigMap": {Version: "v1", Resource: "configmaps"},
 		"rbac.authorization.k8s.io/v1/ClusterRole":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
 		"rbac.authorization.k8s.io/v1/ClusterRoleBinding": {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"},
 		"rbac.authorization.k8s.io/v1/Role":               {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"},
@@ -979,23 +946,8 @@ func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVers
 	return gvr, nil
 }
 
-func resourceReadGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error) {
-	if gvr, err := resourceGVR(identity); err == nil {
-		return gvr, nil
-	}
-	known := map[string]schema.GroupVersionResource{
-		"rbac.authorization.k8s.io/v1/Role":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"},
-		"rbac.authorization.k8s.io/v1/RoleBinding": {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"},
-	}
-	gvr, exists := known[identity.APIVersion+"/"+identity.Kind]
-	if !exists {
-		return schema.GroupVersionResource{}, fmt.Errorf("resource %s/%s is not in the declarative read allowlist", identity.APIVersion, identity.Kind)
-	}
-	return gvr, nil
-}
-
 func (cluster *kubectlCluster) applyResourceSet(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte, dryRun bool) error {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -2332,7 +2284,7 @@ func (cluster *kubectlCluster) CheckHealthyOnce(ctx context.Context, release dec
 }
 
 func (cluster *kubectlCluster) MonitorConverged(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte) error {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -2517,7 +2469,7 @@ func matchRetiredSelector(desired, live map[string]any) error {
 
 func (cluster *kubectlCluster) verifyResourceSet(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte, retired bool) error {
 	matched := false
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -2557,7 +2509,7 @@ func (cluster *kubectlCluster) verifyResourceSet(ctx context.Context, release de
 }
 
 func (cluster *kubectlCluster) VerifyOwnershipConverged(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte) error {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return err
 	}
@@ -2681,7 +2633,7 @@ func (cluster *kubectlCluster) observeExpected(ctx context.Context, release decl
 }
 
 func (cluster *kubectlCluster) observeResources(ctx context.Context, manifest []byte, release declarativerelease.PlanRelease, workloadRaw []byte) ([]declarativerelease.ResourceObservation, error) {
-	identities, err := declarativerelease.ResourceSetIdentities(manifest)
+	identities, err := release.OwnedResources(manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -2728,11 +2680,11 @@ func resourceAbsent(raw []byte) bool {
 }
 
 func (cluster *kubectlCluster) getResource(ctx context.Context, identity declarativerelease.ResourceIdentity) ([]byte, error) {
+	gvr, err := resourceGVR(identity)
+	if err != nil {
+		return nil, err
+	}
 	if cluster.resources != nil {
-		gvr, err := resourceReadGVR(identity)
-		if err != nil {
-			return nil, err
-		}
 		timeout := cluster.readTimeout
 		if timeout <= 0 {
 			timeout = defaultKubectlReadTimeout

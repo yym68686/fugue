@@ -67,12 +67,16 @@ func (c *CLI) renderRichAppHealth(view viewmodel.AppHealthView) error {
 	if view.Route.PublicURL != "" {
 		route = append(route, ui.RouteSegment{Label: view.Route.PublicURL, Tone: view.Route.Tone})
 	}
+	next := fmt.Sprintf("fugue app logs runtime %s --follow", firstNonEmptyTrimmed(view.Name, view.ID))
+	if x := view.ReleaseExplanation; x != nil {
+		next = x.FirstUnmet + " (" + x.Category + ") " + x.Next
+	}
 	body := strings.Join([]string{
 		"status " + renderer.StatusChip(view.Phase, view.Tone) + " " + renderer.MetricBar("replicas", view.CurrentReplicas, maxInt(view.DesiredReplicas, view.CurrentReplicas), 10),
 		"route  " + renderer.RouteChain(route),
 		"",
 		renderer.OperationTimeline(view.Operations),
-		renderer.CopyBlock("next", fmt.Sprintf("fugue app logs runtime %s --follow", firstNonEmptyTrimmed(view.Name, view.ID))),
+		renderer.CopyBlock("next", next),
 	}, "\n")
 	_, err := fmt.Fprint(c.stdout, renderer.Panel("App "+firstNonEmptyTrimmed(view.Name, view.ID), body))
 	return err

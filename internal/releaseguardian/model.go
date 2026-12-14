@@ -141,10 +141,11 @@ const (
 )
 
 type LayerHealth struct {
-	State          HealthState `json:"state"`
-	Reason         string      `json:"reason,omitempty"`
-	EvidenceDigest string      `json:"evidenceDigest,omitempty"`
-	ObservedAt     string      `json:"observedAt"`
+	Workload       WorkloadFault `json:"-"`
+	State          HealthState   `json:"state"`
+	Reason         string        `json:"reason,omitempty"`
+	EvidenceDigest string        `json:"evidenceDigest,omitempty"`
+	ObservedAt     string        `json:"observedAt"`
 }
 
 func (health LayerHealth) Validate(now time.Time) error {
@@ -233,6 +234,8 @@ const (
 )
 
 type ReleaseStatus struct {
+	localObservation      string
+	Fence                 RecoveryFence  `json:"-"`
 	APIVersion            string         `json:"apiVersion"`
 	Kind                  string         `json:"kind"`
 	Component             string         `json:"component"`
@@ -257,6 +260,14 @@ func (status ReleaseStatus) Seal() (ReleaseStatus, error) {
 	status.APIVersion = APIVersion
 	status.Kind = ReleaseStatusKind
 	status.StatusDigest = ""
+	if status.localObservation == "" {
+		status.localObservation = status.Health.Local.EvidenceDigest
+	}
+	commitment, err := status.decisionFacts().commitment()
+	if err != nil {
+		return ReleaseStatus{}, err
+	}
+	status.Health.Local.EvidenceDigest = commitment
 	if err := status.validateUnsigned(); err != nil {
 		return ReleaseStatus{}, err
 	}

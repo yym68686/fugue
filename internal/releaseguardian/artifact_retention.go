@@ -129,7 +129,7 @@ func (pruner *ArtifactPruner) Prune(ctx context.Context, now time.Time) (Artifac
 			keep[executionSnapshotName(desired.Key(), desired.Generation)] = true
 		case strings.HasPrefix(name, "fugue-release-status-"):
 			var status ReleaseStatus
-			if decodeStrict([]byte(object.Data["status.json"]), &status) != nil || status.Validate(now) != nil || name != statusName(status.Key()) {
+			if readStatus(object.Data, &status) != nil || status.Validate(now) != nil || name != statusName(status.Key()) {
 				return ArtifactPruneResult{}, fmt.Errorf("release artifact cleanup encountered invalid ReleaseStatus %s", name)
 			}
 			if status.State != StateStable && status.State != StateLKGStable {
@@ -396,7 +396,7 @@ func artifactRootFingerprint(objects []corev1.ConfigMap) string {
 		value := object.Name + "/" + string(object.UID)
 		if strings.HasPrefix(object.Name, "fugue-release-status-") {
 			var status ReleaseStatus
-			if decodeStrict([]byte(object.Data["status.json"]), &status) != nil {
+			if readStatus(object.Data, &status) != nil {
 				value += "/invalid/" + object.ResourceVersion
 			} else {
 				value += "/" + string(status.State) + "/" + status.CurrentRecordDigest + "/" + status.TargetRecordDigest + "/" + status.LastSuccessfulLKG

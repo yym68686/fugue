@@ -3,6 +3,7 @@ package releaseguardian
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"fugue/internal/declarativerelease"
@@ -28,14 +29,14 @@ func (store *KubeStore) heldEdgeWorkloadHealth(ctx context.Context, release decl
 	transition := release.Transition.EdgeGroupAB
 	nodes, err := store.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: labels.Set{"fugue.io/edge-group-id": transition.GroupID}.AsSelector().String(), Limit: 1001})
 	if err != nil || nodes.Continue != "" || len(nodes.Items) > 1000 {
-		return evidence, true, errors.New("Edge health membership inventory is incomplete")
+		return evidence, true, errObservation
 	}
 	holds := 0
 	heldUIDs := map[string]string{}
 	for _, n := range nodes.Items {
 		held, err := edgecohort.ReleaseHeld(n, transition.GroupID)
 		if err != nil {
-			return evidence, true, err
+			return evidence, true, fmt.Errorf("%w: %v", errObservation, err)
 		}
 		if held {
 			holds++
@@ -47,22 +48,22 @@ func (store *KubeStore) heldEdgeWorkloadHealth(ctx context.Context, release decl
 	}
 	cohort, err := edgecohort.FromNodes(nodes.Items, transition.GroupID, transition.ExpectedNodes)
 	if err != nil {
-		return evidence, true, err
+		return evidence, true, fmt.Errorf("%w: %v", errObservation, err)
 	}
 	if workload.UID == "" || workload.ResourceVersion == "" || workload.DeletionTimestamp != nil || workload.Status.ObservedGeneration != workload.Generation || workload.Spec.Template.Labels["fugue.io/edge-group-id"] != transition.GroupID {
 		return evidence, true, errors.New("held Edge health workload identity is incomplete")
 	}
 	selector, err := podTemplateLabelSelector(workload.Spec.Template.Labels)
 	if err != nil {
-		return evidence, true, err
+		return evidence, true, fmt.Errorf("%w: %v", errObservation, err)
 	}
 	pods, err := store.client.CoreV1().Pods(workload.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String(), Limit: 1001})
 	if err != nil || pods.Continue != "" || len(pods.Items) > 1000 {
-		return evidence, true, errors.New("held Edge health Pod inventory is incomplete")
+		return evidence, true, errObservation
 	}
 	active, retired, err := store.workloadHealthPods(ctx, cohort.FilterPods(pods.Items), workload)
 	if err != nil {
-		return evidence, true, err
+		return evidence, true, fmt.Errorf("%w: %v", errObservation, err)
 	}
 	known := map[string]string{}
 	for _, n := range nodes.Items {
@@ -81,7 +82,7 @@ func (store *KubeStore) heldEdgeWorkloadHealth(ctx context.Context, release decl
 			return evidence, true, errors.New("required Edge Pod identity or readiness differs")
 		}
 		if revision := p.Annotations["fugue.pro/oci-revision"]; revision != "" && revision != target.OCIRevision {
-			return evidence, true, errors.New("required Edge Pod release identity differs from the stable record")
+			return evidence, true, errEdgePodIdentity
 		}
 		if p.Annotations["fugue.pro/oci-revision"] == "" {
 			return evidence, true, errors.New("required Edge Pod identity or readiness differs")

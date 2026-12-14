@@ -422,7 +422,7 @@ func repairMonitoredForward(ctx context.Context, cluster Cluster, plan Plan, pre
 		}
 		return sealResult(result)
 	}
-	result.Reason = "continuous-repair-lkg-unproven"
+	result.Reason = reasonRepairLKGUnproven
 	return sealResult(result)
 }
 

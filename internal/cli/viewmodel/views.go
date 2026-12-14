@@ -52,38 +52,39 @@ type OperationTimelineStep struct {
 }
 
 type AppHealthView struct {
-	State               State                      `json:"state"`
-	ID                  string                     `json:"id,omitempty"`
-	TenantID            string                     `json:"tenant_id,omitempty"`
-	ProjectID           string                     `json:"project_id,omitempty"`
-	Name                string                     `json:"name,omitempty"`
-	Phase               string                     `json:"phase,omitempty"`
-	Tone                Tone                       `json:"tone"`
-	DesiredReplicas     int                        `json:"desired_replicas"`
-	CurrentReplicas     int                        `json:"current_replicas"`
-	RuntimeID           string                     `json:"runtime_id,omitempty"`
-	URL                 string                     `json:"url,omitempty"`
-	LastMessage         string                     `json:"last_message,omitempty"`
-	LastOperationID     string                     `json:"last_operation_id,omitempty"`
-	ObservedAt          *time.Time                 `json:"observed_at,omitempty"`
-	ClusterID           string                     `json:"cluster_id,omitempty"`
-	Generation          int64                      `json:"generation,omitempty"`
-	ObservedGeneration  int64                      `json:"observed_generation,omitempty"`
-	Fresh               bool                       `json:"fresh"`
-	EvidenceSource      string                     `json:"evidence_source,omitempty"`
-	ObservationReason   string                     `json:"observation_reason,omitempty"`
-	EvidenceSources     []string                   `json:"evidence_sources,omitempty"`
-	NamespacePresent    *bool                      `json:"namespace_present,omitempty"`
-	ServicePresent      *bool                      `json:"service_present,omitempty"`
-	EndpointPresent     *bool                      `json:"endpoint_present,omitempty"`
-	EndpointReady       *bool                      `json:"endpoint_ready,omitempty"`
-	PhysicalReplicas    *int                       `json:"physical_replicas,omitempty"`
-	ImagePresent        *bool                      `json:"image_present,omitempty"`
-	InvariantViolations []string                   `json:"invariant_violations,omitempty"`
-	LastFailedOperation *model.AppOperationFailure `json:"last_failed_operation,omitempty"`
-	Route               RoutePathView              `json:"route"`
-	Operations          OperationTimelineView      `json:"operations"`
-	ResourceUsage       *model.ResourceUsage       `json:"resource_usage,omitempty"`
+	ReleaseExplanation  *model.AppReleaseExplanation `json:"release_explanation,omitempty"`
+	State               State                        `json:"state"`
+	ID                  string                       `json:"id,omitempty"`
+	TenantID            string                       `json:"tenant_id,omitempty"`
+	ProjectID           string                       `json:"project_id,omitempty"`
+	Name                string                       `json:"name,omitempty"`
+	Phase               string                       `json:"phase,omitempty"`
+	Tone                Tone                         `json:"tone"`
+	DesiredReplicas     int                          `json:"desired_replicas"`
+	CurrentReplicas     int                          `json:"current_replicas"`
+	RuntimeID           string                       `json:"runtime_id,omitempty"`
+	URL                 string                       `json:"url,omitempty"`
+	LastMessage         string                       `json:"last_message,omitempty"`
+	LastOperationID     string                       `json:"last_operation_id,omitempty"`
+	ObservedAt          *time.Time                   `json:"observed_at,omitempty"`
+	ClusterID           string                       `json:"cluster_id,omitempty"`
+	Generation          int64                        `json:"generation,omitempty"`
+	ObservedGeneration  int64                        `json:"observed_generation,omitempty"`
+	Fresh               bool                         `json:"fresh"`
+	EvidenceSource      string                       `json:"evidence_source,omitempty"`
+	ObservationReason   string                       `json:"observation_reason,omitempty"`
+	EvidenceSources     []string                     `json:"evidence_sources,omitempty"`
+	NamespacePresent    *bool                        `json:"namespace_present,omitempty"`
+	ServicePresent      *bool                        `json:"service_present,omitempty"`
+	EndpointPresent     *bool                        `json:"endpoint_present,omitempty"`
+	EndpointReady       *bool                        `json:"endpoint_ready,omitempty"`
+	PhysicalReplicas    *int                         `json:"physical_replicas,omitempty"`
+	ImagePresent        *bool                        `json:"image_present,omitempty"`
+	InvariantViolations []string                     `json:"invariant_violations,omitempty"`
+	LastFailedOperation *model.AppOperationFailure   `json:"last_failed_operation,omitempty"`
+	Route               RoutePathView                `json:"route"`
+	Operations          OperationTimelineView        `json:"operations"`
+	ResourceUsage       *model.ResourceUsage         `json:"resource_usage,omitempty"`
 }
 
 type ServiceStageView struct {
@@ -271,6 +272,7 @@ func NewAppHealth(app model.App, activeOperations []model.Operation) AppHealthVi
 		tone = ToneWarning
 	}
 	return AppHealthView{
+		ReleaseExplanation:  app.ReleaseExplanation,
 		State:               ReadyState(),
 		ID:                  strings.TrimSpace(app.ID),
 		TenantID:            strings.TrimSpace(app.TenantID),

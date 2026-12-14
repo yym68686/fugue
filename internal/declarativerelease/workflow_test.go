@@ -253,33 +253,65 @@ func checkStorageConcurrency(t *testing.T, jobs *yaml.Node) {
 	}
 }
 
+func matrixComponent(id string) bool {
+	return strings.HasPrefix(id, "edge-worker-") || strings.HasPrefix(id, "edge-control-") || strings.HasPrefix(id, "edge-client-")
+}
+
 func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 	t.Helper()
 	jobKeys := yamlMappingKeys(t, jobs)
+	// Independent infrastructure jobs retain an explicit allowlist. Ordinary
+	// component lanes follow the validated registry; the three matrix lanes
+	// are checked as a unit. No arbitrary job can opt itself into production.
 	expectedJobs := []string{
-		"agent_edge_activation", "agent_edge_shadow_policy", "agent_edge_trust", "app_tcp_transport", "audit", "cell_inventory_enrollment", "cell_inventory_plan", "cell_member_enrollment", "cell_producer_plan", "cell_producer_reconfiguration", "cell_producer_shadow", "cell_route_promotion", "cell_route_promotion_plan", "cell_trust", "cell_trust_plan", "cluster_dns_reconcile", "cnpg_backup_count_retention", "cnpg_candidate_artifact", "compiler_input_storage", "component-build", "deploy_api", "deploy_controller", "deploy_edge_client", "deploy_edge_control", "deploy_edge_image_gc", "deploy_edge_worker",
-		"deploy_image_cache", "deploy_release_guardian", "deploy_runtime_agent", "deploy_schema", "deploy_ssh_control", "deploy_telemetry", "diagnostic_packages", "diagnostics_configuration", "diagnostics_package_activation", "dns_authority_promotion", "dns_authority_promotion_plan", "dns_authority_stage", "dns_authority_stage_plan", "dns_configuration_plan", "dns_port_retirement", "dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement", "dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access", "drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_member_recovery", "edge_member_recovery_plan", "edge_offline_configuration", "edge_release_hold", "edge_release_hold_plan", "external_controller_release", "fixed_node_retention", "front_drain_observation", "front_external_observation", "front_observation", "front_probe_transport", "front_public_recovery", "front_public_verification", "front_replacement", "front_replacement_external", "front_replacement_plan", "front_replacement_recovery", "front_restricted_egress_observation", "front_serving_handoff", "front_serving_stage", "k3s_transport_integration", "longhorn_gc_build", "longhorn_gc_install", "managed_postgres_cpu_policy", "managed_postgres_cpu_policy_plan", "managed_ssh_artifact", "managed_ssh_front_artifact", "managed_ssh_front_stage", "managed_ssh_identity_maintenance", "managed_ssh_keyrings", "managed_ssh_runtime", "managed_ssh_runtime_plan", "managed_ssh_transport", "node_resource_policy", "node_resource_policy_tasks", "observability_configuration", "physical_dns_plan", "physical_dns_reconfiguration", "postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_volume_recovery", "prepush", "producer_publication_renewal", "runtime_agent_identity", "static_edge_observability", "storage_policy", "tls_issuance_policy", "traffic_safety_stage0", "worker_standby_observation", "workload_memory_policy",
+		"agent_edge_activation", "agent_edge_shadow_policy", "agent_edge_trust", "api_release_identity_observation",
+		"app_mail_reconcile_handoff", "app_mail_standby_observation", "app_tcp_transport", "audit",
+		"automation_shadow_analytics_recovery", "automation_shadow_writer_handoff", "backup_execution_writer_handoff", "backup_inventory_writer_handoff",
+		"backup_maintenance_writer_handoff", "cell_inventory_enrollment", "cell_inventory_plan", "cell_member_enrollment",
+		"cell_producer_plan", "cell_producer_reconfiguration", "cell_producer_shadow", "cell_route_promotion",
+		"cell_route_promotion_plan", "cell_trust", "cell_trust_plan", "cluster_dns_reconcile",
+		"cnpg_backup_count_retention", "cnpg_candidate_artifact", "compiler_input_storage", "component-build",
+		"control_plane_cpu", "database_import_handoff_observation", "database_import_writer_handoff", "deploy_edge_client",
+		"deploy_edge_control", "deploy_edge_worker", "diagnostic_packages", "diagnostics_configuration",
+		"diagnostics_package_activation", "dns_authority_promotion", "dns_authority_promotion_plan", "dns_authority_stage",
+		"dns_authority_stage_plan", "dns_configuration_plan", "dns_observation_policy", "dns_port_retirement",
+		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
+		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
+		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_member_recovery",
+		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust",
+		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
+		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",
+		"front_observation", "front_probe_transport", "front_public_recovery", "front_public_verification",
+		"front_replacement", "front_replacement_external", "front_replacement_plan", "front_replacement_recovery",
+		"front_restricted_egress_observation", "front_serving_handoff", "front_serving_stage", "guardian_route_preview_database",
+		"hosted_dns_writer_handoff", "idle_front_standby_release", "k3s_transport_integration", "longhorn_cleanup_executor_release",
+		"longhorn_cleanup_observer_release", "longhorn_gc_build", "longhorn_gc_install", "managed_postgres_cpu_policy",
+		"managed_postgres_cpu_policy_plan", "managed_ssh_artifact", "managed_ssh_front_artifact", "managed_ssh_front_stage",
+		"managed_ssh_handoff_observation", "managed_ssh_identity_maintenance", "managed_ssh_keyrings", "managed_ssh_runtime",
+		"managed_ssh_runtime_plan", "managed_ssh_transport", "node_file_artifact", "node_file_volume_fixture",
+		"node_resource_policy", "node_resource_policy_tasks", "node_worker_handoff", "node_worker_handoff_plan",
+		"observability_configuration", "observation_sample_retention_handoff", "observation_worker_recovery_observation", "observation_writer_handoff",
+		"origin_vip_admission_foundation", "origin_vip_authority_trust", "passive_asn_comparison_trial", "passive_asn_front_account_prestage",
+		"passive_asn_input_observation", "physical_dns_plan", "physical_dns_reconfiguration", "platform_wildcard_renewal",
+		"postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_volume_recovery",
+		"prepush", "producer_publication_renewal", "production_maintenance_plan", "quality_evidence_retention_handoff",
+		"release_plan", "release_preflight", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
+		"static_edge_observability", "storage_audit_activation", "storage_policy", "tls_issuance_policy",
+		"tls_issuer_writer_handoff", "traffic_safety_stage0", "worker_standby_observation", "workload_memory_policy",
 	}
-	expectedJobs = append(expectedJobs, "longhorn_cleanup_executor_release", "dns_observation_policy", "production_maintenance_plan", "edge_origin_relay_trust", "edge_origin_relay_policy")
-	expectedJobs = append(expectedJobs, "longhorn_cleanup_observer_release", "deploy_observation_identity", "deploy_observation_worker", "observation_writer_handoff", "quality_evidence_retention_handoff")
-	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
-	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation", "passive_asn_comparison_trial")
-	expectedJobs = append(expectedJobs, "api_release_identity_observation", "passive_asn_input_observation")
-	expectedJobs = append(expectedJobs, "passive_asn_front_account_prestage")
-	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
-	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation", "database_import_writer_handoff")
-	expectedJobs = append(expectedJobs, "deploy_backup_execution_worker", "backup_execution_writer_handoff", "deploy_backup_inventory_worker", "backup_inventory_writer_handoff")
-	expectedJobs = append(expectedJobs, "backup_maintenance_writer_handoff")
-	expectedJobs = append(expectedJobs, "deploy_tls_issuer", "tls_issuer_writer_handoff")
-	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
-	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
-	expectedJobs = append(expectedJobs, "control_plane_cpu", "node_file_artifact", "node_file_volume_fixture")
-	expectedJobs = append(expectedJobs, "deploy_direct_observation")
-	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
-	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
-	expectedJobs = append(expectedJobs, "platform_wildcard_renewal", "managed_ssh_handoff_observation")
-	expectedJobs = append(expectedJobs, "edge_workload_retire")
-	expectedJobs = append(expectedJobs, "release_plan", "release_preflight")
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
+	defer file.Close()
+	registry := testkit.Must(DecodeRegistry(file))(t)
+	for _, component := range registry.Components {
+		id := component.ID
+		if matrixComponent(id) {
+			continue
+		}
+		if id == "runtime-agent-canary" {
+			id = "runtime-agent"
+		}
+		expectedJobs = append(expectedJobs, "deploy_"+strings.ReplaceAll(id, "-", "_"))
+	}
 	sort.Strings(expectedJobs)
 	testkit.Requiref(t, reflect.DeepEqual(jobKeys, expectedJobs), "CI job inventory is not the single component pipeline: %v", jobKeys)
 }
@@ -951,7 +983,7 @@ func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 		}
 	}
 	for _, component := range registry.Components {
-		if strings.HasPrefix(component.ID, "edge-worker-") || strings.HasPrefix(component.ID, "edge-control-") || strings.HasPrefix(component.ID, "edge-client-") {
+		if matrixComponent(component.ID) {
 			continue
 		} // Existing typed matrices cover these lanes.
 		testkit.Requiref(t, deployed[component.ID], "component %q builds without a selected deployment job", component.ID)

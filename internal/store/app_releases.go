@@ -175,6 +175,18 @@ func (s *Store) ListAppTrafficPoliciesContext(ctx context.Context, tenantID stri
 	return s.appReleases().ListTrafficPolicies(ctx, strings.TrimSpace(tenantID), platformAdmin)
 }
 
+func (s *Store) ReadAppTraffic(ctx context.Context, tenantID, appID string) ([]model.AppRelease, *model.AppTrafficPolicy, error) {
+	return s.appReleases().ReadTraffic(ctx, tenantID, appID)
+}
+
+func (s *Store) ReadTrafficSelection(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
+	return s.appReleases().ReadSelectionMetadata(ctx, tenantID, appID)
+}
+
+func (s *Store) ReadRolloutRecovery(ctx context.Context, op model.Operation) (*releasevalues.RolloutRecovery, error) {
+	return s.appReleases().ReadRecovery(ctx, op)
+}
+
 func (s *Store) ReadPromotedRelease(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
 	return s.appReleases().ReadPromoted(ctx, tenantID, appID)
 }
