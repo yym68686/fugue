@@ -66,14 +66,15 @@ func (c *CLI) newAdminEdgeNodesCommand() *cobra.Command {
 
 func (c *CLI) newAdminEdgeNodesListCommand() *cobra.Command {
 	opts := struct {
-		EdgeGroupID string
+		EdgeGroupID  string
+		IncludeStale bool
 	}{}
 	cmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List registered edge nodes",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.ListEdgeNodes(opts.EdgeGroupID)
+			response, err := client.listEdgeNodes(opts.EdgeGroupID, opts.IncludeStale)
 			if err != nil {
 				return err
 			}
@@ -92,6 +93,7 @@ func (c *CLI) newAdminEdgeNodesListCommand() *cobra.Command {
 			return writeEdgeNodeTable(c.stdout, response.Nodes)
 		}),
 	}
+	cmd.Flags().BoolVar(&opts.IncludeStale, "include-stale", false, "Include historical edge identities with stale heartbeats for diagnostics")
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Only show nodes in this edge group")
 	return cmd
 }
@@ -659,7 +661,8 @@ func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) er
 }
 
 func writeEdgeNode(w io.Writer, node model.EdgeNode) error {
-	fields := []string{"edge_id", strings.TrimSpace(node.ID), "edge_group", strings.TrimSpace(node.EdgeGroupID), "workload_mode", cliEdgeNodeWorkloadMode(node), "canary_state", cliEdgeNodeCanaryState(node), "canary_weight", fmt.Sprintf("%d", cliEdgeNodeCanaryWeight(node)), "public_probe", cliEdgeNodePublicProbeStatus(node), "dns_eligible", fmt.Sprintf("%t", cliEdgeNodeDNSEligible(node)), "dns_gate_reason", cliEdgeNodeDNSGateReason(node), "status", strings.TrimSpace(node.Status), "healthy", fmt.Sprintf("%t", node.Healthy), "draining", fmt.Sprintf("%t", node.Draining), "region", strings.TrimSpace(node.Region), "country", strings.TrimSpace(node.Country), "public_ipv4", strings.TrimSpace(node.PublicIPv4), "public_ipv6", strings.TrimSpace(node.PublicIPv6), "mesh_ip", strings.TrimSpace(node.MeshIP), "route_bundle", strings.TrimSpace(node.RouteBundleVersion), "dns_bundle", strings.TrimSpace(node.DNSBundleVersion), "caddy_routes", fmt.Sprintf("%d", node.CaddyRouteCount), "caddy_applied", strings.TrimSpace(node.CaddyAppliedVersion), "cache_status", strings.TrimSpace(node.CacheStatus), "tls_status", strings.TrimSpace(node.TLSStatus), "tls_last_message", strings.TrimSpace(node.TLSLastMessage), "tls_ready", formatOptionalEdgeTime(node.TLSReadyAt), "last_seen", formatOptionalEdgeTime(node.LastSeenAt), "last_heartbeat", formatOptionalEdgeTime(node.LastHeartbeatAt), "updated", formatTime(node.UpdatedAt)}
+	eligible, reason := edgeInventoryGate(node.Observation)
+	fields := []string{"edge_id", strings.TrimSpace(node.ID), "edge_group", strings.TrimSpace(node.EdgeGroupID), "workload_mode", cliEdgeNodeWorkloadMode(node), "canary_state", cliEdgeNodeCanaryState(node), "canary_weight", fmt.Sprintf("%d", cliEdgeNodeCanaryWeight(node)), "public_probe", cliEdgeNodePublicProbeStatus(node), "dns_eligible", eligible, "dns_gate_reason", reason, "status", strings.TrimSpace(node.Status), "healthy", fmt.Sprintf("%t", node.Healthy), "draining", fmt.Sprintf("%t", node.Draining), "region", strings.TrimSpace(node.Region), "country", strings.TrimSpace(node.Country), "public_ipv4", strings.TrimSpace(node.PublicIPv4), "public_ipv6", strings.TrimSpace(node.PublicIPv6), "mesh_ip", strings.TrimSpace(node.MeshIP), "route_bundle", strings.TrimSpace(node.RouteBundleVersion), "dns_bundle", strings.TrimSpace(node.DNSBundleVersion), "caddy_routes", fmt.Sprintf("%d", node.CaddyRouteCount), "caddy_applied", strings.TrimSpace(node.CaddyAppliedVersion), "cache_status", strings.TrimSpace(node.CacheStatus), "tls_status", strings.TrimSpace(node.TLSStatus), "tls_last_message", strings.TrimSpace(node.TLSLastMessage), "tls_ready", formatOptionalEdgeTime(node.TLSReadyAt), "last_seen", formatOptionalEdgeTime(node.LastSeenAt), "last_heartbeat", formatOptionalEdgeTime(node.LastHeartbeatAt), "updated", formatTime(node.UpdatedAt)}
 	fields = append(fields, edgeNodeObservationFields(node.Observation)...)
 	return writeKVs(w, fields...)
 }
@@ -773,18 +776,19 @@ func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {
 		return sorted[i].ID < sorted[j].ID
 	})
 	return writeTabTable(w,
-		"EDGE_ID\tGROUP\tMODE\tCANARY\tWEIGHT\tPROBE\tDNS_ELIGIBLE\tGATE\tSTATUS\tHEALTHY\tDRAINING\tROUTE_BUNDLE\tTLS\tCADDY_ROUTES\tLAST_SEEN\tGLOBAL_DNS_INTENT\tGLOBAL_DNS_SERVING_EVIDENCE", func(tw *errWriter) {
+		"EDGE_ID\tGROUP\tMODE\tCANARY\tWEIGHT\tPROBE\tINVENTORY_ELIGIBLE\tINVENTORY_REASON\tREPORTED_STATUS\tREPORTED_HEALTHY\tDRAINING\tROUTE_BUNDLE\tTLS\tCADDY_ROUTES\tLAST_SEEN\tGLOBAL_DNS_INTENT\tGLOBAL_DNS_SERVING_EVIDENCE", func(tw *errWriter) {
 			for _, node := range sorted {
 				intent, evidence := edgeNodeDNSTableFields(node.Observation)
-				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\t%t\t%s\t%s\t%t\t%t\t%s\t%s\t%d\t%s\t%s\t%s\n",
+				eligible, reason := edgeInventoryGate(node.Observation)
+				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%t\t%t\t%s\t%s\t%d\t%s\t%s\t%s\n",
 					strings.TrimSpace(node.ID),
 					strings.TrimSpace(node.EdgeGroupID),
 					cliEdgeNodeWorkloadMode(node),
 					cliEdgeNodeCanaryState(node),
 					cliEdgeNodeCanaryWeight(node),
 					cliEdgeNodePublicProbeStatus(node),
-					cliEdgeNodeDNSEligible(node),
-					cliEdgeNodeDNSGateReason(node),
+					eligible,
+					reason,
 					strings.TrimSpace(node.Status),
 					node.Healthy,
 					node.Draining,
@@ -838,49 +842,13 @@ func cliEdgeNodePublicProbeStatus(node model.EdgeNode) string {
 	return status
 }
 
-func cliEdgeNodeRouteReady(node model.EdgeNode) bool {
-	return strings.TrimSpace(node.RouteBundleVersion) != "" ||
-		strings.TrimSpace(node.ServingGeneration) != "" ||
-		strings.TrimSpace(node.CaddyAppliedVersion) != ""
-}
-
-func cliEdgeNodeTLSReady(node model.EdgeNode) bool {
-	status := strings.ToLower(strings.TrimSpace(node.TLSStatus))
-	return status == "" || status == "ready" || status == "ok" || status == "healthy"
-}
-
-func cliEdgeNodeDNSEligible(node model.EdgeNode) bool {
-	return cliEdgeNodeDNSGateReason(node) == "eligible"
-}
-
-func cliEdgeNodeDNSGateReason(node model.EdgeNode) string {
-	if node.Draining {
-		return "draining"
+// Inventory, signed DNS intent and actual serving proof are separate observations.
+// An older server's last reported status cannot establish current eligibility.
+func edgeInventoryGate(o *model.EdgeNodeInventoryObservation) (eligible, reason string) {
+	if o == nil {
+		return "unknown", "not_observed"
 	}
-	if !node.Healthy {
-		return "not_healthy"
-	}
-	if !cliEdgeNodeRouteReady(node) {
-		return "route_not_ready"
-	}
-	if !cliEdgeNodeTLSReady(node) {
-		return "tls_not_ready"
-	}
-	if cliEdgeNodeWorkloadMode(node) != model.EdgeWorkloadModeDynamic {
-		return "eligible"
-	}
-	switch cliEdgeNodeCanaryState(node) {
-	case model.EdgeCanaryStateCanary, model.EdgeCanaryStateActive:
-	default:
-		return "not_canary"
-	}
-	if cliEdgeNodeCanaryWeight(node) <= 0 {
-		return "zero_weight"
-	}
-	if cliEdgeNodePublicProbeStatus(node) == model.EdgePublicProbeStatusFailing {
-		return "probe_failed"
-	}
-	return "eligible"
+	return fmt.Sprintf("%t", o.Eligible), o.Reason
 }
 
 func writeEdgeGroupTable(w io.Writer, groups []model.EdgeGroup) error {

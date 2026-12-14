@@ -164,7 +164,13 @@ func (c *Client) GetPlatformDomainBinding(hostname string) (model.PlatformDomain
 }
 
 func (c *Client) ListEdgeNodes(edgeGroupID string) (edgeNodeListResponse, error) {
-	return doOpenAPIQuery[edgeNodeListResponse](c, opListEdgeNodes, queryValues("edge_group_id", edgeGroupID), nil)
+	return c.listEdgeNodes(edgeGroupID, false)
+}
+
+func (c *Client) listEdgeNodes(edgeGroupID string, includeStale bool) (edgeNodeListResponse, error) {
+	q := queryValues("edge_group_id", edgeGroupID)
+	setBoolTrueQuery(q, "include_stale", includeStale)
+	return doOpenAPIQuery[edgeNodeListResponse](c, opListEdgeNodes, q, nil)
 }
 
 func (c *Client) GetEdgeNode(edgeID string) (edgeNodeResponse, error) {
