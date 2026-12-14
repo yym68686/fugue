@@ -47,6 +47,7 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 	}{
 		{"active", true, false},
 		{"single answer with new challenger", true, false},
+		{"no evidence for current primary", false, false},
 		{"explicit redundancy", false, false},
 		{"shadow", false, true},
 		{"unproven authority", false, false},
@@ -64,6 +65,10 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 			query := fleetDefaultQuery{initial.Hostname, initial.Type}
 			challenger := input.ranks["A"].historical.Ranks[1].Edge
 			switch tc.name {
+			case "no evidence for current primary":
+				snapshot := input.ranks["A"].historical
+				snapshot.Ranks = snapshot.Ranks[1:]
+				input.ranks["A"] = fleetDefaultRankInput{historical: snapshot}
 			case "single answer with new challenger", "explicit redundancy":
 				policy.OrderedProjection.DefaultOrder.OrderedEdgeIDs = []string{initial.PhysicalOrder.OrderedEdgeIDs[0]}
 				availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: slices.Clone(initial.PhysicalOrder.OrderedEdgeIDs), RecoverySuccesses: 3, RecoveryMinSeconds: 60}

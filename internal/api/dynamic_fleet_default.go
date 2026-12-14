@@ -195,6 +195,11 @@ func (input fleetDefaultInput) choice(query fleetDefaultQuery, current string, o
 		for _, row := range snapshot.Ranks {
 			ranks[row.Edge.EdgeID] = row
 		}
+		// An unranked or replaced incumbent has not lost the comparison.
+		// Readiness failover is handled separately from quality promotion.
+		if current != "" && eligible[ranks[current].Edge] != len(candidates) {
+			return fleetDefaultChoice{}
+		}
 		for _, edgeID := range order {
 			row := ranks[edgeID]
 			if row.Tier > 0 && eligible[row.Edge] == len(candidates) && (tier == 0 || row.Tier < tier || row.Tier == tier && edgeID == current) {

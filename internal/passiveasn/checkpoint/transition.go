@@ -107,8 +107,8 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 		if !snapshot.At.IsZero() {
 			next.FleetSnapshots[family] = snapshot
 		}
-		currentSnapshot := CaptureFleet(o.Windows.CurrentEnd, passiveasn.RankFleet(family, endpoints, current), current)
-		priorSnapshot := CaptureFleet(o.Windows.PriorEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
+		currentSnapshot := captureLiveFleet(o.Windows.CurrentEnd, family, endpoints, current)
+		priorSnapshot := captureLiveFleet(o.Windows.PriorEnd, family, endpoints, historical)
 		next.FleetLive[family] = [2]FleetSnapshot{currentSnapshot, priorSnapshot}
 		// One new live window must not become its own historical fallback.
 		bootstrap := last.FleetBootstrap[family]

@@ -12,6 +12,17 @@ import (
 
 const passiveFleetSnapshotMaxBindings = 4096
 
+// Live windows can prove an order for part of the inventory. An endpoint
+// without a decisive comparison has no tier. Keep cycles in the input so
+// CaptureFleet still rejects contradictory rankings.
+func captureLiveFleet(at time.Time, family int, endpoints []edgequality.PassiveEndpoint, pairs []edgequality.PassiveASNComparison) FleetSnapshot {
+	ranks := passiveasn.RankFleet(family, endpoints, pairs)
+	ranks = slices.DeleteFunc(ranks, func(rank passiveasn.FleetRank) bool {
+		return rank.ConfidentPeers == 0
+	})
+	return CaptureFleet(at, ranks, pairs)
+}
+
 // CaptureFleet binds the observed ranks to the exact prefixes that supported them.
 func CaptureFleet(now time.Time, ranks []passiveasn.FleetRank, batches ...[]edgequality.PassiveASNComparison) FleetSnapshot {
 	if len(ranks) < 2 || len(ranks) > 64 {

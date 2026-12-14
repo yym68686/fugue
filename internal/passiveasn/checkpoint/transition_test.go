@@ -90,6 +90,18 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 			var state State
 			testkit.Requiref(t, !(err != nil || json.Unmarshal(next, &state) != nil), "could not advance the retained state: %v", err)
 			testkit.Requiref(t, !(!state.FleetBootstrap[4].At.Equal(tc.want) || !state.FleetLive[4][0].At.Equal(now) || !state.FleetLive[4][1].At.IsZero() || result.Retained != len(pairs) || result.Preferring != len(pairs)), "unexpected snapshot transition: bootstrap=%+v live=%+v result=%+v", state.FleetBootstrap, state.FleetLive, result)
+			// A newly admitted peer has no samples. It cannot reset the
+			// comparison between the original endpoints or acquire a rank.
+			pass.Identities["cold"] = edgequality.PassiveEdgeIdentity{GroupID: "north", IPv4: "192.0.2.12"}
+			defer delete(pass.Identities, "cold")
+			next, _, err = pass.Apply(raw)
+			testkit.NoErr(t, err)
+			var cold State
+			testkit.NoErr(t, json.Unmarshal(next, &cold))
+			got := UsableFleetSnapshot(cold.FleetLive[4][0], 4, pass.At, edgequality.PassiveASNWindow, resolve)
+			if !got.At.Equal(now) || len(got.Ranks) != 2 || got.Ranks[0].Edge != a || got.Ranks[1].Edge != b {
+				t.Fatalf("cold peer invalidated or changed an existing comparison: %+v", got)
+			}
 		})
 	}
 }
