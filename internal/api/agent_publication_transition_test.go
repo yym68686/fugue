@@ -28,11 +28,14 @@ func TestAgentGrantRecapturesOnlyKnownPublicationWithinRequest(t *testing.T) {
 		{"converges", 200, 6}, {"persistent", 503, 4}, {"unknown", 503, 2}, {"expired", 503, 2}, {"foreign", 503, 2}, {"short", 503, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A publication becomes visible asynchronously, not in response
+			// to another read of the same Worker.
+			visibleAt := time.Now().Add(4 * time.Second)
 			var probes atomic.Int32
 			f.s.agentEdgeProbe = func(ctx context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
 				n := probes.Add(1)
 				proof, err := original(ctx, host, path, address, state, timeout)
-				if err != nil || (tc.name == "converges" && n > 2) {
+				if err != nil || (tc.name == "converges" && n > 2 && time.Now().After(visibleAt)) {
 					return proof, err
 				}
 				b := *proof.TrafficRelease
@@ -142,7 +145,7 @@ func TestAgentTransitionCancellationAndAuthorityReplacement(t *testing.T) {
 				if name == "change" && (!errors.Is(e, errAgentEdgeUnavailable) || probes.Load() != 6) {
 					t.Fatalf("authority change returned %v after %d probes", e, probes.Load())
 				}
-			case <-time.After(6 * time.Second):
+			case <-time.After(20 * time.Second):
 				t.Fatal("grant did not finish")
 			}
 		})

@@ -271,11 +271,11 @@ def parse_proof(response, nonce, certificate_until):
     return {"digest": digest, "version": exact("X-Fugue-Route-Bundle-Version"), "edge": exact("X-Fugue-Route-Edge-Id"), "group": exact("X-Fugue-Route-Edge-Group"), "traffic": binding, "app_traffic": response.getheader("X-Fugue-App-Traffic-Proof", "")}
 
 
-def stable_proof_pair(address, probe_port, host, path, node, group):
+def stable_proof_pair(address, probe_port, host, path, node, group, *, candidate_address=None):
     """Accept only an exact stable pair, retrying an observed publication race."""
     for attempt in range(3):
         current = proof(address, host, path)
-        candidate = proof(address, host, path, probe_port)
+        candidate = proof(address if candidate_address is None else candidate_address, host, path, probe_port)
         after = proof(address, host, path)
         values = [current, candidate, after]
         if any(value.get("edge") != node or value.get("group") != group for value in values):
@@ -285,12 +285,23 @@ def stable_proof_pair(address, probe_port, host, path, node, group):
         # Both samples of the same public endpoint must prove that publication
         # advanced around the candidate read. A stable but different candidate,
         # bad TLS, missing/negative evidence or wrong identity never retries.
-        if current != after and candidate in [current, after]:
+        if (current.get("version") and after.get("version") and current["version"] != after["version"]
+                and candidate in [current, after]):
             continue
         details = {"host": host, "differences": sorted(k for k in set(current) | set(candidate) | set(after) if current.get(k) != candidate.get(k) or after.get(k) != candidate.get(k)),
                    "versions": [v.get("version") for v in values], "releases": [v.get("traffic", {}).get("release_id") for v in values]}
         raise ValueError("public/probe route proofs differ: " + canonical(details))
     raise ValueError("public/probe publication did not stabilize within the bounded observation")
+
+
+def observe_route_proofs(config, old, candidate):
+    proofs = []
+    for target in config["probes"]:
+        pair = stable_proof_pair(old["status"]["podIP"], 443, target["host"], target["path"],
+                                 config["node"], config["group"], candidate_address=candidate["status"]["podIP"])
+        digest = hashlib.sha256(canonical(pair["proof"]).encode()).hexdigest()
+        proofs.append({"host": target["host"], "path": target["path"], "proof_digest": "sha256:" + digest})
+    return proofs
 
 
 def observe(config, *, node_worker=False, pinned_serving=False, shared_state=None):
@@ -313,20 +324,7 @@ def observe(config, *, node_worker=False, pinned_serving=False, shared_state=Non
                 raise ValueError("Front executors have different activation state")
         else:
             before = shared_state(config, old, candidate)
-        proofs = []
-        for target in config["probes"]:
-            previous = proof(old["status"]["podIP"], target["host"], target["path"])
-            current = proof(candidate["status"]["podIP"], target["host"], target["path"])
-            differences = {key for key in previous.keys() | current.keys()
-                           if key not in previous or key not in current or previous[key] != current[key]}
-            if current["edge"] != config["node"]:
-                differences.add("expected_edge")
-            if current["group"] != config["group"]:
-                differences.add("expected_group")
-            if differences:
-                fields = ",".join(sorted(differences))
-                raise ValueError(f"candidate Front route or publication differs for {target['host']} ({fields})")
-            proofs.append({"host": target["host"], "path": target["path"], "proof_digest": "sha256:" + hashlib.sha256(canonical(current).encode()).hexdigest()})
+        proofs = observe_route_proofs(config, old, candidate)
         if shared_state is None:
             unchanged = state(config, old) == before and state(config, candidate) == before
         else:

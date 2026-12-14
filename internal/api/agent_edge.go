@@ -345,7 +345,12 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 	// reference, and use the original deadline for the entire second batch.
 	previous := result.PolicyReference
 	s.operationObservations().Observe("agent-publication-recapture", 0)
-	timer := time.NewTimer(time.Second)
+	// Let the Worker refresh on the signed selection cadence. Retrying
+	// immediately usually samples the same predecessor. Reserve at least
+	// half the remaining request budget to re-read and verify every fact.
+	deadline, _ := ctx.Deadline() // bounded by WithTimeout above
+	interval := time.Duration(policy.Selection.ProbeIntervalSeconds) * time.Second
+	timer := time.NewTimer(min(interval, time.Until(deadline)/2))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -378,6 +383,9 @@ func (s *Server) captureAgentEdgeGrantOnce(ctx context.Context, audience, prefer
 		outcome := "ok"
 		if captureErr != nil {
 			outcome = stage
+			if kind == "agent-request" {
+				s.operationObservations().Observe("agent-request-failure-"+strings.ReplaceAll(stage, "_", "-"), 0)
+			}
 		}
 		keys := make([]string, 0, len(diagnostics))
 		for key := range diagnostics {
@@ -621,6 +629,13 @@ func (s *Server) captureAgentEdgeGrantOnce(ctx context.Context, audience, prefer
 	stage = "grant_constraint"
 	if result.Validate() != nil {
 		s.operationObservations().Observe("agent-grant-constraint-unmet", 0)
+		if kind == "agent-request" && len(result.Candidates) == 0 {
+			if len(chosen) == 0 {
+				s.operationObservations().Observe("agent-request-no-eligible-node", 0)
+			} else {
+				s.operationObservations().Observe("agent-request-no-verified-candidate", 0)
+			}
+		}
 		if publicationChanged && kind == "agent-request" && ctx.Err() == nil {
 			return result, p, diagnostics, errAgentPublicationTransition
 		}

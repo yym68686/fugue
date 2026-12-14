@@ -30,7 +30,12 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"stages"`
 	}
-	testkit.Require(t, !(json.Unmarshal(raw, &result) != nil || len(result.Stages) != 43), "unexpected stage inventory")
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Stages) != 56 {
+		t.Fatalf("got %d stages, want 56 fixed stages including Agent request failures", len(result.Stages))
+	}
 	stages := map[string]int{}
 	for _, stage := range result.Stages {
 		testkit.Require(t, !(stage.Stage == "untrusted-request-value" || stage.Stage == "consumer-assignment" && stage.Count != 24), "unbounded or inaccurate operation observations")

@@ -429,6 +429,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.store.WriteReadMetrics(w)
 	s.store.WritePlatformQualityEvidenceMetrics(w)
 	s.passiveASN.WriteMetrics(w)
+	s.writeAgentEdgeMetrics(w)
 	omitOriginal := float64(0)
 	if s.compilerInputOmitOriginal {
 		omitOriginal = 1

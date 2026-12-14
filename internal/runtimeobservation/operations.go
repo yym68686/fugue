@@ -53,6 +53,23 @@ func (o *Operations) Observe(name string, duration time.Duration) {
 	c.count.Add(1)
 }
 
+type OperationStage struct {
+	Stage      string `json:"stage"`
+	Count      uint64 `json:"count"`
+	TotalNanos uint64 `json:"total_ns"`
+	MaxNanos   uint64 `json:"max_ns"`
+}
+
+// Stages is the same bounded, credential-free view used for local diagnostics.
+func (o *Operations) Stages() []OperationStage {
+	rows := make([]OperationStage, 0, len(o.stages))
+	for name, c := range o.stages {
+		rows = append(rows, OperationStage{name, c.count.Load(), c.nanos.Load(), c.maximum.Load()})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Stage < rows[j].Stage })
+	return rows
+}
+
 func (o *Operations) Snapshot(ctx context.Context) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -60,16 +77,5 @@ func (o *Operations) Snapshot(ctx context.Context) (any, error) {
 	if o == nil {
 		return nil, errors.New("operation observations unavailable")
 	}
-	type row struct {
-		Stage      string `json:"stage"`
-		Count      uint64 `json:"count"`
-		TotalNanos uint64 `json:"total_ns"`
-		MaxNanos   uint64 `json:"max_ns"`
-	}
-	rows := make([]row, 0, len(o.stages))
-	for name, c := range o.stages {
-		rows = append(rows, row{name, c.count.Load(), c.nanos.Load(), c.maximum.Load()})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Stage < rows[j].Stage })
-	return map[string]any{"schema": "fugue.operations.observation.v1", "started_at": o.started, "observed_at": time.Now().UTC(), "stages": rows, "note": "concurrent cumulative counters; use successive snapshots from the same process; durations are summed work, not wall time"}, nil
+	return map[string]any{"schema": "fugue.operations.observation.v1", "started_at": o.started, "observed_at": time.Now().UTC(), "stages": o.Stages(), "note": "concurrent cumulative counters; use successive snapshots from the same process; durations are summed work, not wall time"}, nil
 }

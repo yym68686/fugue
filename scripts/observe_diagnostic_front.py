@@ -120,14 +120,7 @@ def observe(config, diagnostic, image_digest):
         before = front.state(config, old)
         if before != front.state(config, candidate):
             raise ValueError("Front executors have different activation state")
-        proofs = []
-        for target in config["probes"]:
-            previous = front.proof(old["status"]["podIP"], target["host"], target["path"])
-            current = front.proof(candidate["status"]["podIP"], target["host"], target["path"])
-            if previous != current or current["edge"] != config["node"] or current["group"] != config["group"]:
-                raise ValueError("candidate Front route or publication differs")
-            proofs.append({"host": target["host"], "path": target["path"],
-                           "proof_digest": "sha256:" + hashlib.sha256(front.canonical(current).encode()).hexdigest()})
+        proofs = front.observe_route_proofs(config, old, candidate)
         if front.state(config, old) != before or front.state(config, candidate) != before:
             raise ValueError("activation changed during observation")
         latest_old = front.pod(config, config["legacySelector"], False, singleton_selector=True)

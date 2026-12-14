@@ -268,8 +268,9 @@ def prepare(config):
         if source is None:
             handoff.redirect(config["address"], target["host"])
             handoff.redirect(candidate["status"]["podIP"], target["host"])
-        elif listener_proof(config, target) != front.proof(candidate["status"]["podIP"], target["host"], target["path"]):
-            raise ValueError("probe listener and serving candidate have different authority")
+        else:
+            front.stable_proof_pair(candidate["status"]["podIP"], config["probePort"], target["host"], target["path"],
+                                    profile["node"], profile["group"], candidate_address=config["address"])
     latest = executors(config)
     if executor_identities(latest) != executor_identities((old, candidate)) or current(config) != previous:
         raise ValueError("executor or Service changed during replacement preparation")
