@@ -468,25 +468,40 @@ def bootstrap_signer(declaration, revision, base, home):
     return True
 
 
+def reader_identities(config):
+    """Image updates must keep the declared signer, authority and projection owners."""
+    mutable = {"revision", "image", "diagnostic_renewer_image"}
+    return {**config, "readers": [{k: v for k, v in reader.items() if k not in mutable}
+                                   for reader in config["readers"]]}
+
+
 def readers_preview(declaration, revision, base, home):
     """Check the exact inactive readers without placing an order or selecting them."""
     if not base:
         return False
     preview = declaration.with_name("readers-preview.json")
-    paths = [str(x.relative_to(Path.cwd())) for x in (preview, declaration, declaration.with_name("signer.json"))]
+    paths = [str(x.relative_to(Path.cwd())) for x in (preview, declaration, declaration.with_name("signer.json"),
+                                                       declaration.with_name("readers-active.json"))]
     result = capture(["git", "diff", "--name-status", "--no-renames", base, revision, "--", *paths])
     if result.returncode:
         raise RenewalError("unable to select exact ACME readers preview")
     changes = result.stdout.decode().splitlines()
     if not any(line.endswith("\t" + paths[0]) for line in changes):
         return False
-    if changes != ["A\t" + paths[0]]:
-        raise RenewalError("ACME readers preview must be isolated and initially declared")
+    if changes not in (["A\t" + paths[0]], ["M\t" + paths[0]]):
+        raise RenewalError("ACME readers preview must be isolated from active readers, signer and renewal")
     from scripts import publish_platform_acme_lease as publisher
 
     declared = config(declaration)
     Cluster(declared).get("namespace", declared["namespace"], declared["namespace_uid"])
     reader_config = publisher.validate_config(json.loads(preview.read_text()), declared)
+    if changes == ["M\t" + paths[0]]:
+        previous = capture(["git", "show", base + ":" + paths[0]])
+        if previous.returncode:
+            raise RenewalError("unable to verify the previous ACME readers preview")
+        old = publisher.validate_config(json.loads(previous.stdout), declared)
+        if reader_identities(old) != reader_identities(reader_config) or old == reader_config:
+            raise RenewalError("ACME reader preview refresh requires an image or revision change on the same readers")
     ensure_current = lambda: fence(preview, revision)
     ensure_current()
     token = secrets.token_urlsafe(32)
@@ -511,11 +526,8 @@ def readers_preview(declaration, revision, base, home):
                 else:
                     raise RenewalError("preview TXT did not reach every unselected reader over UDP and TCP")
         finally:
-            try:
-                publisher.project_all(reader_config, home / "signer", [], verifier, fence_release=ensure_current,
-                                      require_unselected=True)
-            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
-                print("ACME reader preview cleanup not confirmed; the preview lease expires within five minutes", flush=True)
+            ensure_current()
+            publisher.clear_preview(reader_config, token)
         print(json.dumps({"schema": "fugue.platform-acme-preview/v1", "revision": revision,
               "public_traffic_selected": False, "readers": receipts, "transports": ["udp", "tcp"]}), flush=True)
     return True

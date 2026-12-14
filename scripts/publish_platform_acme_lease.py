@@ -217,8 +217,10 @@ def config_map(declared, item, ownership):
     return value
 
 
-def project(config, item, ownership, envelope, *, expected=None):
+def project(config, item, ownership, envelope, *, expected=None, require_empty=False):
     prior = config_map(config, item, ownership)
+    if require_empty and prior and prior.get("data"):
+        raise ValueError("ACME reader preview cannot replace an existing projection")
     if expected is not None and prior != expected:
         raise ValueError("ACME projection changed before compare-and-swap")
     data = {KEY: envelope} if envelope else {}
@@ -265,8 +267,23 @@ def project_all(config, home, values, process_verifier, *, fence_release, requir
         pending.append((item, envelope))
     fence_release()
     for item, envelope in pending:
-        project(config, item, ownership(config, item), envelope)
+        project(config, item, ownership(config, item), envelope, require_empty=require_unselected)
     return observed
+
+
+def clear_preview(config, token):
+    """Remove only the signed value from this run, even after a partial projection."""
+    for item in config["readers"]:
+        owner = ownership(config, item)
+        existing = config_map(config, item, owner)
+        if not existing or not existing.get("data"):
+            continue
+        envelope = existing["data"][KEY]
+        platform_acme_signer.check_signature(config["public_key"], envelope)
+        lease = json.loads(base64.b64decode(json.loads(envelope)["payload"], validate=True))
+        if lease["values"] != [token]:
+            raise ValueError("ACME projection changed; refusing to clear a different challenge")
+        project(config, item, owner, None, expected=existing)
 
 
 def ownership(config, item):

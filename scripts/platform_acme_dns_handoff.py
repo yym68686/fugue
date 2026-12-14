@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import argparse
-import base64
 import fcntl
 import hashlib
 import json
@@ -217,22 +216,9 @@ def switch(config, reader_config, policy, signer_home, verifier, fence, save, *,
                        previous, prior_txt, challenge, token, report, lambda: save(state))
     finally:
         fence()
-        for _, _, item in planned:
-            owner = publisher.ownership(reader_config, item)
-            existing = publisher.config_map(reader_config, item, owner)
-            if existing and existing.get("data"):
-                clear_preview(reader_config, item, owner, existing, token)
+        publisher.clear_preview(reader_config, token)
     state["all_public_sockets_verified"] = True
     save(state)
-
-
-def clear_preview(config, item, owner, existing, token):
-    envelope = existing["data"][publisher.KEY]
-    publisher.platform_acme_signer.check_signature(config["public_key"], envelope)
-    lease = json.loads(base64.b64decode(json.loads(envelope)["payload"], validate=True))
-    if lease["values"] != [token]:
-        raise ValueError("ACME projection changed; refusing to clear a different challenge")
-    publisher.project(config, item, owner, None, expected=existing)
 
 
 def patch_operation(config, listener, live):

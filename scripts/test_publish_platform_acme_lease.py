@@ -2,12 +2,14 @@ import base64
 from copy import deepcopy
 import datetime
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
+from scripts import renew_platform_wildcard as renewal
 from scripts import platform_acme_signer
 from scripts import publish_platform_acme_lease as publisher
 
@@ -35,10 +37,62 @@ class PublisherTests(unittest.TestCase):
         active = {**self.config, "readers": [{**self.item, "public_service": "dns-public", "public_service_uid": "dddddddd-dddd-dddd-dddd-dddddddddddd"}]}
         self.assertEqual(publisher.validate_config(active, self.renewal, active=True), active)
 
+    def test_preview_refresh_verifies_the_same_readers_before_projecting(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            decl = Path(directory) / "renewal.json"
+            preview = decl.with_name("readers-preview.json")
+            path = str(preview.relative_to(Path.cwd()))
+            updated = deepcopy(self.config)
+            updated["readers"][0].update(revision="d" * 40, image="example.test/dns@sha256:" + "e" * 64)
+            preview.write_text(json.dumps(updated))
+            diff = subprocess.CompletedProcess([], 0, ("M\t" + path + "\n").encode())
+            prior = subprocess.CompletedProcess([], 0, json.dumps(self.config).encode())
+            with (patch.object(renewal, "capture", side_effect=[diff, prior]),
+                  patch.object(renewal, "config", return_value=self.renewal),
+                  patch.object(renewal, "Cluster"), patch.object(renewal, "fence"),
+                  patch.object(renewal, "build_acme_verifier"),
+                  patch.object(renewal.secrets, "token_urlsafe", return_value="a" * 43),
+                  patch.object(renewal, "query", return_value=['"' + 'a' * 43 + '"']) as query,
+                  patch.object(publisher, "project_all", return_value=[self.receipt(150)]) as project,
+                  patch.object(publisher, "clear_preview") as cleanup,
+                  patch("builtins.print")):
+                self.assertTrue(renewal.readers_preview(decl, "1" * 40, "2" * 40, self.home))
+                self.assertTrue(project.call_args.kwargs["require_unselected"])
+                self.assertEqual({call.args[-1] for call in query.call_args_list}, {"udp", "tcp"})
+                cleanup.assert_called_once_with(updated, "a" * 43)
+
+            for change in ({"workload_uid": "e" * 8 + self.item["workload_uid"][8:]},
+                           {"config_map": "other-projection"}, {}):
+                with self.subTest(change=change):
+                    preview.write_text(json.dumps({**self.config, "readers": [{**self.item, **change}]}))
+                    with (patch.object(renewal, "capture", side_effect=[diff, prior]),
+                          patch.object(renewal, "config", return_value=self.renewal),
+                          patch.object(renewal, "Cluster"), patch.object(publisher, "project_all") as project,
+                          self.assertRaisesRegex(renewal.RenewalError, "same readers")):
+                        renewal.readers_preview(decl, "1" * 40, "2" * 40, self.home)
+                    project.assert_not_called()
+
+    def test_preview_cannot_replace_or_clear_a_different_signed_challenge(self):
+        token = "a" * 43
+        with patch.object(publisher, "reader", return_value=self.receipt(180)), patch.object(publisher, "project") as emit:
+            publisher.project_all(self.config, self.home, [token], "verifier", fence_release=lambda: None, require_unselected=True)
+        existing = {"data": {publisher.KEY: emit.call_args.args[3]}}
+        owner = publisher.ownership(self.config, self.item)
+        with patch.object(publisher, "config_map", return_value=existing), patch.object(publisher.transport, "kubectl") as write:
+            with self.assertRaisesRegex(ValueError, "existing projection"):
+                publisher.project(self.config, self.item, owner, "another envelope", require_empty=True)
+            with self.assertRaisesRegex(ValueError, "different challenge"):
+                publisher.clear_preview(self.config, "b" * 43)
+            write.assert_not_called()
+            with patch.object(publisher, "project") as remove:
+                publisher.clear_preview(self.config, token)
+                remove.assert_called_once_with(self.config, self.item, owner, None, expected=existing)
+
     def test_publish_uses_verified_predecessor_and_checks_current_release(self):
         receipt = self.receipt(150)
         timeline = []
-        def emit(config, item, owner, envelope):
+        def emit(config, item, owner, envelope, *, require_empty):
+            self.assertTrue(require_empty)
             timeline.append("project")
             self.assertEqual(item, self.item)
             self.assertTrue(owner.startswith("sha256:"))
