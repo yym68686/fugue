@@ -6,23 +6,31 @@
   "address": "15.204.94.71",
   "daemonSet": "fugue-edge-front-public-b-primary-quality",
   "daemonSetUID": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
-  "daemonSetGeneration": 8,
-  "oldUID": "4ce98726-1136-4e5b-a8c5-d002e148c201",
-  "frontUID": "88445ca7-7576-4bdf-9aab-7e47f5307300",
+  "daemonSetGeneration": 9,
+  "oldUID": "d81f3a5c-6580-4fae-983f-cbacc5880e13",
+  "frontUID": "d5a56a72-ec62-464c-a30f-8573a24c13ef",
   "maxSessions": 0,
   "serving": {
     "name": "fugue-front-serving-public-b-primary",
     "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
-    "generation": 12,
+    "generation": 14,
     "digest": "sha256:f7c654600a83f9ae459fbe7c6983ed146d45a855d7c885d1b243fa8cc1b35750"
   },
   "probe": {
     "name": "fugue-front-probe-public-b-primary",
     "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
-    "generation": 8,
+    "generation": 10,
     "digest": "sha256:6dede17bb2dc92917eefbdd7042363ae55f049bfa3b8e6b9035860f93b57db4a"
   },
   "unready": true,
   "verifyImagesBeforeRoll": true,
-  "probeFollowsServing": true
+  "probeFollowsServing": true,
+  "retainedDrain": {
+    "journalDigest": "sha256:c9a23b938a459267cdb77fa75b7d0f94f62605dbb43dd255785a242881a60c8f",
+    "guardian": {
+      "deployment": "fugue-release-guardian",
+      "source": "404851a9d6c0fe902d601a02275c9e7484fb3e2c",
+      "imageDigest": "sha256:6dd0f7dfc7109bbfa4defba4baf36c9300703dff1afe9c82a45e8c5a7f13c359"
+    }
+  }
 }

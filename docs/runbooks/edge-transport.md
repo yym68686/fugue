@@ -8,6 +8,13 @@ activation, Worker identity and real request. A deployed candidate or a
 successful loopback check cannot establish public traffic. A previous binary
 can legitimately finish a request on a retained connection.
 
+Use the private Front endpoint `/livez` for startup and process liveness
+on images that support it. Keep `/readyz` for admission and `/healthz` for
+the selected activation. A retained Front with different Worker pins
+must refuse new traffic but stay alive to finish existing streams.
+Refresh the unselected Front through its guarded release after confirming
+both ingress selectors, the two Worker identities and zero sessions.
+
 The Front proxies TCP and writes a PROXY header to the selected Caddy slot.
 Caddy forwards the public protocol and client endpoint over the private proxy
 connection. The Worker trusts the protocol header from loopback only and
@@ -178,3 +185,16 @@ against the latest handoff. It rechecks the retired controller is empty, the
 fixed ports have no holder and the former Pod owns no endpoint. It neither
 deletes the overlap Pod nor changes Front selection. A subsequent Front
 release must bind both fixed ports before a fixed rotation can be accepted.
+
+## Recovering a disconnected standby during a retained drain
+
+A normal standby rollout requires no Worker transaction. For an unready
+standby with zero sessions and verified images, the optional `retainedDrain`
+field binds the isolation guard to a specific journal and Guardian deployment,
+revision and image. The Guardian must report a verified, independent,
+node-local fixed handoff retaining its predecessor. Both Service identities,
+the live recipient and its activation must match that result. Only a separate
+Front with natural drain may own this transaction. Both sides of the session
+inventory recheck these facts and the control records. If the journal has
+already been archived, the normal empty-transaction check still applies.
+This operation cannot retire a Worker, switch ingress or terminate sessions.

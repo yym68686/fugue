@@ -115,11 +115,11 @@
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTP_PORT",
-                    "value": "38080"
+                    "value": "28080"
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTPS_PORT",
-                    "value": "38443"
+                    "value": "28443"
                   },
                   {
                     "name": "FUGUE_PASSIVE_ASN_DIAGNOSTIC_POD_IP",
@@ -174,7 +174,11 @@
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT",
-                    "value": "{\"schema\":\"fugue.worker-transport-fixed/v1\",\"group\":\"edge-group-country-us\",\"node\":\"vps-591f4447\",\"retained\":[{\"slot\":\"a\",\"source\":\"83ea93cc699e134db9d9035e86a57e7ee1d795b3\",\"image\":\"sha256:6ade17ef3a2169a8e87f7c7f5ba5ffab93bb3bc6524ed7fd60fbbdb57a60a15e\"},{\"slot\":\"b\",\"source\":\"46c265262b8a37d3c3ac28092255269d33494c35\",\"image\":\"sha256:23e80b97a20a73617b605a465a35789f9e2f398560f301dc25ef43200d55d2e1\"}]}"
+                    "value": "{\"schema\":\"fugue.worker-transport-fixed/v1\",\"group\":\"edge-group-country-us\",\"node\":\"vps-591f4447\",\"retained\":[{\"slot\":\"a\",\"source\":\"83ea93cc699e134db9d9035e86a57e7ee1d795b3\",\"image\":\"sha256:6ade17ef3a2169a8e87f7c7f5ba5ffab93bb3bc6524ed7fd60fbbdb57a60a15e\"},{\"slot\":\"b\",\"source\":\"c1649e6cd55ed9a0f7d5c6b7bfe267d7f3beeb7a\",\"image\":\"sha256:3c7076854a9d7613a5b8eff730637ffe6cf28eff23e3475735b8ea1fc58ada5a\"}]}"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE",
+                    "value": "natural"
                   }
                 ],
                 "image": "fugue-artifact://edge-client-front-public-b-primary-quality",
@@ -182,7 +186,7 @@
                 "livenessProbe": {
                   "failureThreshold": 6,
                   "httpGet": {
-                    "path": "/healthz",
+                    "path": "/livez",
                     "port": "health"
                   },
                   "initialDelaySeconds": 10,
@@ -244,7 +248,7 @@
                 "startupProbe": {
                   "failureThreshold": 600,
                   "httpGet": {
-                    "path": "/healthz",
+                    "path": "/livez",
                     "port": "health"
                   },
                   "periodSeconds": 2
@@ -580,7 +584,7 @@
       "spec": {
         "podSelector": {
           "matchLabels": {
-            "app.kubernetes.io/component": "edge-worker-us-primary-independent",
+            "app.kubernetes.io/component": "edge-worker-us-primary-fixed-b",
             "app.kubernetes.io/instance": "fugue",
             "app.kubernetes.io/name": "fugue",
             "fugue.io/edge-node": "vps-591f4447",
@@ -610,11 +614,11 @@
             "ports": [
               {
                 "protocol": "TCP",
-                "port": 38080
+                "port": 28080
               },
               {
                 "protocol": "TCP",
-                "port": 38443
+                "port": 28443
               }
             ]
           }

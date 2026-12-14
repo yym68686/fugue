@@ -123,6 +123,7 @@ runs:
           test -f "$guard" && test ! -L "$guard"
           git fetch origin main
           guard_inputs=("deploy/releases/${COMPONENT}" .github/actions/deploy-declarative-component/action.yml scripts/check_unselected_front_roll.py scripts/test_check_unselected_front_roll.py scripts/retire_front_hostport.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/verify_front_rollout_images.py scripts/test_verify_front_rollout_images.py scripts/check_unselected_dns_roll.py)
+          guard_inputs+=(scripts/run_node_worker_handoff.py scripts/node_worker_handoff.py scripts/edge_node_participation.py scripts/front_connection_witness.py)
           git diff --exit-code HEAD origin/main -- "${guard_inputs[@]}"
           python3 -B -m unittest scripts.test_check_unselected_front_roll
           target="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.name' "$PLAN")"

@@ -310,8 +310,13 @@ func validateConfig(cfg Config) error {
 	return nil
 }
 
-func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(context.Context) error, error) {
+func (s *Service) healthHandler(cfg Config) http.Handler {
 	mux := http.NewServeMux()
+	// A retained Front can outlive its pinned Worker. Restarting it cannot
+	// change those pins and would interrupt connections still draining.
+	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		slot, activation, targets, ok := s.selectedWorker(cfg)
 		if !ok {
@@ -352,10 +357,13 @@ func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(contex
 	mux.HandleFunc("/edge/tcp-capture-hints", func(w http.ResponseWriter, r *http.Request) {
 		s.handleTCPCaptureHints(w, r)
 	})
+	return mux
+}
 
+func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(context.Context) error, error) {
 	server := &http.Server{
 		Addr:              cfg.HealthAddr,
-		Handler:           mux,
+		Handler:           s.healthHandler(cfg),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	wg.Add(1)

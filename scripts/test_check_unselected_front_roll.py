@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
@@ -86,6 +87,54 @@ class ExecTransportTests(unittest.TestCase):
 
 
 class PinnedTransportTests(unittest.TestCase):
+    def test_verified_drain_is_bound_to_the_other_front_before_and_after_inventory(self):
+        digest = "sha256:" + "1" * 64
+        cfg = dict(self.config, address="8.8.8.8")
+        cfg.update(unready=True, verifyImagesBeforeRoll=True, probeFollowsServing=True,
+                   retainedDrain={"journalDigest": digest, "guardian": {
+                       "deployment": "test-guardian", "source": "2" * 40, "imageDigest": "sha256:" + "3" * 64}})
+        guard.validate(cfg)
+        with self.assertRaises(ValueError):
+            guard.validate({k: v for k, v in cfg.items() if k != "unready"})
+        recipient = dict(group=cfg["group"], node=cfg["node"], pod_uid=cfg["frontUID"], incarnation="current")
+        activation = {"generation": 9}
+        journal = dict(digest=digest, fixed_transport=True, recipient=recipient,
+                       service_uid=cfg["serving"]["uid"], probe_service_uid=cfg["probe"]["uid"])
+        status = dict(phase="claimed", journal_digest=digest, journal=journal,
+                      plan=dict(journal_digest=digest, scope="node_local_keep_predecessor", probe_protocol="independent_canary_v1"),
+                      result=dict(journal_digest=digest, outcome="verified", activation=activation, drain_start="2026-01-01T12:30:00Z"))
+        guard.verify_retained_drain(cfg, status, recipient, activation)
+        for key, bad in [
+            ("phase", "archived"), ("result", None), ("front_drain", {"forced_connections": 1}),
+            ("journal_digest", "another"), ("plan", dict(status["plan"], retirement={"pending": True})),
+            ("plan", dict(status["plan"], scope="other")), ("plan", dict(status["plan"], probe_protocol="other")),
+            ("result", dict(status["result"], outcome="reverted")), ("result", dict(status["result"], drain_start=None)),
+            ("result", dict(status["result"], activation={"generation": 8})),
+            ("journal", dict(journal, fixed_transport=False)), ("journal", dict(journal, probe_service_uid="other")),
+            ("journal", dict(journal, recipient=dict(recipient, pod_uid=cfg["oldUID"]))),
+        ]:
+            with self.subTest(field=key, value=bad), self.assertRaises(ValueError):
+                guard.verify_retained_drain(cfg, {**status, key: bad}, recipient, activation)
+
+        cluster = Mock()
+        current = {"spec": {"containers": [{"name": "edge-front"}]}}
+        prepared = {"metadata": {}, "data": {"journal.json": json.dumps(journal)}}
+        with patch.object(guard.handoff, "ActiveCluster") as actors, patch.object(guard.handoff, "require_drain_mode"), \
+                patch.object(guard.transport.front, "node_worker_recipient", return_value=recipient), \
+                patch.object(guard.transport.front, "state", return_value=activation):
+            actors.return_value.exec_guardian.return_value = json.dumps(status)
+            cluster.get.side_effect = [prepared, None]
+            guard.check_authority(cfg, cluster, current)
+            cluster.get.side_effect = [prepared, {"metadata": {}}]
+            with self.assertRaisesRegex(ValueError, "shared authority changed"):
+                guard.check_authority(cfg, cluster, current)
+            cluster.get.side_effect = [{"metadata": {}, "data": {"journal.json": "{}"}}]
+            with self.assertRaisesRegex(ValueError, "shared authority changed"):
+                guard.check_authority(cfg, cluster, current)
+            actors.return_value.exec_guardian.return_value = json.dumps({"phase": "archived"})
+            guard.check_authority(cfg, cluster, current)
+            cluster.no_worker_transaction.assert_called_once_with()
+
     def setUp(self):
         def uid(value):
             return "80000000-1000-1000-1000-" + f"{value:012d}"

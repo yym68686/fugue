@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from scripts import retire_front_hostport as transport
+from scripts import run_node_worker_handoff as handoff
 
 
 PINNED_TRANSPORT = "fugue.unselected-front-roll/v2"
@@ -34,6 +35,18 @@ def validate(config):
                 and config.get("verifyImagesBeforeRoll") is True and config.get("maxSessions") == 0,
                 "unready standby requires both pinned ingress paths, verified images and zero sessions")
         fields.add("unready")
+    if "retainedDrain" in config:
+        drain = config["retainedDrain"]
+        handoff.fields(drain, "journalDigest guardian")
+        actor = drain["guardian"]
+        handoff.fields(actor, "deployment source imageDigest")
+        require("unready" in fields and "workerListeners" not in config
+                and handoff.matches(handoff.DIGEST, drain["journalDigest"])
+                and handoff.matches(handoff.NAME, actor["deployment"])
+                and handoff.matches(handoff.SHA, actor["source"])
+                and handoff.matches(handoff.DIGEST, actor["imageDigest"]),
+                "only an unselected failed standby may bind an exact retained drain")
+        fields.add("retainedDrain")
     if pinned and "retired" in config:
         require(config["retired"] is True and config.get("verifyImagesBeforeRoll") is True
                 and config.get("maxSessions") == 0, "retired Front requires image verification and zero sessions")
@@ -277,6 +290,54 @@ def pinned_ingress(cluster, isolated_labels, old, replacement=None):
     return selected
 
 
+def verify_retained_drain(config, status, recipient, activation):
+    """A verified handoff can retain sessions only on its own, different Front."""
+    require = transport.require
+    digest = config["retainedDrain"]["journalDigest"]
+    require(all(isinstance(status.get(k), dict) for k in ("journal", "plan", "result")),
+            "retained drain is missing a durable checkpoint")
+    journal, plan, result = status["journal"], status["plan"], status["result"]
+    require(status["phase"] == "claimed" and journal["fixed_transport"] is True
+            and digest == status["journal_digest"] == journal["digest"] == plan["journal_digest"] == result["journal_digest"]
+            and plan["scope"] == "node_local_keep_predecessor" and not plan.get("retirement")
+            and plan["probe_protocol"] == "independent_canary_v1"
+            and result["outcome"] == "verified" and result.get("drain_start") and not status.get("front_drain"),
+            "Worker authority has not reached a verified retained drain")
+    require(journal["recipient"] == recipient and recipient["group"] == config["group"]
+            and recipient["node"] == config["node"] and recipient["pod_uid"] == config["frontUID"]
+            and recipient["pod_uid"] != config["oldUID"]
+            and journal["service_uid"] == config["serving"]["uid"]
+            and journal["probe_service_uid"] == config["probe"]["uid"]
+            and result["activation"] == activation,
+            "drain does not belong exclusively to the current serving Front")
+
+
+def check_authority(config, cluster, current):
+    drain = config.get("retainedDrain")
+    if not drain:
+        cluster.no_worker_transaction()
+        return
+    # The Guardian validates the sealed journal, immutable plan and result.
+    # Never accept a historical result while a different writer has the group.
+    actors = handoff.ActiveCluster(config)
+    guardian = actors.deployment_actor(drain["guardian"], "release-guardian")
+    status = json.loads(actors.exec_guardian(guardian, "node-worker-status", b"",
+                                            config["group"], drain["journalDigest"]))
+    if status.get("phase") == "archived":
+        cluster.no_worker_transaction()
+        return
+    recipient = transport.front.node_worker_recipient(actors.profile, current)
+    activation = transport.front.state(actors.profile, current)
+    verify_retained_drain(config, status, recipient, activation)
+    container, = [c for c in current["spec"]["containers"] if c["name"] == "edge-front"]
+    handoff.require_drain_mode({"drainMode": "natural"}, current, container)
+    prepared = cluster.get("configmap", "fugue-authority-transition-prepared-" + config["group"])
+    transport.require(not prepared["metadata"].get("deletionTimestamp")
+                      and json.loads(prepared["data"]["journal.json"]) == status["journal"]
+                      and cluster.get("configmap", "fugue-authority-transition-activated-" + config["group"], optional=True) is None,
+                      "shared authority changed during standby isolation check")
+
+
 def snapshot(config, cluster, replacement=None):
     workload = cluster.get("daemonset", config["daemonSet"])
     labels = workload["spec"]["selector"]["matchLabels"]
@@ -286,12 +347,12 @@ def snapshot(config, cluster, replacement=None):
     if old is None:
         transport.require(not any(transport.owner(p, config["daemonSet"], config["daemonSetUID"])
                                   for p in cluster.list("pods", "-n", cluster.ns)), "retired Front still owns a Pod")
-    cluster.no_worker_transaction()
     labels = workload["spec"]["template"]["metadata"]["labels"]
     if config["schema"] == PINNED_TRANSPORT:
         current = pinned_ingress(cluster, labels, old, replacement)
     else:
         current, _ = cluster.ingress(labels, old)
+    check_authority(config, cluster, current)
     return old, current
 
 

@@ -90,6 +90,14 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	if _, _, _, ok := s.selectedWorker(c); ok {
 		t.Fatal("unlisted activation fell back to the reused slot")
 	}
+	health := s.healthHandler(c)
+	for path, want := range map[string]int{"/livez": http.StatusOK, "/healthz": http.StatusServiceUnavailable, "/readyz": http.StatusServiceUnavailable} {
+		w := httptest.NewRecorder()
+		health.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Errorf("retained Front with an unbound activation returned %d on %s, want %d", w.Code, path, want)
+		}
+	}
 	v.Candidate = v.Retained[0]
 	set()
 	testkit.Require(t, c.prepareWorkerTransport() != nil, "fixed transport admitted an overlap candidate")
