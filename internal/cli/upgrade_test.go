@@ -12,8 +12,54 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestExplicitVersionCheckWaitsForSlowMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(1400 * time.Millisecond):
+			fmt.Fprint(w, `{"tag_name":"v1.2.4"}`)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("FUGUE_RELEASE_API_URL", server.URL)
+	out, _ := mustRunCLI(t, "version", "--check-latest")
+	testkit.ContainsAll(t, out, "latest_version=v1.2.4")
+}
+
+func TestFailedUpdateReminderBacksOffButAllowsExplicitChecks(t *testing.T) {
+	defer overrideCLITestBuildInfo(t, "v1.2.3", "abc123", "")()
+	overrideCLIUserCacheDir(t, t.TempDir())
+	t.Setenv("FUGUE_SKIP_UPDATE_CHECK", "")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"tag_name":"v1.2.4"}`)
+	}))
+	defer server.Close()
+	t.Setenv("FUGUE_RELEASE_API_URL", server.URL)
+	var stdout, stderr bytes.Buffer
+	c := newCLI(&stdout, &stderr)
+	c.maybeWarnAboutCLIUpdate(nil)
+	c.maybeWarnAboutCLIUpdate(nil)
+	if calls.Load() != 1 || stderr.Len() != 0 {
+		t.Fatalf("failed reminder should stay quiet across commands, calls=%d stderr=%q", calls.Load(), stderr.String())
+	}
+	cache := testkit.Must(loadCLIUpdateCheckCache())(t)
+	if cacheValidForCurrentCLI(cache, cache.Repo, cache.CurrentVersion, cliNow().Add(time.Hour)) {
+		t.Fatal("failure must expire sooner than a successful check")
+	}
+	out, _ := mustRunCLI(t, "version", "--check-latest")
+	testkit.ContainsAll(t, out, "latest_version=v1.2.4")
+}
 
 func TestRunVersionCheckLatestShowsAvailableRelease(t *testing.T) {
 	restore := overrideCLITestBuildInfo(t, "v1.2.3", "abc123", "2026-04-15T00:00:00Z")

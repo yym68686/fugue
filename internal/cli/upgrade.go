@@ -27,7 +27,9 @@ const (
 	defaultCLIReleaseAPIBaseURL = "https://api.github.com"
 	cliUpdateCheckTTL           = 12 * time.Hour
 	cliUpdateNotifyTTL          = 24 * time.Hour
-	cliUpdateCheckTimeout       = 1200 * time.Millisecond
+	cliReminderTimeout          = 1200 * time.Millisecond
+	cliReminderFailureTTL       = 10 * time.Minute
+	cliReleaseMetadataTimeout   = 30 * time.Second
 	// Release archives are platform binaries rather than small API responses.
 	// Keep the metadata request bounded, but allow a slow connection enough
 	// time to finish a verified archive download.
@@ -110,9 +112,7 @@ func (c *CLI) newVersionCommand() *cobra.Command {
 			info := currentCLIBuildInfo()
 			result := cliVersionCommandResult{Version: info.Version, Commit: info.Commit, BuiltAt: info.BuiltAt}
 			if opts.CheckLatest {
-				ctx, cancel := context.WithTimeout(cmd.Context(), cliUpdateCheckTimeout)
-				defer cancel()
-				release, err := fetchCLIRelease(ctx, "latest")
+				release, err := fetchCLIRelease(cmd.Context(), "latest")
 				if err != nil {
 					return err
 				}
@@ -236,13 +236,16 @@ func (c *CLI) maybeWarnAboutCLIUpdate(cmd *cobra.Command) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cliUpdateCheckTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), cliReminderTimeout)
 	defer cancel()
 	release, err := fetchCLIRelease(ctx, "latest")
+	cache = cliUpdateCheckCache{Repo: repo, CurrentVersion: currentVersion, CheckedAt: now.UTC().Format(time.RFC3339)}
 	if err != nil {
+		// An empty version suppresses repeated lookups, never an explicit check.
+		_ = saveCLIUpdateCheckCache(cache)
 		return
 	}
-	cache = cliUpdateCheckCache{Repo: repo, CurrentVersion: currentVersion, LatestVersion: release.TagName, ReleaseURL: release.HTMLURL, CheckedAt: now.UTC().Format(time.RFC3339)}
+	cache.LatestVersion, cache.ReleaseURL = release.TagName, release.HTMLURL
 	if hasNewerCLIRelease(currentVersion, release.TagName) && noticeDue(cache, now) {
 		c.progressf("A new fugue CLI is available: %s -> %s. Run 'fugue upgrade' to update.", currentVersion, release.TagName)
 		cache.NotifiedAt = now.UTC().Format(time.RFC3339)
@@ -465,7 +468,7 @@ func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error
 	if token := cliReleaseAuthToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: cliUpgradeFetchTimeout}).Do(req)
+	resp, err := (&http.Client{Timeout: cliReleaseMetadataTimeout}).Do(req)
 	if err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("lookup latest release: %w", err)
 	}
@@ -850,7 +853,12 @@ func cacheValidForCurrentCLI(cache cliUpdateCheckCache, repo, currentVersion str
 	if err != nil {
 		return false
 	}
-	return now.Sub(checkedAt) < cliUpdateCheckTTL
+	ttl := cliUpdateCheckTTL
+	if cache.LatestVersion == "" {
+		ttl = cliReminderFailureTTL
+	}
+	age := now.Sub(checkedAt)
+	return age >= 0 && age < ttl
 }
 
 func noticeDue(cache cliUpdateCheckCache, now time.Time) bool {
