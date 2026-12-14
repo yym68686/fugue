@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -39,28 +40,48 @@ func (s *Server) handleDiscoveryBundle(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deriveDiscoveryBundle(r *http.Request, principal model.Principal) (model.DiscoveryBundle, error) {
 	defer s.observeOperation("discovery-bundle")()
-	dns, err := s.loadDNSInventory(r.Context(), "")
+	inventory, err := s.loadDiscoveryInventory(r.Context(), principal)
 	if err != nil {
 		return model.DiscoveryBundle{}, err
 	}
-	return s.discoveryWithDNS(r, principal, dns)
+	return s.discoveryFromInventory(r, inventory)
 }
 
-func (s *Server) discoveryWithDNS(r *http.Request, principal model.Principal, dns dnsInventorySnapshot) (model.DiscoveryBundle, error) {
-	now := time.Now().UTC()
-	edgeNodes, edgeGroups, err := s.store.ListActiveEdgeNodes("")
+// Keep the unfiltered inputs together for one request. Discovery, autonomy
+// and node checks apply their own eligibility and freshness rules at use.
+type discoveryInventory struct {
+	dns       dnsInventorySnapshot
+	edges     []model.EdgeNode
+	groups    []model.EdgeGroup
+	policies  []model.ClusterNodePolicyStatus
+	policyErr error
+}
+
+func (s *Server) loadDiscoveryInventory(ctx context.Context, principal model.Principal) (discoveryInventory, error) {
+	dns, err := s.loadDNSInventory(ctx, "")
 	if err != nil {
-		return model.DiscoveryBundle{}, err
+		return discoveryInventory{}, err
 	}
-	dnsNodes := dns.project("", now)
-	nodePolicies, err := s.loadClusterNodePolicyStatuses(r.Context(), principal)
+	edges, groups, err := s.store.ListActiveEdgeNodes("")
+	if err != nil {
+		return discoveryInventory{}, err
+	}
+	policies, err := s.loadClusterNodePolicyStatuses(ctx, principal)
 	if err != nil {
 		if s.log != nil {
 			s.log.Printf("discovery bundle continuing without node policy inventory: %v", err)
 		}
-		nodePolicies = nil
+		policies = nil
 	}
-	edgeNodes = activeEdgeNodesForPolicy(edgeNodes, nodePolicies)
+	sort.Slice(policies, func(i, j int) bool { return policies[i].NodeName < policies[j].NodeName })
+	return discoveryInventory{dns: dns, edges: edges, groups: groups, policies: policies, policyErr: err}, nil
+}
+
+func (s *Server) discoveryFromInventory(r *http.Request, inventory discoveryInventory) (model.DiscoveryBundle, error) {
+	now := time.Now().UTC()
+	dnsNodes := inventory.dns.project("", now)
+	nodePolicies := inventory.policies
+	edgeNodes := activeEdgeNodesForPolicy(inventory.edges, nodePolicies)
 	edgeNodes = eligibleDiscoveryEdgeNodes(edgeNodes, now, s.activeNodeQuarantineByName())
 	dnsNodes = activeDNSNodesForPolicy(dnsNodes, nodePolicies)
 	// Existing signed-bundle consumers canonicalize the original DNSNode
@@ -69,11 +90,10 @@ func (s *Server) discoveryWithDNS(r *http.Request, principal model.Principal, dn
 	for i := range dnsNodes {
 		dnsNodes[i].ServingObservation = nil
 	}
-	edgeGroups = activeEdgeGroupsForInventory(edgeGroups, edgeNodes, dnsNodes)
+	edgeGroups := activeEdgeGroupsForInventory(inventory.groups, edgeNodes, dnsNodes)
 	edgeGroups = dedupeEdgeGroups(edgeGroups)
 	sort.Slice(edgeNodes, func(i, j int) bool { return edgeNodes[i].ID < edgeNodes[j].ID })
 	sort.Slice(dnsNodes, func(i, j int) bool { return dnsNodes[i].ID < dnsNodes[j].ID })
-	sort.Slice(nodePolicies, func(i, j int) bool { return nodePolicies[i].NodeName < nodePolicies[j].NodeName })
 
 	platformRoutes, err := s.publishedDiscoveryPlatformRoutes(r.Context())
 	if err != nil {

@@ -440,35 +440,28 @@ func (s *Server) storeInvariantChecks() ([]model.StoreInvariantCheck, error) {
 }
 
 func (s *Server) platformAutonomyStatus(r *http.Request) (model.PlatformAutonomyStatus, error) {
-	dns, err := s.loadDNSInventory(r.Context(), "")
+	inventory, err := s.loadDiscoveryInventory(r.Context(), discoveryBundlePrincipal())
 	if err != nil {
 		return model.PlatformAutonomyStatus{}, err
 	}
-	return s.autonomyWithDNS(r, dns)
+	return s.autonomyFromInventory(r, inventory)
 }
 
-func (s *Server) autonomyWithDNS(r *http.Request, dns dnsInventorySnapshot) (model.PlatformAutonomyStatus, error) {
+func (s *Server) autonomyFromInventory(r *http.Request, inventory discoveryInventory) (model.PlatformAutonomyStatus, error) {
 	storeStatus, err := s.controlPlaneStoreStatus()
 	if err != nil {
 		return model.PlatformAutonomyStatus{}, err
 	}
 	finishDiscovery := s.observeOperation("discovery-bundle")
-	discovery, err := s.discoveryWithDNS(r, discoveryBundlePrincipal(), dns)
+	discovery, err := s.discoveryFromInventory(r, inventory)
 	finishDiscovery()
 	if err != nil {
 		return model.PlatformAutonomyStatus{}, err
 	}
-	nodePolicies, err := s.loadClusterNodePolicyStatuses(r.Context(), discoveryBundlePrincipal())
-	if err != nil {
-		nodePolicies = nil
-	}
-	edgeNodes, _, err := s.store.ListActiveEdgeNodes("")
-	if err != nil {
-		return model.PlatformAutonomyStatus{}, err
-	}
+	nodePolicies, edgeNodes := inventory.policies, inventory.edges
 	now := time.Now().UTC()
 	edgeNodesForAutonomy := activeEdgeNodesForAutonomy(edgeNodes, nodePolicies, now)
-	dnsNodes := activeDNSNodesForPolicy(dns.project("", now), nodePolicies)
+	dnsNodes := activeDNSNodesForPolicy(inventory.dns.project("", now), nodePolicies)
 	dnsNodesForAutonomy := freshDNSNodes(dnsNodes, now)
 	registryPass, registryMessage := s.registryReachabilityCheck(r.Context())
 	headscalePass, headscaleMessage := s.headscaleReachabilityCheck(r.Context())

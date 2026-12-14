@@ -270,7 +270,8 @@ type trafficInspection struct {
 	err        error
 }
 
-func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, opts dnsDelegationPreflightOptions, inventory *dnsInventorySnapshot) (response model.DNSDelegationPreflightResponse, traffic trafficInspection) {
+func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, opts dnsDelegationPreflightOptions, inventory *discoveryInventory) (response model.DNSDelegationPreflightResponse, traffic trafficInspection) {
+	standalone := inventory == nil
 	var reads map[string]dnsInventoryFactRead
 	defer func() {
 		if !response.GeneratedAt.IsZero() {
@@ -285,9 +286,11 @@ func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, op
 	}
 	var err error
 	if inventory == nil {
-		var snapshot dnsInventorySnapshot
-		snapshot, err = s.loadDNSInventory(ctx, opts.EdgeGroupID)
-		inventory = &snapshot
+		inventory = &discoveryInventory{}
+		inventory.dns, err = s.loadDNSInventory(ctx, opts.EdgeGroupID)
+		if err == nil {
+			inventory.policies, inventory.policyErr = s.loadClusterNodePolicyStatuses(ctx, principal)
+		}
 	}
 	checks := []model.DNSDelegationPreflightCheck{{Name: "dns_delegation_configuration", Pass: true, Message: "delegation declared by verified traffic intent and policy"}}
 	if err != nil {
@@ -304,11 +307,11 @@ func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, op
 			}},
 		}, trafficInspection{err: err}
 	}
-	reads = inventory.reads
-	nodes := inventory.project(opts.EdgeGroupID, time.Now().UTC())
+	reads = inventory.dns.reads
+	nodes := inventory.dns.project(opts.EdgeGroupID, time.Now().UTC())
 	nodes = dnsNodesForVerifiedDelegation(freshDNSNodes(nodes, time.Now().UTC()), opts.Zone, hint.ConsumerGroups)
 
-	nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(ctx, principal)
+	nodePolicies, policyErr := inventory.policies, inventory.policyErr
 	policyByNode := map[string]model.ClusterNodePolicyStatus{}
 	if policyErr == nil {
 		policyByNode = clusterNodePolicyStatusByName(nodePolicies)
@@ -348,6 +351,13 @@ func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, op
 		traffic.diagnostic, traffic.err = s.inspectPublishedTrafficArtifacts(ctx, opts.Zone, hint.ConsumerGroups)
 	}
 	routeCheck := traffic.invariant()
+	var tlsCheck model.DNSDelegationPreflightCheck
+	if standalone {
+		// Keep the standalone delegation gate's live read after external probes.
+		tlsCheck = s.buildEdgeTLSReadinessPreflightCheck(ctx, principal)
+	} else {
+		tlsCheck = edgeTLSReadinessCheck(inventory.edges, inventory.policies)
+	}
 	checks = append(checks,
 		model.DNSDelegationPreflightCheck{
 			Name:    "dns_node_count",
@@ -365,7 +375,7 @@ func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, op
 			Message: dnsBundleStableMessage(bundleVersion, bundleStable),
 		},
 		routeCheck,
-		s.buildEdgeTLSReadinessPreflightCheck(ctx, principal),
+		tlsCheck,
 		model.DNSDelegationPreflightCheck{
 			Name:    "cache_errors_zero",
 			Pass:    dnsNodeCacheHealthyAll(nodeChecks),
@@ -421,11 +431,18 @@ func (s *Server) buildEdgeTLSReadinessPreflightCheck(ctx context.Context, princi
 			Message: fmt.Sprintf("cannot load edge node inventory: %v", err),
 		}
 	}
-	if nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(ctx, principal); policyErr == nil {
-		nodes = activeEdgeNodesForPolicy(nodes, nodePolicies)
-	} else if s.log != nil {
-		s.log.Printf("edge TLS readiness preflight continuing without node policy filter: %v", policyErr)
+	policies, err := s.loadClusterNodePolicyStatuses(ctx, principal)
+	if err != nil {
+		if s.log != nil {
+			s.log.Printf("edge TLS readiness preflight continuing without node policy filter: %v", err)
+		}
+		policies = nil
 	}
+	return edgeTLSReadinessCheck(nodes, policies)
+}
+
+func edgeTLSReadinessCheck(nodes []model.EdgeNode, policies []model.ClusterNodePolicyStatus) model.DNSDelegationPreflightCheck {
+	nodes = activeEdgeNodesForPolicy(nodes, policies)
 	nodes = freshEdgeNodes(nodes, time.Now().UTC())
 	checked := 0
 	for _, node := range nodes {

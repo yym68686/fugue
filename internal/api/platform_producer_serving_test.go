@@ -401,11 +401,13 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	reconcile()
 	lkg, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 	testkit.Require(t, !(err != nil || lkg.ArtifactID != first.ID), "old gray facts verified full", err)
+	previousLKG := lkg
 	report(candidate, nextFull)
 	assertProducerRejectsRetiredDNSBackend(t, server, path, authority)
 	reconcile()
 	lkg, err = state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 	testkit.Require(t, !(err != nil || lkg.ArtifactID != candidate.ID), "full was not verified", err)
+	assertDiscoverySelectionChange(t, server, previousLKG)
 	if gated {
 		// With no pending safety work, the same gate now refuses the actual
 		// new-input boundary. Pending progression above crossed a server restart

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -37,4 +40,44 @@ func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *tes
 	weighted.Upstreams = []platformconfig.UpstreamIntent{{UpstreamURL: "http://first:8080", Weight: 60}, {UpstreamURL: "http://second:8080", Weight: 40}}
 	compiled = testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "weighted", Routes: []platformconfig.RouteIntent{weighted}}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy"}}))(t)
 	testkit.WantErr(t, testkit.Err(discoveryPlatformRouteSummary(compiled.RouteArtifact, declared)), "weighted route collapsed to arbitrary origin")
+}
+
+func assertDiscoverySelectionChange(t *testing.T, server *Server, previousLKG *model.PlatformLKGSnapshot) {
+	t.Helper()
+	ctx := t.Context()
+	// Discovery started with the previous verified selection. A full release
+	// was verified while it was validating the signed artifacts.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if routes, err := server.discoveryRoutesForSelection(cancelled, previousLKG); !errors.Is(err, errDiscoveryRoutesUnavailable) || routes != nil {
+		t.Fatal("cancelled discovery returned stale routes")
+	}
+	invalid := *previousLKG
+	invalid.VerifiedByReleaseID = "not-signed"
+	if routes, err := server.discoveryRoutesForSelection(ctx, &invalid); !errors.Is(err, errDiscoveryRoutesUnavailable) || routes != nil {
+		t.Fatal("a forged selection must fail even when a newer verified release exists")
+	}
+	routes, readErr := server.discoveryRoutesForSelection(ctx, previousLKG)
+	mustNoErr(t, readErr)
+	testkit.Require(t, len(routes) == 1 && routes[0].Hostname == "static.example.test", "lost verified static entry during publication", routes)
+	counts := assignmentReadStageCounts(t, server)
+	testkit.Require(t, counts["discovery-selection-retry"] == 1 && counts["discovery-selection-recovered"] == 1, "only the verified selection change should retry and recover", counts)
+}
+
+func TestDiscoverySelectionConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure store.PlatformInputReadFailure
+		retry   bool
+	}{
+		{"selector already changed", store.PlatformInputReadFailure{Phase: "prepare", Check: "read_roots", ErrorClass: "conflict"}, true},
+		{"selector moved during admission", store.PlatformInputReadFailure{Phase: "admission", Check: "dependency_changed", Relation: "fugue_platform_lkg_snapshots", ErrorClass: "conflict"}, true},
+		{"other input", store.PlatformInputReadFailure{Phase: "admission", Check: "dependency_changed", Relation: "fugue_platform_artifacts", ErrorClass: "conflict"}, false},
+		{"database", store.PlatformInputReadFailure{Phase: "prepare", Check: "read_roots", ErrorClass: "database"}, false},
+		{"pins", store.PlatformInputReadFailure{Phase: "pins", ErrorClass: "conflict"}, false},
+	} {
+		if discoverySelectionConflict(tc.failure) != tc.retry {
+			t.Errorf("%s: expected selection conflict = %t", tc.name, tc.retry)
+		}
+	}
 }

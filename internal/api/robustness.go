@@ -173,11 +173,11 @@ func (s *Server) appendRobustnessRepairAudit(principal model.Principal, incident
 func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principal, subject string) (model.RobustnessStatus, error) {
 	generatedAt := time.Now().UTC()
 	subject = normalizeRobustnessSubject(subject)
-	inventory, err := s.loadDNSInventory(r.Context(), "")
+	inventory, err := s.loadDiscoveryInventory(r.Context(), principal)
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
-	autonomy, err := s.autonomyWithDNS(r, inventory)
+	autonomy, err := s.autonomyFromInventory(r, inventory)
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
@@ -192,11 +192,7 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 	checks = append(checks, robustnessChecksFromDNSPreflight(dns)...)
 	checks = append(checks, robustnessChecksFromDNSNodes(dns.Nodes)...)
 	checks = append(checks, traffic.artifactChecks()...)
-	nodeChecks, err := s.robustnessNodeStateChecks(r, principal, inventory)
-	if err != nil {
-		return model.RobustnessStatus{}, err
-	}
-	checks = append(checks, nodeChecks...)
+	checks = append(checks, robustnessNodeStateChecks(inventory)...)
 	topologyChecks, err := s.robustnessControlPlaneTopologyChecks(r, principal)
 	if err != nil {
 		return model.RobustnessStatus{}, err
@@ -381,18 +377,10 @@ func (traffic trafficInspection) artifactChecks() []model.RobustnessCheck {
 	return checks
 }
 
-func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Principal, inventory dnsInventorySnapshot) ([]model.RobustnessCheck, error) {
+func robustnessNodeStateChecks(inventory discoveryInventory) []model.RobustnessCheck {
 	now := time.Now().UTC()
 	checks := []model.RobustnessCheck{}
-
-	edgeNodes, _, err := s.store.ListActiveEdgeNodes("")
-	if err != nil {
-		return nil, err
-	}
-	nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(r.Context(), principal)
-	if policyErr == nil {
-		edgeNodes = activeEdgeNodesForPolicy(edgeNodes, nodePolicies)
-	}
+	edgeNodes := activeEdgeNodesForPolicy(inventory.edges, inventory.policies)
 	edgeNodes = freshEdgeNodes(edgeNodes, now)
 	expectedRouteGenerationByGroup := mostCommonNonEmptyEdgeRouteGenerationByGroup(edgeNodes)
 	checks = append(checks, model.RobustnessCheck{
@@ -465,10 +453,7 @@ func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Prin
 	}
 
 	now = time.Now().UTC()
-	dnsNodes := inventory.project("", now)
-	if policyErr == nil {
-		dnsNodes = activeDNSNodesForPolicy(dnsNodes, nodePolicies)
-	}
+	dnsNodes := activeDNSNodesForPolicy(inventory.dns.project("", now), inventory.policies)
 	dnsNodes = freshDNSNodes(dnsNodes, now)
 	expectedDNSGenerationByScope := mostCommonNonEmptyDNSGenerationByScope(dnsNodes)
 	checks = append(checks, model.RobustnessCheck{
@@ -527,7 +512,7 @@ func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Prin
 			RepairHint: "upgrade or resync this DNS node so operators can distinguish active and LKG serving states",
 		})
 	}
-	return checks, nil
+	return checks
 }
 
 func robustnessGenerationDriftMessage(kind, id, expected, observed string) string {

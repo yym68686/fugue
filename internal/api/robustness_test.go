@@ -262,11 +262,15 @@ func TestRobustnessReadsOneDNSBatchPerRequest(t *testing.T) {
 	mustNoErr(t, err)
 	seedVerifiedDNSDelegationFixture(t, s, "example.test")
 	for _, path := range []string{"/v1/admin/robustness/status", "/v1/admin/robustness/status?subject=app.example.test"} {
-		before := assignmentReadStageCounts(t, s)["dns-serving-facts"]
+		before := assignmentReadStageCounts(t, s)
 		recorder := mustJSONRequest(t, s, http.MethodGet, path, admin, nil, http.StatusOK)
 		var response model.RobustnessStatusResponse
 		mustDecodeJSON(t, recorder, &response)
-		if count := assignmentReadStageCounts(t, s)["dns-serving-facts"] - before; count != 1 {
+		after := assignmentReadStageCounts(t, s)
+		if count := after["node-policy"] - before["node-policy"]; count != 1 {
+			t.Fatalf("%s read node policies %d times, want one shared discovery inventory", path, count)
+		}
+		if count := after["dns-serving-facts"] - before["dns-serving-facts"]; count != 1 {
 			t.Fatalf("%s fetched %d DNS batches, want one independent batch", path, count)
 		}
 		if len(response.Status.DNS.Nodes) != 1 {

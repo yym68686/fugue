@@ -25,19 +25,70 @@ func (s *Server) publishedDiscoveryPlatformRoutes(ctx context.Context) ([]model.
 	if ctx == nil {
 		return nil, errDiscoveryRoutesUnavailable
 	}
-	lkg, err := s.store.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
+	lkg, err := s.store.GetPlatformLKGContext(ctx, model.PlatformArtifactKindReleaseSet, "global")
 	if err != nil {
 		return nil, errDiscoveryRoutesUnavailable
 	}
+	return s.discoveryRoutesForSelection(ctx, lkg)
+}
+
+func (s *Server) discoveryRoutesForSelection(ctx context.Context, lkg *model.PlatformLKGSnapshot) ([]model.PlatformRoute, error) {
 	if lkg == nil {
 		if s.store.CheckPlatformInputRead(ctx, []store.PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "global"}}) != nil {
 			return nil, errDiscoveryRoutesUnavailable
 		}
 		return []model.PlatformRoute{}, nil
 	}
-	read := newConsumerArtifactReader(s.store.GetPlatformArtifactReadOnly)
+	// A rollback can verify the same artifact under a new release. Discard the
+	// entire projection on that race, including the request-local reader.
+	for attempt := 0; attempt < 2; attempt++ {
+		routes, err := s.discoveryStaticRoutes(ctx, *lkg)
+		if err != nil || ctx.Err() != nil {
+			return nil, errDiscoveryRoutesUnavailable
+		}
+		selection := store.PlatformInputReadSelection{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "global", LKG: lkg}
+		failure, readErr := s.store.CheckPlatformInputReadObserved(ctx, []store.PlatformInputReadSelection{selection})
+		if readErr != nil && !discoverySelectionConflict(failure) {
+			return nil, errDiscoveryRoutesUnavailable
+		}
+		current, err := s.store.GetPlatformLKGContext(ctx, selection.LKGKind, selection.LKGScope)
+		if err != nil || current == nil || ctx.Err() != nil {
+			return nil, errDiscoveryRoutesUnavailable
+		}
+		if current.VerifiedByReleaseID != lkg.VerifiedByReleaseID && attempt == 0 {
+			s.operationObservations().Observe("discovery-selection-retry", 0)
+			lkg = current
+			continue
+		}
+		if readErr != nil || !reflect.DeepEqual(current, lkg) || !current.ExpiresAt.After(time.Now()) {
+			return nil, errDiscoveryRoutesUnavailable
+		}
+		if attempt > 0 {
+			s.operationObservations().Observe("discovery-selection-recovered", 0)
+		}
+		return routes, nil
+	}
+	return nil, errDiscoveryRoutesUnavailable
+}
+
+// The store also wraps database and pin failures in ErrConflict. Only a
+// selector conflict can warrant checking for a different verified release.
+func discoverySelectionConflict(f store.PlatformInputReadFailure) bool {
+	if f.ErrorClass != "conflict" {
+		return false
+	}
+	if f.Phase == "prepare" {
+		return f.Check == "read_roots"
+	}
+	return f.Phase == "admission" && f.Check == "dependency_changed" && f.Relation == "fugue_platform_lkg_snapshots"
+}
+
+func (s *Server) discoveryStaticRoutes(ctx context.Context, lkg model.PlatformLKGSnapshot) ([]model.PlatformRoute, error) {
+	read := newConsumerArtifactReader(func(id string) (model.PlatformArtifact, error) {
+		return s.store.GetPlatformArtifactReadOnlyContext(ctx, id)
+	})
 	parent, err := read(lkg.ArtifactID)
-	if err != nil || parent.ArtifactKind != model.PlatformArtifactKindReleaseSet || parent.ScopeKey != "global" || parent.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, parent, s.bundleKeyring(), time.Now().UTC()).Pass || !validateReleaseSetReferences(parent, read).Pass {
+	if err != nil || parent.ArtifactKind != model.PlatformArtifactKindReleaseSet || parent.ScopeKey != "global" || parent.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluatePlatformLKGSnapshot(lkg, parent, s.bundleKeyring(), time.Now().UTC()).Pass || !validateReleaseSetReferences(parent, read).Pass {
 		return nil, errDiscoveryRoutesUnavailable
 	}
 	var child model.PlatformArtifact
@@ -54,22 +105,11 @@ func (s *Server) publishedDiscoveryPlatformRoutes(ctx context.Context) ([]model.
 	if staticID == "" || !platformproducer.ValidDigest(digest) {
 		return nil, errDiscoveryRoutesUnavailable
 	}
-	base, err := s.loadStaticPlatformIntent(staticID, digest)
+	base, err := s.loadStaticPlatformIntentContext(ctx, staticID, digest)
 	if err != nil {
 		return nil, errDiscoveryRoutesUnavailable
 	}
-	out, err := discoveryPlatformRouteSummary(child, base.Routes)
-	if err != nil {
-		return nil, errDiscoveryRoutesUnavailable
-	}
-	if s.store.CheckPlatformInputRead(ctx, []store.PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "global", LKG: lkg}}) != nil {
-		return nil, errDiscoveryRoutesUnavailable
-	}
-	current, err := s.store.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil || current == nil || current.ArtifactID != lkg.ArtifactID || current.ContentHash != lkg.ContentHash || current.VerifiedByReleaseID != lkg.VerifiedByReleaseID {
-		return nil, errDiscoveryRoutesUnavailable
-	}
-	return out, nil
+	return discoveryPlatformRouteSummary(child, base.Routes)
 }
 
 func discoveryPlatformRouteSummary(child model.PlatformArtifact, declared []model.PlatformRoute) ([]model.PlatformRoute, error) {
