@@ -46,6 +46,9 @@ func (store *AuthorityStore) ReserveNodeWorkerSubmission(ctx context.Context, j 
 		commit == "" || !ValidNodeWorkerSubmission(commit, declaration) {
 		return errors.Join(errors.New("invalid node Worker submission reservation"), err)
 	}
+	if err := store.requireIdleNode(ctx, j); err != nil {
+		return err
+	}
 	return store.createImmutable(ctx, nodeWorkerSubmissionName(j.Recipient.Group, commit), j.Recipient.Group,
 		"node-worker-submission", "submission.json", NodeWorkerSubmission{SourceCommit: commit, DeclarationDigest: declaration, Journal: j})
 }

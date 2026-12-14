@@ -331,7 +331,9 @@ def check_authority(config, cluster, current):
     verify_retained_drain(config, status, recipient, activation)
     container, = [c for c in current["spec"]["containers"] if c["name"] == "edge-front"]
     handoff.require_drain_mode({"drainMode": "natural"}, current, container)
-    prepared = cluster.get("configmap", "fugue-authority-transition-prepared-" + config["group"])
+    prepared = cluster.get("configmap", "fugue-authority-transition-prepared-" + config["group"], optional=True)
+    if prepared is None:
+        prepared = cluster.get("configmap", transport.retained_worker_guard(config["group"], config["node"]))
     transport.require(not prepared["metadata"].get("deletionTimestamp")
                       and json.loads(prepared["data"]["journal.json"]) == status["journal"]
                       and cluster.get("configmap", "fugue-authority-transition-activated-" + config["group"], optional=True) is None,

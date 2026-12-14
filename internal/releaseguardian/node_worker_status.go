@@ -11,12 +11,13 @@ import (
 // NodeWorkerStatus describes durable checkpoints, not the current traffic
 // selection. In particular, no result yet does not mean no cutover occurred.
 type NodeWorkerStatus struct {
-	JournalDigest string                            `json:"journal_digest"`
-	Phase         string                            `json:"phase"`
-	Journal       *edgegroupfront.NodeWorkerJournal `json:"journal,omitempty"`
-	Plan          *NodeWorkerPlan                   `json:"plan,omitempty"`
-	Result        *NodeWorkerResult                 `json:"result,omitempty"`
-	FrontDrain    *NodeWorkerFrontDrain             `json:"front_drain,omitempty"`
+	JournalDigest  string                            `json:"journal_digest"`
+	Phase          string                            `json:"phase"`
+	Journal        *edgegroupfront.NodeWorkerJournal `json:"journal,omitempty"`
+	Plan           *NodeWorkerPlan                   `json:"plan,omitempty"`
+	Result         *NodeWorkerResult                 `json:"result,omitempty"`
+	FrontDrain     *NodeWorkerFrontDrain             `json:"front_drain,omitempty"`
+	RetainedOnNode bool                              `json:"retained_on_node,omitempty"`
 }
 
 // ReadNodeWorkerStatus uses the exact live fence or immutable archive, not
@@ -44,6 +45,7 @@ func (store *AuthorityStore) ReadNodeWorkerStatus(ctx context.Context, group, di
 		if err != nil || sealed.Digest != digest || j.Digest != digest || j.Recipient.Group != group {
 			return status, errors.New("node Worker archive binds another transaction")
 		}
+		planBinding = ""
 		high, low := archive.Labels[nodeWorkerArchivePlanLabelHigh], archive.Labels[nodeWorkerArchivePlanLabelLow]
 		if high != "" || low != "" {
 			planBinding = "sha256:" + high + low
@@ -72,6 +74,13 @@ func (store *AuthorityStore) ReadNodeWorkerStatus(ctx context.Context, group, di
 	drain, found, err := store.ReadNodeWorkerFrontDrain(ctx, j, result)
 	if err == nil && found {
 		status.FrontDrain = &drain
+	} else if err == nil && status.Phase == "archived" && result.DrainStart != nil && plan.ProbeProtocol == NodeWorkerProbeIndependent {
+		// Archiving the selection does not establish a quiet connection drain.
+		// Keep the existing pending status for clients until the real receipt.
+		if _, err = store.retainedGuard(ctx, j); err == nil {
+			status.Phase = "claimed"
+			status.RetainedOnNode = true
+		}
 	}
 	return status, err
 }
@@ -115,6 +124,10 @@ func (store *AuthorityStore) RecordNodeWorkerFrontDrain(ctx context.Context, fen
 	if err := store.requireNodeWorkerFence(ctx, fence); err != nil {
 		return err
 	}
+	return store.recordFrontDrain(ctx, j, grant, forced, observed)
+}
+
+func (store *AuthorityStore) recordFrontDrain(ctx context.Context, j edgegroupfront.NodeWorkerJournal, grant edgegroupfront.WorkerDrainGrant, forced uint64, observed time.Time) error {
 	r, found, err := store.ReadNodeWorkerResult(ctx, j)
 	if err != nil || !found {
 		return errors.Join(errors.New("Front drain lacks its cutover checkpoint"), err)

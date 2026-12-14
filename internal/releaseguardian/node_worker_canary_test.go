@@ -2,6 +2,7 @@ package releaseguardian
 
 import (
 	"context"
+	"errors"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
@@ -129,4 +130,73 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	if pending.Phase != "claimed" || pending.FrontDrain != nil {
 		t.Fatal("elapsed time cannot replace the Front drain receipt")
 	}
+	testkit.WantErr(t, restarted.RetainNodeWorker(ctx, legacy), "legacy plan released the group")
+	group := j.Recipient.Group
+	failDelete := FrontRepairFenceName(group)
+	interrupted := errors.New("delete interrupted")
+	client.PrependReactor("delete", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.(ktesting.DeleteAction).GetName() == failDelete {
+			failDelete = ""
+			return true, nil, interrupted
+		}
+		return false, nil, nil
+	})
+	if err := restarted.RetainNodeWorker(ctx, fence); !errors.Is(err, interrupted) {
+		t.Fatalf("expected group release to fail after archive: %v", err)
+	}
+	restarted, err = NewAuthorityStore(client, "test-system")
+	mustNoErr(t, err)
+	remaining, found, err := restarted.LoadNodeWorker(ctx, group)
+	if err != nil || !found || remaining.Journal != j {
+		t.Fatalf("lost the original group fence after interrupted handoff: %v", err)
+	}
+	mustNoErr(t, restarted.RetainNodeWorker(ctx, remaining))
+	if _, ok, err := restarted.LoadNodeWorker(ctx, group); err != nil || ok {
+		t.Fatalf("verified retained sockets still own the group: %v", err)
+	}
+	detached, err := restarted.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
+	mustNoErr(t, err)
+	if detached.Phase != "claimed" || !detached.RetainedOnNode || detached.FrontDrain != nil || detached.Result.Activation != on {
+		t.Fatal("committed selection lost pending drain status")
+	}
+	other := j
+	other.CreatedAt = other.CreatedAt.Add(time.Hour)
+	other = testkit.Must(other.Seal())(t)
+	commit := strings.Repeat("7", 40)
+	testkit.WantErr(t, store.ReserveNodeWorkerSubmission(ctx, other, commit, plan.DeclarationDigest), "reserved protected slot")
+	if _, found, err := store.ReadNodeWorkerSubmission(ctx, group, commit, plan.DeclarationDigest); err != nil || found {
+		t.Fatalf("protected node consumed an independent submission: %v", err)
+	}
+	testkit.WantErr(t, testkit.Err(store.ClaimNodeWorker(ctx, other)), "reused protected slot")
+	other.Recipient.Node = "other"
+	other.NodeUID = "00000000-0000-4000-8000-000000000008"
+	other = testkit.Must(other.Seal())(t)
+	otherFence := testkit.Must(store.ClaimNodeWorker(ctx, other))(t)
+	mustNoErr(t, store.RecordNodeWorkerResult(ctx, otherFence, other.Expected, "expired_without_cutover", nil))
+	mustNoErr(t, store.FinalizeNodeWorker(ctx, otherFence))
+	recovered, _, err := store.NextRetainedDrain(ctx, group, "")
+	mustNoErr(t, err)
+	if recovered == nil || recovered.Recorded() || recovered.Journal != j || recovered.Grant != first {
+		t.Fatal("retained drain did not survive an unrelated transition and restart")
+	}
+	stale := *recovered
+	stale.rv = "different"
+	testkit.WantErr(t, store.CompleteRetainedDrain(ctx, stale, 0, first.Deadline), "superseded guard completed")
+	failDelete = NodeWorkerRetainedName(group, j.Recipient.Node)
+	if err := store.CompleteRetainedDrain(ctx, *recovered, 0, first.Deadline); !errors.Is(err, interrupted) {
+		t.Fatalf("expected node guard cleanup to fail after receipt: %v", err)
+	}
+	testkit.WantErr(t, store.requireIdleNode(ctx, j), "lost node fence on failed cleanup")
+	cleanup, _, err := restarted.NextRetainedDrain(ctx, group, "")
+	mustNoErr(t, err)
+	if cleanup == nil || !cleanup.Recorded() {
+		t.Fatal("cleanup attempted to replace an existing drain receipt")
+	}
+	mustNoErr(t, restarted.CompleteRetainedDrain(ctx, *cleanup, 0, first.Deadline.Add(time.Minute)))
+	archived, err := store.ReadNodeWorkerStatus(ctx, group, j.Digest)
+	mustNoErr(t, err)
+	if archived.Phase != "archived" || archived.RetainedOnNode || archived.FrontDrain == nil || archived.FrontDrain.Forced != 0 || !archived.FrontDrain.ObservedAt.Equal(first.Deadline) {
+		t.Fatal("missing measured drain receipt after node guard release")
+	}
+	mustNoErr(t, store.requireIdleNode(ctx, j))
 }

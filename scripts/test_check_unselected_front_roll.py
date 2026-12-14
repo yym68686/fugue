@@ -125,6 +125,8 @@ class PinnedTransportTests(unittest.TestCase):
             actors.return_value.exec_guardian.return_value = json.dumps(status)
             cluster.get.side_effect = [prepared, None]
             guard.check_authority(cfg, cluster, current)
+            cluster.get.side_effect = [None, prepared, None]
+            guard.check_authority(cfg, cluster, current)
             cluster.get.side_effect = [prepared, {"metadata": {}}]
             with self.assertRaisesRegex(ValueError, "shared authority changed"):
                 guard.check_authority(cfg, cluster, current)

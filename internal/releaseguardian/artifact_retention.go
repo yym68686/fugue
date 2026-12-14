@@ -152,6 +152,8 @@ func (pruner *ArtifactPruner) Prune(ctx context.Context, now time.Time) (Artifac
 				return ArtifactPruneResult{}, fmt.Errorf("release artifact cleanup encountered invalid CandidateAuthority %s", name)
 			}
 			keep[routeBundleRecordName(candidate.GroupID, candidate.RecordDigest)] = true
+		case object.Labels["fugue.pro/authority-kind"] == retainedDrainKind:
+			busy = true // Retain both artifacts while the node still has old sockets.
 		case strings.HasPrefix(name, "fugue-authority-transition-prepared-") && object.Labels["fugue.pro/authority-kind"] == nodeWorkerJournalKind:
 			group := object.Labels["fugue.pro/group"]
 			if _, err := decodeNodeWorkerFence(object, group); err != nil {

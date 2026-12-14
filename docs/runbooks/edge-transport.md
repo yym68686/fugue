@@ -146,7 +146,21 @@ pairs must be explicit and use the node address. This requires an independent
 probe and a retained predecessor. A recycled port needs a new binding.
 Historical fixed/v2 rotation journals do not authorize a static pair.
 
-A verified cutover can stay claimed after CI stops waiting. Read back the
+A verified independent cutover can stay claimed after CI stops waiting.
+After both listeners prove the selection, Guardian installs an immutable
+per-node guard before archiving the selection, advancing the node index
+and releasing the group writer. The status field `retained_on_node` then
+identifies a verified cutover with a pending drain. CI records
+`verified_drain_pending` and leaves observation to Guardian.
+Other nodes may then advance. The guarded
+node cannot reuse either slot, replace its serving Front or be recovered
+as an idle member. Shared retirement still requires the group transaction.
+
+Only the original Front's quiet completion, bound to the same Worker
+generation and drain grant, permits a drain receipt. Guardian rechecks the
+live listeners and processes under the group lease before recording it,
+then removes the exact node guard. A restart after a recorded receipt
+only needs to finish that conditional removal. Read back the
 same submission and check the selected generation, remaining connections,
 forced count and final Front receipt. Keep the old listener and its identity
 until the receipt is archived. A timeout does not authorize resubmission or
@@ -161,6 +175,13 @@ controller, old Pod, new serving generation and ordered prior node exclusions
 in the successor's idle-slot.json. Bind drainedHandoff to the immutable
 archive, Front drain and verified result from that transition. This does not
 replace a retirement receipt for a controller that was already removed.
+
+For an installed candidate whose preparation expired without a cutover,
+use `expiredInstallation`. Bind the immutable journal and no-cutover result,
+the controller, both running container identities and the original release.
+The durable selection must still name the predecessor. The candidate must
+be absent from the committed bindings and have no in-flight sockets.
+An elapsed preparation alone never authorizes reuse.
 
 The release checks both live process identities against the fixed rotation,
 requires both TCP listeners and rejects in-flight sockets on either port. It

@@ -54,8 +54,11 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 	defer cancel()
 	group := a.config.GroupID
 	fence, found, err := store.LoadNodeWorker(ctx, group)
-	if err != nil || !found {
-		return err != nil, "", err
+	if err != nil {
+		return true, "", err
+	}
+	if !found {
+		return a.observeRetainedDrain(ctx, store)
 	}
 	j := fence.Journal
 	lease, err := a.acquireLease(ctx)
@@ -81,8 +84,18 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 	} else if exists {
 		if result.DrainStart != nil {
 			finished, err := a.reconcileNodeWorkerDrain(ctx, store, fence, result)
-			if err != nil || !finished {
+			if err != nil {
 				return true, "", err
+			}
+			if !finished {
+				plan, _, err := store.RequireNodeWorkerPlan(ctx, fence)
+				if err != nil || plan.ProbeProtocol != releaseguardian.NodeWorkerProbeIndependent {
+					return true, "", err
+				}
+				if err := store.RetainNodeWorker(ctx, fence); err != nil {
+					return true, "", err
+				}
+				return true, "retained_drain_on_node", nil
 			}
 		}
 		if err := store.FinalizeNodeWorker(ctx, fence); err != nil {

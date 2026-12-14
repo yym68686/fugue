@@ -90,6 +90,7 @@ type frontAuthorityActivator struct {
 	holder           string
 	now              func() time.Time
 	nodeWorkerCanary releaseguardian.CandidateCanaryVerifier
+	drainCursor      string // owned by the group's reconciliation ticker
 }
 
 type heldAuthorityLease struct {

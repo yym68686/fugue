@@ -84,6 +84,9 @@ func (store *AuthorityStore) claimNodeWorker(ctx context.Context, j edgegroupfro
 	if err := store.RequireNoActivatedTransition(ctx, group); err != nil {
 		return NodeWorkerFence{}, err
 	}
+	if err := store.requireIdleNode(ctx, j); err != nil {
+		return NodeWorkerFence{}, err
+	}
 	if _, retired, err := store.ReadNodeWorkerResult(ctx, j); err != nil || retired {
 		return NodeWorkerFence{}, errors.Join(errors.New("terminal node Worker journal cannot be claimed again"), err)
 	}

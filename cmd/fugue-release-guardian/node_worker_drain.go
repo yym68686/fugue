@@ -17,6 +17,54 @@ import (
 	"fugue/internal/releaseguardian"
 )
 
+// A retained drain has no write authority on the Front. Read the existing
+// grant without renewing it. Only quiet completion needs the group lease.
+func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, store *releaseguardian.AuthorityStore) (handled bool, change string, resultErr error) {
+	group := a.config.GroupID
+	d, cursor, err := store.NextRetainedDrain(ctx, group, a.drainCursor)
+	a.drainCursor = cursor
+	if err != nil || d == nil {
+		return err != nil, "", err
+	}
+	var forced uint64
+	var r nodeWorkerRuntime
+	if !d.Recorded() {
+		r, err = a.observeNodeWorkerRuntime(ctx, d.Journal, true, true)
+		if err != nil {
+			return true, "", err
+		}
+		var done bool
+		forced, done, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), d.Grant)
+		if err != nil || !done {
+			return true, "", err
+		}
+	}
+	lease, err := a.acquireLease(ctx)
+	if err != nil {
+		return true, "", err
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		resultErr = errors.Join(resultErr, lease.release(cleanup))
+	}()
+	if _, active, err := store.LoadNodeWorker(ctx, group); err != nil || active {
+		return true, "", err
+	}
+	if err := store.RequireNoActivatedTransition(ctx, group); err != nil {
+		return true, "", err
+	}
+	if !d.Recorded() {
+		if err := a.proveNodeWorkerDrainServing(ctx, d.Journal, d.Result.Activation, r, false); err != nil {
+			return true, "", err
+		}
+	}
+	if err := store.CompleteRetainedDrain(ctx, *d, forced, a.now()); err != nil {
+		return true, "", err
+	}
+	return true, "completed_retained_drain", nil
+}
+
 func (a *frontAuthorityActivator) refreshNodeWorkerDrain(ctx context.Context, store *releaseguardian.AuthorityStore,
 	fence releaseguardian.NodeWorkerFence, result releaseguardian.NodeWorkerResult) (bool, error) {
 	j := fence.Journal
