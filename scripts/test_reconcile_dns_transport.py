@@ -65,16 +65,18 @@ class TransportTests(unittest.TestCase):
         config = transport.load_config(root / 'deploy/environments/production/dns-transport/transport.json')
 
         def placement(slot):
-            manifest = json.loads((resources / ('edge-client-dns-de-' + slot) / 'resources.json').read_text())
+            directory = resources / ('edge-client-dns-de-' + slot)
+            manifest = json.loads((directory / 'resources.json').read_text())
+            diagnostic = (directory / 'passive-asn-backend-stage.json').is_file()
             expected = {'DaemonSet', 'ServiceAccount'}
-            if slot in ('f', 'g'):
+            if diagnostic:
                 # Diagnostic ingress must select this Pod only and must not
                 # introduce a listener or a rollback target.
                 expected.add('NetworkPolicy')
             self.assertEqual({item['kind'] for item in manifest['items']}, expected)
             self.assertEqual(len(manifest['items']), len(expected))
             ds = next(item for item in manifest['items'] if item['kind'] == 'DaemonSet')
-            if slot in ('f', 'g'):
+            if diagnostic:
                 policy = next(item for item in manifest['items'] if item['kind'] == 'NetworkPolicy')
                 self.assertEqual(policy['metadata']['name'], ds['metadata']['name'] + '-asn-observation')
                 self.assertEqual(policy['spec']['podSelector'], ds['spec']['selector'])

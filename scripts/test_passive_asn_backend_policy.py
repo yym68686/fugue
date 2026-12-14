@@ -5,12 +5,21 @@ import unittest
 
 from scripts import passive_asn_backend_policy as network
 from scripts import prepare_passive_asn_server_diagnostics as wiring
+from scripts.test_prepare_passive_asn_server_diagnostics import fixture
 
 
 class BackendPolicyTest(unittest.TestCase):
     def setUp(self):
-        original = json.loads(Path("deploy/releases/edge-client-dns-de-h/resources.json").read_text())
+        original = fixture()
         workload = next(obj for obj in original["items"] if obj["kind"] == "DaemonSet")
+        labels = {"app.kubernetes.io/component": "test-edge"}
+        spec = workload["spec"]
+        spec["selector"]["matchLabels"] = labels
+        spec["template"]["metadata"]["labels"] = labels
+        spec["template"]["spec"]["containers"][0]["ports"].extend([
+            {"protocol": "TCP", "containerPort": 53},
+            {"protocol": "TCP", "containerPort": 7834},
+        ])
         meta = workload["metadata"]
         meta["uid"] = "disposable-backend-uid"
         result = wiring.prepare(original, kind="DaemonSet", workload=meta["name"], container="dns", role="dns", account=meta["name"], renewer_image="registry.example/identity@sha256:" + "a" * 64, trust="public-diagnostic-roots", origin=f"https://fugue-observation-identity.{meta['namespace']}.svc:8443")
@@ -23,7 +32,22 @@ class BackendPolicyTest(unittest.TestCase):
     def policy(self, selector, **spec):
         return {"metadata": {"namespace": self.pod["metadata"]["namespace"]}, "spec": {"podSelector": selector, **spec}}
 
-    def test_real_dns_template_retains_public_ports_and_restricts_only_diagnostics(self):
+    def test_staged_dns_policies_match_the_actual_serving_templates(self):
+        stages = sorted(Path("deploy/releases").glob("edge-client-dns-*/passive-asn-backend-stage.json"))
+        self.assertTrue(stages)
+        for stage in stages:
+            with self.subTest(component=stage.parent.name):
+                items = json.loads(stage.with_name("resources.json").read_text())["items"]
+                workload, = [obj for obj in items if obj["kind"] == "DaemonSet"]
+                meta = workload["metadata"]
+                meta["uid"] = "disposable-backend-uid"
+                pod = deepcopy(self.pod)
+                pod["metadata"].update(namespace=meta["namespace"], labels=workload["spec"]["template"]["metadata"]["labels"])
+                pod["metadata"]["ownerReferences"][0]["name"] = meta["name"]
+                expected = network.plan(workload, [], [pod], role="dns")
+                self.assertEqual([obj for obj in items if obj["kind"] == "NetworkPolicy"], [expected])
+
+    def test_dns_template_retains_public_ports_and_restricts_only_diagnostics(self):
         spec = self.plan()["spec"]
         self.assertEqual(spec["policyTypes"], ["Ingress"])
         self.assertNotIn("egress", spec)
