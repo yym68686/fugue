@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"time"
 
@@ -313,17 +312,9 @@ func (a *frontAuthorityActivator) readLocalWorkerActiveProof(ctx context.Context
 	if err := a.verifyWorkerHealth(ctx, j, worker, bundle); err != nil {
 		return routeprobe.Proof{}, err
 	}
-	listener, err := nodeWorkerLocalCanaryListener(j, worker)
-	if err != nil {
-		return routeprobe.Proof{}, err
-	}
-	address, err := netip.ParseAddrPort(listener)
-	if err != nil {
-		return routeprobe.Proof{}, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	socket, err := routeprobe.OpenWorkerTLS(ctx, address, a.config.RouteHost, candidateTLSRootCAs)
+	socket, err := routeprobe.OpenWorkerTLS(ctx, worker.probe, a.config.RouteHost, candidateTLSRootCAs)
 	if err != nil {
 		return routeprobe.Proof{}, err
 	}
@@ -391,7 +382,7 @@ func (a *frontAuthorityActivator) verifyWorkerHealth(ctx context.Context, j edge
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var h authorityWorkerHealth
-	if err := readAuthorityRuntimeJSON(probeCtx, repairHealthEndpoint(worker.pod.Status.PodIP, workerHealthPort, "/healthz"), &h); err != nil ||
+	if err := readAuthorityRuntimeJSON(probeCtx, repairHealthEndpoint(worker.probe.Addr().String(), workerHealthPort, "/healthz"), &h); err != nil ||
 		!preparedWorkerPublicationReady(h, releaseguardian.FrontAuthorityTarget{GroupID: j.Recipient.Group, FrontBundleGeneration: bundle}) ||
 		h.CaddyLastError != "" || h.StaleCache == nil || *h.StaleCache || h.MaxStaleExceeded || !a.now().Add(10*time.Second).Before(h.BundleValidUntil) {
 		return errors.Join(errors.New("Caddy did not apply a fresh signed route publication"), err)
@@ -405,38 +396,11 @@ func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, 
 	if err := a.verifyWorkerHealth(probeCtx, j, worker, bundle); err != nil {
 		return err
 	}
-	listener, err := nodeWorkerLocalCanaryListener(j, worker)
-	if err != nil {
-		return err
-	}
-	code, payload, _, err := requestCandidateRoute(probeCtx, listener, a.config.RouteHost, a.config.RoutePath)
+	code, payload, _, err := requestCandidateRoute(probeCtx, worker.probe.String(), a.config.RouteHost, a.config.RoutePath)
 	if err != nil || code != http.StatusOK || shaDigest(payload) != a.config.RouteBodyDigest {
 		return errors.Join(errors.New("exact Worker listener did not pass the established TLS route canary"), err)
 	}
 	return nil
-}
-
-// Verify an overlap Worker from the cluster network. Dialing the node's
-// public hostPort from another node can SNAT the Guardian, bypassing Pod
-// identity at the candidate's ingress policy. Keep hostPort verification in
-// the runtime ownership check and the independent ingress connection proofs.
-func nodeWorkerLocalCanaryListener(j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess) (string, error) {
-	uid := string(worker.pod.UID)
-	overlap := (j.OverlapPredecessor && uid == j.PredecessorWorkerUID) || (!j.FixedTransport && uid == j.CandidateWorkerUID)
-	if !overlap {
-		return worker.target, nil
-	}
-	listener, err := netip.ParseAddrPort(worker.target)
-	if err != nil || listener.Port() != 38443 {
-		return "", errors.New("independent Worker does not own the registered overlap listener")
-	}
-	ip, err := netip.ParseAddr(worker.pod.Status.PodIP)
-	hostIP, hostErr := netip.ParseAddr(worker.pod.Status.HostIP)
-	if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" ||
-		hostErr != nil || ip == hostIP.Unmap() || worker.pod.Spec.HostNetwork {
-		return "", errors.New("independent Worker has no isolated Pod listener")
-	}
-	return netip.AddrPortFrom(ip, listener.Port()).String(), nil
 }
 
 func (a *frontAuthorityActivator) verifyNodeWorkerWitness(ctx context.Context, store *releaseguardian.AuthorityStore, j edgegroupfront.NodeWorkerJournal,

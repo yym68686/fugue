@@ -31,7 +31,10 @@ type nodeWorkerFrontHealth struct {
 type nodeWorkerProcess struct {
 	pod             corev1.Pod
 	edgeID, caddyID string
-	target          string
+	// The Front owns the node listener. Guardian verifies the same Caddy
+	// process over the Pod network so the ingress policy sees its identity.
+	target string
+	probe  netip.AddrPort
 }
 
 type nodeWorkerRuntime struct {
@@ -496,13 +499,25 @@ func observeNodeWorkerProcess(pods []corev1.Pod, front corev1.Pod, wantedUID str
 	if err != nil || caddyErr != nil {
 		return out, errors.Join(err, caddyErr)
 	}
-	return nodeWorkerProcess{pod: *owner, edgeID: e, caddyID: c, target: netip.AddrPortFrom(host, port).String()}, nil
+	ip, err := netip.ParseAddr(owner.Status.PodIP)
+	if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" || ip == host.Unmap() || owner.Spec.HostNetwork {
+		return out, errors.New("Worker has no isolated Pod listener")
+	}
+	return nodeWorkerProcess{
+		pod: *owner, edgeID: e, caddyID: c,
+		target: netip.AddrPortFrom(host, port).String(),
+		probe:  netip.AddrPortFrom(ip, port),
+	}, nil
+}
+
+func (p nodeWorkerProcess) sameBinding(other nodeWorkerProcess) bool {
+	return p.pod.UID == other.pod.UID && p.pod.ResourceVersion == other.pod.ResourceVersion &&
+		p.edgeID == other.edgeID && p.caddyID == other.caddyID && p.target == other.target && p.probe == other.probe
 }
 
 func (r nodeWorkerRuntime) sameBinding(other nodeWorkerRuntime, needCandidate bool) bool {
 	return r.node == other.node && r.nodeRV == other.nodeRV && reflect.DeepEqual(r.service, other.service) && reflect.DeepEqual(r.slices, other.slices) &&
 		reflect.DeepEqual(r.probe, other.probe) && reflect.DeepEqual(r.probeSlices, other.probeSlices) &&
 		r.front.UID == other.front.UID && r.front.ResourceVersion == other.front.ResourceVersion &&
-		r.prior.pod.UID == other.prior.pod.UID && r.prior.pod.ResourceVersion == other.prior.pod.ResourceVersion && r.prior.edgeID == other.prior.edgeID && r.prior.caddyID == other.prior.caddyID &&
-		(!needCandidate || r.next.pod.UID == other.next.pod.UID && r.next.pod.ResourceVersion == other.next.pod.ResourceVersion && r.next.edgeID == other.next.edgeID && r.next.caddyID == other.next.caddyID)
+		r.prior.sameBinding(other.prior) && (!needCandidate || r.next.sameBinding(other.next))
 }
