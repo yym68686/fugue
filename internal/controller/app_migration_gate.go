@@ -212,7 +212,7 @@ func (s *Service) verifyManagedAppMigrationCutover(ctx context.Context, op model
 		if managed.Spec.AppSpec.Replicas != 0 || managed.Status.DesiredReplicas != 0 || managed.Status.ReadyReplicas != 0 {
 			invariants = append(invariants, "disabled_managed_app_not_zero")
 		}
-		if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0 || !managedAppOrphanDeploymentAtZero(deployment, true) {
+		if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0 || !managedDeploymentStatusAtZero(deployment, true) {
 			invariants = append(invariants, "disabled_deployment_not_zero")
 		}
 		pods, podsErr := client.listPodsBySelector(readCtx, namespace, managedAppPodLabelSelector(app))

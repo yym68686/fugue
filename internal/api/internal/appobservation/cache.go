@@ -154,6 +154,7 @@ type Evidence struct {
 	DeploymentObservedGeneration int64
 	DeploymentImageDigest        string
 	DeploymentReplicas           int
+	WorkloadStopPending          bool
 	DeploymentUpdatedReplicas    int
 	DeploymentReadyReplicas      int
 	DeploymentAvailableReplicas  int

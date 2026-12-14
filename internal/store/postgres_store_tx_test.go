@@ -281,6 +281,6 @@ WHERE id = $1
 		WithArgs(serviceID, &serviceStartedAt, &serviceReadyAt, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	testkit.NoErr(t, s.pgSyncManagedAppRuntimeStatus(appID, &releaseStartedAt, &releaseReadyAt, []ManagedBackingServiceRuntimeStatus{{ServiceID: serviceID, CurrentRuntimeStartedAt: &serviceStartedAt, CurrentRuntimeReadyAt: &serviceReadyAt}}))
+	testkit.NoErr(t, s.SyncManagedAppObservedStatus(appID, "error", 0, "blocked", &releaseStartedAt, &releaseReadyAt, []ManagedBackingServiceRuntimeStatus{{ServiceID: serviceID, CurrentRuntimeStartedAt: &serviceStartedAt, CurrentRuntimeReadyAt: &serviceReadyAt}}))
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

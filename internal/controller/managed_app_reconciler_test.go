@@ -2126,15 +2126,15 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 
 func TestManagedAppOrphanDeploymentAtZeroRequiresObservedZeroStatus(t *testing.T) {
 	t.Parallel()
-	testkit.Require(t, managedAppOrphanDeploymentAtZero(kubeDeployment{}, false), "expected a missing deployment to count as zero")
+	testkit.Require(t, managedDeploymentStatusAtZero(kubeDeployment{}, false), "expected a missing deployment to count as zero")
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 1
-	testkit.Require(t, !managedAppOrphanDeploymentAtZero(deployment, true), "expected stale deployment status to remain transitional")
+	testkit.Require(t, !managedDeploymentStatusAtZero(deployment, true), "expected stale deployment status to remain transitional")
 	deployment.Status.ObservedGeneration = 2
-	testkit.Require(t, managedAppOrphanDeploymentAtZero(deployment, true), "expected fully observed zero deployment status")
+	testkit.Require(t, managedDeploymentStatusAtZero(deployment, true), "expected fully observed zero deployment status")
 	deployment.Status.ReadyReplicas = 1
-	testkit.Require(t, !managedAppOrphanDeploymentAtZero(deployment, true), "expected any ready replica to block orphan adoption marker")
+	testkit.Require(t, !managedDeploymentStatusAtZero(deployment, true), "expected any ready replica to block orphan adoption marker")
 }
 
 func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T) {
@@ -2354,7 +2354,7 @@ func TestCurrentZeroDowntimeBlockSkipsCleanupWithoutFreshReadyProof(t *testing.T
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: namespace}
 	service := &Service{Logger: log.New(io.Discard, "", 0)}
-	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
+	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, runtime.ManagedAppObject{}, app))
 }
 
 func TestPostgresAvailabilityMessagePreservesIndependentBlockers(t *testing.T) {

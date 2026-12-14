@@ -200,7 +200,8 @@ func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now t
 		switch {
 		case observed.Reason == "billing_pause_unknown":
 			return model.EdgeRouteStatusUnavailable, observed.Message
-		case observed.Phase == "pausing" || observed.Phase == "paused_for_billing":
+		case observed.Phase == "pausing" || observed.Phase == "paused_for_billing" ||
+			observed.Phase == "stopping" || observed.Phase == "stop_blocked":
 			return model.EdgeRouteStatusDisabled, observed.Message
 		}
 	}

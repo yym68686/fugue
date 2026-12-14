@@ -49,6 +49,7 @@ func newManagedAppStatusCache(ttl, refreshTimeout time.Duration) managedAppStatu
 type managedAppKubeSnapshot struct {
 	namespaces              map[string]struct{}
 	deployments             map[string]kubeDeploymentRuntimeEvidence
+	activeWorkloads         map[string]bool
 	services                map[string]struct{}
 	serviceDetails          map[string]kubeServiceRuntimeEvidence
 	releaseEndpointSlices   map[string][]kubeEndpointSliceEvidence
@@ -72,6 +73,32 @@ type kubeEndpointsEvidence struct {
 }
 type kubeEndpointSliceEvidence = releaseproof.EndpointSlice
 type kubeDeploymentRuntimeEvidence = releaseproof.Deployment
+
+// Index all revisions once. A candidate can outlive the selected Deployment.
+// Its presence vetoes a completed stop but never proves the selected image ready.
+func (s *managedAppKubeSnapshot) recordDeployment(d kubeDeploymentRuntimeEvidence) {
+	s.deployments[kubeNamespacedKey(d.Metadata.Namespace, d.Metadata.Name)] = d
+	labels := d.Spec.Template.Metadata.Labels
+	appID, tenantID := labels[runtime.FugueLabelAppID], labels[runtime.FugueLabelTenantID]
+	if appID == "" || tenantID == "" || labels[runtime.FugueLabelAppWorkload] != d.Metadata.Name ||
+		d.Metadata.Namespace != runtime.NamespaceForTenant(tenantID) {
+		return
+	}
+	if deploymentStopped(d) {
+		return
+	}
+	if s.activeWorkloads == nil {
+		s.activeWorkloads = make(map[string]bool)
+	}
+	s.activeWorkloads[kubeNamespacedKey(tenantID, appID)] = true
+}
+
+func deploymentStopped(d kubeDeploymentRuntimeEvidence) bool {
+	return d.Spec.Replicas != nil && *d.Spec.Replicas == 0 && d.Metadata.Generation > 0 &&
+		d.Status.ObservedGeneration == d.Metadata.Generation && d.Status.Replicas == 0 &&
+		d.Status.ReadyReplicas == 0 && d.Status.UpdatedReplicas == 0 && d.Status.AvailableReplicas == 0
+}
+
 type kubeEndpointRuntimeEvidence struct {
 	Present           bool
 	ReadyAddresses    int
@@ -325,7 +352,7 @@ func (c *managedAppStatusClient) readRuntimeSnapshot(ctx context.Context) (manag
 		if strings.TrimSpace(deployment.Metadata.Name) == "" || strings.TrimSpace(deployment.Metadata.Namespace) == "" {
 			return managedAppKubeSnapshot{}, fmt.Errorf("decode kubernetes deployment: metadata name/namespace is missing")
 		}
-		snapshot.deployments[kubeNamespacedKey(deployment.Metadata.Namespace, deployment.Metadata.Name)] = deployment
+		snapshot.recordDeployment(deployment)
 	}
 	for _, item := range serviceItems {
 		if strings.TrimSpace(item.Metadata.Name) == "" || strings.TrimSpace(item.Metadata.Namespace) == "" {
@@ -597,6 +624,7 @@ func (s *Server) applyManagedAppObservationWithPause(app model.App, entry manage
 		PhysicalReplicas:        entry.Evidence.PhysicalReplicas,
 		ServingReplicas:         entry.Evidence.ServingReplicas,
 		PhysicalDesiredReplicas: entry.Evidence.PhysicalDesiredReplicas,
+		WorkloadStopPending:     entry.Evidence.WorkloadStopPending,
 		ImagePresent:            entry.Evidence.ImagePresent,
 		ImageRef:                entry.Evidence.ImageRef,
 		CurrentRuntimeID:        entry.Evidence.CurrentRuntimeID,
@@ -869,7 +897,6 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 	// still authoritative for generation, while child names must remain tied
 	// to the app being observed.
 	serviceRequired := model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec)
-	deploymentRequired := app.Spec.Replicas > 0 || strings.TrimSpace(app.Spec.Image) != ""
 	canonicalServiceName := runtime.RuntimeAppServiceName(app)
 	canonicalDeploymentName := runtime.RuntimeAppResourceName(app)
 	serviceName := canonicalServiceName
@@ -898,7 +925,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 	serviceKey := kubeNamespacedKey(namespace, serviceName)
 	deploymentKey := kubeNamespacedKey(namespace, deploymentName)
 
-	if serviceRequired {
+	if serviceRequired || snapshot.endpointSlices[serviceKey].Present || snapshot.endpoints[serviceKey].Present {
 		_, serviceExists := snapshot.services[serviceKey]
 		servicePresent := serviceExists
 		evidence.ServicePresent = &servicePresent
@@ -922,8 +949,12 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 		evidence.EndpointReady = &endpointReady
 	}
 	deploymentImageMatches := false
-	if deploymentRequired {
-		deployment, deploymentExists := snapshot.deployments[deploymentKey]
+	// A stopped spec may no longer carry an image. Still observe any
+	// remaining Deployment from the same complete namespace snapshot.
+	deployment, deploymentExists := snapshot.deployments[deploymentKey]
+	evidence.WorkloadStopPending = snapshot.activeWorkloads[kubeNamespacedKey(app.TenantID, app.ID)] ||
+		(deploymentExists && !deploymentStopped(deployment))
+	if deploymentExists || app.Spec.Replicas > 0 || strings.TrimSpace(app.Spec.Image) != "" {
 		physicalDesired := 0
 		physicalReady := 0
 		servingReady := 0

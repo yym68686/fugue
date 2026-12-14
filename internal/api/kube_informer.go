@@ -240,7 +240,7 @@ func buildManagedAppKubeSnapshotFromCore(
 		if dep == nil || strings.TrimSpace(dep.Name) == "" || strings.TrimSpace(dep.Namespace) == "" {
 			continue
 		}
-		snapshot.deployments[kubeNamespacedKey(dep.Namespace, dep.Name)] = convertDeploymentToRuntimeEvidence(dep)
+		snapshot.recordDeployment(convertDeploymentToRuntimeEvidence(dep))
 	}
 	for _, svc := range services {
 		if svc == nil || strings.TrimSpace(svc.Name) == "" || strings.TrimSpace(svc.Namespace) == "" {

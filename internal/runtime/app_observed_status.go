@@ -50,6 +50,7 @@ type AppRuntimeObservation struct {
 	PhysicalReplicas        *int
 	ServingReplicas         *int
 	PhysicalDesiredReplicas *int
+	WorkloadStopPending     bool
 	ImagePresent            *bool
 	ImageRef                string
 	CurrentRuntimeID        string
@@ -133,12 +134,17 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 	status.ImagePresent = cloneBoolPointer(evidence.ImagePresent)
 	status.ImageRef = strings.TrimSpace(evidence.ImageRef)
 	status.InvariantViolations = append([]string(nil), evidence.InvariantViolations...)
+	// Updated replicas can be zero while the old cohort is still running.
+	// Neither a user stop nor a billing hold can discard that evidence.
+	stopPending := evidence.WorkloadStopPending || intPointerAtLeast(status.PhysicalDesired, 1) ||
+		intPointerAtLeast(status.PhysicalReplicas, 1) || intPointerAtLeast(status.ServingReplicas, 1) ||
+		boolPointerIsTrue(status.EndpointReady)
 	if evidence.BillingPausePhase != "" {
 		status.Phase = "pausing"
 		status.Reason = "billing_pause_pending"
 		status.Message = "stopping workload for billing"
 		status.ReadyReplicas = cloneIntPointer(evidence.ServingReplicas)
-		if evidence.BillingPausePhase == model.BillingWorkloadPaused && !intPointerAtLeast(status.PhysicalReplicas, 1) && !intPointerAtLeast(status.ServingReplicas, 1) && !intPointerAtLeast(status.PhysicalDesired, 1) && !boolPointerIsTrue(status.EndpointReady) {
+		if evidence.BillingPausePhase == model.BillingWorkloadPaused && !stopPending {
 			ready := 0
 			status.ReadyReplicas = &ready
 			status.Phase = "paused_for_billing"
@@ -157,6 +163,25 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 		return status
 	}
 	if app.Spec.Replicas == 0 {
+		if stopPending {
+			managed := evidence.ManagedApp
+			status.Generation = managed.Metadata.Generation
+			status.ObservedGeneration = managed.Status.ObservedGeneration
+			status.ReadyReplicas = cloneIntPointer(status.ServingReplicas)
+			if status.ReadyReplicas == nil {
+				status.ReadyReplicas = cloneIntPointer(status.PhysicalReplicas)
+			}
+			status.Phase = "stopping"
+			status.Reason = "workload_stop_pending"
+			status.Message = "waiting for deployment and endpoints to stop"
+			if status.Generation > 0 && status.ObservedGeneration == status.Generation &&
+				managed.Spec.AppSpec.Replicas == 0 && managed.Status.Phase == ManagedAppPhaseError {
+				status.Phase = "stop_blocked"
+				status.Reason = "workload_stop_blocked"
+				status.Message = firstObservedStatusMessage(managed.Status.Message, "workload stop is blocked")
+			}
+			return status
+		}
 		ready := 0
 		status.Phase = "disabled"
 		status.ReadyReplicas = &ready

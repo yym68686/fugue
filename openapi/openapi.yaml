@@ -25733,8 +25733,8 @@ components:
           description: Fresh Deployment ready/available replicas across the serving and target revisions. This is availability evidence, not proof that the desired release has converged. During a same-runtime rollout Edge may retain a previously serving route only with positive endpoint, namespace, service and image evidence; desired deployment readiness remains independent.
         phase:
           type: string
-          enum: [deployed, deploying, disabled, pausing, paused_for_billing, deleting, failed, unavailable, unknown]
-          description: A billing hold is pausing until the controller confirms the stop. A confirmed stop remains paused_for_billing until explicit resume. Neither state grants authority to start a workload.
+          enum: [deployed, deploying, disabled, stopping, stop_blocked, pausing, paused_for_billing, deleting, failed, unavailable, unknown]
+          description: A user stop with remaining Deployment replicas, a positive Deployment target or a ready endpoint is stopping. A current ManagedApp error with the same evidence reports stop_blocked. Both keep routes disabled and preserve observed replica counts. A billing hold is pausing until the controller confirms the stop and no live evidence contradicts it. A confirmed hold remains paused_for_billing until explicit resume. None of these states grants authority to start a workload.
         runtime_id:
           type: string
         serving_release_id:

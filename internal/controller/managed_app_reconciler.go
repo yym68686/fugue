@@ -967,7 +967,7 @@ func (s *Service) syncManagedAppObservedStatus(
 		}
 	}
 	s.sampleManagedAppReadyEndpoints(ctx, client, namespace, app, status)
-	if err := s.Store.SyncManagedAppObservedStatus(app.ID, status.Phase, status.ReadyReplicas, status.Message, managedStatusTimePointer(status.CurrentReleaseStartedAt), managedStatusTimePointer(status.CurrentReleaseReadyAt), backingServiceRuntimeStatuses(status.BackingServices)); err != nil {
+	if err := s.syncAppRuntimeStatus(app.ID, status); err != nil {
 		return fmt.Errorf("sync managed app runtime status for %s: %w", app.ID, err)
 	}
 	if recoverStoredBaseline && managedAppStatusReady(status, app) {
@@ -1584,7 +1584,7 @@ func (s *Service) managedAppOrphanWorkloadAtZero(
 	if err != nil {
 		return false, fmt.Errorf("read deployment %s/%s: %w", namespace, resourceName, err)
 	}
-	if !managedAppOrphanDeploymentAtZero(deployment, found) {
+	if !managedDeploymentStatusAtZero(deployment, found) {
 		return false, nil
 	}
 	pods, err := client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(app))
@@ -1607,7 +1607,7 @@ func (s *Service) managedAppOrphanWorkloadAtZero(
 	return true, nil
 }
 
-func managedAppOrphanDeploymentAtZero(deployment kubeDeployment, found bool) bool {
+func managedDeploymentStatusAtZero(deployment kubeDeployment, found bool) bool {
 	if !found {
 		return true
 	}
@@ -1654,10 +1654,6 @@ func patchManagedAppErrorStatus(ctx context.Context, client *kubeClient, namespa
 }
 
 func patchManagedAppZeroDowntimeBlockedStatus(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, app model.App, cause error) error {
-	return (&Service{}).patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx, client, namespace, managed, app, cause)
-}
-
-func (s *Service) patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, app model.App, cause error) error {
 	status := managedAppBaseStatus(managed, app)
 	status.Phase = runtime.ManagedAppPhaseError
 	status.Message = strings.TrimSpace(cause.Error())
@@ -1687,24 +1683,53 @@ func (s *Service) patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx 
 	if err := client.patchManagedAppStatus(ctx, namespace, managed.Metadata.Name, status); err != nil {
 		return fmt.Errorf("%w (also failed to patch zero-downtime blocked status: %v)", cause, err)
 	}
-	// The blocked path intentionally leaves the last serving replica intact,
-	// but historically returned before copying that observed fact to the
-	// durable App row.  Dependents then saw phase=unknown and refused to start
-	// even though Kubernetes still had a ready endpoint.
-	if s != nil && s.Store != nil {
-		if err := s.Store.SyncManagedAppObservedStatus(
-			app.ID,
-			status.Phase,
-			status.ReadyReplicas,
-			status.Message,
-			managedStatusTimePointer(status.CurrentReleaseStartedAt),
-			managedStatusTimePointer(status.CurrentReleaseReadyAt),
-			backingServiceRuntimeStatuses(status.BackingServices),
-		); err != nil {
-			return fmt.Errorf("%w (also failed to sync observed app status: %v)", cause, err)
-		}
-	}
+	// The next pass projects the count after observing the retained workload.
 	return cause
+}
+
+func (s *Service) syncAppRuntimeStatus(id string, status runtime.ManagedAppStatus) error {
+	return s.Store.SyncManagedAppObservedStatus(id, status.Phase, status.ReadyReplicas, status.Message,
+		managedStatusTimePointer(status.CurrentReleaseStartedAt), managedStatusTimePointer(status.CurrentReleaseReadyAt),
+		backingServiceRuntimeStatuses(status.BackingServices))
+}
+
+func blockedReleaseReadiness(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, app model.App, d kubeDeployment) (int, bool, error) {
+	owner := runtime.ManagedAppOwnerReference(managed)
+	labels := d.Spec.Template.Metadata.Labels
+	if owner == nil || managed.Metadata.ResourceVersion == "" || managed.Metadata.DeletionTimestamp != "" ||
+		managed.Metadata.Generation <= 0 || managed.Metadata.Name != runtime.ManagedAppResourceName(app) ||
+		managed.Spec.AppID != app.ID || managed.Spec.TenantID != app.TenantID ||
+		managed.Metadata.Namespace != namespace || len(d.Metadata.OwnerReferences) != 1 ||
+		d.Metadata.OwnerReferences[0] != *owner || d.Metadata.UID == "" || d.Metadata.DeletionTimestamp != "" ||
+		d.Metadata.Generation <= 0 || d.Status.ObservedGeneration != d.Metadata.Generation ||
+		d.Metadata.Name != runtime.RuntimeAppResourceName(app) || d.Metadata.Namespace != namespace ||
+		labels[runtime.FugueLabelAppID] != app.ID || labels[runtime.FugueLabelTenantID] != app.TenantID ||
+		d.Spec.Replicas == nil || d.Metadata.Annotations[safeCanonicalHandoffAnnotation] != "" {
+		return 0, false, nil
+	}
+	if *d.Spec.Replicas == 0 && managedDeploymentStatusAtZero(d, true) {
+		if managed.Status.ReadyReplicas == 0 && app.Status.CurrentReplicas == 0 && app.Status.Phase == "failed" {
+			return 0, false, nil
+		}
+		// Include noncanonical revisions. An active Pod or endpoint keeps
+		// this negative observation from superseding the retained count.
+		pods, err := client.listPodSnapshotBySelector(ctx, namespace, runtime.FugueLabelAppID+"="+app.ID)
+		if err != nil || len(pods.Items) != 0 {
+			return 0, false, err
+		}
+		ready, err := liveManagedAppHasReadyEndpoint(ctx, client, namespace, app)
+		return 0, err == nil && !ready, err
+	}
+	key := managed.Status.CurrentReleaseKey
+	if key == "" || d.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] != key ||
+		d.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] != key ||
+		*d.Spec.Replicas != app.Spec.Replicas || d.Status.Replicas != app.Spec.Replicas ||
+		!managedDeploymentStatusReady(d, app.Spec.Replicas) {
+		return 0, false, nil
+	}
+	// This path can corroborate an existing retained count. Establishing a
+	// new positive baseline belongs to ordinary rollout verification.
+	return app.Spec.Replicas, managed.Status.ReadyReplicas == app.Spec.Replicas, nil
 }
 
 func managedAppZeroDowntimeBlockedStatusCurrent(status runtime.ManagedAppStatus) bool {
@@ -1730,46 +1755,25 @@ func (s *Service) reconcileManagedAppZeroDowntimeBlock(
 	cause error,
 ) error {
 	if managed.Status.ObservedGeneration != managed.Metadata.Generation || !managedAppZeroDowntimeBlockedStatusCurrent(managed.Status) {
-		return s.patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx, client, namespace, managed, app, cause)
+		return patchManagedAppZeroDowntimeBlockedStatus(ctx, client, namespace, managed, app, cause)
 	}
-	return s.reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(ctx, client, namespace, managed, app)
+	return s.reconcileCurrentManagedAppZeroDowntimeBlock(ctx, client, namespace, managed, app)
 }
 
-// reconcileCurrentManagedAppZeroDowntimeBlock keeps the durable blocked status
+// reconcileCurrentManagedAppZeroDowntimeBlock keeps the release block
 // unchanged while still allowing bounded housekeeping for the last known-good
 // workload. The blocked-status fast path otherwise returns before the normal
 // observed-status reconciliation and can retain old Evicted pods forever.
 //
-// A fresh, complete Deployment readiness proof is required on every call. A
-// missing, stale, or unhealthy Deployment fails closed without listing or
-// deleting pods; the shared cleanup then re-checks exact Fugue identity,
-// ReplicaSet controller ownership, terminal age, and the observed pod UID.
-func (s *Service) reconcileCurrentManagedAppZeroDowntimeBlock(ctx context.Context, client *kubeClient, namespace string, app model.App) error {
-	return s.reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(ctx, client, namespace, runtime.ManagedAppObject{}, app)
-}
-
-func (s *Service) reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(
+// A zero-count observation can read Pods, but only a complete ready Deployment
+// permits cleanup with its independent identity, ownership, age and UID checks.
+func (s *Service) reconcileCurrentManagedAppZeroDowntimeBlock(
 	ctx context.Context,
 	client *kubeClient,
 	namespace string,
 	managed runtime.ManagedAppObject,
 	app model.App,
 ) error {
-	// Keep the durable App row aligned even when the CR already carries the
-	// same blocked status and this fast path skips the normal reconcile.
-	if s != nil && s.Store != nil && strings.TrimSpace(managed.Metadata.Name) != "" {
-		if err := s.Store.SyncManagedAppObservedStatus(
-			app.ID,
-			managed.Status.Phase,
-			managed.Status.ReadyReplicas,
-			managed.Status.Message,
-			managedStatusTimePointer(managed.Status.CurrentReleaseStartedAt),
-			managedStatusTimePointer(managed.Status.CurrentReleaseReadyAt),
-			backingServiceRuntimeStatuses(managed.Status.BackingServices),
-		); err != nil && s.Logger != nil {
-			s.Logger.Printf("sync observed app status behind current zero-downtime block for %s/%s failed: %v", namespace, managed.Metadata.Name, err)
-		}
-	}
 	deployment, found, err := client.getDeployment(ctx, namespace, runtime.RuntimeAppResourceName(app))
 	if err != nil {
 		if s != nil && s.Logger != nil {
@@ -1777,7 +1781,32 @@ func (s *Service) reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(
 		}
 		return nil
 	}
-	if !found || !managedDeploymentStatusReady(deployment, app.Spec.Replicas) {
+	// A refusal protects the release identity, not a historical ready count.
+	// Do not attribute a different revision to the retained release or erase
+	// a serving candidate based on the canonical Deployment alone.
+	if !found {
+		return nil
+	}
+	ready, proven, err := blockedReleaseReadiness(ctx, client, namespace, managed, app, deployment)
+	if err != nil {
+		return err
+	}
+	if proven && ready != managed.Status.ReadyReplicas {
+		body := map[string]any{
+			"metadata": map[string]string{"uid": managed.Metadata.UID, "resourceVersion": managed.Metadata.ResourceVersion},
+			"status": map[string]int{"readyReplicas": ready},
+		}
+		if _, err := client.doRequest(ctx, http.MethodPatch, managedAppAPIPath(namespace, managed.Metadata.Name)+"/status", "application/merge-patch+json", body, nil); err != nil {
+			return fmt.Errorf("refresh blocked release readiness: %w", err)
+		}
+		managed.Status.ReadyReplicas = ready
+	}
+	if proven && s != nil && s.Store != nil {
+		if err := s.syncAppRuntimeStatus(app.ID, managed.Status); err != nil {
+			return err
+		}
+	}
+	if !managedDeploymentStatusReady(deployment, app.Spec.Replicas) {
 		return nil
 	}
 	pods, err := client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(app))

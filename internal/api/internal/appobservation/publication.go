@@ -39,6 +39,8 @@ func DisableConverged(app model.App, now time.Time) bool {
 		observed.ReadyReplicas == nil || *observed.ReadyReplicas != 0 ||
 		observed.PhysicalReplicas == nil || *observed.PhysicalReplicas != 0 ||
 		observed.PhysicalDesired == nil || *observed.PhysicalDesired != 0 ||
+		(observed.ServingReplicas != nil && *observed.ServingReplicas != 0) ||
+		(observed.EndpointReady != nil && *observed.EndpointReady) ||
 		len(observed.InvariantViolations) > 0 {
 		return false
 	}
