@@ -1,11 +1,11 @@
 {
   "apiVersion": "transport.fugue.dev/v4",
-  "generation": 159,
+  "generation": 161,
   "handoffs": [
     {
-      "address": "15.204.94.71",
-      "previous_revision": "f6c3f727fc0a39c25598accc12bfd90150246f5e",
-      "candidate_revision": "11b171e09ada43a55656c0298d03715bb8d2ce68"
+      "address": "51.38.126.103",
+      "previous_revision": "11b171e09ada43a55656c0298d03715bb8d2ce68",
+      "candidate_revision": "5bfb9c84a3d7ee4e5c9afc79f0190edac9859457"
     }
   ],
   "kind": "DNSLocalTransport",
@@ -15,7 +15,7 @@
       "name": "fugue-dns-transport-de",
       "port": 15353,
       "selector": {
-        "app.kubernetes.io/component": "dns-de-h",
+        "app.kubernetes.io/component": "dns-de-g",
         "app.kubernetes.io/instance": "fugue",
         "app.kubernetes.io/name": "fugue"
       },
@@ -37,7 +37,7 @@
       "name": "fugue-dns-public-de",
       "port": 53,
       "selector": {
-        "app.kubernetes.io/component": "dns-de-h",
+        "app.kubernetes.io/component": "dns-de-g",
         "app.kubernetes.io/instance": "fugue",
         "app.kubernetes.io/name": "fugue"
       },
@@ -56,5 +56,5 @@
     }
   ],
   "namespace": "fugue-system",
-  "rollback_generation": 160
+  "rollback_generation": 162
 }
