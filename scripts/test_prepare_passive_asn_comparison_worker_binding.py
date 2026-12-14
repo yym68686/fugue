@@ -320,3 +320,74 @@ class ComparisonWorkerBindingTest(TestCase):
         for changed in ({'trustUID': 'other'}, {'bindingUIDs': {self.name: 'new'}}, {'podUID': 'first'}, {'previousBindingUID': 'unknown'}, {'generation': 1}):
             with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, 'changed the issuer lineage'):
                 worker_admission.verify_issuer_replacement(before, {**after, **changed}, self.name)
+
+
+class IsolatedDNSAdmissionTest(TestCase):
+    def setUp(self):
+        from scripts import test_check_unselected_dns_roll as dns
+        from contextlib import nullcontext
+
+        self.ds, self.pods, self.services, self.slices = dns.inventory()
+        self.helper = "registry.example/renewer@sha256:" + "a" * 64
+        for obj in (self.ds["spec"]["template"], self.pods[0]):
+            obj["spec"]["containers"].append({"name": "diagnostic-renewer", "image": self.helper})
+        self.pods[0]["status"]["containerStatuses"].append(
+            dict(name="diagnostic-renewer", imageID=self.helper, ready=True, restartCount=0, containerID="runtime://helper"))
+        self.binding = dict(name=dns.DNS, uid=dns.DS_UID, namespace=dns.NS, image=dns.IMAGE, role="dns")
+        self.entries = [(self.binding, self.ds["spec"]["selector"])]
+        self.provision = Mock(config={"namespace": dns.NS})
+        self.provision.get.return_value = self.ds
+        self.provision.kube.side_effect = lambda verb, kind, *args: json.dumps({
+            "items": {"pods": self.pods, "services": self.services, "endpointslices": self.slices}[kind]})
+        self.target = Mock(role="front")
+        self.fleet = {"front": [Mock(workload_uid="admitted-front")], "dns": [Mock(workload_uid="admitted-dns")]}
+        serving = worker_admission.serving
+        self.enterContext(patch.object(serving, "stable_reference", return_value=nullcontext(("primary", 101))))
+        self.resolve = self.enterContext(patch.object(serving, "resolve_targets", return_value=([], [(self.target, 0)])))
+        self.enterContext(patch.object(serving, "observe", return_value=self.fleet))
+        self.enterContext(patch.object(worker_admission, "installed_server", return_value={"revision": "a" * 40}))
+
+    def inventory(self):
+        return worker_admission.standby_dns_inventory(self.provision, self.entries, self.entries, self.helper, ["node"])
+
+    def test_isolation_is_independent_of_diagnostic_comparison(self):
+        with patch.object(worker_admission, "ordinary_front", return_value={"podUID": "ordinary"}):
+            fleet, evidence = self.inventory()
+            self.assertEqual(fleet, self.fleet)
+            self.assertEqual(evidence["ordinaryFronts"], [{"podUID": "ordinary"}])
+            self.assertEqual(evidence["isolatedDNS"][self.binding["name"]]["podUID"], self.pods[0]["metadata"]["uid"])
+            with self.assertRaises(worker_admission.serving.AdmissionGap):
+                worker_admission.serving.discover(self.provision, "primary", 101, self.entries, approved_dns_nodes=["node"])
+            with patch.dict(self.services[0]["spec"], selector={"slot": "standby"}):
+                with self.assertRaisesRegex(ValueError, "selected by a Service"):
+                    self.inventory()
+            with patch.dict(self.slices[0]["endpoints"][0], addresses=[self.pods[0]["status"]["podIP"]]):
+                with self.assertRaisesRegex(ValueError, "EndpointSlice"):
+                    self.inventory()
+            self.fleet["dns"][0].workload_uid = self.binding["uid"]
+            with self.assertRaisesRegex(ProvisionError, "isolated DNS"):
+                self.inventory()
+
+    def test_unbound_dns_and_ambiguous_front_are_rejected(self):
+        for role, count in (("dns", 0), ("front", 2)):
+            self.resolve.return_value = ([], [(Mock(role=role), count)])
+            with self.subTest(role=role), self.assertRaisesRegex(ProvisionError, "ambiguous admission"):
+                self.inventory()
+
+    def test_ordinary_front_must_be_a_distinct_credential_free_process(self):
+        snapshot = dict(daemonSet="other", daemonSetUID="unbound", daemonSetGeneration=2,
+                        pod="pod", podUID="uid", podResourceVersion="4", image="image", diagnosticRenewerPresent=False)
+        spec = dict(containers=[{"name": "edge-front"}], automountServiceAccountToken=False)
+        pod = dict(metadata=dict(uid="uid", resourceVersion="4", labels={"slot": "other"}), spec=spec)
+        workload = dict(metadata=dict(uid="unbound", generation=2), spec=dict(template=deepcopy(pod)))
+        self.provision.get.side_effect = lambda kind, name: {("pod", "pod"):pod, ("daemonset", "other"):workload, ("daemonset", self.binding["name"]):self.ds}[kind,name]
+        with patch.object(worker_admission.serving, "observe_admission_gap", return_value=snapshot):
+            self.assertEqual(self.inventory()[1]["ordinaryFronts"][0]["podUID"], "uid")
+            for obj, change in ((snapshot, dict(diagnosticRenewerPresent=True)),
+                                (snapshot, dict(daemonSetUID=self.binding["uid"])),
+                                (pod["metadata"], dict(resourceVersion="5")),
+                                (pod["metadata"], dict(labels={"app": "dns", "slot": "standby"})),
+                                (spec, dict(automountServiceAccountToken=True)),
+                                (spec, dict(initContainers=[{"name": "extra"}]))):
+                with self.subTest(change=change), patch.dict(obj, change), self.assertRaises((ValueError, ProvisionError)):
+                    self.inventory()

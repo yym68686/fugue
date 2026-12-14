@@ -476,6 +476,14 @@ previous map unchanged. This is not evidence of a diagnostic GET or comparable
 production classification. Those checks must use the backends selected by
 the actual serving Services, not dormant standbys.
 
+When adding isolated DNS servers, verify their terminal releases and
+prove absence from Services, EndpointSlices and host listeners. An existing
+Front without diagnostics must still prove its selected endpoint, current
+release and single, credential-free process. It cannot match any admitted
+identity or selector. Keep this evidence separate and stable across delivery.
+Every serving DNS server and a serving Front must already have diagnostic
+coverage. A full comparison continues to require every serving backend.
+
 Additional dormant backends can be staged after the first admission without
 changing who the issuer trusts. Pin the running issuer revision and image,
 the active immutable binding contents, and the existing admission's renewer

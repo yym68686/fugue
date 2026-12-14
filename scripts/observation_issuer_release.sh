@@ -17,7 +17,8 @@ fence() {
     scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
     scripts/prepare_passive_asn_comparison_issuer.py scripts/test_prepare_passive_asn_comparison_issuer.py \
     scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
-    scripts/prestage_passive_asn_front_accounts.py \
+    scripts/prestage_passive_asn_front_accounts.py scripts/check_unselected_dns_roll.py \
+    scripts/check_passive_asn_backend_stage.py scripts/publish_platform_acme_lease.py \
     scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
     scripts/observation_issuer_release.sh scripts/prepare_passive_asn_comparison_worker_binding.py \
     scripts/test_prepare_passive_asn_comparison_worker_binding.py scripts/verify_passive_asn_comparison.py \

@@ -7,7 +7,9 @@ from pathlib import Path
 import subprocess
 import time
 
+from scripts import check_unselected_dns_roll as standby_dns
 from scripts import deploy_passive_asn_enrollment as issuer
+from scripts.check_passive_asn_backend_stage import verify_token_free_front
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import passive_asn_serving_evidence as serving
 from scripts import prepare_passive_asn_comparison_issuer as comparison
@@ -213,6 +215,83 @@ def verify_stage_inputs(revision, directory, read, *, installed, git_json=None):
             raise ProvisionError("staged Observation Worker inputs changed after the declared rollout")
 
 
+def installed_server(provision, workload, pod, binding, registry):
+    """Bind the exact Pod and its controller to one terminal component receipt."""
+    components = [entry["id"] for entry in registry["components"]
+                  if all(entry.get("workload", {}).get(k) == binding[k]
+                         for k in ("namespace", "kind", "name", "container"))]
+    if len(components) != 1:
+        raise ProvisionError("diagnostic server lacks a unique registered component")
+    meta = workload["metadata"]
+    revision = meta["annotations"]["fugue.pro/production-config-sha"]
+    receipt = verified_artifact(provision, components[0], revision, binding["image"], binding=binding)
+    proof = dict(name=binding["name"], generation=meta["generation"], revision=revision,
+                 receiptDigest=receipt["receiptDigest"], planDigest=receipt["planDigest"])
+    comparison.verify_rotation_release(proof, binding, workload, [pod], {"podUIDs": [pod["metadata"]["uid"]]})
+    return proof
+
+
+def ordinary_front(provision, target, backends, registry):
+    """A single-container Front has no server identity. It still needs positive release evidence."""
+    snapshot = serving.observe_admission_gap(provision, target)
+    name = snapshot["daemonSet"]
+    if snapshot["diagnosticRenewerPresent"] or any(
+            b["uid"] == snapshot["daemonSetUID"] or b["name"] == name for b, _ in backends):
+        raise ProvisionError("a diagnostic Front cannot be treated as unenrolled")
+    pod = provision.get("pod", snapshot["pod"])
+    workload = provision.get("daemonset", name)
+    if (pod["metadata"]["uid"] != snapshot["podUID"]
+            or pod["metadata"]["resourceVersion"] != snapshot["podResourceVersion"]
+            or workload["metadata"]["uid"] != snapshot["daemonSetUID"]
+            or workload["metadata"]["generation"] != snapshot["daemonSetGeneration"]):
+        raise ProvisionError("unenrolled Front changed during verification")
+    for obj in (pod, workload["spec"]["template"]):
+        verify_token_free_front(obj["spec"], "default")
+        if any(all(obj["metadata"]["labels"].get(k) == v for k, v in selector["matchLabels"].items())
+               for _, selector in backends):
+            raise ProvisionError("unenrolled Front overlaps a diagnostic selector")
+    binding = dict(namespace=provision.config["namespace"], kind="DaemonSet", name=name,
+                   container="edge-front", image=snapshot["image"])
+    snapshot["release"] = installed_server(provision, workload, pod, binding, registry)
+    return snapshot
+
+
+def standby_dns_inventory(provision, backends, additions, helper, dns_nodes):
+    """Account for every active Service while enrolling isolated DNS servers only.
+
+    Comparison still requires full diagnostic admission via ready_fleet.
+    """
+    registry = json.loads(Path("deploy/releases/components.json").read_text())
+    with serving.stable_reference(provision) as (primary, reference):
+        targets, gaps = serving.resolve_targets(provision, primary, reference, backends, approved_dns_nodes=dns_nodes)
+        if any(count or target.role != "front" for target, count in gaps):
+            raise ProvisionError("ambiguous admission or missing serving DNS identity")
+        ordinary = [ordinary_front(provision, target, backends, registry) for target, _ in gaps]
+        fleet = serving.observe(provision, targets)
+    pods = json.loads(provision.kube("get", "pods", "-o", "json"))
+    services = json.loads(provision.kube("get", "services", "-o", "json"))
+    slices = json.loads(provision.kube("get", "endpointslices", "-A", "-o", "json"))
+    if any(x.get("metadata", {}).get("continue") for x in (pods, services, slices)):
+        raise ProvisionError("incomplete DNS standby isolation inventory")
+    isolated = {}
+    for binding, _ in additions:
+        if binding["role"] != "dns" or any(p.workload_uid == binding["uid"] for p in fleet["dns"]):
+            raise ProvisionError("only isolated DNS servers may use standby admission")
+        name = binding["name"]
+        workload = provision.get("daemonset", name)
+        owner = {"workload": name, "workloadUID": binding["uid"]}
+        candidates = [p for p in pods["items"] if standby_dns.owned(p, owner)]
+        if len(candidates) != 1:
+            raise ProvisionError("standby DNS requires one exact Pod")
+        pod = candidates[0]
+        config = dict(namespace=binding["namespace"], workload=name, workloadUID=binding["uid"],
+                      generation=workload["metadata"]["generation"], image=binding["image"], podUID=pod["metadata"]["uid"])
+        isolated[name] = standby_dns.verify(config, workload, pods["items"], services["items"], slices["items"],
+                                             diagnostic_renewer_image=helper)
+        isolated[name]["release"] = installed_server(provision, workload, pod, binding, registry)
+    return fleet, {"ordinaryFronts": ordinary, "isolatedDNS": isolated}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("render", "validate", "preflight", "verify"))
@@ -279,9 +358,16 @@ def main():
             if rotation:
                 return comparison.observe_backends(provision, original, extended, server_helper, rotation=rotation)
             _, _, complete = comparison.load_declaration(backend_declaration)
-            _, fleet = serving.ready_fleet(provision, complete, approved_dns_nodes=dns_nodes)
-            return comparison.observe_serving_backends(provision, original, complete, server_helper, fleet,
-                                                       additions=extended)
+            evidence = {}
+            if all(binding["role"] == "dns" for binding, _ in extended):
+                fleet, evidence = standby_dns_inventory(provision, complete, extended, server_helper, dns_nodes)
+            else:
+                _, fleet = serving.ready_fleet(provision, complete, approved_dns_nodes=dns_nodes)
+            verified = comparison.observe_serving_backends(provision, original, complete, server_helper, fleet,
+                                                          additions=extended)
+            # EndpointSlice version pairs are tuples in memory and arrays in CI artifacts.
+            # Use the same representation for both sides of the delivery check.
+            return json.loads(json.dumps({"selected": fleet, "verified": verified, **evidence}))
 
         backends = backend_snapshot()
         if args.mode == "preflight":

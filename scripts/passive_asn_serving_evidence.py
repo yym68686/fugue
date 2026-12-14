@@ -1,5 +1,6 @@
 """Read exact selected Pod identities for a reviewed production Service set."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from ipaddress import ip_address
 import json
@@ -69,13 +70,19 @@ COMMIT;
     return reference
 
 
-def ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
-    """Resolve the selected Pods against one stable committed reference."""
+@contextmanager
+def stable_reference(provision, clock=time.time):
     primary = provision.find_primary()
     reference = current_reference(provision, primary[0], int(clock()))
-    fleet = discover(provision, primary[0], reference, backends, approved_dns_nodes=approved_dns_nodes)
+    yield primary[0], reference
     if provision.find_primary() != primary or current_reference(provision, primary[0], int(clock())) != reference:
         raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
+
+
+def ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
+    """Resolve the selected Pods against one stable committed reference."""
+    with stable_reference(provision, clock) as (primary, reference):
+        fleet = discover(provision, primary, reference, backends, approved_dns_nodes=approved_dns_nodes)
     return reference, fleet
 
 
@@ -173,7 +180,7 @@ def select_transport(services, role, addresses):
     return candidates[0]
 
 
-def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
+def resolve_targets(provision, primary, reference_at, backends, *, approved_dns_nodes):
     """Bind independently observed serving endpoints to the already admitted fleet."""
     fronts, dns = authority_snapshot(provision, primary, reference_at)
     if (type(approved_dns_nodes) not in (list, tuple) or not 1 <= len(approved_dns_nodes) <= 8
@@ -201,9 +208,8 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
                     and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
                     and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
         if len(admitted) != 1:
-            problem = "no admission" if not admitted else "ambiguous admission"
             admission_gaps.append((Target(role, meta["name"], meta["uid"], "", node, group,
-                                          service_version=meta["resourceVersion"]), problem))
+                                          service_version=meta["resourceVersion"]), len(admitted)))
             return
         target = admitted[0]
         targets.append(Target(role, meta["name"], meta["uid"], target["uid"], node, group,
@@ -216,8 +222,13 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
         if node["metadata"]["name"] != name or node["metadata"].get("deletionTimestamp"):
             raise ProvisionError("Passive ASN DNS Node changed")
         select("dns", name, [row["address"] for row in node["status"].get("addresses", [])])
-    if admission_gaps:
-        missing = sorted(admission_gaps, key=lambda row: (row[0].role, row[0].service))
+    return targets, sorted(admission_gaps, key=lambda row: (row[0].role, row[0].service))
+
+
+def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
+    targets, gaps = resolve_targets(provision, primary, reference_at, backends, approved_dns_nodes=approved_dns_nodes)
+    if gaps:
+        missing = [(target, "ambiguous admission" if count else "no admission") for target, count in gaps]
         gaps = ", ".join(f"{target.role}/{target.service} ({reason})" for target, reason in missing)
         raise AdmissionGap("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps, missing)
     return observe(provision, targets)
