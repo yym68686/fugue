@@ -14,6 +14,8 @@ import (
 
 type BillingPauseTarget = contract.BillingPauseTarget
 
+type AppRuntimeControlState = billingpausepg.AppControlState
+
 func billingPaidAppRuntime(index billingStateIndex, app model.App, runtimeID string) bool {
 	if isBillableManagedRuntimeType(index.runtimeType(runtimeID)) {
 		return true
@@ -134,8 +136,8 @@ func (s *Store) RunBillingPause(ctx context.Context, tenantID, id string, reconc
 		}, reconcile)
 }
 
-func (s *Store) AppBillingPausePhases(ctx context.Context, apps []model.App) (map[string]string, error) {
-	return billingpausepg.AppPhases(ctx, s.db, apps)
+func (s *Store) AppRuntimeControlStates(ctx context.Context, apps []model.App) (map[string]AppRuntimeControlState, error) {
+	return billingpausepg.AppControlStates(ctx, s.db, apps)
 }
 
 func (s *Store) BillingWorkloadHeld(ctx context.Context, tenantID, id string) (bool, error) {

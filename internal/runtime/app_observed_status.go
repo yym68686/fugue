@@ -25,6 +25,9 @@ const (
 	AppObservationReasonObservationTimestampMissing = "observation_timestamp_missing"
 	AppObservationReasonDesiredReplicasZero         = "desired_replicas_zero"
 	AppObservationReasonRuntimeObservationNotReady  = "runtime_observation_not_ready"
+	AppObservationReasonRuntimeControlUnknown       = "runtime_control_unknown"
+	AppObservationReasonAccessHoldPending           = "access_hold_pending"
+	AppObservationReasonAccessHoldConfirmed         = "access_hold_confirmed"
 )
 
 // AppRuntimeObservation is the complete evidence envelope used by the single
@@ -33,30 +36,31 @@ const (
 // an item absent from a complete list. A failed request must set Complete=false
 // and never masquerades as an absent runtime object.
 type AppRuntimeObservation struct {
-	BillingPausePhase       string
-	BillingPauseReadFailed  bool
-	ManagedApp              ManagedAppObject
-	Found                   bool
-	Complete                bool
-	Fresh                   bool
-	ObservedAt              time.Time
-	ClusterID               string
-	EvidenceSource          string
-	EvidenceSources         []string
-	NamespacePresent        *bool
-	ServicePresent          *bool
-	EndpointPresent         *bool
-	EndpointReady           *bool
-	PhysicalReplicas        *int
-	ServingReplicas         *int
-	PhysicalDesiredReplicas *int
-	WorkloadStopPending     bool
-	ImagePresent            *bool
-	ImageRef                string
-	CurrentRuntimeID        string
-	ServingReleaseID        string
-	InvariantViolations     []string
-	ErrorMessage            string
+	BillingPausePhase        string
+	TenantAccessHeld         bool
+	RuntimeControlReadFailed bool
+	ManagedApp               ManagedAppObject
+	Found                    bool
+	Complete                 bool
+	Fresh                    bool
+	ObservedAt               time.Time
+	ClusterID                string
+	EvidenceSource           string
+	EvidenceSources          []string
+	NamespacePresent         *bool
+	ServicePresent           *bool
+	EndpointPresent          *bool
+	EndpointReady            *bool
+	PhysicalReplicas         *int
+	ServingReplicas          *int
+	PhysicalDesiredReplicas  *int
+	WorkloadStopPending      bool
+	ImagePresent             *bool
+	ImageRef                 string
+	CurrentRuntimeID         string
+	ServingReleaseID         string
+	InvariantViolations      []string
+	ErrorMessage             string
 }
 
 func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) model.AppObservedStatus {
@@ -80,11 +84,22 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 		status.EvidenceSources = []string{source}
 	}
 
-	if evidence.BillingPauseReadFailed {
+	if evidence.RuntimeControlReadFailed {
 		status.Fresh = false
-		status.Reason = "billing_pause_unknown"
-		status.Message = "billing pause state could not be verified"
+		status.Reason = AppObservationReasonRuntimeControlUnknown
+		status.Message = "runtime control state could not be verified"
 		return status
+	}
+	accessHeld := evidence.TenantAccessHeld && app.Spec.Replicas > 0
+	if accessHeld {
+		status.DesiredReplicas = 0
+		if !evidence.Complete || !evidence.Fresh || observedAt.IsZero() || status.ClusterID == "" {
+			status.Fresh = false
+			status.Phase = "pausing_for_access"
+			status.Reason = AppObservationReasonAccessHoldPending
+			status.Message = "tenant access hold is active while runtime stop is being observed"
+			return status
+		}
 	}
 	if evidence.BillingPausePhase != "" {
 		status.DesiredReplicas = 0
@@ -139,6 +154,33 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 	stopPending := evidence.WorkloadStopPending || intPointerAtLeast(status.PhysicalDesired, 1) ||
 		intPointerAtLeast(status.PhysicalReplicas, 1) || intPointerAtLeast(status.ServingReplicas, 1) ||
 		boolPointerIsTrue(status.EndpointReady)
+	if accessHeld {
+		managed := evidence.ManagedApp
+		status.Generation = managed.Metadata.Generation
+		status.ObservedGeneration = managed.Status.ObservedGeneration
+		status.ReadyReplicas = cloneIntPointer(status.ServingReplicas)
+		if status.ReadyReplicas == nil {
+			status.ReadyReplicas = cloneIntPointer(status.PhysicalReplicas)
+		}
+		if status.ReadyReplicas == nil && evidence.Found {
+			ready := managed.Status.ReadyReplicas
+			status.ReadyReplicas = &ready
+		}
+		status.Phase = "pausing_for_access"
+		status.Reason = AppObservationReasonAccessHoldPending
+		status.Message = "stopping workload while tenant access is held"
+		// The controller also checks remaining Pods and retained Services,
+		// which may be outside the API's selected release snapshot.
+		if !stopPending && evidence.Found && managed.Status.Phase == ManagedAppPhasePausedForAccess &&
+			managed.Status.DesiredReplicas == 0 && managed.Status.ReadyReplicas == 0 && status.PhysicalReplicas != nil && status.PhysicalDesired != nil {
+			ready := 0
+			status.ReadyReplicas = &ready
+			status.Phase = "paused_for_access"
+			status.Reason = AppObservationReasonAccessHoldConfirmed
+			status.Message = "paused while tenant access is held"
+		}
+		return status
+	}
 	if evidence.BillingPausePhase != "" {
 		status.Phase = "pausing"
 		status.Reason = "billing_pause_pending"

@@ -39,6 +39,7 @@ type kubeDeployment struct {
 		ResourceVersion   string                   `json:"resourceVersion,omitempty"`
 		Generation        int64                    `json:"generation,omitempty"`
 		DeletionTimestamp string                   `json:"deletionTimestamp,omitempty"`
+		Labels            map[string]string        `json:"labels,omitempty"`
 		Annotations       map[string]string        `json:"annotations,omitempty"`
 		OwnerReferences   []runtime.OwnerReference `json:"ownerReferences,omitempty"`
 	} `json:"metadata"`

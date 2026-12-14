@@ -22,6 +22,42 @@ func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
 	testkit.Requiref(t, !(len(targets) != 2 || targets[0].ID != "shared" || targets[1].ID != "public"), "unexpected billing pause candidates: %+v", targets)
 }
 
+func TestAppRuntimeControlStatesScopeTenantAccessHoldToAppOwner(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	ctx := context.Background()
+	tenant := billingBatchPGTenant(t, s)
+	project := mustCreateProject(t, s, tenant.ID, "runtime-controls", "")
+	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
+	mustNoErr(t, err)
+
+	states, err := s.AppRuntimeControlStates(ctx, []model.App{app})
+	testkit.NoErr(t, err)
+	if state, found := states[app.ID]; !found || state.TenantAccessHeld || state.BillingPausePhase != "" {
+		t.Fatalf("active tenant has unexpected app runtime controls: %+v", state)
+	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
+	states, err = s.AppRuntimeControlStates(ctx, []model.App{app})
+	testkit.NoErr(t, err)
+	if state := states[app.ID]; !state.TenantAccessHeld || state.BillingPausePhase != "" {
+		t.Fatalf("tenant access hold was not reflected for its app: %+v", state)
+	}
+
+	testkit.NoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
+	testkit.NoErr(t, s.SyncTenantHeldAppStatus(app, "paused_for_access", 0, "expired observation"))
+	after := testkit.Must(s.GetApp(app.ID))(t)
+	if after.Status.Phase != app.Status.Phase {
+		t.Fatalf("stale observation overrode restored access: %+v", after.Status)
+	}
+	testkit.NoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
+	foreign := app
+	foreign.TenantID = "another-tenant"
+	states, err = s.AppRuntimeControlStates(ctx, []model.App{foreign})
+	testkit.NoErr(t, err)
+	if len(states) != 0 {
+		t.Fatalf("tenant hold escaped its owner: %+v", states)
+	}
+}
+
 func TestBillingPausePostgresManualResume(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	ctx := context.Background()
@@ -49,13 +85,13 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	}
 	assertPhase := func(want string) {
 		t.Helper()
-		phases, err := s.AppBillingPausePhases(ctx, []model.App{app, {ID: "other", TenantID: app.TenantID}})
-		if err != nil || phases[app.ID] != want || phases["other"] != "" {
-			t.Fatalf("billing intent %q: %v %v", want, phases, err)
+		states, err := s.AppRuntimeControlStates(ctx, []model.App{app, {ID: "other", TenantID: app.TenantID}})
+		if err != nil || states[app.ID].BillingPausePhase != want || states["other"].BillingPausePhase != "" {
+			t.Fatalf("billing intent %q: %v %v", want, states, err)
 		}
 		unrelated := app
 		unrelated.TenantID = "unrelated"
-		if other, err := s.AppBillingPausePhases(ctx, []model.App{unrelated}); err != nil || len(other) != 0 {
+		if other, err := s.AppRuntimeControlStates(ctx, []model.App{unrelated}); err != nil || len(other) != 0 {
 			t.Fatalf("unexpected tenant billing pauses: %v %v", other, err)
 		}
 	}
@@ -89,6 +125,14 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	}); err != nil || !ok {
 		t.Fatalf("observe pause: %v %v", ok, err)
 	}
+	assertPhase(model.BillingWorkloadPaused)
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
+	both, err := s.AppRuntimeControlStates(ctx, []model.App{app})
+	mustNoErr(t, err)
+	if !both[app.ID].TenantAccessHeld || both[app.ID].BillingPausePhase != model.BillingWorkloadPaused {
+		t.Fatalf("independent controls lost their state: %+v", both)
+	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
 	assertPhase(model.BillingWorkloadPaused)
 	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor), ErrBillingBalanceDepleted, "resume during delinquency")
 	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 100, nil)))

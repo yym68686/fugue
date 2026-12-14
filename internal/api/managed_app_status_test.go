@@ -236,7 +236,10 @@ func assertManagedAppFullRefreshSequence(t *testing.T, sequence managedAppObserv
 func TestOverlayManagedAppStatusesUsesEndpointSlicesWhenLegacyEndpointsAreUnavailable(t *testing.T) {
 	t.Parallel()
 	stateStore := newStoreTestDatabase(t, "")
-	app := model.App{ID: "app_endpoint_slice", TenantID: "tenant_slice", Name: "slice", Spec: model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
+	tenant := mustCreateTenant(t, stateStore, "endpoint slice")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "slice", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+	app.Status = model.AppStatus{Phase: "deployed", CurrentReplicas: 1}
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["metadata"].(map[string]any)["generation"] = float64(2)
 	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "readyReplicas": 1, "desiredReplicas": 1, "observedGeneration": 2}

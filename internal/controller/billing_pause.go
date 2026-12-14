@@ -127,21 +127,36 @@ func billingPauseAppSelector(target store.BillingPauseTarget) string {
 }
 
 func billingPauseAppDeploymentsStopped(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) (bool, error) {
-	names, err := client.listDeploymentNamesByLabel(ctx, namespace, billingPauseAppSelector(target))
+	_, stopped, err := observeAppPauseDeployments(ctx, client, namespace, target)
+	return stopped, err
+}
+
+func observeAppPauseDeployments(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) (int, bool, error) {
+	path := "/apis/apps/v1/namespaces/" + client.effectiveNamespace(namespace) + "/deployments"
+	names, err := client.listNamespacedResourceNames(ctx, path, billingPauseAppSelector(target))
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
+	readyReplicas := 0
+	stopped := true
 	for _, name := range names {
 		deployment, found, err := client.getDeployment(ctx, namespace, name)
 		if err != nil {
-			return false, err
+			return readyReplicas, false, err
 		}
-		if !found || deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0 ||
-			deployment.Status.Replicas != 0 || deployment.Status.ObservedGeneration < deployment.Metadata.Generation {
-			return false, nil
+		if !found || deployment.Metadata.Labels[runtime.FugueLabelAppID] != target.ID ||
+			deployment.Metadata.Labels[runtime.FugueLabelTenantID] != target.TenantID ||
+			deployment.Metadata.Labels[runtime.FugueLabelBackingServiceID] != "" {
+			stopped = false
+			continue
+		}
+		readyReplicas += deployment.Status.ReadyReplicas
+		if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0 ||
+			deployment.Metadata.Generation <= 0 || !managedDeploymentStatusAtZero(deployment, found) {
+			stopped = false
 		}
 	}
-	return true, nil
+	return readyReplicas, stopped, nil
 }
 
 func observeBillingPausePods(pods []kubePod) billingpause.Observation {
@@ -168,7 +183,7 @@ func (s *Service) reconcileBillingAppPause(ctx context.Context, client *kubeClie
 		// Deployment scale-down uses the existing Pod termination lifecycle:
 		// terminating endpoints stop accepting new traffic while preStop and
 		// the configured termination grace let current connections drain.
-		if err := s.pauseAppDeployments(ctx, client, namespace, target.ID, selector); err != nil {
+		if err := s.pauseAppDeployments(ctx, client, namespace, target); err != nil {
 			return false, err
 		}
 		if observation.Running {

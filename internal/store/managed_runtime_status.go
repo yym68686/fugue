@@ -59,6 +59,35 @@ func (s *Store) SyncManagedAppObservedStatus(appID, phase string, replicas int, 
 	return s.pgSyncManagedAppRuntimeStatus(appID, currentReleaseStartedAt, currentReleaseReadyAt, services, observed)
 }
 
+// A stop observation cannot supersede a concurrent resume, deletion or new
+// operation. Keep release timestamps and failure history from the locked row.
+func (s *Store) SyncTenantHeldAppStatus(snapshot model.App, phase string, replicas int, message string) error {
+	if snapshot.Status.Phase == phase && snapshot.Status.CurrentReplicas == replicas && snapshot.Status.LastMessage == message {
+		return nil
+	}
+	return s.withTx(15*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+		var held bool
+		if err := tx.QueryRowContext(ctx, "SELECT status=$2 FROM fugue_tenants WHERE id=$1 FOR SHARE", snapshot.TenantID, model.TenantStatusAccessHeld).Scan(&held); err != nil || !held {
+			return err
+		}
+		app, err := s.pgGetAppTx(ctx, tx, snapshot.ID, true)
+		if err != nil {
+			return mapDBErr(err)
+		}
+		if app.TenantID != snapshot.TenantID || isDeletedApp(app) || !app.UpdatedAt.Equal(snapshot.UpdatedAt) ||
+			!app.Status.UpdatedAt.Equal(snapshot.Status.UpdatedAt) || app.Spec.Replicas != snapshot.Spec.Replicas {
+			return nil
+		}
+		now := time.Now().UTC()
+		app.Status.Phase = phase
+		app.Status.CurrentReplicas = replicas
+		app.Status.LastMessage = message
+		app.Status.ObservedAt = &now
+		app.Status.UpdatedAt = now
+		return s.pgUpdateAppRuntimeStatusTx(ctx, tx, app)
+	})
+}
+
 // Keep the phase, counts and release timestamps under the same row lock.
 // A second unlocked status_json write could lose a concurrent operation result.
 func (s *Store) pgSyncManagedAppRuntimeStatus(appID string, currentReleaseStartedAt, currentReleaseReadyAt *time.Time, services []ManagedBackingServiceRuntimeStatus, observed *model.AppStatus) error {

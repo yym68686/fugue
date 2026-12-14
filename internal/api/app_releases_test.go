@@ -164,13 +164,30 @@ func TestAppReleaseTrafficAPI(t *testing.T) {
 	mustStatus(t, patchTraffic, http.StatusOK)
 	mustDecodeJSON(t, patchTraffic, &trafficResponse)
 	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 90 || trafficResponse.Traffic.CandidateWeight != 10), "unexpected patched traffic: %+v", trafficResponse.Traffic)
+	policyBefore := testkit.Must(db.GetAppTrafficPolicy(app.TenantID, false, app.ID))(t)
 	before := testkit.Must(db.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}))(t)
 	var view appTrafficView
 	mustDecodeJSON(t, mustJSONRequest(t, server, http.MethodGet, path+"traffic", apiKey, nil, http.StatusOK), &view)
 	after := testkit.Must(db.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true}))(t)
 	current := testkit.Must(db.GetAppTrafficPolicy(app.TenantID, false, app.ID))(t)
-	if len(before) != 2 || !reflect.DeepEqual(before, after) || view.State != "configured" || view.Traffic == nil || *view.Traffic != trafficResponse.Traffic || current != *view.Traffic || current.StableReleaseID == "" {
-		t.Fatal("GET changed persisted selection or first PATCH did not initialize one stable release")
+	if len(before) != 2 || policyBefore.StableReleaseID == "" {
+		t.Fatalf("first PATCH did not initialize a stable release alongside the candidate: %+v", before)
+	}
+	if !reflect.DeepEqual(before, after) || current != policyBefore {
+		t.Fatal("GET changed persisted releases or traffic policy")
+	}
+	if view.State != "configured" || view.Traffic == nil {
+		t.Fatalf("GET did not report configured traffic: %+v", view)
+	}
+	// PostgreSQL can return time.Local while JSON decodes a Z timestamp as
+	// time.UTC. Compare every policy field, including the exact instants.
+	utc := func(policy model.AppTrafficPolicy) model.AppTrafficPolicy {
+		policy.CreatedAt = policy.CreatedAt.UTC()
+		policy.UpdatedAt = policy.UpdatedAt.UTC()
+		return policy
+	}
+	if utc(*view.Traffic) != utc(current) || utc(trafficResponse.Traffic) != utc(current) {
+		t.Fatalf("traffic selection differs: stored=%+v PATCH=%+v GET=%+v", current, trafficResponse.Traffic, *view.Traffic)
 	}
 
 	testkit.Requiref(t, trafficResponse.Traffic.CandidateReleaseID == releaseResponse.Release.ID, "expected candidate release %q, got %+v", releaseResponse.Release.ID, trafficResponse.Traffic)

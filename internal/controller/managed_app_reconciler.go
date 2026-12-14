@@ -182,18 +182,18 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 		}
 		return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("read app from store: %w", err))
 	} else {
-		tenant, err := s.Store.GetTenant(storedApp.TenantID)
+		controls, err := s.Store.AppRuntimeControlStates(ctx, []model.App{storedApp})
 		if err != nil {
 			return err
 		}
-		if tenant.Status == model.TenantStatusAccessHeld {
-			return s.pauseHeldAppDeployments(ctx, client, namespace, storedApp)
+		control, found := controls[storedApp.ID]
+		if !found {
+			return store.ErrNotFound
 		}
-		pauses, err := s.Store.AppBillingPausePhases(ctx, []model.App{storedApp})
-		if err != nil {
-			return err
+		if control.TenantAccessHeld {
+			return s.pauseHeldAppDeployments(ctx, client, namespace, managed, storedApp)
 		}
-		if phase := pauses[storedApp.ID]; phase != "" {
+		if phase := control.BillingPausePhase; phase != "" {
 			status := billingHoldStatus(managed.Status, phase)
 			if managedAppStatusEquivalent(managed.Status, status) {
 				return nil
@@ -3388,15 +3388,88 @@ func (s *Service) managedAppOwnedResourceNames(ctx context.Context, client *kube
 }
 
 // Pause every release of a held app without altering its desired replicas or storage.
-func (s *Service) pauseHeldAppDeployments(ctx context.Context, client *kubeClient, namespace string, app model.App) error {
-	if app.ID == "" || namespace != runtime.NamespaceForTenant(app.TenantID) {
+func (s *Service) pauseHeldAppDeployments(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, app model.App) error {
+	if app.ID == "" || namespace != runtime.NamespaceForTenant(app.TenantID) ||
+		managed.Spec.AppID != app.ID || managed.Spec.TenantID != app.TenantID ||
+		managed.Metadata.UID == "" || managed.Metadata.ResourceVersion == "" {
 		return errors.New("invalid held app identity")
 	}
-	return s.pauseAppDeployments(ctx, client, namespace, app.ID, runtime.FugueLabelAppID+"="+app.ID)
+	target := store.BillingPauseTarget{TenantID: app.TenantID}
+	target.ID = app.ID
+	selector := billingPauseAppSelector(target)
+	if err := s.pauseAppDeployments(ctx, client, namespace, target); err != nil {
+		return err
+	}
+	readyReplicas, deploymentsStopped, err := observeAppPauseDeployments(ctx, client, namespace, target)
+	if err != nil {
+		return fmt.Errorf("observe tenant-held app deployments: %w", err)
+	}
+	stopped := false
+	if deploymentsStopped {
+		pods, err := client.listPodSnapshotBySelector(ctx, namespace, selector)
+		if err != nil {
+			return err
+		}
+		if !observeBillingPausePods(pods.Items).Running {
+			stopped, err = heldAppEndpointsStopped(ctx, client, namespace, selector)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	status := managed.Status
+	status.DesiredReplicas = 0
+	status.ReadyReplicas = readyReplicas
+	var phase string
+	switch {
+	case app.Spec.Replicas == 0 && stopped:
+		phase = "disabled"
+		status.Phase = runtime.ManagedAppPhaseDisabled
+		status.Message = "desired replicas is 0"
+	case app.Spec.Replicas == 0:
+		phase = "stopping"
+		status.Phase = runtime.ManagedAppPhaseProgressing
+		status.Message = "stopping workload at the requested replica count of zero"
+	case stopped:
+		phase = "paused_for_access"
+		status.Phase = runtime.ManagedAppPhasePausedForAccess
+		status.Message = "paused while tenant access is held"
+	default:
+		phase = "pausing_for_access"
+		status.Phase = runtime.ManagedAppPhasePausingForAccess
+		status.Message = "stopping workload while tenant access is held"
+	}
+	if !managedAppStatusEquivalent(managed.Status, status) {
+		body := map[string]any{
+			"metadata": map[string]string{"uid": managed.Metadata.UID, "resourceVersion": managed.Metadata.ResourceVersion},
+			"status":   status,
+		}
+		if _, err := client.doRequest(ctx, http.MethodPatch, managedAppAPIPath(namespace, managed.Metadata.Name)+"/status", "application/merge-patch+json", body, nil); err != nil {
+			return err
+		}
+	}
+	return s.Store.SyncTenantHeldAppStatus(app, phase, readyReplicas, status.Message)
 }
 
-func (s *Service) pauseAppDeployments(ctx context.Context, client *kubeClient, namespace, appID, selector string) error {
-	names, err := client.listDeploymentNamesByLabel(ctx, namespace, selector)
+// Include retained revisions and origin VIPs in observation. Their separate
+// ownership forbids changing them, but a ready address still vetoes a stop.
+func heldAppEndpointsStopped(ctx context.Context, client *kubeClient, namespace, selector string) (bool, error) {
+	path := "/api/v1/namespaces/" + client.effectiveNamespace(namespace) + "/services"
+	names, err := client.listNamespacedResourceNames(ctx, path, selector)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		ready, err := migrationEndpointReady(ctx, client, namespace, name)
+		if err != nil || ready {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (s *Service) pauseAppDeployments(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) error {
+	names, err := client.listDeploymentNamesByLabel(ctx, namespace, billingPauseAppSelector(target))
 	if err != nil {
 		return err
 	}
@@ -3405,8 +3478,12 @@ func (s *Service) pauseAppDeployments(ctx context.Context, client *kubeClient, n
 		if err != nil {
 			return err
 		}
-		if !found || objectLabels(live)[runtime.FugueLabelAppID] != appID {
+		if !found {
 			continue
+		}
+		labels := objectLabels(live)
+		if labels[runtime.FugueLabelAppID] != target.ID || labels[runtime.FugueLabelTenantID] != target.TenantID || labels[runtime.FugueLabelBackingServiceID] != "" {
+			return errors.New("deployment ownership changed while pausing app")
 		}
 		spec := objectMapField(live, "spec")
 		if replicas, ok := spec["replicas"].(float64); ok && replicas == 0 {

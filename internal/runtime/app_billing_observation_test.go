@@ -22,7 +22,7 @@ func TestObservedBillingPausePreservesConfigurationAndEvidence(t *testing.T) {
 		{"", &zero, true, "unknown", 2},
 		{"", &zero, false, "unavailable", 2},
 	} {
-		got := CalculateAppObservedStatus(app, AppRuntimeObservation{Complete: true, Fresh: true, ObservedAt: time.Now(), ClusterID: "local", PhysicalReplicas: test.replicas, BillingPausePhase: test.phase, BillingPauseReadFailed: test.failed})
+		got := CalculateAppObservedStatus(app, AppRuntimeObservation{Complete: true, Fresh: true, ObservedAt: time.Now(), ClusterID: "local", PhysicalReplicas: test.replicas, BillingPausePhase: test.phase, RuntimeControlReadFailed: test.failed})
 		if got.Phase != test.want || got.DesiredReplicas != test.target || app.Spec.Replicas != 2 || got.ServingReleaseID != "" || (!test.failed && (got.PhysicalReplicas == nil || *got.PhysicalReplicas != *test.replicas)) {
 			t.Fatalf("%+v: %+v", test, got)
 		}

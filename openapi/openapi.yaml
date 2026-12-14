@@ -25734,8 +25734,8 @@ components:
           description: Fresh Deployment ready/available replicas across the serving and target revisions. This is availability evidence, not proof that the desired release has converged. During a same-runtime rollout Edge may retain a previously serving route only with positive endpoint, namespace, service and image evidence; desired deployment readiness remains independent.
         phase:
           type: string
-          enum: [deployed, deploying, disabled, stopping, stop_blocked, pausing, paused_for_billing, deleting, failed, unavailable, unknown]
-          description: A user stop with remaining Deployment replicas, a positive Deployment target or a ready endpoint is stopping. A current ManagedApp error with the same evidence reports stop_blocked. Both keep routes disabled and preserve observed replica counts. A billing hold is pausing until the controller confirms the stop and no live evidence contradicts it. A confirmed hold remains paused_for_billing until explicit resume. None of these states grants authority to start a workload.
+          enum: [deployed, deploying, disabled, stopping, stop_blocked, pausing, paused_for_billing, pausing_for_access, paused_for_access, deleting, failed, unavailable, unknown]
+          description: A user stop with remaining Deployment replicas, a positive Deployment target or a ready endpoint is stopping. A current ManagedApp error with the same evidence reports stop_blocked. A billing hold is pausing until confirmed, then paused_for_billing until explicit resume. A tenant access hold takes precedence while active and reports pausing_for_access until the controller observes a stop and fresh runtime evidence agrees, then paused_for_access. Both holds disable routing and preserve the original configuration. Clearing one hold cannot clear the other. An unverifiable control state reports unknown and cannot authorize routing or a start.
         runtime_id:
           type: string
         serving_release_id:
@@ -25747,7 +25747,7 @@ components:
         desired_replicas:
           type: integer
           format: int32
-          description: Effective workload target. A billing hold sets this to zero while spec.replicas retains the user's configuration.
+          description: Effective workload target. A billing or tenant access hold sets this to zero while spec.replicas retains the user's configuration.
         ready_replicas:
           type: integer
           format: int32
@@ -36156,7 +36156,12 @@ components:
         HEAD at the declared route path without following redirects. Evidence records
         the public status and correlation headers. Public transport failures, 5xx or
         inconclusive 404 responses cannot leave an otherwise healthy runtime classified
-        as available. This read does not publish or repair serving configuration.
+        as available. For managed apps with a positive configured replica count, an active
+        tenant access hold or billing hold reports access-held or billing-held respectively
+        without an HTTP probe. These categories identify the effective target of zero.
+        Consult observed_status for physical stop confirmation. A missing control record
+        or failed control read does not authorize a probe.
+        This read does not publish or repair serving configuration.
       type: object
       additionalProperties: false
       required: [category, summary, evidence, warnings, events]

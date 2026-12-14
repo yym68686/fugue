@@ -16,7 +16,7 @@ func (s *Server) automaticSizingCandidates(ctx context.Context, apps []model.App
 	if err != nil {
 		return nil, err
 	}
-	pauses, err := s.store.AppBillingPausePhases(ctx, apps)
+	controls, err := s.store.AppRuntimeControlStates(ctx, apps)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +24,8 @@ func (s *Server) automaticSizingCandidates(ctx context.Context, apps []model.App
 	candidates := make([]model.App, 0, len(apps))
 	for i := range apps {
 		app := apps[i]
-		if pauses[app.ID] != "" || app.Spec.Replicas <= 0 {
+		control, found := controls[app.ID]
+		if !found || control.Held() || app.Spec.Replicas <= 0 {
 			continue
 		}
 		entry := snapshot.App(app.ID)

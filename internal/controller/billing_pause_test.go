@@ -56,9 +56,9 @@ func TestBillingPauseRequiresObservedDeploymentGeneration(t *testing.T) {
 		name, deployment string
 		stopped          bool
 	}{
-		{"stale", `{"metadata":{"generation":3},"spec":{"replicas":0},"status":{"observedGeneration":2}}`, false},
-		{"live remaining", `{"metadata":{"generation":3},"spec":{"replicas":0},"status":{"observedGeneration":3,"replicas":1}}`, false},
-		{"verified zero", `{"metadata":{"generation":3},"spec":{"replicas":0},"status":{"observedGeneration":3}}`, true},
+		{"stale", `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"app","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":2}}`, false},
+		{"live remaining", `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"app","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":3,"replicas":1}}`, false},
+		{"verified zero", `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"app","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":3}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +79,40 @@ func TestBillingPauseRequiresObservedDeploymentGeneration(t *testing.T) {
 			client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
 			got, err := billingPauseAppDeploymentsStopped(ctx, client, "ns", target)
 			testkit.Requiref(t, !(err != nil || got != tc.stopped), "stopped=%v, want %v, err=%v", got, tc.stopped, err)
+		})
+	}
+}
+
+func TestObserveAppPauseDeploymentsRequiresExactTenantAndAppLabels(t *testing.T) {
+	target := store.BillingPauseTarget{TenantID: "tenant"}
+	target.ID = "app"
+	for _, test := range []struct {
+		name, deployment string
+		stopped          bool
+		ready            int
+	}{
+		{name: "owned and stopped", deployment: `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"app","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":3}}`, stopped: true},
+		{name: "owned but still ready", deployment: `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"app","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":3,"replicas":1,"readyReplicas":1}}`, ready: 1},
+		{name: "changed owner", deployment: `{"metadata":{"generation":3,"labels":{"fugue.pro/app-id":"other","fugue.pro/tenant-id":"tenant"}},"spec":{"replicas":0},"status":{"observedGeneration":3}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/apis/apps/v1/namespaces/ns/deployments":
+					_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"demo"}}]}`)
+				case "/apis/apps/v1/namespaces/ns/deployments/demo":
+					_, _ = io.WriteString(w, test.deployment)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer fake.Close()
+			client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
+			ready, stopped, err := observeAppPauseDeployments(context.Background(), client, "ns", target)
+			if err != nil || stopped != test.stopped || ready != test.ready {
+				t.Fatalf("ready=%d stopped=%t err=%v, want ready=%d stopped=%t", ready, stopped, err, test.ready, test.stopped)
+			}
 		})
 	}
 }

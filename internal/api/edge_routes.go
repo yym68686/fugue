@@ -19,6 +19,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/releasetraffic"
+	"fugue/internal/runtime"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 	"fugue/internal/trafficepoch"
@@ -198,9 +199,10 @@ func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now t
 	now = now.UTC()
 	if observed := app.ObservedStatus; observed != nil {
 		switch {
-		case observed.Reason == "billing_pause_unknown":
+		case observed.Reason == runtime.AppObservationReasonRuntimeControlUnknown:
 			return model.EdgeRouteStatusUnavailable, observed.Message
 		case observed.Phase == "pausing" || observed.Phase == "paused_for_billing" ||
+			observed.Phase == "pausing_for_access" || observed.Phase == "paused_for_access" ||
 			observed.Phase == "stopping" || observed.Phase == "stop_blocked":
 			return model.EdgeRouteStatusDisabled, observed.Message
 		}

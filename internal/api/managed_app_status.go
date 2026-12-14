@@ -20,6 +20,7 @@ import (
 	"fugue/internal/releaseflow"
 	"fugue/internal/releaseproof"
 	"fugue/internal/runtime"
+	"fugue/internal/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -568,21 +569,28 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(ap
 	return s.applyUnknownManagedAppObservationAt(apps, runtimeByID, "live runtime observation is pending", now), managedAppUnknownObservationProvenance(apps)
 }
 
-func (s *Server) observedBillingPauses(apps []model.App) (map[string]string, error) {
+type observedControls struct {
+	states map[string]store.AppRuntimeControlState
+	failed bool
+}
+
+func (s *Server) observedAppRuntimeControlStates(apps []model.App) observedControls {
 	if s == nil || s.store == nil {
-		return nil, nil
+		return observedControls{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return s.store.AppBillingPausePhases(ctx, apps)
+	states, err := s.store.AppRuntimeControlStates(ctx, apps)
+	return observedControls{states: states, failed: err != nil}
 }
 
 func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) model.App {
-	phases, err := s.observedBillingPauses([]model.App{app})
-	return s.applyManagedAppObservationWithPause(app, entry, runtimeByID, fresh, errorMessage, phases[app.ID], err != nil)
+	return s.applyManagedAppObservationWithControls(app, entry, runtimeByID, fresh, errorMessage, s.observedAppRuntimeControlStates([]model.App{app}))
 }
 
-func (s *Server) applyManagedAppObservationWithPause(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage, pause string, pauseFailed bool) model.App {
+func (s *Server) applyManagedAppObservationWithControls(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string, batch observedControls) model.App {
+	controls, found := batch.states[app.ID]
+	controlsReadFailed := batch.failed || (batch.states != nil && !found)
 	if !entry.Found && !appMayUseManagedRuntime(app, runtimeByID) {
 		return app
 	}
@@ -597,7 +605,7 @@ func (s *Server) applyManagedAppObservationWithPause(app model.App, entry manage
 		errorMessage = "live runtime observation is unavailable"
 	}
 	managed := entry.Managed
-	if complete && fresh && entry.Evidence.ServingReleaseReady && pause == "" && !pauseFailed {
+	if complete && fresh && entry.Evidence.ServingReleaseReady && !controls.Held() && !controlsReadFailed {
 		if managed.Metadata.Generation <= 0 {
 			managed.Metadata.Generation = 1
 		}
@@ -608,29 +616,31 @@ func (s *Server) applyManagedAppObservationWithPause(app model.App, entry manage
 		managed.Status.Message = "stable release " + entry.Evidence.ServingReleaseID + " is serving the desired image"
 	}
 	observed := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
-		BillingPausePhase: pause, BillingPauseReadFailed: pauseFailed,
-		ManagedApp:              managed,
-		Found:                   entry.Found,
-		Complete:                complete,
-		Fresh:                   fresh && complete,
-		ObservedAt:              entry.RefreshedAt,
-		ClusterID:               entry.ClusterID,
-		EvidenceSource:          runtime.AppObservationSourceKubernetesAPI,
-		EvidenceSources:         entry.Evidence.EvidenceSources,
-		NamespacePresent:        entry.Evidence.NamespacePresent,
-		ServicePresent:          entry.Evidence.ServicePresent,
-		EndpointPresent:         entry.Evidence.EndpointPresent,
-		EndpointReady:           entry.Evidence.EndpointReady,
-		PhysicalReplicas:        entry.Evidence.PhysicalReplicas,
-		ServingReplicas:         entry.Evidence.ServingReplicas,
-		PhysicalDesiredReplicas: entry.Evidence.PhysicalDesiredReplicas,
-		WorkloadStopPending:     entry.Evidence.WorkloadStopPending,
-		ImagePresent:            entry.Evidence.ImagePresent,
-		ImageRef:                entry.Evidence.ImageRef,
-		CurrentRuntimeID:        entry.Evidence.CurrentRuntimeID,
-		ServingReleaseID:        entry.Evidence.ServingReleaseID,
-		InvariantViolations:     entry.Evidence.InvariantViolations,
-		ErrorMessage:            errorMessage,
+		BillingPausePhase:        controls.BillingPausePhase,
+		TenantAccessHeld:         controls.TenantAccessHeld,
+		RuntimeControlReadFailed: controlsReadFailed,
+		ManagedApp:               managed,
+		Found:                    entry.Found,
+		Complete:                 complete,
+		Fresh:                    fresh && complete,
+		ObservedAt:               entry.RefreshedAt,
+		ClusterID:                entry.ClusterID,
+		EvidenceSource:           runtime.AppObservationSourceKubernetesAPI,
+		EvidenceSources:          entry.Evidence.EvidenceSources,
+		NamespacePresent:         entry.Evidence.NamespacePresent,
+		ServicePresent:           entry.Evidence.ServicePresent,
+		EndpointPresent:          entry.Evidence.EndpointPresent,
+		EndpointReady:            entry.Evidence.EndpointReady,
+		PhysicalReplicas:         entry.Evidence.PhysicalReplicas,
+		ServingReplicas:          entry.Evidence.ServingReplicas,
+		PhysicalDesiredReplicas:  entry.Evidence.PhysicalDesiredReplicas,
+		WorkloadStopPending:      entry.Evidence.WorkloadStopPending,
+		ImagePresent:             entry.Evidence.ImagePresent,
+		ImageRef:                 entry.Evidence.ImageRef,
+		CurrentRuntimeID:         entry.Evidence.CurrentRuntimeID,
+		ServingReleaseID:         entry.Evidence.ServingReleaseID,
+		InvariantViolations:      entry.Evidence.InvariantViolations,
+		ErrorMessage:             errorMessage,
 	})
 	out := runtime.ApplyAppObservedStatus(app, observed)
 	if observed.ServingReleaseID != "" {
@@ -651,11 +661,11 @@ func (s *Server) applyManagedAppObservationWithPause(app model.App, entry manage
 }
 
 func (s *Server) applyManagedAppListObservation(apps []model.App, entry managedAppStatusListCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) []model.App {
-	phases, err := s.observedBillingPauses(apps)
+	batch := s.observedAppRuntimeControlStates(apps)
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
 		observation := entry.App(strings.TrimSpace(app.ID))
-		out = append(out, s.applyManagedAppObservationWithPause(app, observation, runtimeByID, fresh, errorMessage, phases[app.ID], err != nil))
+		out = append(out, s.applyManagedAppObservationWithControls(app, observation, runtimeByID, fresh, errorMessage, batch))
 	}
 	return out
 }
@@ -665,11 +675,11 @@ func (s *Server) applyUnknownManagedAppObservation(apps []model.App, runtimeByID
 }
 
 func (s *Server) applyUnknownManagedAppObservationAt(apps []model.App, runtimeByID map[string]model.Runtime, errorMessage string, observedAt time.Time) []model.App {
-	phases, err := s.observedBillingPauses(apps)
+	batch := s.observedAppRuntimeControlStates(apps)
 	entry := managedAppStatusCacheEntry{OK: false, RefreshedAt: observedAt.UTC()}
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
-		out = append(out, s.applyManagedAppObservationWithPause(app, entry, runtimeByID, false, errorMessage, phases[app.ID], err != nil))
+		out = append(out, s.applyManagedAppObservationWithControls(app, entry, runtimeByID, false, errorMessage, batch))
 	}
 	return out
 }

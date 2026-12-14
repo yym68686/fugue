@@ -127,6 +127,26 @@ func (s *Server) diagnoseAppRuntime(r *http.Request, app model.App, component st
 		return diagnosis, nil
 	}
 
+	if component == "app" && app.Spec.Replicas > 0 {
+		states, err := s.store.AppRuntimeControlStates(r.Context(), []model.App{app})
+		if err != nil {
+			return appDiagnosis{}, err
+		}
+		control, found := states[app.ID]
+		switch {
+		case !found:
+			return appDiagnosis{}, errors.New("runtime control state could not be verified")
+		case control.TenantAccessHeld:
+			diagnosis.Category = "access-held"
+			diagnosis.Summary = "tenant access is held, so the effective workload target is zero"
+			return diagnosis, nil
+		case control.BillingPausePhase != "":
+			diagnosis.Category = "billing-held"
+			diagnosis.Summary = "billing is paused or pausing, so the effective workload target is zero"
+			return diagnosis, nil
+		}
+	}
+
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	logClient, err := s.newLogsClient(namespace)
 	if err != nil {

@@ -22,6 +22,8 @@ const (
 	ManagedAppPhaseReady            = "Ready"
 	ManagedAppPhasePausing          = "Pausing"
 	ManagedAppPhasePausedForBilling = "PausedForBilling"
+	ManagedAppPhasePausingForAccess = "PausingForAccess"
+	ManagedAppPhasePausedForAccess  = "PausedForAccess"
 	ManagedAppPhaseDisabled         = "Disabled"
 	ManagedAppPhaseDeleting         = "Deleting"
 	ManagedAppPhaseError            = "Error"
@@ -299,6 +301,10 @@ func OverlayAppStatusFromManagedApp(app model.App, managed ManagedAppObject) mod
 		out.Status.Phase = "pausing"
 	case ManagedAppPhasePausedForBilling:
 		out.Status.Phase = "paused_for_billing"
+	case ManagedAppPhasePausingForAccess:
+		out.Status.Phase = "pausing_for_access"
+	case ManagedAppPhasePausedForAccess:
+		out.Status.Phase = "paused_for_access"
 	case ManagedAppPhaseDisabled:
 		out.Status.Phase = "disabled"
 	case ManagedAppPhaseDeleting:

@@ -64,8 +64,19 @@ ORDER BY p.kind,p.name,p.workload_id`, tenantID, projectID, appID)
 	return pauses, rows.Err()
 }
 
-// AppPhases reads billing intent independently of cached Kubernetes evidence.
-func AppPhases(ctx context.Context, db *sql.DB, apps []model.App) (map[string]string, error) {
+type AppControlState struct {
+	BillingPausePhase string
+	TenantAccessHeld  bool
+}
+
+func (c AppControlState) Held() bool {
+	return c.TenantAccessHeld || c.BillingPausePhase != ""
+}
+
+// AppControlStates reads tenant holds and billing intent independently of
+// cached Kubernetes evidence, scoped to the app and tenant identities supplied
+// by the caller.
+func AppControlStates(ctx context.Context, db *sql.DB, apps []model.App) (map[string]AppControlState, error) {
 	tenants := make(map[string]string, len(apps))
 	ids := make([]string, 0, len(apps))
 	for i := range apps {
@@ -77,27 +88,37 @@ func AppPhases(ctx context.Context, db *sql.DB, apps []model.App) (map[string]st
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := db.QueryContext(ctx, "SELECT workload_id,tenant_id,stopped_at IS NOT NULL FROM fugue_billing_workload_pauses WHERE kind='app' AND workload_id=ANY($1::text[])", ids)
+	rows, err := db.QueryContext(ctx, `
+SELECT a.id,a.tenant_id,t.status=$2,p.workload_id IS NOT NULL,p.stopped_at IS NOT NULL
+FROM fugue_apps a
+JOIN fugue_tenants t ON t.id=a.tenant_id
+LEFT JOIN fugue_billing_workload_pauses p
+  ON p.tenant_id=a.tenant_id AND p.workload_id=a.id AND p.kind='app'
+WHERE a.id=ANY($1::text[])`, ids, model.TenantStatusAccessHeld)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	phases := make(map[string]string)
+	states := make(map[string]AppControlState)
 	for rows.Next() {
 		var id, tenant string
-		var stopped bool
-		if err := rows.Scan(&id, &tenant, &stopped); err != nil {
+		var accessHeld, billingPaused, stopped bool
+		if err := rows.Scan(&id, &tenant, &accessHeld, &billingPaused, &stopped); err != nil {
 			return nil, err
 		}
 		if tenants[id] != tenant {
 			continue
 		}
-		phases[id] = model.BillingWorkloadPausing
-		if stopped {
-			phases[id] = model.BillingWorkloadPaused
+		state := AppControlState{TenantAccessHeld: accessHeld}
+		if billingPaused {
+			state.BillingPausePhase = model.BillingWorkloadPausing
+			if stopped {
+				state.BillingPausePhase = model.BillingWorkloadPaused
+			}
 		}
+		states[id] = state
 	}
-	return phases, rows.Err()
+	return states, rows.Err()
 }
 
 // Held accepts a DB or the caller's open transaction. Admission decisions

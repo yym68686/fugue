@@ -9,6 +9,11 @@ import (
 )
 
 func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
+	stateStore := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, stateStore, "serving identity")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "registry.example/worker:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+	server := &Server{store: stateStore}
 	for _, test := range []struct {
 		name                          string
 		change                        func(*managedAppKubeSnapshot, string)
@@ -48,7 +53,6 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 		}, true, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			app := model.App{ID: "app-a", TenantID: "tenant-a", Name: "worker", Spec: model.AppSpec{Image: "registry.example/worker:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "runtime-a"}}
 			managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 			managed.Metadata.Generation = 2
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
@@ -62,7 +66,6 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 			snapshot := managedAppKubeSnapshot{namespaces: map[string]struct{}{ns: {}}, deployments: map[string]kubeDeploymentRuntimeEvidence{key: deployment}, services: map[string]struct{}{key: {}}, endpointSlicesAvailable: true, endpointSlices: map[string]kubeEndpointRuntimeEvidence{key: {Present: true, ReadyAddresses: 1}}}
 			release := model.AppRelease{ID: "release-a", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, ServiceName: name, DeploymentName: name}
 			frozen := &managedAppStoreSnapshot{policies: map[string]model.AppTrafficPolicy{app.ID: {Mode: model.AppTrafficModeSingle, StableWeight: 100, StableReleaseID: release.ID}}, releases: map[string]model.AppRelease{release.ID: release}}
-			server := &Server{store: newStoreTestDatabase(t, "")}
 			test.change(&snapshot, key)
 			evidence := testkit.Must(server.buildManagedAppRuntimeEvidenceWithStoreSnapshot(app, managed, true, snapshot, frozen))(t)
 			observed := server.applyManagedAppObservation(app, managedAppStatusCacheEntry{Managed: managed, Found: true, OK: test.complete, ClusterID: "cluster-a", Evidence: evidence, RefreshedAt: time.Now().UTC()}, nil, test.fresh, "")

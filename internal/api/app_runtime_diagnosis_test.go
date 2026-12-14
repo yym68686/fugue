@@ -410,3 +410,23 @@ func TestGetAppDiagnosisClassifiesServiceProcessExit(t *testing.T) {
 	testkit.Requiref(t, response.Diagnosis.Category == "process-exited", "expected process-exited diagnosis, got %+v", response.Diagnosis)
 	testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary, "exited successfully"), "expected process exit summary, got %q", response.Diagnosis.Summary)
 }
+
+func TestTenantAccessHoldDiagnosisDoesNotProbeStoppedWorkload(t *testing.T) {
+	db, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
+	testkit.NoErr(t, db.SetTenantAccessHold(t.Context(), app.TenantID, true))
+	server.appPublicRequestHTTPClient = &http.Client{Transport: publicProbeForbidden{t}}
+	server.newLogsClient = func(string) (appLogsClient, error) {
+		t.Fatal("held app incorrectly entered runtime probing")
+		return nil, nil
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	got, err := server.diagnoseAppRuntime(req, app, "app")
+	testkit.NoErr(t, err)
+	if got.Category != "access-held" || got.Summary == "" {
+		t.Fatalf("expected a tenant access explanation, got %+v", got)
+	}
+	app.TenantID = "unrelated"
+	if _, err := server.diagnoseAppRuntime(req, app, "app"); err == nil {
+		t.Fatal("missing app owner admitted a diagnostic probe")
+	}
+}
