@@ -257,6 +257,124 @@ func TestPassiveASNRefreshFollowsBindingWithoutUsingStaleEvidence(t *testing.T) 
 	testkit.Require(t, !(len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8"), "stale publication must keep signed baseline", resp)
 }
 
+func availabilityTestBaseline(t *testing.T, st *dnsServingState, inputReason, unavailable string, explicit bool, now time.Time) *dnsServingState {
+	t.Helper()
+	p := st.payload
+	queryPolicy := p.Policy.DNSQueryPolicy
+	record := &p.Queries[0].Records[0]
+	policy := &record.AnswerPolicy
+	policy.Reason = inputReason
+	if inputReason == model.DNSFleetDefaultLive || inputReason == model.DNSFleetDefaultHistorical {
+		policy.RankingVersion = model.DNSFleetDefaultRankingVersion
+	}
+	policy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
+	p.Plan.Records[0].MinimumHealthyEdges = 1
+	queryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: record.Name, Policy: *policy.Availability}}
+	queryPolicy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: record.Name, Type: record.Type, Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}}
+	if explicit {
+		queryPolicy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: record.Name}}
+	}
+	for i := range st.facts {
+		fact := &st.facts[i]
+		at := fact.Proof.CheckedAt
+		if fact.Proof.EdgeID != unavailable {
+			fact.ProbeHistory = []time.Time{at.Add(-10 * time.Second), at}
+		}
+	}
+	st = testkit.Must(buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now))(t)
+	return st
+}
+
+func TestFleetDefaultExploresOnlyAuthorizedUnknownCohorts(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		wantExplore bool
+	}{
+		{"mapped", true}, {"unmapped", true}, {"disabled", false}, {"shadow", false},
+		{"missing ECS", false}, {"untrusted", false}, {"recovering", false}, {"held", false},
+		{"failed forwarding", false}, {"known loss", false}, {"global loss", false}, {"not sampled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, rt, now := passiveASNTestRuntime(t, "active", true)
+			unavailable := ""
+			if tc.name == "recovering" {
+				unavailable = "edge-b"
+			}
+			st = availabilityTestBaseline(t, st, model.DNSFleetDefaultLive, unavailable, false, now)
+			p := rt.view.Publication
+			subnet := exploredPrefix(t, now)
+			prefix := netip.MustParsePrefix(subnet + "/24")
+			p.Bindings[0].Prefix = prefix
+			remote := "198.51.100.2:53"
+			pair := p.Pairs[0]
+			p.Pairs = nil
+			switch tc.name {
+			case "unmapped":
+				p.Bindings = nil
+			case "disabled":
+				p.CohortExploration = false
+			case "shadow":
+				p.Mode = "shadow"
+			case "missing ECS":
+				subnet = ""
+			case "untrusted":
+				remote = "192.0.2.2:53"
+			case "held":
+				p.ExplorationHolds = []edgequality.PassiveEndpoint{pair.Right}
+			case "failed forwarding":
+				p.ExplorationHolds = []edgequality.PassiveEndpoint{pair.Right}
+				p.ForwardingFailures = p.ExplorationHolds
+			case "global loss":
+				for i, address := range []string{"192.0.2.0/24", "9.9.9.0/24", "1.1.1.0/24"} {
+					pair.ASN = uint32(64500 + i)
+					pair.Prefixes = []netip.Prefix{netip.MustParsePrefix(address)}
+					pair.Preferred, pair.LeftWinWindows, pair.RightWinWindows = "edge-a", 3, 0
+					p.Pairs = append(p.Pairs, pair)
+					p.Bindings = append(p.Bindings, passiveasn.Binding{Prefix: pair.Prefixes[0], ASN: pair.ASN})
+				}
+			case "known loss":
+				pair.Prefixes = []netip.Prefix{prefix}
+				pair.Preferred, pair.LeftWinWindows, pair.RightWinWindows = "edge-a", 3, 0
+				p.Pairs = []edgequality.PassiveASNComparison{pair}
+			case "not sampled":
+				subnet = cohortTestPrefix(t, now, false)
+			}
+			keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
+			signed := testkit.Must(passiveasn.Sign(p, keys))(t)
+			assignment := st.record.Candidate.Assignment
+			assignment.ArtifactID, assignment.ContentHash = st.record.Candidate.Artifact.ID, st.record.Candidate.Artifact.ContentHash
+			rt.view = testkit.Must(passiveasn.Verify(signed, assignment, "dns-a", keys, now))(t)
+			req := passiveASNTestQuery(subnet, 24)
+			receipt := captureDecision(t, st, req, remote, now, rt)
+			if len(receipt.RRSet) != 1 {
+				t.Fatalf("expected one answer: %v", receipt.RRSet)
+			}
+			if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
+				t.Fatal("answer did not replay", err)
+			}
+			record := receipt.Records[0]
+			want := "edge-a"
+			if tc.wantExplore {
+				want = "edge-b"
+			}
+			if len(record.Answered) != 1 || record.Answered[0].EdgeID != want || (record.ExplorationKind == "bounded_passive_asn_exploration") != tc.wantExplore {
+				t.Fatalf("want %s, got %v (%+v)", want, record.Answered, record.PassiveASN)
+			}
+			rr := testkit.Must(dns.NewRR(receipt.RRSet[0]))(t)
+			if tc.wantExplore && rr.Header().Ttl > 18 {
+				t.Fatal("exploration outlived observation")
+			}
+			_, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
+			if tc.wantExplore && err == nil {
+				t.Fatal("exploration accepted as the default primary")
+			}
+			if !tc.wantExplore && err != nil {
+				t.Fatal("baseline rejected as primary evidence", err)
+			}
+		})
+	}
+}
+
 func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name, inputReason, unavailable, wantEdge, wantReason string
@@ -275,29 +393,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, runtime, now := passiveASNTestRuntime(t, "active", tc.comparison)
-			p := st.payload
-			queryPolicy := p.Policy.DNSQueryPolicy
-			record := &p.Queries[0].Records[0]
-			policy := &record.AnswerPolicy
-			policy.Reason = tc.inputReason
-			if tc.inputReason == model.DNSFleetDefaultLive || tc.inputReason == model.DNSFleetDefaultHistorical {
-				policy.RankingVersion = model.DNSFleetDefaultRankingVersion
-			}
-			policy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
-			p.Plan.Records[0].MinimumHealthyEdges = 1
-			queryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: record.Name, Policy: *policy.Availability}}
-			queryPolicy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: record.Name, Type: record.Type, Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}}
-			if tc.explicit {
-				queryPolicy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: record.Name}}
-			}
-			for i := range st.facts {
-				fact := &st.facts[i]
-				at := fact.Proof.CheckedAt
-				if fact.Proof.EdgeID != tc.unavailable {
-					fact.ProbeHistory = []time.Time{at.Add(-10 * time.Second), at}
-				}
-			}
-			st = testkit.Must(buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now))(t)
+			st = availabilityTestBaseline(t, st, tc.inputReason, tc.unavailable, tc.explicit, now)
 			// Isolate the ordinary signed baseline from exploration.
 			runtime.view.CohortExploration = false
 			for _, transport := range []string{"udp", "tcp"} {
@@ -373,13 +469,18 @@ func TestPassiveASNBoundedExploration(t *testing.T) {
 
 func exploredPrefix(t *testing.T, now time.Time) string {
 	t.Helper()
+	return cohortTestPrefix(t, now, true)
+}
+
+func cohortTestPrefix(t *testing.T, now time.Time, sampled bool) string {
+	t.Helper()
 	for i := 0; i < 4096; i++ {
 		ip := netip.AddrFrom4([4]byte{11, byte(i >> 8), byte(i), 0})
-		if passiveExploration(netip.PrefixFrom(ip, 24), now) > 0 {
+		if (passiveExploration(netip.PrefixFrom(ip, 24), now) > 0) == sampled {
 			return ip.String()
 		}
 	}
-	t.Fatal("no explored cohort")
+	t.Fatal("no matching cohort")
 	return ""
 }
 
@@ -501,4 +602,64 @@ func TestPassiveASNRequiresSelectedFullAssignment(t *testing.T) {
 			t.Fatalf("promotion from %q did not restore eligibility", channel)
 		}
 	}
+}
+
+func TestAvailabilityMigrationCompilesAndReplaysSinglePrimary(t *testing.T) {
+	st, rt, now := passiveASNTestRuntime(t, "active", false)
+	st = availabilityTestBaseline(t, st, "availability_only_quality_unavailable", "", false, now)
+	payload := st.payload
+	rec := payload.Queries[0].Records[0]
+	zone := payload.Queries[0].Zone
+	node := payload.Queries[0].NodeID
+	group := payload.Queries[0].EdgeGroupID
+	query := payload.Policy.DNSQueryPolicy
+	query.OrderedProjection.Overrides = nil
+	global := []platformconfig.DNSIntent{{Hostname: rec.Name, Type: "A", Values: rec.Values, TTL: 60, Status: model.EdgeRouteStatusActive}}
+	view := platformconfig.DNSConsumerView{NodeID: node, EdgeGroupID: group, Zone: zone, ProbeLabel: "probe",
+		Records: []platformconfig.DNSIntent{{Hostname: "probe." + zone, Type: "A", Values: []string{"1.1.1.1"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive, EdgeGroupID: group}}}
+	fact := platformconfig.DNSSelectionObservation{NodeID: node, Hostname: rec.Name, Type: "A", SourceGeneration: "generation", SourceDigest: "sha256:" + strings.Repeat("a", 64), ObservedAt: now, Reason: rec.AnswerPolicy.Reason}
+	for _, c := range rec.Candidates {
+		fact.Candidates = append(fact.Candidates, platformconfig.DNSSelectionCandidate{IP: c.IP, EdgeID: c.EdgeID, EdgeGroupID: c.EdgeGroupID, Weight: 100})
+	}
+	order := rec.AnswerPolicy.PhysicalOrder
+	payload.Policy.DNSAnswerRules = []platformconfig.DNSAnswerRule{{NodeID: node, Hostname: rec.Name, Type: "A", TTLSeconds: 60, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: order}}
+	single := *rec.AnswerPolicy.Availability
+	dual := single
+	dual.Version, dual.MaxAnswers = model.DNSAvailabilityRedundantVersion, 2
+	serve := func(policy model.DNSAvailabilityPolicy) DNSDecisionReceipt {
+		t.Helper()
+		query.AvailabilityRoutes[0].Policy = policy
+		snapshot := platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSSelections: []platformconfig.DNSSelectionObservation{fact}}
+		payload.Queries = testkit.Must(platformconfig.CompileDNSQueryViews(global, []platformconfig.DNSConsumerView{view}, payload.Plan, snapshot, payload.Policy))(t)
+		current := testkit.Must(buildDNSServingState(st.record, payload, st.routeID, node, group, st.facts, now))(t)
+		receipt := captureDecision(t, current, passiveASNTestQuery("", 0), "198.51.100.2:53", now, rt)
+		if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched || receipt.RCode != dns.RcodeSuccess {
+			t.Fatalf("invalid migration response: %v, %v", receipt.RRSet, err)
+		}
+		return receipt
+	}
+	verifyDual := func() {
+		t.Helper()
+		receipt := serve(dual)
+		if len(receipt.RRSet) != 2 {
+			t.Fatalf("missing redundant answer: %v", receipt.RRSet)
+		}
+		if _, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute); err == nil {
+			t.Fatal("accepted redundant answer as a physical primary")
+		}
+	}
+	verifyDual()
+	baseline := testkit.Must(QualityEvidenceFromDNSDecision(serve(single), now, time.Minute))(t)
+	if baseline.EdgeID != "edge-a" || len(baseline.Candidates) != 2 {
+		t.Fatal("single answer lost baseline or authorized challenger")
+	}
+	order.OrderedEdgeIDs = []string{"edge-b", baseline.EdgeID}
+	fact.RankingVersion, fact.Reason = model.DNSFleetDefaultRankingVersion, model.DNSFleetDefaultLive
+	promoted := testkit.Must(QualityEvidenceFromDNSDecision(serve(single), now, time.Minute))(t)
+	if promoted.EdgeID != "edge-b" {
+		t.Fatal("confirmed promotion did not become the next primary")
+	}
+	order.OrderedEdgeIDs = slices.Clone(single.OrderedEdgeIDs)
+	fact.RankingVersion, fact.Reason = "", rec.AnswerPolicy.Reason
+	verifyDual()
 }

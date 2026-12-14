@@ -273,6 +273,8 @@ func (v *View) Classify(p netip.Prefix, resolver netip.Addr, now time.Time) (uin
 	return asn, "ecs_origin_valid"
 }
 
+const BoundedExploration = "bounded_passive_asn_exploration"
+
 type Choice struct {
 	Edge                                           edgequality.PassiveEndpoint
 	Reason                                         string
@@ -452,7 +454,11 @@ func (v *View) choose(asn uint32, family int, candidates []edgequality.PassiveEn
 		}
 	}
 	if exploration > 0 && len(unknown) > 0 {
-		unknown = slices.DeleteFunc(unknown, func(edge edgequality.PassiveEndpoint) bool { return v.explorationHolds[edge] })
+		unknown = slices.DeleteFunc(unknown, func(edge edgequality.PassiveEndpoint) bool {
+			// A signed fleet primary owns the baseline. Do not rerank it,
+			// or spend a trial on a challenger already known to lose to it.
+			return v.explorationHolds[edge] || !aggregate && v.aggregateChoice(answer.Edge, edge, family).Edge == answer.Edge
+		})
 		if len(unknown) == 0 {
 			answer.Reason = "retained_passive_exploration_hold"
 			return answer
@@ -466,7 +472,7 @@ func (v *View) choose(asn uint32, family int, candidates []edgequality.PassiveEn
 			}
 			return 0
 		})
-		return Choice{Edge: unknown[(exploration-1)%uint64(len(unknown))], Reason: "bounded_passive_asn_exploration"}
+		return Choice{Edge: unknown[(exploration-1)%uint64(len(unknown))], Reason: BoundedExploration}
 	}
 	return answer
 }

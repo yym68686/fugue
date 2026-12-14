@@ -46,6 +46,8 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 		wantChallenger, wantShadow bool
 	}{
 		{"active", true, false},
+		{"single answer with new challenger", true, false},
+		{"explicit redundancy", false, false},
 		{"shadow", false, true},
 		{"unproven authority", false, false},
 		{"expired challenger", false, false},
@@ -62,6 +64,14 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 			query := fleetDefaultQuery{initial.Hostname, initial.Type}
 			challenger := input.ranks["A"].historical.Ranks[1].Edge
 			switch tc.name {
+			case "single answer with new challenger", "explicit redundancy":
+				policy.OrderedProjection.DefaultOrder.OrderedEdgeIDs = []string{initial.PhysicalOrder.OrderedEdgeIDs[0]}
+				availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: slices.Clone(initial.PhysicalOrder.OrderedEdgeIDs), RecoverySuccesses: 3, RecoveryMinSeconds: 60}
+				if tc.name == "explicit redundancy" {
+					availability.Version = model.DNSAvailabilityRedundantVersion
+					availability.MaxAnswers = 2
+				}
+				policy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: initial.Hostname, Policy: availability}}
 			case "shadow":
 				policy.DynamicQuality.FleetDefault = ""
 			case "unproven authority":
@@ -82,6 +92,9 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 				states[initial.Hostname] = "measured"
 			}
 			mustNoErr(t, applyFleetDefaults(&p, policy, states, input, now))
+			if route := platformconfig.DNSAvailabilityForHost(&policy, initial.Hostname); route != nil && !slices.Equal(route.OrderedEdgeIDs, initial.PhysicalOrder.OrderedEdgeIDs) {
+				t.Fatal("fleet promotion changed the authorized failover order")
+			}
 			for _, rule := range p.Policy.DNSAnswerRules {
 				got := rule.PhysicalOrder.OrderedEdgeIDs
 				want := initial.PhysicalOrder.OrderedEdgeIDs

@@ -45,10 +45,10 @@ func decisionTestJournal(t *testing.T) *dnsDecisionJournal {
 	return journal
 }
 
-func captureDecision(t *testing.T, state *dnsServingState, request *dns.Msg, remote string, now time.Time) DNSDecisionReceipt {
+func captureDecision(t *testing.T, state *dnsServingState, request *dns.Msg, remote string, now time.Time, passive ...*dnsPassiveRuntime) DNSDecisionReceipt {
 	t.Helper()
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}, records: []DNSDecisionRecord{}}
-	response := state.answerObserved(request, remote, now, capture)
+	response := state.answerObserved(request, remote, now, capture, passive...)
 	journal := decisionTestJournal(t)
 	journal.enqueue(request, response, capture, decisionPublicationState(state, nil), "udp", now, true)
 	select {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/passiveasn"
 	"fugue/internal/routeprobe"
 )
 
@@ -66,6 +67,9 @@ func QualityEvidenceFromDNSDecision(receipt DNSDecisionReceipt, now time.Time, m
 	}
 	if selected == nil || selected.Answered[0].EdgeID == "" {
 		return QualityAnswerEvidence{}, errors.New("actual DNS answer lacks one physical primary")
+	}
+	if selected.ExplorationKind == passiveasn.BoundedExploration {
+		return QualityAnswerEvidence{}, errors.New("passive exploration is not evidence of the default primary")
 	}
 	evidence := QualityAnswerEvidence{ReceiptID: receipt.DecisionID, Hostname: receipt.Hostname, Scope: selected.MatchedScopeKey,
 		EdgeID: selected.Answered[0].EdgeID, Publication: *receipt.AnswerPublication, ObservedAt: receipt.ObservedAt,

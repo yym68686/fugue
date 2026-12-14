@@ -387,7 +387,7 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 		family = 4
 	}
 	result.Decision.ASN, result.Decision.Family = asn, family
-	if fleetDefault && asn == 0 {
+	if fleetDefault && noECS {
 		result.Decision.Incumbent, result.Decision.ComparedChoice = audit.Answered[0].EdgeID, audit.Answered[0].EdgeID
 		return result
 	}
@@ -410,7 +410,7 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 	}
 	var choice passiveasn.Choice
 	if fleetDefault {
-		choice = view.ChooseLocal(asn, family, endpoints, 0)
+		choice = view.ChooseLocal(asn, family, endpoints, explore)
 	} else {
 		choice = view.Choose(asn, family, endpoints, explore)
 	}
@@ -431,7 +431,7 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 		remaining := view.ExpiresAt.Sub(now) / time.Second
 		if remaining >= 1 {
 			result.TTL = uint32(remaining)
-			if choice.Reason == "bounded_passive_asn_exploration" {
+			if choice.Reason == passiveasn.BoundedExploration {
 				result.TTL = min(result.TTL, 30)
 			}
 			if choice.Edge != endpoints[0] {
@@ -482,7 +482,7 @@ func applyPassiveASNSelection(result *dnsPassiveASNSelection, record model.EdgeD
 		audit.Answered = []model.EdgeDNSAnswerCandidate{c}
 		audit.SelectedEdgeGroupID = c.EdgeGroupID
 		audit.SelectionResult = result.Decision.Reason
-		if result.Decision.Reason == "bounded_passive_asn_exploration" {
+		if result.Decision.Reason == passiveasn.BoundedExploration {
 			audit.ExplorationKind = result.Decision.Reason
 		}
 		return
