@@ -149,3 +149,34 @@ func TestDynamicQualitySuccessfulRefreshReplacesRetainedEvidence(t *testing.T) {
 	state.Finished("job", entry, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
 	testkit.Require(t, reflect.DeepEqual(state.entries["job"], entry), "successful refresh retained old evidence or failure", state.entries["job"])
 }
+
+func TestLateRefreshCannotReplaceNewerAttemptOrRestoredEvidence(t *testing.T) {
+	now := time.Unix(2000000, 0).UTC()
+	policy := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}
+	read := func(at time.Time) Entry {
+		return Entry{Attempted: at, ContextDigest: "route", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: at}}}
+	}
+	for _, tc := range []string{"success", "failure", "restored"} {
+		t.Run(tc, func(t *testing.T) {
+			var state State
+			first := read(now.Add(-time.Second))
+			state.Started("a", first.Attempted)
+			if tc == "restored" {
+				state.Restore(t.Context(), map[string]Entry{"a": read(now)}, map[string]Job{"a": {Route: platformconfig.PhysicalQualityRoute{Policy: policy}}}, func() time.Time { return now })
+			} else {
+				state.Started("a", now)
+				state.Finished("a", read(now), policy, now)
+			}
+			if tc == "failure" {
+				first.Compiled = CompiledSelection{}
+				first.Failure = "timeout"
+				first.ContextDigest = "obsolete"
+			}
+			state.Finished("a", first, policy, now)
+			got, _, why := state.UsableSelection("a", "route", nil, policy, now)
+			if why != "" || got.Selection == nil || !got.Selection.CapturedAt.Equal(now) {
+				t.Fatal("late refresh replaced newer evidence", why, got.Selection)
+			}
+		})
+	}
+}

@@ -117,7 +117,8 @@ func (s *Server) refreshPendingProducerQuality(ctx context.Context, policy platf
 	// ObservedAt describes this new inventory read. Never renew the timestamp
 	// of an old endpoint, or redirect a frozen job to a changed physical owner.
 	consumers := freshProducerQualityConsumers(plan.Consumers(), nodes, time.Now().UTC())
-	work := s.scheduleDynamicQuality(ctx, plan.Jobs(), quality)
+	work, release := s.scheduleDynamicQuality(ctx, plan.Jobs(), quality)
+	defer release()
 	contextFor := func(job dynamicQualityJob) (string, error) {
 		digest := plan.ContextFor(job.Key)
 		if digest == "" {

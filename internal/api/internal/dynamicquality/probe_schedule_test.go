@@ -59,6 +59,42 @@ func TestProbeRefreshFollowsTheMeasuredServiceAcrossDNSConsumers(t *testing.T) {
 	assertPair(state.ScheduleWithProbes(jobs, 128, recent, now.Add(11*time.Minute)), false)
 }
 
+func TestOverlappingBatchesReserveWholeHostsUntilReleased(t *testing.T) {
+	var state State
+	var jobs []Job
+	for _, host := range []string{"a.test", "b.test", "c.test"} {
+		for _, node := range []string{"one", "two"} {
+			jobs = append(jobs, Job{Key: node + "." + host, NodeID: node, Route: platformconfig.PhysicalQualityRoute{Hostname: host}})
+		}
+	}
+	var now time.Time
+	first, release := state.Reserve(jobs, 3, nil, now)
+	if len(first) != 3 {
+		t.Fatal(first)
+	}
+	state.Started(first[0].Key, time.Unix(100, 0))
+	second, done := state.Reserve(jobs, 3, nil, now)
+	defer done()
+	if len(second) != 2 || second[0].Route.Hostname != "c.test" || second[1].Route.Hostname != "c.test" {
+		t.Fatal("overlap", second)
+	}
+	empty, cancel := state.Reserve(jobs, 4, nil, now)
+	cancel()
+	if len(empty) != 0 {
+		t.Fatal("reserved hosts repeated", empty)
+	}
+	release()
+	next, free := state.Reserve(jobs, 4, nil, now)
+	defer free()
+	if len(next) != 4 || next[0].Key != jobs[1].Key || len(state.Attempts()) != 1 {
+		t.Fatal("unstarted work lost priority", next, state.Attempts())
+	}
+	release()
+	if len(state.Schedule(jobs, 6)) != 0 {
+		t.Fatal("duplicate release freed a newer batch")
+	}
+}
+
 func TestContinuouslyMeasuredHostsDoNotStarveQuietHosts(t *testing.T) {
 	var state State
 	policy := model.PhysicalEdgeQualityPolicy{Version: model.PhysicalPairedContinuityPolicyVersion, BucketSeconds: 300, EvidenceMaxAgeSeconds: 600}
@@ -81,5 +117,47 @@ func TestContinuouslyMeasuredHostsDoNotStarveQuietHosts(t *testing.T) {
 	}
 	if len(seen) != len(jobs) {
 		t.Fatalf("only %d/%d queries got time", len(seen), len(jobs))
+	}
+}
+
+func TestConcurrentRefreshesDivideFleetWithoutRenewingUnstartedQueries(t *testing.T) {
+	var state State
+	jobs := make([]Job, 0, 904)
+	for i := 0; i < 452; i++ {
+		host := fmt.Sprintf("app-%03d.test", i)
+		for _, node := range []string{"a", "b"} {
+			jobs = append(jobs, Job{Key: node + "." + host, NodeID: node, Route: platformconfig.PhysicalQualityRoute{Hostname: host}})
+		}
+	}
+	type batch struct {
+		jobs    []Job
+		release func()
+	}
+	ready := make(chan batch, 2)
+	for range 2 {
+		go func() {
+			work, release := state.Reserve(jobs, 128, nil, time.Time{})
+			ready <- batch{work, release}
+		}()
+	}
+	seen := map[string]bool{}
+	for range 2 {
+		b := <-ready
+		defer b.release()
+		if len(b.jobs) != 128 {
+			t.Fatalf("expected 128 jobs, got %d", len(b.jobs))
+		}
+		for i, job := range b.jobs {
+			if seen[job.Key] || job.Route.Hostname != b.jobs[i^1].Route.Hostname {
+				t.Fatal("duplicate or split pair", job)
+			}
+			seen[job.Key] = true
+			if i < 56 {
+				state.Started(job.Key, time.Unix(100, 0))
+			}
+		}
+	}
+	if len(state.Attempts()) != 112 {
+		t.Fatal("reservation counted as work")
 	}
 }

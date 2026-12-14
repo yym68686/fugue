@@ -83,7 +83,8 @@ func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSepa
 	}
 	// A new producer replica has no in-memory record of the observer's POST.
 	producer := &Server{store: state}
-	work := producer.scheduleDynamicQuality(context.Background(), jobs, platformconfig.DynamicQualityPolicy{Policy: policy, RefreshQueriesPerCycle: 4})
+	work, release := producer.scheduleDynamicQuality(context.Background(), jobs, platformconfig.DynamicQualityPolicy{Policy: policy, RefreshQueriesPerCycle: 4})
+	defer release()
 	if len(work) != 4 || work[1].Key != "z.test" {
 		t.Fatalf("producer missed the retained client observation: %v", work)
 	}

@@ -259,4 +259,14 @@ func TestPhysicalDNSCaptureCountsOnlyCompiledEvidence(t *testing.T) {
 	if attempted != 3 || exhausted || !strings.Contains(logs.String(), "scheduled=3 attempted=3 compiled=0 probe_due=2 probe_attempted=2 probe_compiled=0 budget_exhausted=false") {
 		t.Fatalf("capture without evidence counted as success: %d, %v, %s", attempted, exhausted, logs.String())
 	}
+	if strings.Count(logs.String(), "dynamic quality refresh failed;") != 2 || strings.Count(logs.String(), "dynamic quality context unavailable;") != 1 || !strings.Contains(logs.String(), "prefetch_ms=") || !strings.Contains(logs.String(), "elapsed_ms=") {
+		t.Fatalf("expected one failure per actual query, got %s", logs.String())
+	}
+	logs.Reset()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	attempted, exhausted = server.refreshDynamicQualityBatch(ctx, jobs, policy, nil, nil)
+	if attempted != 0 || !exhausted || strings.Contains(logs.String(), "failed;") {
+		t.Fatalf("cancelled round repeated old failures: %s", logs.String())
+	}
 }

@@ -120,11 +120,11 @@ func (s *Server) captureDynamicQualityEvidence(ctx context.Context, job dynamicQ
 
 // The observer and the publishing producer can run on different replicas.
 // Read one bounded index of report times instead of keeping per-process hints.
-func (s *Server) scheduleDynamicQuality(ctx context.Context, jobs []dynamicQualityJob, quality platformconfig.DynamicQualityPolicy) []dynamicQualityJob {
+func (s *Server) scheduleDynamicQuality(ctx context.Context, jobs []dynamicQualityJob, quality platformconfig.DynamicQualityPolicy) ([]dynamicQualityJob, func()) {
 	budget := quality.RefreshQueriesPerCycle
 	policy := quality.Policy
 	if len(jobs) <= budget || !model.IsContinuityPhysicalNetworkPolicy(policy.Version) {
-		return s.dynamicQuality.Schedule(jobs, budget)
+		return s.dynamicQuality.Reserve(jobs, budget, nil, time.Time{})
 	}
 	now := time.Now().UTC()
 	readCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -134,9 +134,9 @@ func (s *Server) scheduleDynamicQuality(ctx context.Context, jobs []dynamicQuali
 		if s.log != nil {
 			s.log.Printf("dynamic quality probe times unavailable; retaining ordinary rotation: %v", err)
 		}
-		return s.dynamicQuality.Schedule(jobs, budget)
+		return s.dynamicQuality.Reserve(jobs, budget, nil, time.Time{})
 	}
-	return s.dynamicQuality.ScheduleWithProbes(jobs, budget, recent, now)
+	return s.dynamicQuality.Reserve(jobs, budget, recent, now)
 }
 
 func (s *Server) captureDynamicQuality(ctx context.Context, projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy) error {
@@ -159,16 +159,12 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 	if err := s.preservePublishedDynamicOrderWithFleet(ctx, projection, jobs, policy.DynamicQuality, states); err != nil {
 		return err
 	}
-	work := s.scheduleDynamicQuality(ctx, jobs, *policy.DynamicQuality)
+	work, release := s.scheduleDynamicQuality(ctx, jobs, *policy.DynamicQuality)
+	defer release()
 	contextFor := newDynamicQualityContextReader(*projection, work)
 	completed, exhausted := s.refreshDynamicQualityBatch(ctx, work, *policy.DynamicQuality, projection.RuntimeSnapshot.DNSConsumers, contextFor)
 	if ctx.Err() != nil {
 		return ctx.Err()
-	}
-	for _, job := range jobs {
-		if attempt := s.dynamicQuality.Attempt(job.Key); attempt.Failure != "" && s.log != nil {
-			s.log.Printf("dynamic quality refresh failed; hostname=%s dns_node=%s error=%s", job.Route.Hostname, job.NodeID, attempt.Failure)
-		}
 	}
 	byHost := map[string][]dynamicQualityJob{}
 	for _, job := range jobs {
@@ -280,6 +276,8 @@ func applyDynamicQualityHostWithOptions(projection *platformIntentProjectionResp
 // Observation refresh is independent of compiling or publishing the enclosing
 // DNS projection. Every stored receipt is still revalidated by its future user.
 func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQualityJob, policy platformconfig.DynamicQualityPolicy, consumers []platformconfig.DNSConsumerObservation, contextFor func(dynamicQualityJob) (string, error)) (int, bool) {
+	started := time.Now()
+	var prefetchTime time.Duration
 	captureBudget, cancelBudget := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelBudget()
 	if len(work) > 0 {
@@ -308,7 +306,9 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 		n := dnsCaptureBatchSize(work)
 		batch := work[:n]
 		work = work[n:]
+		before := time.Now()
 		prefetched := s.prefetchPhysicalDNSAnswersByNode(captureBudget, batch, consumers, policy.RefreshConcurrency)
+		prefetchTime += time.Since(before)
 		completed += dynamicquality.CaptureJobs(captureBudget, batch, policy.RefreshConcurrency, func(ctx context.Context, job dynamicQualityJob) {
 			ok := s.captureDynamicQualityJob(ctx, job, consumers, contextFor, prefetched)
 			if ok {
@@ -324,7 +324,7 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 	}
 	exhausted := captureBudget.Err() != nil
 	if s.log != nil && scheduled > 0 {
-		s.log.Printf("dynamic quality capture scheduled=%d attempted=%d compiled=%d probe_due=%d probe_attempted=%d probe_compiled=%d budget_exhausted=%t", scheduled, completed, compiled.Load(), due, attemptedDue.Load(), compiledDue.Load(), exhausted)
+		s.log.Printf("dynamic quality capture scheduled=%d attempted=%d compiled=%d probe_due=%d probe_attempted=%d probe_compiled=%d budget_exhausted=%t prefetch_ms=%d elapsed_ms=%d", scheduled, completed, compiled.Load(), due, attemptedDue.Load(), compiledDue.Load(), exhausted, prefetchTime.Milliseconds(), time.Since(started).Milliseconds())
 	}
 	return completed, exhausted
 }
@@ -362,6 +362,9 @@ func (s *Server) captureDynamicQualityJob(captureContext context.Context, job dy
 	if captureErr != nil {
 		entry.Failure = captureErr.Error()
 		entry.Compiled = compiledPhysicalDNSSelection{}
+		if s.log != nil {
+			s.log.Printf("dynamic quality refresh failed; hostname=%s dns_node=%s error=%s", job.Route.Hostname, job.NodeID, entry.Failure)
+		}
 	}
 	s.dynamicQuality.Finished(job.Key, entry, job.Route.Policy, time.Now().UTC())
 	return captureErr == nil && entry.Compiled.Selection != nil

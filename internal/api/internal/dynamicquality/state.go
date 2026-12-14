@@ -68,9 +68,10 @@ type Entry struct {
 // State is ready to use at its zero value. An entry's heavy evidence is
 // immutable after insertion; only publication reads take a detached copy.
 type State struct {
-	mu      sync.Mutex
-	entries map[string]Entry
-	plans   map[string]*Plan
+	mu       sync.Mutex
+	entries  map[string]Entry
+	plans    map[string]*Plan
+	reserved map[string]bool
 }
 
 type Attempt struct {
@@ -143,6 +144,38 @@ func probeDue(job Job, recent map[string]time.Time, attempted, now time.Time) bo
 func (state *State) ScheduleWithProbes(jobs []Job, budget int, recent map[string]time.Time, now time.Time) []Job {
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	return state.schedule(jobs, budget, recent, now)
+}
+
+func (job Job) owner() string {
+	if job.Route.Hostname != "" {
+		return job.Route.Hostname
+	}
+	return job.Key
+}
+
+// Reserve keeps concurrent projection and pending-publication work disjoint
+// before the first DNS exchange. Only Started advances the rotation clock.
+func (state *State) Reserve(jobs []Job, budget int, recent map[string]time.Time, now time.Time) ([]Job, func()) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	work := state.schedule(jobs, budget, recent, now)
+	if state.reserved == nil {
+		state.reserved = map[string]bool{}
+	}
+	for _, job := range work {
+		state.reserved[job.owner()] = true
+	}
+	return work, sync.OnceFunc(func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		for _, job := range work {
+			delete(state.reserved, job.owner())
+		}
+	})
+}
+
+func (state *State) schedule(jobs []Job, budget int, recent map[string]time.Time, now time.Time) []Job {
 	active := make(map[string]bool, len(jobs))
 	for _, job := range jobs {
 		active[job.Key] = true
@@ -155,9 +188,9 @@ func (state *State) ScheduleWithProbes(jobs []Job, budget int, recent map[string
 	groups := map[string][]Job{}
 	oldest := map[string]time.Time{}
 	for _, job := range jobs {
-		hostname := job.Route.Hostname
-		if hostname == "" {
-			hostname = job.Key
+		hostname := job.owner()
+		if state.reserved[hostname] {
+			continue
 		}
 		attempted := state.entries[job.Key].Attempted
 		if previous, exists := oldest[hostname]; !exists || attempted.Before(previous) {
@@ -208,7 +241,11 @@ func (state *State) Started(key string, now time.Time) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	entry := state.entries[key]
+	if now.Before(entry.Attempted) {
+		return
+	}
 	entry.Attempted = now
+	entry.Failure = ""
 	state.put(key, entry)
 }
 
@@ -219,8 +256,15 @@ func (state *State) Finished(key string, entry Entry, policy model.PhysicalEdgeQ
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	previous := state.entries[key]
-	if entry.Failure != "" && entry.Compiled.Selection == nil && entry.ContextDigest != "" &&
-		unavailable(previous, entry.ContextDigest, nil, policy, now) == "" {
+	if entry.Attempted.Before(previous.Attempted) {
+		return
+	}
+	// A verified restore may have completed while this observation was
+	// running. Keep its original lease, and only within its own context.
+	old, next := previous.Compiled.Selection, entry.Compiled.Selection
+	failed := entry.Failure != "" && next == nil
+	older := old != nil && next != nil && old.CapturedAt.After(next.CapturedAt)
+	if (failed || older) && entry.ContextDigest != "" && unavailable(previous, entry.ContextDigest, nil, policy, now) == "" {
 		entry.Compiled = previous.Compiled
 	}
 	state.put(key, entry)
