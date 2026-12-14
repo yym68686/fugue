@@ -1930,17 +1930,8 @@ func (s *Service) managedPostgresPodSchedulingBlockMessage(ctx context.Context, 
 		if managedPostgresPodFinished(pod) {
 			continue
 		}
-		for _, condition := range pod.Status.Conditions {
-			if !strings.EqualFold(strings.TrimSpace(condition.Type), "PodScheduled") ||
-				!strings.EqualFold(strings.TrimSpace(condition.Status), "False") ||
-				!strings.EqualFold(strings.TrimSpace(condition.Reason), "Unschedulable") {
-				continue
-			}
-			message := strings.TrimSpace(condition.Message)
-			if message == "" {
-				message = "pod is unschedulable"
-			}
-			return fmt.Sprintf("pod %s is unschedulable: %s", strings.TrimSpace(pod.Metadata.Name), message), nil
+		if reason := summarizeManagedAppPodSchedulingBlock(pod); reason != "" {
+			return reason, nil
 		}
 	}
 	return "", nil

@@ -1032,6 +1032,8 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 			cluster.Metadata.Name = clusterName
 			cluster.Spec.Instances = 1
 			cluster.Status.ReadyInstances = 0
+			cluster.Spec.Storage.Size = "2Gi"
+			cluster.Status.Phase = "Not enough disk space"
 			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		case "/api/v1/namespaces/" + namespace + "/pods":
 			switch r.URL.Query().Get("labelSelector") {
@@ -1057,6 +1059,9 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 	err := svc.waitForManagedAppRollout(context.Background(), app, "")
 	testkit.Require(t, err != nil, "expected rollout wait to fail")
 	testkit.Requiref(t, !(!strings.Contains(err.Error(), "CrashLoopBackOff") && !strings.Contains(err.Error(), "exit_code=4")), "expected postgres pod failure in error, got %v", err)
+	if !strings.Contains(err.Error(), "insufficient disk space") || !strings.Contains(err.Error(), "2Gi") {
+		t.Fatalf("missing cluster storage diagnosis alongside the container failure: %v", err)
+	}
 }
 
 func TestManagedBackingServiceClusterRolloutReady(t *testing.T) {

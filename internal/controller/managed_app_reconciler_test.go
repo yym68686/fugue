@@ -2352,3 +2352,49 @@ func TestCurrentZeroDowntimeBlockSkipsCleanupWithoutFreshReadyProof(t *testing.T
 	service := &Service{Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
 }
+
+func TestPostgresAvailabilityMessagePreservesIndependentBlockers(t *testing.T) {
+	deployment := runtime.ManagedBackingServiceDeployment{ResourceName: "db"}
+	cluster := kubeCloudNativePGCluster{}
+	cluster.Metadata.Name = "db"
+	cluster.Metadata.UID = "current"
+	cluster.Spec.Storage.Size = "2Gi"
+	pod := kubePod{}
+	pod.Metadata.Name = "db-2"
+	pod.Status.Phase = "Pending"
+	pod.ObservedOwnerReferences = []kubePodOwnerReference{{APIVersion: runtime.CloudNativePGAPIVersion, Kind: runtime.CloudNativePGClusterKind, Controller: true, UID: "current", Name: "db"}}
+	pod.Status.Conditions = []kubePodCondition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "volume placement constraints"}}
+	const wait = "waiting for credential acknowledgement"
+	message := func() string { return postgresAvailabilityMessage(deployment, cluster, []kubePod{pod}, wait) }
+	if got := message(); !strings.Contains(got, wait) || !strings.Contains(got, "volume placement constraints") || !strings.Contains(got, "db-2") {
+		t.Fatalf("missing independent scheduler or credential evidence: %q", got)
+	}
+	checkUnchanged := func(reason string) {
+		t.Helper()
+		if got := message(); got != wait {
+			t.Fatalf("%s: stale evidence %q", reason, got)
+		}
+	}
+	pod.ObservedOwnerReferences[0].UID = "previous"
+	checkUnchanged("old cluster with same name")
+	pod.ObservedOwnerReferences[0].UID = "current"
+	pod.Metadata.DeletionTimestamp = "2026-01-01T00:00:00Z"
+	checkUnchanged("terminating pod")
+	pod.Metadata.DeletionTimestamp = ""
+	pod.Status.Phase = "Succeeded"
+	checkUnchanged("completed job")
+	pod.Status.Phase = "Pending"
+	pod.Status.Conditions[0].Status = "True"
+	checkUnchanged("scheduled pod")
+	cluster.Status.PhaseReason = "Not enough disk space"
+	checkUnchanged("free text cannot establish capacity exhaustion")
+	cluster.Status.Phase = "Not enough disk space"
+	if got := message(); !strings.Contains(got, "insufficient disk space") || !strings.Contains(got, "2Gi") || !strings.Contains(got, wait) {
+		t.Fatalf("missing capacity and original observation: %q", got)
+	}
+	deployment.Suspended = true
+	checkUnchanged("suspension requested")
+	deployment.Suspended = false
+	cluster.Status.ReadyInstances = 1
+	checkUnchanged("available primary")
+}

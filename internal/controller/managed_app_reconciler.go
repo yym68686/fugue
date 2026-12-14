@@ -940,6 +940,7 @@ func (s *Service) syncManagedAppObservedStatus(
 					backingStatus.Phase = model.ManagedPostgresRuntimePhaseError
 					backingStatus.Message = failure
 				}
+				backingStatus.Message = postgresAvailabilityMessage(serviceDeployment, clusterStatus, pods, backingStatus.Message)
 			}
 			backingServiceStatuses = append(backingServiceStatuses, backingStatus)
 		default:
@@ -2712,6 +2713,34 @@ func managedBackingServiceDesiredInstances(deployment runtime.ManagedBackingServ
 		desiredInstances = 1
 	}
 	return desiredInstances
+}
+
+func cloudNativePGDiskFull(cluster kubeCloudNativePGCluster) bool {
+	return cluster.Status.ReadyInstances == 0 && strings.EqualFold(strings.TrimSpace(cluster.Status.Phase), "Not enough disk space")
+}
+
+// Keep the operation decision separate from the diagnostic. The scheduler
+// can block a primary while credential acknowledgement also remains pending.
+func postgresAvailabilityMessage(deployment runtime.ManagedBackingServiceDeployment, cluster kubeCloudNativePGCluster, pods []kubePod, message string) string {
+	if deployment.Suspended || cluster.Status.ReadyInstances > 0 || !cloudNativePGClusterNonHibernated(cluster) {
+		return message
+	}
+	if cloudNativePGDiskFull(cluster) {
+		detail := "PostgreSQL has insufficient disk space"
+		if size := strings.TrimSpace(cluster.Spec.Storage.Size); size != "" {
+			detail += " (configured volume size " + size + ")"
+		}
+		return detail + ". " + message
+	}
+	for _, pod := range pods {
+		if pod.Metadata.DeletionTimestamp != "" || managedPostgresPodFinished(pod) || !coldClusterOwnsPod(cluster, pod) {
+			continue
+		}
+		if reason := summarizeManagedAppPodSchedulingBlock(pod); reason != "" {
+			return reason + ". " + message
+		}
+	}
+	return message
 }
 
 func managedBackingServiceClusterRuntimeStatus(deployment runtime.ManagedBackingServiceDeployment, cluster kubeCloudNativePGCluster, found bool) (string, string) {

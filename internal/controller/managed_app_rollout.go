@@ -684,6 +684,7 @@ func (s *Service) managedBackingServicesRolloutReady(
 			}
 			if len(pods) > 0 {
 				if failureMessage := managedPostgresPodFailureMessage(pods); failureMessage != "" {
+					failureMessage = postgresAvailabilityMessage(deployment, cluster, pods, failureMessage)
 					return false, "", watchTargets, fmt.Errorf("backing service cluster %s/%s rollout failed: %s", namespace, deployment.ResourceName, failureMessage)
 				}
 			}
@@ -702,7 +703,7 @@ func (s *Service) managedBackingServicesRolloutReady(
 			}
 			ready, message := managedBackingServiceClusterRolloutReadyForDeployment(deployment, cluster, found)
 			if !ready {
-				return false, message, watchTargets, nil
+				return false, postgresAvailabilityMessage(deployment, cluster, pods, message), watchTargets, nil
 			}
 		default:
 			status, found, err := client.getDeployment(ctx, namespace, deployment.ResourceName)
