@@ -15,18 +15,18 @@ import (
 func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	j := edgegroupfront.NodeWorkerJournal{FixedTransport: true, FixedRotation: true, Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "node-a"}, Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a"}}
 	r := declarativerelease.PlanRelease{ComponentID: "edge-worker-fixture", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "worker-a", Namespace: "test", Container: "edge", RolloutMode: "on-delete"}}
-	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) || fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true)), "isolated release was not bound to its exact controller")
+	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true, nil) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true, nil) || fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true, nil)), "isolated release was not bound to its exact controller")
 	legacy := j
 	legacy.FixedRotation = false
-	testkit.Require(t, !fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true), "legacy fixed Front accepted an independently rotated release")
+	testkit.Require(t, !fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true, nil), "legacy fixed Front accepted an independently rotated release")
 	overlap := legacy
 	overlap.OverlapPredecessor = true
-	testkit.Require(t, !(!fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) || fixedWorkerReleaseScope(r, overlap, "different-worker", "test", true)), "overlap predecessor must bind the exact independently released fixed controller")
+	testkit.Require(t, !(!fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true, nil) || fixedWorkerReleaseScope(r, overlap, "different-worker", "test", true, nil)), "overlap predecessor must bind the exact independently released fixed controller")
 	overlap.FixedTransport = false
-	testkit.Require(t, !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true), "nonfixed candidate accepted a fixed workload receipt")
+	testkit.Require(t, !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true, nil), "nonfixed candidate accepted a fixed workload receipt")
 	group := r
 	group.Transition = &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: j.Recipient.Group}}
-	testkit.Require(t, !(!fixedWorkerReleaseScope(group, j, "worker-a", "test", false) || fixedWorkerReleaseScope(group, j, "worker-a", "test", true)), "a different component must not use a group receipt to claim a fixed Worker")
+	testkit.Require(t, !(!fixedWorkerReleaseScope(group, j, "worker-a", "test", false, nil) || fixedWorkerReleaseScope(group, j, "worker-a", "test", true, nil)), "a different component must not use a group receipt to claim a fixed Worker")
 	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-node": j.Recipient.Node, "fugue.io/edge-group-id": j.Recipient.Group, "fugue.io/edge-slot": "a"}},
 		Spec:       corev1.PodSpec{NodeSelector: map[string]string{"kubernetes.io/hostname": j.Recipient.Node}, Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{j.Recipient.Node}}}}}}}}},

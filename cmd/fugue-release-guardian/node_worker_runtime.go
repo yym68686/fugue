@@ -47,6 +47,15 @@ type nodeWorkerRuntime struct {
 	prior, next  nodeWorkerProcess
 }
 
+// Only the independent protocol verifies both ingresses and retains the
+// predecessor. Legacy witnesses cannot enroll a new static Worker pair.
+func (r *nodeWorkerRuntime) independentFront(independent bool) *corev1.Pod {
+	if !independent {
+		return nil
+	}
+	return &r.front
+}
+
 func (a *frontAuthorityActivator) observeNodeWorkerRuntime(ctx context.Context, j edgegroupfront.NodeWorkerJournal, requireCandidate, requirePublicReady bool) (nodeWorkerRuntime, error) {
 	return a.observeNodeWorkerRuntimeWithRetirement(ctx, j, requireCandidate, requirePublicReady, false)
 }

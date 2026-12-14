@@ -274,7 +274,7 @@ func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *re
 	if _, alreadyFinished, err := store.ReadNodeWorkerResult(ctx, j); err != nil || alreadyFinished {
 		return fence, errors.Join(errors.New("node Worker journal was already finalized"), err)
 	}
-	if err := store.VerifyNodeWorkerClaimArtifact(ctx, j, r.next.pod, component); err != nil {
+	if err := store.VerifyNodeWorkerClaimArtifact(ctx, j, r.next.pod, component, r.independentFront(independent)); err != nil {
 		return fence, err
 	}
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, r, true); err != nil {

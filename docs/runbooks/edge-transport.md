@@ -24,6 +24,11 @@ UDP server shares host matching, certificates and origin routing with TCP.
 It does not parse TCP PROXY headers. Requests marked as TLS early data return
 425 before origin dispatch.
 
+A fresh Worker with `FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION=true` stays
+parked until Guardian prepares its exact signed publication. Pod readiness
+alone does not open TCP or UDP. Check the Caddy apply time and route count
+before testing the listener. Never write a preparation file by hand.
+
 On the shared-certificate consumer, run the following read-only command in
 the Edge container with an enrolled TLS host.
 
@@ -126,6 +131,13 @@ until forwarding exits. Only a quiet interval with zero remaining
 connections and an archived receipt with zero forced connections
 satisfies this declaration. Do not use this Front for retirement or
 the legacy deadline witness.
+
+For a fixed/v1 Front with two static listeners, omit `fixedRotation`.
+Guardian verifies both static image pins against the observed Front and
+the exact journal before accepting a node-only release. Both fixed port
+pairs must be explicit and use the node address. This requires an independent
+probe and a retained predecessor. A recycled port needs a new binding.
+Historical fixed/v2 rotation journals do not authorize a static pair.
 
 A verified cutover can stay claimed after CI stops waiting. Read back the
 same submission and check the selected generation, remaining connections,

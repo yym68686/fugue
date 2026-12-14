@@ -89,6 +89,28 @@ func (j NodeWorkerJournal) sealedDigest() (string, error) {
 	return nativeDigest(raw), nil
 }
 
+// MatchesPinnedTransport checks the exact static pair, without granting a
+// fixed/v1 Front permission to rebind a slot or consume rotation history.
+// Use the same canonical wire representation that bindWorkerTransport accepts.
+func (j NodeWorkerJournal) MatchesPinnedTransport(raw string) bool {
+	if !j.FixedTransport || j.FixedRotation || j.OverlapPredecessor || j.ProbeServiceUID == "" || len(raw) > 4096 {
+		return false
+	}
+	a, b := workerPin(j.Expected), workerImagePin{j.Candidate.Slot, j.Candidate.WorkerSourceCommit, j.Candidate.WorkerImageDigest}
+	if a.Slot == "b" {
+		a, b = b, a
+	}
+	if a.Slot != "a" || b.Slot != "b" || !a.valid() || !b.valid() {
+		return false
+	}
+	expected, err := json.Marshal(workerTransportDeclaration{
+		Schema: "fugue.worker-transport-fixed/v1", Group: j.Recipient.Group, Node: j.Recipient.Node,
+		Retained: []workerImagePin{a, b},
+	})
+	var actual bytes.Buffer
+	return err == nil && json.Compact(&actual, []byte(raw)) == nil && bytes.Equal(actual.Bytes(), expected)
+}
+
 // CandidateHTTPSPort is derived from the physical transport contract; no
 // release declaration or connection witness may supply an arbitrary port.
 func (j NodeWorkerJournal) CandidateHTTPSPort() uint16 {

@@ -158,7 +158,7 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 			witness, available, witnessErr = store.ReadNodeWorkerWitness(ctx, j)
 		}
 		if witnessErr == nil && available {
-			witnessErr = a.verifyNodeWorkerWitness(ctx, store, j, arm, witness, state)
+			witnessErr = a.verifyNodeWorkerWitness(ctx, store, j, arm, witness, state, independent)
 			if independent && witnessErr == nil && !a.now().Before(arm.Deadline) {
 				witnessErr = errors.New("independent node Worker witness expired during live validation")
 			}
@@ -222,7 +222,7 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	if arm != nil && (arm.Held.Target != runtime.prior.target || !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held)) {
 		return errors.New("release job's original TLS connection is no longer present on the retained listener")
 	}
-	if err := store.VerifyNodeWorkerArtifact(ctx, j, runtime.next.pod); err != nil {
+	if err := store.VerifyNodeWorkerArtifact(ctx, j, runtime.next.pod, runtime.independentFront(independent)); err != nil {
 		return err
 	}
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, runtime, true); err != nil {
@@ -404,7 +404,7 @@ func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, 
 }
 
 func (a *frontAuthorityActivator) verifyNodeWorkerWitness(ctx context.Context, store *releaseguardian.AuthorityStore, j edgegroupfront.NodeWorkerJournal,
-	arm releaseguardian.NodeWorkerArm, witness releaseguardian.NodeWorkerWitness, state edgegroupfront.ActivationState) error {
+	arm releaseguardian.NodeWorkerArm, witness releaseguardian.NodeWorkerWitness, state edgegroupfront.ActivationState, independent bool) error {
 	if err := witness.Validate(j, arm, state, a.now().UTC()); err != nil {
 		return err
 	}
@@ -420,7 +420,7 @@ func (a *frontAuthorityActivator) verifyNodeWorkerWitness(ctx context.Context, s
 		!a.nodeWorkerConnectionsLive(ctx, r, refs...) {
 		return errors.New("required live TLS connections were not observed on their expected physical Workers")
 	}
-	if err := store.VerifyNodeWorkerArtifact(ctx, j, r.next.pod); err != nil {
+	if err := store.VerifyNodeWorkerArtifact(ctx, j, r.next.pod, r.independentFront(independent)); err != nil {
 		return err
 	}
 	if err := a.verifyLocalWorkerServing(ctx, j, r.next, j.Candidate.BundleGeneration); err != nil {

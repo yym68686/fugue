@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"fugue/internal/declarativerelease"
@@ -22,20 +23,17 @@ import (
 // VerifyNodeWorkerClaimArtifact checks the artifact while the group component
 // Lease and the group authority Lease are held. A different fixed component
 // must prove a single-node release, whose writer uses those same leases.
-func (store *AuthorityStore) VerifyNodeWorkerClaimArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, group NodeWorkerComponent) error {
+func (store *AuthorityStore) VerifyNodeWorkerClaimArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, group NodeWorkerComponent, independentFront *corev1.Pod) error {
 	nodeOnly := j.FixedTransport && j.CandidateComponent != group.Component
-	if nodeOnly && !j.FixedRotation && !j.OverlapPredecessor {
-		return errors.New("legacy fixed Worker must belong to the fenced release component")
-	}
-	return store.verifyNodeWorkerArtifact(ctx, j, pod, nodeOnly)
+	return store.verifyNodeWorkerArtifact(ctx, j, pod, nodeOnly, independentFront)
 }
 
 // VerifyNodeWorkerArtifact binds the live candidate to its monitored release.
-func (store *AuthorityStore) VerifyNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod) error {
-	return store.verifyNodeWorkerArtifact(ctx, j, pod, false)
+func (store *AuthorityStore) VerifyNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, independentFront *corev1.Pod) error {
+	return store.verifyNodeWorkerArtifact(ctx, j, pod, false, independentFront)
 }
 
-func (store *AuthorityStore) verifyNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, requireNodeOnly bool) error {
+func (store *AuthorityStore) verifyNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, requireNodeOnly bool, independentFront *corev1.Pod) error {
 	reject := errors.New("candidate Worker is not the independently released, monitored replica")
 	if !componentPattern.MatchString(j.CandidateComponent) || pod.Namespace != store.namespace ||
 		pod.Spec.NodeName != j.Recipient.Node || string(pod.UID) != j.CandidateWorkerUID ||
@@ -43,7 +41,7 @@ func (store *AuthorityStore) verifyNodeWorkerArtifact(ctx context.Context, j edg
 		return reject
 	}
 	if j.FixedTransport {
-		return store.verifyFixedNodeWorkerArtifact(ctx, j, pod, requireNodeOnly)
+		return store.verifyFixedNodeWorkerArtifact(ctx, j, pod, requireNodeOnly, independentFront)
 	}
 	if pod.Labels["fugue.io/edge-node"] != j.Recipient.Node {
 		return reject
@@ -95,7 +93,7 @@ func (store *AuthorityStore) verifyNodeWorkerArtifact(ctx context.Context, j edg
 	return nil
 }
 
-func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, requireNodeOnly bool) error {
+func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, requireNodeOnly bool, independentFront *corev1.Pod) error {
 	reject := errors.New("fixed Worker is not the exact retained declarative workload revision")
 	owner := metav1.GetControllerOf(&pod)
 	if owner == nil || owner.Kind != "DaemonSet" || owner.UID == "" || pod.Labels["fugue.io/edge-slot"] != j.Candidate.Slot {
@@ -124,7 +122,7 @@ func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, 
 		plan, artifact, prepared, monitor, forward, _, err := decodeStableRecord(object.Data)
 		release, found := releaseForComponent(plan, j.CandidateComponent)
 		if err != nil || !found ||
-			!fixedWorkerReleaseScope(release, j, owner.Name, pod.Namespace, requireNodeOnly) ||
+			!fixedWorkerReleaseScope(release, j, owner.Name, pod.Namespace, requireNodeOnly, independentFront) ||
 			monitor.Component != j.CandidateComponent || artifact.Component != j.CandidateComponent ||
 			object.Name != monitorRecordNameFromDigest(j.CandidateComponent, monitor.RecordDigest) ||
 			prepared.Forward.ConfigSHA != configSHA || artifact.ReceiptDigest != j.ReleaseDigest ||
@@ -209,14 +207,55 @@ func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, 
 // A fixed slot can be individually released after its shared template has
 // been excluded from this node. The immutable ordinary release must itself
 // name the replacement controller; a cloned live workload is not a receipt.
-func fixedWorkerReleaseScope(r declarativerelease.PlanRelease, j edgegroupfront.NodeWorkerJournal, owner, namespace string, requireNodeOnly bool) bool {
+func fixedWorkerReleaseScope(r declarativerelease.PlanRelease, j edgegroupfront.NodeWorkerJournal, owner, namespace string, requireNodeOnly bool, independentFront *corev1.Pod) bool {
 	if t := r.Transition; t != nil {
 		return !requireNodeOnly && t.Type == "edge-group-ab" && t.EdgeGroupAB != nil && t.EdgeGroupAB.GroupID == j.Recipient.Group
 	}
 	w := r.Workload
-	return j.FixedTransport && (j.FixedRotation || j.OverlapPredecessor) && strings.HasPrefix(r.ComponentID, "edge-worker-") &&
+	if !j.FixedTransport || !(j.FixedRotation || j.OverlapPredecessor || pinnedWorkerPair(j, namespace, independentFront)) {
+		return false
+	}
+	return strings.HasPrefix(r.ComponentID, "edge-worker-") &&
 		w.APIVersion == "apps/v1" && w.Kind == "DaemonSet" && w.Name == owner && w.Namespace == namespace &&
 		w.Container == "edge" && w.RolloutMode == "on-delete"
+}
+
+// A retained, independently witnessed handoff can also use two immutable
+// slots. Verify the observed recipient and both physical listeners. No image
+// change on either slot is implied by a static transport declaration.
+func pinnedWorkerPair(j edgegroupfront.NodeWorkerJournal, namespace string, front *corev1.Pod) bool {
+	if front == nil || front.Namespace != namespace || string(front.UID) != j.Recipient.PodUID ||
+		front.Spec.NodeName != j.Recipient.Node || front.DeletionTimestamp != nil {
+		return false
+	}
+	for _, c := range front.Spec.Containers {
+		if c.Name != "edge-front" {
+			continue
+		}
+		env := make(map[string]corev1.EnvVar)
+		for _, v := range c.Env {
+			if _, duplicate := env[v.Name]; duplicate {
+				return false
+			}
+			env[v.Name] = v
+		}
+		host := env["FUGUE_EDGE_FRONT_NODE_HOST"].ValueFrom
+		if host == nil || host.FieldRef == nil || host.FieldRef.FieldPath != "status.hostIP" ||
+			!j.MatchesPinnedTransport(env["FUGUE_EDGE_FRONT_WORKER_TRANSPORT"].Value) {
+			return false
+		}
+		for _, slot := range []string{"a", "b"} {
+			ports := edgegroupfront.FixedWorkerPorts(slot)
+			for i, protocol := range []string{"HTTP", "HTTPS"} {
+				prefix := "FUGUE_EDGE_FRONT_SLOT_" + strings.ToUpper(slot) + "_" + protocol
+				if _, override := env[prefix+"_ADDR"]; override || env[prefix+"_PORT"].Value != strconv.Itoa(int(ports[i])) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func fixedWorkerNodeTemplate(t corev1.PodTemplateSpec, j edgegroupfront.NodeWorkerJournal) bool {
