@@ -753,6 +753,12 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     if any(name in {".github/workflows/ci.yml", "scripts/retire_front_hostport.py", "scripts/test_retire_front_hostport.py"}
            or name.startswith("deploy/environments/production/front-hostport-retirement/") for name in paths):
         non_go_tasks["front-hostport-retirement-tests"] = ["python3", "-m", "unittest", "scripts.test_retire_front_hostport"]
+    if any(name in {".github/actions/deploy-declarative-component/action.yml", "scripts/check_http3_ingress.py",
+                    "scripts/test_check_http3_ingress.py", "scripts/http3_worker_access.py",
+                    "scripts/test_http3_worker_access.py", "scripts/passive_asn_backend_policy.py"}
+           or name.startswith("deploy/releases/edge-client-http3-") for name in paths):
+        non_go_tasks["http3-ingress-tests"] = ["python3", "-m", "unittest", "scripts.test_check_http3_ingress",
+                                             "scripts.test_http3_worker_access"]
     if any(name in {".github/actions/deploy-declarative-component/action.yml", "scripts/check_unselected_front_roll.py",
                     "scripts/test_check_unselected_front_roll.py", "scripts/verify_front_rollout_images.py",
                     "scripts/test_verify_front_rollout_images.py"} or name.endswith("/unselected-front.json") for name in paths):

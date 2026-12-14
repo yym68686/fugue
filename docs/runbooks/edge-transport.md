@@ -206,6 +206,15 @@ retains long-lived connections. The edge-client HTTP/3 lane bootstraps an
 OnDelete DaemonSet and verifies the existing TCP Service, ready endpoint,
 Front, node, Worker image, activation and exclusive UDP address before apply.
 It never edits either Front selector. External traffic policy must be Local.
+
+Before apply, the HTTP/3 lane projects its policies onto the namespace's
+current NetworkPolicies. A policy with the same name replaces its old rules.
+The selected TCP Front needs explicit grants to both Worker ports after the
+change. If no ingress policy selects the Worker yet, prepare its full ingress
+policy separately. Adding the first policy implicitly denies every omitted
+source, even when TCP was healthy during preflight. After rollout, verify
+the original TCP endpoint and an HTTPS request alongside the UDP checks.
+
 The pod has no account token and reads only the activation directory and
 one configured authority's immutable Caddy certificate generations, including
 the private key. Keep this consumer within the same node trust boundary.
