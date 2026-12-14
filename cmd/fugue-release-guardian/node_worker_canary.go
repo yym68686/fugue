@@ -249,17 +249,16 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 			if err1 != nil || err2 != nil || err3 != nil {
 				return false, nil
 			}
-			retainedProof, err := proof(retained)
-			if err != nil {
+			// The signed arm pins the predecessor publication. After selection
+			// only the new Worker can attest it. Asking the retired listener for
+			// active authority would close the very connection we must preserve.
+			if !reflect.DeepEqual(first, reference) || !reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, last) {
+				return false, errors.New("independent node Worker route publication changed after arm")
+			}
+			if err := serve(retained); err != nil {
 				return false, err
 			}
-			// A route digest can stay the same under a different signed
-			// ReleaseSet. That is not the publication we armed against.
-			if !reflect.DeepEqual(retainedProof, reference) {
-				return false, errors.New("independent node Worker retained route publication changed after arm")
-			}
-			if !reflect.DeepEqual(first, reference) || !reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, last) ||
-				serve(fresh) != nil || serve(aux) != nil {
+			if serve(fresh) != nil || serve(aux) != nil {
 				return false, nil
 			}
 			refs, err := facts(retained, fresh, aux)

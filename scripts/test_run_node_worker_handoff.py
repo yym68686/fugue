@@ -498,6 +498,35 @@ class NodeWorkerDriverTests(unittest.TestCase):
                 c.exact_actors.assert_not_called()
                 c.peer_snapshot.assert_not_called()
 
+    def test_lost_status_after_claim_rechecks_only_the_original_operation(self):
+        config = independent_declaration()
+        commit, declaration = "c" * 40, driver.kube.digest(config)
+        digest = "sha256:" + "d" * 64
+        journal = {"digest": digest, "recipient": {"group": config["group"], "node": config["node"]},
+                   "created_at": "2026-12-01T00:00:00Z"}
+        plan = {"source_commit": commit, "declaration_digest": declaration, "journal_digest": digest,
+                "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"}
+        terminal = {"phase": "archived", "journal_digest": digest, "journal": journal, "plan": plan,
+                    "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
+        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+                patch.object(driver, "ActiveCluster") as cluster, patch.object(driver.time, "sleep"):
+            path = Path(td) / "receipt.json"
+            call = cluster.return_value.exec_guardian
+            call.side_effect = [json.dumps(dict(terminal, phase="reserved")).encode(), json.dumps(journal).encode(),
+                                b"claimed", driver.GuardianCommandError("EOF"), json.dumps(terminal).encode()]
+            driver.run(config, path)
+            self.assertEqual(json.loads(path.read_text())["observation"], "verified_and_drained")
+            self.assertEqual([item.args[1] for item in call.call_args_list],
+                             ["node-worker-status", "node-worker-seal", "node-worker-claim", "node-worker-status", "node-worker-status"])
+            self.assertEqual(call.call_args_list[-1], call.call_args_list[-2])
+            for problem, count in [(TimeoutExpired("status", 1), 3), (ValueError("identity changed"), 1), (b"{}", 1)]:
+                call.reset_mock()
+                call.side_effect = [problem] * count
+                with self.assertRaises((ValueError, TimeoutExpired)):
+                    driver.run(config, path)
+                self.assertEqual(call.call_count, count)
+                self.assertTrue(all(c.args[1] == "node-worker-status" for c in call.call_args_list))
+
     def test_rearm_write_accepts_only_exact_kubernetes_generation_annotation(self):
         generation = "deprecated.daemonset.template.generation"
         before = {"metadata": {"uid": "controller", "generation": 32}}

@@ -279,6 +279,26 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
+			// The physical Edge rejects an active route proof on the old
+			// listener after cutover. Caddy closes only rejected proof requests.
+			// Existing application requests on that socket remain valid.
+			priorSocket := entry.Slot == j.Expected.ActiveSlot
+			if realFront {
+				priorSocket = name == "public"
+			}
+			if priorSocket {
+				state, err := current()
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if state.ActiveSlot != j.Expected.ActiveSlot && r.Method == http.MethodHead {
+					w.Header().Set("Connection", "close")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			}
 			if r.Method == http.MethodHead {
 				current := binding
 				if replaced.Load() {

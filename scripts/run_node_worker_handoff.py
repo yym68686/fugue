@@ -369,6 +369,10 @@ def verify_rearm_write(before, after, template, annotations):
             "candidate scheduling did not converge to the exact rearm")
 
 
+class GuardianCommandError(ValueError):
+    """The exec channel returned no successful Guardian reply."""
+
+
 class ActiveCluster:
     def __init__(self, config):
         self.config, self.ns = config, config["namespace"]
@@ -713,7 +717,7 @@ class ActiveCluster:
                                  GUARDIAN, command, *args], input=raw, capture_output=True, timeout=49)
         if result.returncode != 0 or not 0 < len(result.stdout) <= 32 << 10:
             detail = result.stderr.decode("utf-8", "replace").strip()
-            raise ValueError(f"Guardian {command} did not succeed: {detail[-500:]}")
+            raise GuardianCommandError(f"Guardian {command} did not succeed: {detail[-500:]}")
         return result.stdout
 
     def get_config(self, name):
@@ -888,7 +892,17 @@ def run_independent(config, evidence_path):
     guardian = cluster.deployment_actor(config["guardian"], "release-guardian")
 
     def readback():
-        raw = cluster.exec_guardian(guardian, "node-worker-status", b"", config["group"], commit, declaration)
+        # A lost exec response says nothing about the independent transaction.
+        # Repeat only its read, rechecking the same Guardian incarnation each
+        # time. Never retry seal/claim or reinterpret a malformed receipt.
+        for attempt in range(3):
+            try:
+                raw = cluster.exec_guardian(guardian, "node-worker-status", b"", config["group"], commit, declaration)
+                break
+            except (GuardianCommandError, OSError, subprocess.TimeoutExpired):
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
         status = json.loads(raw)
         phase = status.get("phase")
         require(phase in ("not_found", "reserved", "claimed", "archived"), "unknown Guardian status")
