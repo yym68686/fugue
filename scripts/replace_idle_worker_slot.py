@@ -61,7 +61,18 @@ def validate(c):
         validate_history(c["drainedHandoff"])
     elif retired and "declarationDigest" in c["retirement"]:
         proof = c["retirement"]
-        handoff.fields(proof, "declarationDigest journalDigest archiveUID drainUID resultUID")
+        has_overlap = "drainedOverlap" in proof
+        handoff.fields(proof, "declarationDigest journalDigest archiveUID drainUID resultUID" +
+                       (" drainedOverlap" if has_overlap else ""))
+        if has_overlap:
+            overlap = proof["drainedOverlap"]
+            handoff.fields(overlap, "podUID retiredJournalDigest retiredArchiveUID retiredResultUID")
+            require("slot" in c and not c.get("overlapPredecessor") and
+                    handoff.matches(handoff.DIGEST, overlap["retiredJournalDigest"]) and
+                    overlap["retiredJournalDigest"] != proof["journalDigest"] and
+                    all(handoff.matches(handoff.UID, overlap[k]) for k in ("podUID", "retiredArchiveUID", "retiredResultUID")) and
+                    len({overlap["podUID"], c["old"]["podUID"], c["active"]["podUID"]}) == 3,
+                    "drained overlap must be distinct from the parked and serving Workers")
         require(handoff.matches(handoff.DIGEST, proof["declarationDigest"]), "exact retirement declaration required")
         validate_history(proof)
     elif retired:
@@ -100,41 +111,82 @@ def validate_history(proof):
             "exact verified handoff records required")
 
 
-def require_handoff_history(c, ds, cluster, proof):
-    digest = proof["journalDigest"]
+def guardian_record(c, cluster, digest, name, kind, field, uid):
+    resource = cluster.get("configmap", "fugue-node-worker-" + name + "-" + digest[7:39])
+    meta = resource["metadata"]
+    labels = meta["labels"]
+    require(meta["namespace"] == c["namespace"] and meta["uid"] == uid and meta.get("resourceVersion") and
+            not meta.get("deletionTimestamp") and resource.get("immutable") is True and not resource.get("binaryData") and
+            labels.get("app.kubernetes.io/managed-by") == "fugue-release-guardian" and
+            labels.get("fugue.pro/authority-kind") == kind and labels.get("fugue.pro/group") == c["group"] and
+            set(resource["data"]) == {field}, "missing or foreign immutable handoff evidence")
+    return json.loads(resource["data"][field])
 
-    def record(name, kind, field, uid):
-        resource = cluster.get("configmap", "fugue-node-worker-" + name + "-" + digest[7:39])
-        meta = resource["metadata"]
-        labels = meta["labels"]
-        require(meta["namespace"] == c["namespace"] and meta["uid"] == uid and meta.get("resourceVersion") and
-                not meta.get("deletionTimestamp") and resource.get("immutable") is True and not resource.get("binaryData") and
-                labels.get("app.kubernetes.io/managed-by") == "fugue-release-guardian" and
-                labels.get("fugue.pro/authority-kind") == kind and labels.get("fugue.pro/group") == c["group"] and
-                set(resource["data"]) == {field}, "missing or foreign immutable handoff evidence")
-        return json.loads(resource["data"][field])
 
-    journal = record("archive", "node-worker-archive", "journal.json", proof["archiveUID"])
-    drain = record("front-drained", "node-worker-front-drain", "drain.json", proof["drainUID"])
-    result = record("result", "node-worker-result", "result.json", proof["resultUID"])
-    prior, active = journal["expected"], c["active"]
-    template = ds["spec"]["template"]
-    edge = handoff.one([v for v in template["spec"]["containers"] if v["name"] == "edge"], "retired Worker")
+def handoff_records(c, cluster, digest, archive_uid, result_uid):
+    journal = guardian_record(c, cluster, digest, "archive", "node-worker-archive", "journal.json", archive_uid)
+    result = guardian_record(c, cluster, digest, "result", "node-worker-result", "result.json", result_uid)
     require(journal["schema"] == "edge-node-worker-advance/v1" and journal["digest"] == digest and
             journal["recipient"]["node"] == c["node"] and journal["recipient"]["group"] == c["group"] and
             journal["node_uid"] == c["nodeUID"] and journal["service_uid"] == c["front"]["uid"] and
             journal["probe_service_uid"] == c["probeIngress"]["uid"] and
-            journal["predecessor_worker_uid"] == c["old"]["podUID"] and journal["candidate_worker_uid"] == active["podUID"] and
-            prior["active_slot"] == c.get("slot", "a") and prior["generation"] + 1 == active["generation"] and
+            result["schema"] == "edge-node-worker-result/v1" and result["outcome"] == "verified" and
+            result["journal_digest"] == digest and
+            result["activation"]["generation"] == journal["expected"]["generation"] + 1,
+            "handoff archive or verified result differs from the declared node and ingress")
+    return journal, result["activation"]
+
+
+def require_prior_worker(c, journal, uid, template):
+    prior = journal["expected"]
+    edge = handoff.one([v for v in template["spec"]["containers"] if v["name"] == "edge"], "retired Worker")
+    require(journal["predecessor_worker_uid"] == uid and prior["active_slot"] == c.get("slot", "a") and
             prior["worker_source_commit"] == template["metadata"]["annotations"]["fugue.pro/source-commit"] and
-            edge["image"].endswith("@" + prior["worker_image_digest"]), "archive does not bind the retired and serving Workers")
-    activation = result["activation"]
-    require(result["schema"] == "edge-node-worker-result/v1" and result["outcome"] == "verified" and
-            drain["schema"] == "edge-node-worker-front-drain/v1" and drain["journal_digest"] == result["journal_digest"] == digest and
+            edge["image"].endswith("@" + prior["worker_image_digest"]), "archive does not bind the retired Worker")
+
+
+def require_handoff_history(c, ds, cluster, proof, *, overlap=None):
+    digest = proof["journalDigest"]
+    journal, activation = handoff_records(c, cluster, digest, proof["archiveUID"], proof["resultUID"])
+    drain = guardian_record(c, cluster, digest, "front-drained", "node-worker-front-drain", "drain.json", proof["drainUID"])
+    active = c["active"]
+    require(journal["candidate_worker_uid"] == active["podUID"] and
+            drain["schema"] == "edge-node-worker-front-drain/v1" and drain["journal_digest"] == digest and
             drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"] == active["generation"] and
             activation["worker_source_commit"] == active["source"] and activation["worker_image_digest"] == active["imageDigest"],
             "verified activation and completed drain do not match the serving Worker")
+    if overlap is None:
+        require("drainedOverlap" not in proof, "missing retained overlap process")
+        require_prior_worker(c, journal, c["old"]["podUID"], ds["spec"]["template"])
+    else:
+        # The fixed listener was retired before the overlap was installed.
+        # Its release is not the process the Front just drained.
+        history = proof["drainedOverlap"]
+        previous, retired = handoff_records(c, cluster, history["retiredJournalDigest"],
+                                            history["retiredArchiveUID"], history["retiredResultUID"])
+        require_prior_worker(c, previous, c["old"]["podUID"], ds["spec"]["template"])
+        require(retired["generation"] < journal["expected"]["generation"] and
+                previous.get("fixed_rotation") is True and not previous.get("overlap_predecessor"),
+                "parked fixed listener was not superseded before the overlap")
+        require_prior_worker(c, journal, history["podUID"], overlap)
     return journal, activation
+
+
+def verify_retained_overlap(c, ds, cluster, pod, active_process):
+    proof = c["retirement"]
+    labels = pod["metadata"]["labels"]
+    require(pod["metadata"]["uid"] == proof["drainedOverlap"]["podUID"] and pod["spec"]["nodeName"] == c["node"] and
+            labels.get("fugue.io/edge-group-id") == c["group"] and labels.get("fugue.io/edge-slot") == c["slot"] and
+            not pod["spec"].get("hostNetwork") and hostports(pod["spec"]) == (38080, 38443),
+            "overlap listener identity or location changed")
+    journal, activation = require_handoff_history(c, ds, cluster, proof, overlap=pod)
+    require(journal.get("fixed_transport") is True and journal.get("overlap_predecessor") is True and
+            not journal.get("fixed_rotation") and journal["recipient"]["pod_uid"] == c["front"]["podUID"] and
+            activation["active_slot"] == ("b" if c["slot"] == "a" else "a") and
+            journal["predecessor_process"] == handoff.worker_process(pod) and journal["candidate_process"] == active_process,
+            "overlap or serving process changed since the verified drain")
+    prior = journal["expected"]
+    handoff.pin_image(pod, "edge", prior["worker_source_commit"], prior["worker_image_digest"])
 
 
 def verify_drained_handoff(c, ds, cluster, pod, active_process):
@@ -459,7 +511,11 @@ def release(c, execution, run, record, tool):
         if retired and "declarationDigest" in retired:
             declaration = json.loads(Path("deploy/environments/production/edge-workload-retire/config.json").read_text())
             require_parked_workload(c, ds, declaration)
-            require_handoff_history(c, ds, k, retired)
+            if "drainedOverlap" in retired:
+                overlap = live.worker_at(live.pods(node=c["node"]), 38443)
+                verify_retained_overlap(c, ds, k, overlap, active_process)
+            else:
+                require_handoff_history(c, ds, k, retired)
             patch = []
         elif retired:
             name = "fugue-node-worker-retired-" + retired["journalDigest"][7:39]

@@ -120,6 +120,50 @@ class IdleSlotPreparationTests(unittest.TestCase):
             with self.subTest(key=key), patch.dict(record, {key: 'other'}), self.assertRaises(ValueError):
                 idle.require_handoff_history(c, ds, cluster, c["retirement"])
 
+    def test_reuse_parked_ports_requires_distinct_retired_and_drained_processes(self):
+        history = dict(podUID="overlap", retiredJournalDigest="earlier", retiredArchiveUID="a0", retiredResultUID="r0")
+        proof = dict(journalDigest="current", archiveUID="a1", resultUID="r1", drainUID="d", drainedOverlap=history)
+        c = dict(node="node", group="group", slot="b", old=dict(podUID="retired"), front=dict(podUID="front"),
+                 active=dict(podUID="serving", source="current", imageDigest="new", generation=11), retirement=proof)
+        def template(source, image):
+            return dict(metadata=dict(annotations={"fugue.pro/source-commit": source}),
+                        spec=dict(containers=[dict(name="edge", image="worker@" + image)]))
+        ds = dict(spec=dict(template=template("retired", "first")))
+        pod = template("overlap", "second")
+        pod["metadata"].update(uid="overlap", labels={"fugue.io/edge-slot":"b", "fugue.io/edge-group-id":"group"})
+        pod["spec"].update(nodeName="node")
+        pod["spec"]["containers"][0]["ports"] = [dict(hostPort=38080), dict(hostPort=38443)]
+        earlier = dict(predecessor_worker_uid="retired", fixed_rotation=True,
+                       expected=dict(active_slot="b", worker_source_commit="retired", worker_image_digest="first"))
+        parked = dict(generation=7)
+        journal = dict(recipient=dict(pod_uid="front"), fixed_transport=True, overlap_predecessor=True,
+                       candidate_worker_uid="serving", predecessor_worker_uid="overlap",
+                       candidate_process="running", predecessor_process="old-process",
+                       expected=dict(generation=10, active_slot="b", worker_source_commit="overlap", worker_image_digest="second"))
+        activation = dict(active_slot="a", generation=11, worker_source_commit="current", worker_image_digest="new")
+        drain = dict(schema="edge-node-worker-front-drain/v1", journal_digest="current", front_uid="front", generation=11)
+        def records(config, cluster, digest, archive_uid, result_uid):
+            if digest == "earlier":
+                self.assertEqual((archive_uid, result_uid), ("a0", "r0"))
+                return earlier, parked
+            self.assertEqual((digest, archive_uid, result_uid), ("current", "a1", "r1"))
+            return journal, activation
+        with patch.object(idle, "handoff_records", side_effect=records), patch.object(idle, "guardian_record", return_value=drain), \
+                patch.object(driver, "worker_process", return_value="old-process"), patch.object(driver, "pin_image") as pin:
+            idle.verify_retained_overlap(c, ds, None, pod, "running")
+            pin.assert_called_once_with(pod, "edge", "overlap", "second")
+            for obj, key, value in [(earlier, "predecessor_worker_uid", "different"), (earlier, "fixed_rotation", False),
+                                    (parked, "generation", 10), (journal, "overlap_predecessor", False),
+                                    (journal, "predecessor_worker_uid", "retired"), (journal, "candidate_process", "restarted"),
+                                    (journal, "predecessor_process", "restarted"), (journal["recipient"], "pod_uid", "other"),
+                                    (drain, "journal_digest", "earlier"), (drain, "generation", 7),
+                                    (pod["metadata"], "uid", "other"), (pod["spec"], "hostNetwork", True),
+                                    (pod["spec"], "nodeName", "other"), (activation, "active_slot", "b")]:
+                with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
+                    idle.verify_retained_overlap(c, ds, None, pod, "running")
+            with self.assertRaises(ValueError):
+                idle.require_handoff_history(c, ds, None, proof)
+
     def test_installed_slot_needs_both_original_processes_and_successful_drain(self):
         c = dict(group="group", front={"podUID": "front"}, slot="b", drainedHandoff={})
         journal = dict(fixed_transport=True, fixed_rotation=True, recipient=dict(pod_uid="front"),

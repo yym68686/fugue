@@ -124,3 +124,19 @@ public connection before excluding the node. The declarative writer prepares
 a replacement only after its predecessor has vacated the ports. Selection
 is a separate node handoff, with a fresh independent witness and the current
 activation. No UDP port is published by this procedure.
+
+### Returning from an overlap listener
+
+When the previous connection target used the overlap ports, its Pod is
+different from the retired owner of the fixed ports. In this case declare
+`retirement.drainedOverlap` only with the exact retained Pod UID and the
+retired controller's historical journal digest, archive UID and result UID.
+The enclosing retirement references the current verified handoff and Front
+drain. Both histories must bind the same node, group and ingress identities.
+
+The release verifies the parked controller against its retirement declaration
+and historical release, then checks the retained overlap and active process
+against the latest handoff. It rechecks the retired controller is empty, the
+fixed ports have no holder and the former Pod owns no endpoint. It neither
+deletes the overlap Pod nor changes Front selection. A subsequent Front
+release must bind both fixed ports before a fixed rotation can be accepted.
