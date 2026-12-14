@@ -278,6 +278,14 @@
                   {
                     "name": "FUGUE_EDGE_CADDY_HTTP3_READY_URL",
                     "value": "http://fugue-edge-http3-us-managed-health.fugue-system.svc:7834/readyz"
+                  },
+                  {
+                    "name": "GOMEMLIMIT",
+                    "value": "128MiB"
+                  },
+                  {
+                    "name": "GOGC",
+                    "value": "65"
                   }
                 ],
                 "image": "fugue-artifact://edge-worker-us-managed-fixed-b",
@@ -409,6 +417,14 @@
                   {
                     "name": "FUGUE_EDGE_CADDY_STATIC_TLS_KEY_FILE",
                     "value": "/etc/caddy/static-tls/tls.key"
+                  },
+                  {
+                    "name": "GOMEMLIMIT",
+                    "value": "64MiB"
+                  },
+                  {
+                    "name": "GOGC",
+                    "value": "65"
                   }
                 ],
                 "image": "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",

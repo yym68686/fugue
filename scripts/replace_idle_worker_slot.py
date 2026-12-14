@@ -484,8 +484,8 @@ def verify_idle(c, pod, tool, state=None, cluster=None):
                        input=front.canonical(pod), text=True, check=True, timeout=12)
         return
     require("running" in proxy["state"], "idle proxy state is unknown")
-    raw = subprocess.run(["kubectl", "-n", c["namespace"], "exec", meta["name"], "-c", "caddy",
-                          "--", "cat", "/proc/net/tcp", "/proc/net/tcp6"], check=True, capture_output=True, text=True, timeout=12).stdout
+    raw = front.read_text("-n", c["namespace"], "exec", meta["name"], "-c", "caddy", "--",
+                          "cat", "/proc/net/tcp", "/proc/net/tcp6", activation_exec=True, timeout=12)
     require(len(raw) < 2 << 20, "old Worker socket inventory exceeds limit")
     require_empty_tcp(raw, c.get("slot", "a"), unprepared=unprepared)
 
