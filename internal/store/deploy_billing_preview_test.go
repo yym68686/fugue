@@ -13,7 +13,7 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	// This fixture runs after the same explicit migrations as import persistence.
 	prepareImportBuildPostgres(t, s)
 	app, op := importBuildFixture(t, s)
-	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "fixture complete")))
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, errors.New("fixture complete"))))
 	resources := model.DefaultManagedAppResources()
 	spec := app.Spec
 	spec.Resources = &resources

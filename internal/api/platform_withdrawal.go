@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"reflect"
 	"time"
@@ -252,8 +251,7 @@ func readWithdrawalResources(ctx context.Context, c *managedAppStatusClient, ns,
 	read := func(path string, v any) error { return c.doJSON(ctx, path, v) }
 	workload := func(path string, v any) error {
 		err := read(path, v)
-		var status *kubeStatusError
-		if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+		if isKubeNotFound(err) {
 			return errWithdrawalWorkloadAbsent
 		}
 		return err

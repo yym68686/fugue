@@ -104,7 +104,7 @@ func gitHubTrackedCommitManualOperation(op model.Operation) bool {
 }
 
 func BillingFailure(op model.Operation) bool {
-	return strings.Contains(strings.ToLower(op.ErrorMessage), "billing balance depleted")
+	return op.FailureCode == model.OperationFailureCodeBillingBalanceDepleted
 }
 
 func Requested(op model.Operation) bool {
@@ -171,21 +171,5 @@ func Backoff(baseDelay, maxDelay time.Duration, consecutiveFailures int) time.Du
 }
 
 func gitHubTrackedCommitTransientFailure(op model.Operation) bool {
-	if op.ID == "" {
-		return false
-	}
-	message := strings.ToLower(strings.TrimSpace(op.ErrorMessage + " " + op.ResultMessage))
-	for _, marker := range []string{
-		"check active app operations",
-		"context deadline exceeded",
-		"iterate operations",
-		"store timeout",
-		"connection reset",
-		"connection refused",
-	} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
+	return op.FailureCode == model.OperationFailureCodeTransient
 }

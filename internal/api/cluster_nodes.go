@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
 	"math"
 	"net"
@@ -881,8 +881,7 @@ func (c *clusterNodeClient) listManagedPodsByNode(ctx context.Context) (map[stri
 func (c *clusterNodeClient) listActivePodsByNode(ctx context.Context) (map[string][]clusterNodePod, bool, error) {
 	var podList clusterNodePodList
 	if err := c.readClusterPodInventory(ctx, &podList); err != nil {
-		var status *kubernetesHTTPStatusError
-		if errors.As(err, &status) && (status.status == http.StatusForbidden || status.status == http.StatusNotFound) {
+		if kubestatus.Code(err) == http.StatusForbidden || kubestatus.Code(err) == http.StatusNotFound {
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -1913,7 +1912,7 @@ func (c *clusterNodeClient) doJSONWithBody(ctx context.Context, method, apiPath 
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return &kubernetesHTTPStatusError{status: resp.StatusCode, detail: fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(body)))}
+		return kubestatus.Request(method, apiPath, resp.StatusCode, body)
 	}
 	if out != nil && len(body) > 0 {
 		if err := json.Unmarshal(body, out); err != nil {

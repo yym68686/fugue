@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"fugue/internal/model"
 	"fugue/internal/operationexecution"
 	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
+	"net"
 	"testing"
 	"time"
 )
@@ -30,6 +32,58 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 	}
 	if err := s.RecordManagedOperationStage(ctx, op, model.WaitCanonicalEdge, message); !errors.Is(err, ErrConflict) {
 		t.Fatal("late stage update accepted", err)
+	}
+}
+
+func TestActiveSnapshotDoesNotSurviveWorkerProgress(t *testing.T) {
+	s, _, op := finalizationFixture(t)
+	mustNoErr(t, s.RecordManagedOperationStage(context.Background(), op, model.WaitCanonicalEdge, "observing the route"))
+	if _, err := s.FailActiveOperation(op, "stale abort"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale administrator snapshot must be rejected, got %v", err)
+	}
+	wrote, err := s.OperationQueue().CancelSupersededDeploy(op, "stale cancellation")
+	mustNoErr(t, err)
+	if wrote {
+		t.Fatal("queue canceled a deployment after its observed stage changed")
+	}
+	failed, err := s.FailManagedOperationGuarded(op, errors.New("worker result"))
+	mustNoErr(t, err)
+	if _, err := s.FailActiveOperation(failed, "late abort"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("even a fresh snapshot cannot overwrite a terminal result, got %v", err)
+	}
+	current := testkit.Must(s.GetOperation(op.ID))(t)
+	if current.Status != model.OperationStatusFailed || current.ErrorMessage != "worker result" {
+		t.Fatalf("expected original worker failure, got %s %q", current.Status, current.ErrorMessage)
+	}
+}
+
+func TestManagedOperationFailureCodeUsesErrorIdentity(t *testing.T) {
+	if got := operationFailureCode(errors.New("billing balance depleted")); got != "" {
+		t.Fatalf("message alone classified as billing failure code %q", got)
+	}
+	wrapped := fmt.Errorf("queue deployment: %w", ErrBillingBalanceDepleted)
+	if got := operationFailureCode(wrapped); got != model.OperationFailureCodeBillingBalanceDepleted {
+		t.Fatalf("wrapped billing failure code = %q", got)
+	}
+	transient := &net.DNSError{Err: "i/o timeout", IsTimeout: true}
+	if got := operationFailureCode(transient); got != model.OperationFailureCodeTransient {
+		t.Fatalf("transient store error code = %q", got)
+	}
+}
+
+func TestManagedFailureCodePersistsIndependentlyOfMessage(t *testing.T) {
+	s, _, op := finalizationFixture(t)
+	failed, err := s.FailManagedOperationGuarded(op, fmt.Errorf("resource admission is paused: %w", ErrBillingBalanceDepleted))
+	mustNoErr(t, err)
+	if failed.FailureCode != model.OperationFailureCodeBillingBalanceDepleted {
+		t.Fatalf("failure code = %q", failed.FailureCode)
+	}
+	current := testkit.Must(s.GetOperation(op.ID))(t)
+	if current.FailureCode != model.OperationFailureCodeBillingBalanceDepleted || current.ErrorMessage != failed.ErrorMessage {
+		t.Fatalf("persisted failure differs from failure result: code=%q message=%q", current.FailureCode, current.ErrorMessage)
+	}
+	if _, err := s.FailManagedOperationGuarded(op, errors.New("late text-based failure")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late attempt wrote after terminal failure: %v", err)
 	}
 }
 
@@ -105,8 +159,7 @@ func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	desired.Image = "registry.example/service:next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	op, ok, err := queuetest.Start(s.OperationQueue(), op)
-	testkit.Require(t, !(err != nil || !ok), err)
+	op = queuetest.MustStart(t, s.OperationQueue(), op)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, app, op
 }
@@ -122,7 +175,7 @@ func TestGuardedFinalizationCompletesAndNeverOverwritesCancellation(t *testing.T
 			testkit.Require(t, !(!cancel && err != nil), err)
 			current, _ := s.GetOperation(op.ID)
 			testkit.Require(t, !(cancel && current.Status != model.OperationStatusCanceled), current.Status)
-			if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
+			if _, err = s.FailManagedOperationGuarded(op, errors.New("late failure")); !errors.Is(err, ErrConflict) {
 				t.Fatal("late failure overwrote terminal", err)
 			}
 		})
@@ -141,7 +194,7 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 	observed.ResultMessage = "still alive"
 	mustNoErr(t, validateOperationFinalization(observed, current, guard))
 	s.UpdateOperationProgress(op.ID, "still alive")
-	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "actual failure")))
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, errors.New("actual failure"))))
 }
 func TestOperationStartedAtDurablePrecision(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
@@ -168,7 +221,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &baseline, "", "runtime verified", &next, nil, nil)))
 	persisted, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || persisted.Spec.Image != next.Image || persisted.Spec.Env["CONFIG"] != "retain"), "bad completion: %v %+v", err, persisted.Spec)
-	if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
+	if _, err = s.FailManagedOperationGuarded(op, errors.New("late failure")); !errors.Is(err, ErrConflict) {
 		t.Fatal("completed task overwritten", err)
 	}
 	next.Image = "registry.example/service:another"
@@ -183,7 +236,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 		t.Fatal("configuration fence failed", err)
 	}
 	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, op, "user cancelled")))
-	if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
+	if _, err = s.FailManagedOperationGuarded(op, errors.New("late failure")); !errors.Is(err, ErrConflict) {
 		t.Fatal("cancellation overwritten", err)
 	}
 }

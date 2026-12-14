@@ -2,6 +2,7 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"reflect"
 	"testing"
@@ -26,7 +27,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	assertPostgresSuspended(t, s, serviceID, false)
 	queuedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(queuedApp.Status.Phase != baseline.Status.Phase || queuedApp.Status.LastOperationID != baseline.Status.LastOperationID), "database lifecycle must preserve app status while pending: before=%+v after=%+v", baseline.Status, queuedApp.Status)
-	testkit.NoErr(t, testkit.Err(s.FailOperation(suspend.ID, "runtime did not confirm hibernation")), "fail suspend operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, suspend.ID, "runtime did not confirm hibernation")), "fail suspend operation")
 	assertPostgresSuspended(t, s, serviceID, false)
 	suspend = testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: serviceID}))(t)
 	maliciousCompletion := baseline.Spec

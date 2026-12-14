@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
@@ -212,7 +213,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	principal := model.Principal{TenantID: tenant.ID}
 	initialHash := testkit.Must(server.buildConsoleGalleryHash(context.Background(), principal, false))(t)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: app.ID, TargetRuntimeID: databaseTarget.ID}))(t)
-	testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "database switchover unavailable")), "fail database switchover operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, op.ID, "database switchover unavailable")), "fail database switchover operation")
 	nextHash := testkit.Must(server.buildConsoleGalleryHash(context.Background(), principal, false))(t)
 	testkit.Requiref(t, initialHash == nextHash, "expected hash to ignore inactive database switchover operations, got %q then %q", initialHash, nextHash)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/queuetest"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			stalled.Status = model.AppReleaseStatusFailed
 			stalled, err = s.Store.UpdateAppRelease(stalled)
 			mustNoErr(t, err)
-			testkit.NoErr(t, testkit.Err(s.Store.FailOperation(failedOp.ID, "candidate observer unavailable")))
+			testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s.Store, failedOp.ID, "candidate observer unavailable")))
 			s.safeRolloutDrainMetricsQuerier = retirementScanDrainFunc(func(ctx context.Context, app model.App, release model.AppRelease, since time.Time) (safeRolloutDrainMetrics, error) {
 				if release.ID == stalled.ID {
 					return safeRolloutDrainMetrics{}, errors.New("candidate observer unavailable")
@@ -77,7 +78,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			case "still_referenced":
 				policy.Mode, policy.CandidateReleaseID = model.AppTrafficModeCanary, previous.ID
 				policy.StableWeight, policy.CandidateWeight = 99, 1
-				if policy, err = s.Store.UpsertAppTrafficPolicy(policy); err != nil {
+				if policy, err = storetest.SetTraffic(s.Store, policy); err != nil {
 					t.Fatal(err)
 				}
 			case "changed_uid":

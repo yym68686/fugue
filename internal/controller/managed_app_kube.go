@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"fugue/internal/runtime"
@@ -197,28 +200,6 @@ const (
 	kubernetesApplyMaxAttempts = 4
 	kubernetesApplyBaseDelay   = 250 * time.Millisecond
 )
-
-var retryableKubernetesApplySignals = []string{
-	"status=429",
-	"status=500",
-	"status=502",
-	"status=503",
-	"status=504",
-	"failed calling webhook",
-	"internal error occurred",
-	"eof",
-	"i/o timeout",
-	"timeout awaiting response headers",
-	"tls handshake timeout",
-	"connection reset by peer",
-	"connection refused",
-	"server closed idle connection",
-	"http2: client connection lost",
-	"transport is closing",
-	"too many requests",
-	"service unavailable",
-	"gateway timeout",
-}
 
 type kubeWriteStats struct {
 	mu     sync.Mutex
@@ -763,20 +744,23 @@ func (c *kubeClient) applyObjectAtPath(ctx context.Context, apiPath string, obj 
 	return err
 }
 
+func isKubernetesForbidden(err error) bool {
+	return kubestatus.Code(err) == http.StatusForbidden
+}
+
 func shouldRetryKubernetesApplyError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(strings.TrimSpace(err.Error()))
-	if message == "" {
-		return false
-	}
-	for _, signal := range retryableKubernetesApplySignals {
-		if strings.Contains(message, signal) {
+	switch kubestatus.Code(err) {
+	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	case 0:
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
 			return true
 		}
+		return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, http.ErrServerClosed)
+	default:
+		return false
 	}
-	return false
 }
 
 func kubernetesApplyRetryDelay(attempt int) time.Duration {
@@ -936,7 +920,7 @@ func (c *kubeClient) getManagedApp(ctx context.Context, namespace, name string) 
 func (c *kubeClient) deleteManagedApp(ctx context.Context, namespace, name string) error {
 	_, err := c.doRequest(ctx, http.MethodDelete, managedAppAPIPath(namespace, name), "", nil, nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "status=404") {
+		if isKubernetesResourceNotFound(err) {
 			return nil
 		}
 		return err
@@ -1424,7 +1408,7 @@ func (c *kubeClient) waitForObjectWatchEvent(ctx context.Context, target kubeWat
 
 	if resp.StatusCode >= 300 {
 		responseBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("kubernetes watch %s failed: status=%d body=%s", target.apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))
+		return kubestatus.Request(http.MethodGet, target.apiPath, resp.StatusCode, responseBody)
 	}
 
 	decoder := json.NewDecoder(resp.Body)
@@ -1824,7 +1808,7 @@ func (c *kubeClient) doRequestWithAccept(ctx context.Context, method, apiPath, c
 
 	responseBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))
+		return resp.StatusCode, kubestatus.Request(method, apiPath, resp.StatusCode, responseBody)
 	}
 	if out != nil && len(responseBody) > 0 {
 		if err := json.Unmarshal(responseBody, out); err != nil {
@@ -1881,12 +1865,7 @@ func normalizeDeleteNotFound(err error) error {
 }
 
 func isKubernetesResourceNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "status=404") ||
-		strings.Contains(message, "could not find the requested resource")
+	return kubestatus.Code(err) == http.StatusNotFound
 }
 
 func shouldRecreateDeploymentAfterImmutableSelector(obj map[string]any, err error) bool {
@@ -1898,7 +1877,7 @@ func shouldRecreateDeploymentAfterImmutableSelector(obj map[string]any, err erro
 	if apiVersion != "apps/v1" || kind != "Deployment" {
 		return false
 	}
-	message := strings.ToLower(err.Error())
+	message := kubestatus.InvalidMessage(err)
 	return strings.Contains(message, "spec.selector") && strings.Contains(message, "immutable")
 }
 
@@ -1919,7 +1898,7 @@ func shouldRetryDeploymentAfterStaleAppFilesVolumeMounts(obj map[string]any, err
 	if podSpecVolumeNamed(obj, runtime.AppFilesVolumeName) {
 		return false
 	}
-	message := strings.ToLower(err.Error())
+	message := kubestatus.InvalidMessage(err)
 	return strings.Contains(message, "volumemounts") &&
 		strings.Contains(message, "not found") &&
 		strings.Contains(message, strings.ToLower(runtime.AppFilesVolumeName))

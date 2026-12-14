@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
@@ -80,7 +81,7 @@ func TestColdStorageRetryFencesOnlyOwnedUnpublishedTargetAndRetainsClaims(t *tes
 			op, err := state.CreateOperation(model.Operation{AppID: app.ID, TenantID: tenant.ID, Type: storagerecovery.OperationType})
 			mustNoErr(t, err)
 			if scenario == "inactive" {
-				state.FailOperation(op.ID, "test")
+				queuetest.FailCurrent(state, op.ID, "test")
 			}
 			st := &coldPostgresState{ServiceID: "service", TargetName: "target", TargetUID: "target-uid"}
 			patched, deleted := false, false

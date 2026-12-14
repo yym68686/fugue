@@ -41,3 +41,16 @@ func MustStart(t testing.TB, repo operationqueue.Repository, op model.Operation)
 	}
 	return claimed
 }
+
+// FailCurrent seeds a terminal fixture using the actual snapshot, including
+// any claim performed by a previous worker turn. Never used by executors.
+func FailCurrent(s interface {
+	GetOperation(string) (model.Operation, error)
+	FailActiveOperation(model.Operation, string) (model.Operation, error)
+}, id, message string) (model.Operation, error) {
+	op, err := s.GetOperation(id)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	return s.FailActiveOperation(op, message)
+}

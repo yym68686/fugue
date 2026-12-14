@@ -38,7 +38,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	}
 	stable := create(model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	previous := create(model.AppReleaseRolePrevious, model.AppReleaseStatusDraining)
-	policy, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
+	policy, err := s.seedTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
 	mustNoErr(t, err)
 	bad := stable
 	bad.Role, bad.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
@@ -64,7 +64,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 		} else {
 			patch.StableReleaseID = retired.ID
 		}
-		if _, err = s.UpsertAppTrafficPolicy(patch); !errors.Is(err, ErrConflict) {
+		if _, err = s.seedTrafficPolicy(patch); !errors.Is(err, ErrConflict) {
 			t.Fatalf("retired reference accepted: %v", err)
 		}
 	}
@@ -90,7 +90,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 			<-start
 			p := policy
 			p.StableReleaseID = id
-			_, err := s.UpsertAppTrafficPolicy(p)
+			_, err := s.seedTrafficPolicy(p)
 			results <- err
 		}(r.ID)
 		close(start)
@@ -103,7 +103,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 			}
 		}
 		testkit.Requiref(t, wins == 1, "competing writes committed %d times", wins)
-		testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(policy)))
+		testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(policy)))
 	}
 	for _, failed := range []bool{false, true} {
 		for _, change := range []string{"none", "same_policy", "wrong_app_port", "wrong_tenant_port", "previous", "stable", "policy", "retention", "canceled"} {
@@ -131,11 +131,11 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 				case "policy":
 					copy := p
 					copy.StickyCookie += "-changed"
-					testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
+					testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(copy)))
 				case "same_policy":
 					copy := p
 					copy.UpdatedByID = "reconcile-retry"
-					testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
+					testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(copy)))
 				case "retention":
 					future := time.Now().Add(time.Hour)
 					r.RetentionUntil = &future

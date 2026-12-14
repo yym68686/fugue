@@ -225,7 +225,7 @@ func (c *clusterNodeClient) readDeploymentObject(ctx context.Context, namespace,
 	}
 	var deployment appsv1.Deployment
 	if err := c.doJSON(ctx, http.MethodGet, clusterWorkloadAPIPath(namespace, "deployment", name), &deployment); err != nil {
-		if strings.Contains(err.Error(), "status=404") {
+		if isKubeNotFound(err) {
 			return appsv1.Deployment{}, false, nil
 		}
 		return appsv1.Deployment{}, false, err

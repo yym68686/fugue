@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fugue/internal/kubestatus"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
 	"fugue/internal/operationqueue/queuetest"
@@ -259,7 +261,7 @@ func (f *fakeAppLogsClient) getJob(ctx context.Context, namespace, jobName strin
 	defer f.mu.Unlock()
 	job, ok := f.jobByName[jobName]
 	if !ok {
-		return kubeJobInfo{}, &kubeStatusError{StatusCode: http.StatusNotFound, Message: "job not found"}
+		return kubeJobInfo{}, kubestatus.New(http.StatusNotFound, errors.New("job not found"))
 	}
 	return job, nil
 }

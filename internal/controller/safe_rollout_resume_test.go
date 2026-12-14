@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/queuetest"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func (o *resumeEdgeObserver) WaitForSafeRolloutEdgeRouteBundle(ctx context.Conte
 func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 	for _, phase := range []string{"created", "receipt_missing", "canary", "promotion_pending", "promoted", "canonical"} {
 		t.Run(phase, func(t *testing.T) {
-			st, previous, candidate, op := newSafeRolloutTestState(t)
+			st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 			candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 10, MaxWeight: 100, StepWeights: []int{10, 50, 100}}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 			defer upstream.Close()
@@ -100,7 +101,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 	for _, change := range []string{"env", "restart", "image", "owner", "failed", "policy", "duplicate"} {
 		t.Run(change, func(t *testing.T) {
-			st, previous, candidate, op := newSafeRolloutTestState(t)
+			st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 			s := &Service{Store: st}
 			state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 			mustNoErr(t, err)
@@ -124,7 +125,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 			case "policy":
 				p, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 				p.Mode = model.AppTrafficModePaused
-				_, err = st.UpsertAppTrafficPolicy(p)
+				_, err = storetest.SetTraffic(st, p)
 			case "duplicate":
 				_, err = st.RecordReleaseStep(model.ReleaseStep{TenantID: candidate.TenantID, ReleaseAttemptID: "attempt_safe", OperationID: op.ID, Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted, Payload: map[string]any{"phase": "candidate_create", "candidate_release_id": "other", "stable_release_id": state.StableRelease.ID}})
 			}
@@ -140,7 +141,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 }
 
 func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 	candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 50, MaxWeight: 100, StepWeights: []int{50, 100}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
@@ -170,7 +171,7 @@ func TestSafeRolloutOperationReleaseIDIsLabelSafeAndScoped(t *testing.T) {
 }
 
 func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newQueuedSafeRolloutTestState(t)
 	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	s := &Service{Store: st}
@@ -209,7 +210,7 @@ func (o *manualPromotionObserver) WaitForSafeRolloutEdgeRouteBundle(ctx context.
 	return safeRolloutEdgeBundleObservation{Ready: true}, nil
 }
 func TestSafeRolloutManualPromotionDuringCanaryWait(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 	candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 10, MaxWeight: 100, StepWeights: []int{10, 50, 100}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer upstream.Close()

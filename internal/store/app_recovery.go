@@ -101,19 +101,25 @@ func (s *Store) recoveryGuardedTx(ctx context.Context, appID string) (*sql.Tx, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err = s.pgGetAppTx(ctx, tx, appID, true); err != nil {
+	if err := s.lockAppOutsideRecovery(ctx, tx, appID); err != nil {
 		tx.Rollback()
-		return nil, mapDBErr(err)
-	}
-	held, err := pgRecoveryHeld(ctx, tx, appID)
-	if err != nil || held {
-		tx.Rollback()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrConflict
+		return nil, err
 	}
 	return tx, nil
+}
+
+func (s *Store) lockAppOutsideRecovery(ctx context.Context, tx *sql.Tx, appID string) error {
+	if _, err := s.pgGetAppTx(ctx, tx, appID, true); err != nil {
+		return mapDBErr(err)
+	}
+	held, err := pgRecoveryHeld(ctx, tx, appID)
+	if err != nil {
+		return err
+	}
+	if held {
+		return ErrConflict
+	}
+	return nil
 }
 
 // Serialize intent, hold, operations and cutover on the same app row.

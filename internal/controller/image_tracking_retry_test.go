@@ -71,7 +71,7 @@ func TestImageTrackingConsecutiveFailureBackoffIsBoundedAndNewDigestResetsIt(t *
 		if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 			t.Fatal("claim", err)
 		}
-		testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "temporary deployment failure")))
+		testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, op.ID, "temporary deployment failure")))
 	}
 	now := time.Now()
 	tracking := model.AppImageTracking{LastQueuedDigest: "sha256:old", LastTriggeredAt: &now}

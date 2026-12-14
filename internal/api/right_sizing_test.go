@@ -266,7 +266,7 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found {
 		t.Fatalf("claim operation: found=%t err=%v", found, err)
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op.ID, "insufficient capacity")), "fail operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, op.ID, "insufficient capacity")), "fail operation")
 	server := &Server{store: stateStore}
 	blocked, err := server.appHasRecentAutoRightSizingFailure(app, desired, time.Now().Add(-rightSizingAutoFailureBackoff))
 	testkit.Requiref(t, !(err != nil || !blocked), "expected matching failure backoff, blocked=%t err=%v", blocked, err)

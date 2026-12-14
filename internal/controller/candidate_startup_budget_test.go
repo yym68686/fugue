@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
@@ -127,7 +128,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	ctx := context.Background()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	app.Spec.Env = map[string]string{"SETTING": "private-setting"}
-	testkit.NoErr(t, testkit.Err(s.Store.FailOperation(first.ID, "fixture complete")))
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s.Store, first.ID, "fixture complete")))
 	makeOperation := func(actor, requested string) model.Operation {
 		t.Helper()
 		op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: actor, RequestedByID: requested, DesiredSpec: &app.Spec}))(t)
@@ -139,7 +140,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 		for duplicate := 0; duplicate < 2; duplicate++ {
 			mustNoErr(t, s.updateCandidateStartupFailures(ctx, app, op, false))
 		}
-		testkit.NoErr(t, testkit.Err(s.Store.FailOperation(op.ID, "candidate startup budget exhausted")))
+		testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s.Store, op.ID, "candidate startup budget exhausted")))
 		reason, err := s.candidateStartupRetrySuppression(ctx, app, digest)
 		testkit.Requiref(t, !(err != nil || (reason != "") != (i == 2)), "failed releases=%d suppression=%q err=%v", i+1, reason, err)
 	}
@@ -161,7 +162,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	for _, requested := range []string{model.OperationRequestedByImageTracking, model.OperationRequestedByGitHubSyncController, model.OperationRequestedByImageRebuild} {
 		auto := makeOperation(model.ActorTypeSystem, requested)
 		testkit.Require(t, s.checkCandidateStartupRetryBudget(ctx, app, auto) != nil, "direct automatic creation bypassed budget", requested)
-		_, _ = s.Store.FailOperation(auto.ID, "blocked")
+		_, _ = queuetest.FailCurrent(s.Store, auto.ID, "blocked")
 	}
 	manual := makeOperation(model.ActorTypeAPIKey, "explicit-deploy")
 	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, manual))

@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
@@ -93,7 +94,7 @@ func assertDebugBundleSecretsRedacted(t *testing.T, body string) {
 func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T) {
 	t.Parallel()
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
-	failed := testkit.Must(stateStore.FailOperation(op.ID, "managed app rollout failed"))(t)
+	failed := testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "managed app rollout failed"))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -103,7 +104,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	testkit.Requiref(t, containsString(diagnosisResponse.Diagnosis.MissingEvidence, "previous_container_logs"), "expected previous logs missing evidence, got %+v", diagnosisResponse.Diagnosis.MissingEvidence)
 	secondSpec := app.Spec
 	secondOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &secondSpec}))(t)
-	failed = testkit.Must(stateStore.FailOperation(secondOp.ID, "managed app rollout failed"))(t)
+	failed = testkit.Must(queuetest.FailCurrent(stateStore, secondOp.ID, "managed app rollout failed"))(t)
 	evidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: failed.ID, Type: model.OperationEvidenceTypeRolloutPreviousLogs, Source: model.OperationEvidenceSourceAppLogs, Severity: model.OperationEvidenceSeverityError, Confidence: model.OperationEvidenceConfidenceConfirmed, Summary: "captured previous logs", Message: "startup failed", RedactionStatus: model.OperationEvidenceRedactionRedacted, Payload: map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"}}))(t)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -114,7 +115,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	testkit.Requiref(t, !(diagnosisResponse.Diagnosis.ConfirmedCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause.Category != "application_startup_failure"), "expected confirmed application startup cause, got %+v", diagnosisResponse.Diagnosis.ConfirmedCause)
 	thirdSpec := app.Spec
 	thirdOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &thirdSpec}))(t)
-	failed = testkit.Must(stateStore.FailOperation(thirdOp.ID, "managed app rollout failed"))(t)
+	failed = testkit.Must(queuetest.FailCurrent(stateStore, thirdOp.ID, "managed app rollout failed"))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: failed.ID, Type: model.OperationEvidenceTypeRolloutContainerTerminated, Source: model.OperationEvidenceSourceRolloutObserver, Severity: model.OperationEvidenceSeverityError, Confidence: model.OperationEvidenceConfidenceConfirmed, Summary: "container exited", Reason: "Error", RedactionStatus: model.OperationEvidenceRedactionNone})))
 	currentLogEvidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: failed.ID, Type: model.OperationEvidenceTypeRolloutCurrentLogs, Source: model.OperationEvidenceSourceAppLogs, Severity: model.OperationEvidenceSeverityError, Confidence: model.OperationEvidenceConfidenceConfirmed, Summary: "captured current logs", Message: "startup failed", RedactionStatus: model.OperationEvidenceRedactionRedacted, Payload: map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"}}))(t)
 	diagnosisResponse = struct {
@@ -138,7 +139,7 @@ func containsString(values []string, target string) bool {
 func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *testing.T) {
 	t.Parallel()
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
-	failed := testkit.Must(stateStore.FailOperation(op.ID, "managed app rollout failed"))(t)
+	failed := testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "managed app rollout failed"))(t)
 	evidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: failed.ID, Type: model.OperationEvidenceTypeImagePullFailure, Source: model.OperationEvidenceSourceKubernetesAPI, Severity: model.OperationEvidenceSeverityError, Confidence: model.OperationEvidenceConfidenceConfirmed, Summary: "ErrImagePull", Message: "pull access denied", Reason: "ErrImagePull", RedactionStatus: model.OperationEvidenceRedactionNone}))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
@@ -149,7 +150,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 	testkit.Requiref(t, !(diagnosisResponse.Diagnosis.ConfirmedCause == nil || diagnosisResponse.Diagnosis.ConfirmedCause.Category != "image_pull_failure"), "expected image pull confirmed cause, got %+v", diagnosisResponse.Diagnosis.ConfirmedCause)
 	spec := app.Spec
 	secondOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	failed = testkit.Must(stateStore.FailOperation(secondOp.ID, "managed app rollout failed"))(t)
+	failed = testkit.Must(queuetest.FailCurrent(stateStore, secondOp.ID, "managed app rollout failed"))(t)
 	evidence = testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: failed.ID, Type: model.OperationEvidenceTypeRolloutPodFailure, Source: model.OperationEvidenceSourceRolloutObserver, Severity: model.OperationEvidenceSeverityError, Confidence: model.OperationEvidenceConfidenceEvidenceBacked, Summary: "pod failed without previous logs", RedactionStatus: model.OperationEvidenceRedactionNone}))(t)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`

@@ -8,6 +8,7 @@ import (
 	"fugue/internal/routeproof"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"io"
@@ -119,7 +120,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		releases = append(releases, release)
 	}
 	stable, candidate := releases[0], releases[1]
-	if _, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20}); err != nil {
+	if _, err = storetest.SetTraffic(state, model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20}); err != nil {
 		t.Fatal(err)
 	}
 	measure := func(t *testing.T, run func()) {

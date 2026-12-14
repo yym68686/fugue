@@ -142,7 +142,7 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundImport); err != nil || !found {
 		t.Fatalf("claim rebuild: found=%t err=%v", found, err)
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedRebuild.ID, "builder failed")), "fail rebuild")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, failedRebuild.ID, "builder failed")), "fail rebuild")
 	deploy, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
 	deploy, found, err := queuetest.Start(stateStore.OperationQueue(), deploy)

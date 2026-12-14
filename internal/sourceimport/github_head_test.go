@@ -1,7 +1,12 @@
 package sourceimport
 
-import "testing"
-import "fugue/internal/testkit"
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"fugue/internal/testkit"
+)
 
 func TestParseGitRemoteHeadOutput(t *testing.T) {
 	t.Parallel()
@@ -19,4 +24,30 @@ func TestParseGitRemoteBranchOutput(t *testing.T) {
 func TestParseGitRemoteBranchOutputRejectsMissingBranch(t *testing.T) {
 	t.Parallel()
 	testkit.WantErr(t, testkit.Err(parseGitRemoteBranchOutput("abcdef1234567890\trefs/heads/main\n", "release")), "expected missing branch to return an error")
+}
+
+func TestClassifyGitHubHeadCommandErrorFromProviderEvidence(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name            string
+		err             error
+		output          string
+		wantCode        string
+		needsUserAction bool
+	}{
+		{name: "authentication", output: "fatal: Authentication failed", wantCode: "auth_required", needsUserAction: true},
+		{name: "missing repository", output: "remote: Repository not found.", wantCode: "repo_not_found", needsUserAction: true},
+		{name: "rate limit", output: "API rate limit exceeded", wantCode: "rate_limited"},
+		{name: "network", output: "Could not resolve host: github.com", wantCode: "network"},
+		{name: "timeout identity", err: context.DeadlineExceeded, wantCode: "timeout"},
+		{name: "unknown", err: errors.New("exit status 128"), output: "fatal: command failed", wantCode: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			code, needsUserAction := classifyGitHubHeadCommandError(test.err, test.output)
+			if code != test.wantCode || needsUserAction != test.needsUserAction {
+				t.Fatalf("classification = %q user_action=%t, want %q user_action=%t", code, needsUserAction, test.wantCode, test.needsUserAction)
+			}
+		})
+	}
 }

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+
+	kubeexec "k8s.io/client-go/util/exec"
 )
 
 // Source storage is never expanded or deleted. One independent ConfigMap is
@@ -729,7 +732,7 @@ func waitColdSourceEvidence(ctx context.Context, c *kubeClient, ns, pod string) 
 		if err == nil {
 			return ev, nil
 		}
-		if !strings.Contains(err.Error(), "has not acknowledged fencing") {
+		if !coldSourceFencePending(err) {
 			return ev, err
 		}
 		select {
@@ -738,6 +741,13 @@ func waitColdSourceEvidence(ctx context.Context, c *kubeClient, ns, pod string) 
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// Only the source probe's explicit temporary exit permits continued waiting.
+// Transport failures and incomplete receipts cannot establish a stopped writer.
+func coldSourceFencePending(err error) bool {
+	var exit kubeexec.ExitError
+	return errors.As(err, &exit) && exit.Exited() && exit.ExitStatus() == 75
 }
 func (s *Service) waitColdStableEndpoint(ctx context.Context, host, ip string, pg model.AppPostgresSpec) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

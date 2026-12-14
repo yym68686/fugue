@@ -32,7 +32,7 @@ func (q *matchedLatencyGateQuerier) QueryReleaseGateLatencyCohorts(context.Conte
 func TestMatchedSampleDeficitOnlyAdvancesToAnotherCanary(t *testing.T) {
 	for _, enoughAtFinal := range []bool{false, true} {
 		t.Run(map[bool]string{false: "final_deficit_aborts", true: "more_samples_allow_promotion"}[enoughAtFinal], func(t *testing.T) {
-			stateStore, previous, candidate, op := newSafeRolloutTestState(t)
+			stateStore, previous, candidate, op := newRunningSafeRolloutTestState(t)
 			candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 25, MaxWeight: 100, StepWeights: []int{25, 50, 100}}
 			candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{MinCandidateRequests: 20, MaxP95TTFBMilliseconds: 60000, MaxP99DurationMilliseconds: 30000}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))

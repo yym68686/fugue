@@ -70,3 +70,44 @@ func (p Promoted) Serving() bool {
 		p.Policy.AppID == r.AppID && r.Role == model.AppReleaseRoleStable &&
 		r.Status == model.AppReleaseStatusServing && r.RetiredAt == nil
 }
+
+// InvalidTrafficInput carries a safe validation message for the API caller.
+type InvalidTrafficInput string
+
+func (e InvalidTrafficInput) Error() string { return string(e) }
+
+type TrafficPatch struct {
+	Mode               string
+	StableReleaseID    string
+	CandidateReleaseID string
+	StableWeight       *int
+	CandidateWeight    *int
+	StickyHeader       string
+	StickyCookie       string
+}
+
+// AlignCanonicalStable preserves the executable identity of a bound revision.
+// Baseline selection additionally preserves its verified endpoint unchanged.
+func AlignCanonicalStable(release, desired model.AppRelease) model.AppRelease {
+	if release.RevisionWorkload == nil {
+		release.SourceRef = desired.SourceRef
+		release.ResolvedImageRef = desired.ResolvedImageRef
+		release.RuntimeID = desired.RuntimeID
+		release.SpecSnapshot = desired.SpecSnapshot
+	}
+	if release.Role != model.AppReleaseRoleStable || release.Status == "" || release.Status == model.AppReleaseStatusFailed || release.Status == model.AppReleaseStatusRetired || release.Status == model.AppReleaseStatusDraining {
+		release.Status = model.AppReleaseStatusReady
+	}
+	release.Role = model.AppReleaseRoleStable
+	release.UpstreamURL = desired.UpstreamURL
+	release.DeploymentName = desired.DeploymentName
+	release.ServiceName = desired.ServiceName
+	release.StatusReason = ""
+	if desired.ReleaseMessage != "" {
+		release.ReleaseMessage = desired.ReleaseMessage
+	}
+	if release.ReadyAt == nil {
+		release.ReadyAt = desired.ReadyAt
+	}
+	return release
+}

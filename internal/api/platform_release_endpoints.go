@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 
@@ -89,8 +87,7 @@ func (c *managedAppStatusClient) indexReleaseEndpointOwners(ctx context.Context,
 			path := "/apis/apps/v1/namespaces/" + url.PathEscape(ref.namespace) + "/replicasets/" + url.PathEscape(ref.name)
 			var rs kubeReleaseReplicaSetEvidence
 			if err := c.doJSON(readCtx, path, &rs); err != nil {
-				var status *kubeStatusError
-				if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+				if isKubeNotFound(err) {
 					return nil // Missing owner remains absent and cannot make a release ready.
 				}
 				return err

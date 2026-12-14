@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 					op, err = s.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", desired, nil)
 				}
 				mustNoErr(t, err)
-				testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "preflight blocked")))
+				testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, op.ID, "preflight blocked")))
 			}
 			rec, op, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 			mustNoErr(t, err)

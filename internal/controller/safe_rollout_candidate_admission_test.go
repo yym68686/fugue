@@ -136,7 +136,7 @@ func TestCandidateAdmissionRejectsBeforeCreatingReleaseOrChangingTraffic(t *test
 }
 
 func TestCandidateApplyRechecksAdmissionBeforeKubernetesMutation(t *testing.T) {
-	st, _, app, op := newSafeRolloutTestState(t)
+	st, _, app, op := newQueuedSafeRolloutTestState(t)
 	s := &Service{Store: st, Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
 	s.Config.KubectlApply = true
 	reads, writes := 0, 0

@@ -193,6 +193,9 @@ const (
 	OperationStatusFailed       = "failed"
 	OperationStatusCanceled     = "canceled"
 
+	OperationFailureCodeBillingBalanceDepleted = "billing_balance_depleted"
+	OperationFailureCodeTransient              = "transient_dependency"
+
 	ImageLocationStatusPresent = "present"
 	ImageLocationStatusMissing = "missing"
 	ImageLocationStatusPulling = "pulling"
@@ -3088,6 +3091,7 @@ type Operation struct {
 	ManifestPath             string                             `json:"manifest_path,omitempty"`
 	AssignedRuntimeID        string                             `json:"assigned_runtime_id,omitempty"`
 	ErrorMessage             string                             `json:"error_message,omitempty"`
+	FailureCode              string                             `json:"-"`
 	ControllerTimingSegments []OperationControllerTimingSegment `json:"controller_timing_segments,omitempty"`
 	CreatedAt                time.Time                          `json:"created_at"`
 	UpdatedAt                time.Time                          `json:"updated_at"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"net/http"
 	"net/url"
 	"os"
@@ -157,9 +158,9 @@ func (c *managedAppStatusClient) verifyOriginServiceAdmission(ctx context.Contex
 		{"op": "add", "path": "/metadata/labels/fugue.pro~1origin-service-fence-check", "value": "dry-run"},
 	}
 	err := c.doRequest(ctx, http.MethodPatch, path+"?dryRun=All", "application/json-patch+json", body, nil)
-	var failure *kubeStatusError
-	if !errors.As(err, &failure) || (failure.StatusCode != http.StatusForbidden && failure.StatusCode != http.StatusUnprocessableEntity) ||
-		!strings.Contains(failure.Message, "protected origin Service identity and forwarding shape are immutable") {
+	code := kubestatus.Code(err)
+	if (code != http.StatusForbidden && code != http.StatusUnprocessableEntity) ||
+		!strings.Contains(kubestatus.ResponseBody(err), "protected origin Service identity and forwarding shape are immutable") {
 		return errors.New("origin service admission fence was not verified")
 	}
 	return nil
@@ -246,8 +247,7 @@ func (s *Server) cleanupOriginServiceLeases(ctx context.Context) error {
 			result = fmt.Errorf("service %s/%s: %w", svc.Namespace, svc.Name, err)
 		} else if change != nil {
 			if err = client.patchOriginServiceLease(ctx, originServiceAPIPath(svc.Namespace, svc.Name), *change); err != nil {
-				var conflict *kubeStatusError
-				if !isKubeNotFound(err) && !(errors.As(err, &conflict) && (conflict.StatusCode == http.StatusConflict || conflict.StatusCode == http.StatusUnprocessableEntity)) {
+				if !isKubeNotFound(err) && kubestatus.Code(err) != http.StatusConflict && kubestatus.Code(err) != http.StatusUnprocessableEntity {
 					result = err
 				}
 			}

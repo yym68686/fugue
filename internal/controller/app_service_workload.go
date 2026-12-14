@@ -186,7 +186,7 @@ func (c *kubeClient) prepareAppServiceWorkload(ctx context.Context, namespace, n
 		if labels[runtime.FugueLabelAppWorkload] == "" {
 			rsPath := "/apis/apps/v1/namespaces/" + url.PathEscape(namespace) + "/replicasets/" + url.PathEscape(rsName)
 			if err := c.patchAppWorkloadObject(ctx, rsPath, rs, map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{runtime.FugueLabelAppWorkload: name}}}}}); err != nil {
-				if strings.Contains(err.Error(), "status=404") {
+				if isKubernetesResourceNotFound(err) {
 					continue
 				}
 				return err

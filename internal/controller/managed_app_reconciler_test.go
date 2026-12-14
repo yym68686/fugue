@@ -2328,7 +2328,11 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
-	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
+	managed := runtime.ManagedAppObject{
+		Metadata: runtime.ManagedAppMeta{Name: name, Generation: 4},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ObservedGeneration: 4, Message: "translated refusal", Conditions: []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True", Reason: "UnsupportedRolloutTopology"}}},
+	}
+	mustNoErr(t, service.reconcileManagedAppZeroDowntimeBlock(context.Background(), client, namespace, managed, app, fmt.Errorf("new refusal wording")))
 	testkit.Require(t, deleted, "expected the proven old Evicted pod to be pruned")
 }
 

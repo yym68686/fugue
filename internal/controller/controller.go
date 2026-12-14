@@ -804,7 +804,7 @@ func (s *Service) finishManagedAttempt(ctx context.Context, op model.Operation, 
 	}
 	s.Logger.Printf("operation %s failed: %v", op.ID, err)
 	failed, failErr := s.finalizeManagedOperation(ctx, op, model.OperationStatusFailed, func() (model.Operation, error) {
-		return s.Store.FailManagedOperationGuarded(op, err.Error())
+		return s.Store.FailManagedOperationGuarded(op, err)
 	})
 	if failErr != nil {
 		s.Logger.Printf("operation %s fail update error: %v", op.ID, failErr)

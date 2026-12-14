@@ -11,31 +11,46 @@ import (
 // A status without a wait is an explicit non-waiting state. Only NULL comes
 // from a writer predating this contract. The compatibility reader is kept here
 // so queue decisions and API views never depend on presentation text.
-type persistedWait struct {
+type controllerState struct {
 	Status string `json:"status"`
 	model.OperationWait
+	FailureCode string `json:"failure_code,omitempty"`
 }
 
-func MarshalWait(op model.Operation) ([]byte, error) {
-	return json.Marshal(persistedWait{Status: op.Status, OperationWait: op.OperationWait})
+func MarshalControllerState(op model.Operation) ([]byte, error) {
+	state := controllerState{Status: op.Status}
+	switch op.Status {
+	case model.OperationStatusPending, model.OperationStatusRunning:
+		state.OperationWait = op.OperationWait
+	case model.OperationStatusFailed:
+		state.FailureCode = op.FailureCode
+	}
+	return json.Marshal(state)
 }
 
-func readWait(op *model.Operation, raw []byte) error {
-	if op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning {
+func readControllerState(op *model.Operation, raw []byte) error {
+	if op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning && op.Status != model.OperationStatusFailed {
 		return nil
 	}
 	if len(raw) == 0 {
+		if op.Status == model.OperationStatusFailed {
+			return nil
+		}
 		op.OperationWait = model.NewOperationWait(legacyWaitReason(*op), op.Status, op.UpdatedAt)
 		return nil
 	}
-	var saved persistedWait
+	var saved controllerState
 	if err := json.Unmarshal(raw, &saved); err != nil {
-		return fmt.Errorf("decode operation wait: %w", err)
+		return fmt.Errorf("decode operation controller state: %w", err)
 	}
 	if saved.Status != op.Status {
-		return fmt.Errorf("operation %s wait does not match status %s", op.ID, op.Status)
+		return fmt.Errorf("operation %s controller state does not match status %s", op.ID, op.Status)
 	}
-	op.OperationWait = saved.OperationWait
+	if op.Status == model.OperationStatusFailed {
+		op.FailureCode = saved.FailureCode
+	} else {
+		op.OperationWait = saved.OperationWait
+	}
 	return nil
 }
 

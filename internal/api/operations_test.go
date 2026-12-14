@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
@@ -128,7 +129,7 @@ func TestListOperationsAppliesServerSideFilters(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas})))
 	otherSpec := otherApp.Spec
 	otherProjectOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: otherApp.ID, DesiredSpec: &otherSpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.FailOperation(otherProjectOp.ID, "not relevant")), "fail other project operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, otherProjectOp.ID, "not relevant")), "fail other project operation")
 	newerSpec := app.Spec
 	newer := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &newerSpec}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})

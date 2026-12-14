@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
 	"net/http"
 	"net/url"
@@ -230,8 +231,7 @@ func listTypedKubeResourcesOptional[T any](ctx context.Context, c *managedAppSta
 	if err == nil {
 		return items, true, nil
 	}
-	var statusErr *kubeStatusError
-	if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusMethodNotAllowed) {
+	if kubestatus.Code(err) == http.StatusNotFound || kubestatus.Code(err) == http.StatusMethodNotAllowed {
 		return nil, false, nil
 	}
 	return nil, false, err
@@ -416,7 +416,7 @@ func (c *managedAppStatusClient) doRequest(ctx context.Context, method, apiPath,
 		if readErr != nil {
 			return fmt.Errorf("read kubernetes error response: %w", readErr)
 		}
-		return &kubeStatusError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))}
+		return kubestatus.Request(method, apiPath, resp.StatusCode, responseBody)
 	}
 	if out != nil {
 		return appobservation.DecodeResponse(resp.Body, out)

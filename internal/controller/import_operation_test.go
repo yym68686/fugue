@@ -839,7 +839,7 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 	go func() { resultCh <- svc.executeManagedImportOperation(context.Background(), op, app) }()
 	startedOpID := <-importer.started
 	testkit.Requiref(t, startedOpID == op.ID, "expected importer start for op %s, got %s", op.ID, startedOpID)
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op.ID, "build canceled so the app can be force deleted")), "fail import operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, op.ID, "build canceled so the app can be force deleted")), "fail import operation")
 	importer.release(op.ID)
 	if err := <-resultCh; !errors.Is(err, errOperationNoLongerActive) {
 		t.Fatalf("expected %v after force delete, got %v", errOperationNoLongerActive, err)

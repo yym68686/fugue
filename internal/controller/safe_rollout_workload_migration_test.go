@@ -47,7 +47,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 				s.appendSafeRolloutAuditEvent(app, action, r.ID, map[string]string{"operation_id": op.ID, "mode": "safe_zero_downtime"})
 			}
 			if scenario == "failed" {
-				_, err = st.FailOperation(op.ID, "gate failed")
+				_, err = queuetest.FailCurrent(st, op.ID, "gate failed")
 			} else if scenario == "final_spec_changed" {
 				final := *cloneControllerAppSpec(&app.Spec)
 				final.Env = map[string]string{"REVISION": "later"}

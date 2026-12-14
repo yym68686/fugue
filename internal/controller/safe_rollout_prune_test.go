@@ -16,7 +16,7 @@ import (
 func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
-			stateStore, app, _, _ := newSafeRolloutTestState(t)
+			stateStore, app, _, _ := newQueuedSafeRolloutTestState(t)
 			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status, DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
 			// Canonical alignment changes the stored target. The original revision
 			// still belongs to this release and can have old traffic or connections.
@@ -62,7 +62,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusCreating, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
-			stateStore, app, _, _ := newSafeRolloutTestState(t)
+			stateStore, app, _, _ := newQueuedSafeRolloutTestState(t)
 			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: status, DeploymentName: "candidate-revision", ServiceName: "candidate-revision"}))(t)
 			var mu sync.Mutex
 			var deleted []string

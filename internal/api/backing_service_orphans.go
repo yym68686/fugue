@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"net/http"
 	"net/url"
 	"sort"
@@ -910,8 +911,7 @@ func (s *Server) verifyManagedPostgresOrphanSuspended(ctx context.Context, manag
 }
 
 func isKubeConflict(err error) bool {
-	var statusErr *kubeStatusError
-	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict
+	return kubestatus.Code(err) == http.StatusConflict
 }
 
 func (s *Server) hydrateAdoptedOrphanBackingServices(app model.App) (model.App, error) {

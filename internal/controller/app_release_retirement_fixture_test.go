@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 )
 
 // retireFixtureRelease constructs the same Store preconditions as a
@@ -16,7 +17,7 @@ func retireFixtureRelease(ctx context.Context, st *store.Store, release model.Ap
 		if createErr != nil {
 			return model.AppRelease{}, createErr
 		}
-		policy, err = st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: release.TenantID, AppID: release.AppID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
+		policy, err = storetest.SetTraffic(st, model.AppTrafficPolicy{TenantID: release.TenantID, AppID: release.AppID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
 	}
 	if err != nil {
 		return model.AppRelease{}, err

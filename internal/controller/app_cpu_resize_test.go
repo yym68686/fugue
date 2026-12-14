@@ -263,7 +263,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "compensation finalized before actual resource verification", err)
 				err = svc.executeAppRequestResize(context.Background(), op, app)
 				testkit.Require(t, !(!errors.Is(err, errAppRequestResizeAborted) || patches != 2), "interrupted resize not safely compensated", patches, err)
-				testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, err.Error())))
+				testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, err)))
 				actual, _ := s.GetApp(app.ID)
 				testkit.Require(t, !(actual.Spec.Resources.CPUMilliCores != 100 || !reflect.DeepEqual(actual.Status, app.Status)), "compensation changed serving configuration/status")
 				testkit.NoErr(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &actual.Spec})), "compensated resize blocked configuration recovery")

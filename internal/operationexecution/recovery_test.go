@@ -76,3 +76,28 @@ func TestManagedAttemptOwnership(t *testing.T) {
 		t.Fatal("a committed receipt identifies the attempt but no longer permits writes")
 	}
 }
+
+func TestActiveSnapshotFencesDispatchAndReassignment(t *testing.T) {
+	now := time.Now().UTC()
+	waiting := model.Operation{
+		ID: "op", TenantID: "tenant", AppID: "app", Type: model.OperationTypeDeploy,
+		Status: model.OperationStatusWaitingAgent, ExecutionMode: model.ExecutionModeAgent,
+		AssignedRuntimeID: "runtime", UpdatedAt: now,
+	}
+	if !SameActiveSnapshot(waiting, waiting) {
+		t.Fatal("agent dispatch can be pending acknowledgement without a start timestamp")
+	}
+	other := waiting
+	other.AssignedRuntimeID = "other"
+	if SameActiveSnapshot(waiting, other) {
+		t.Fatal("a reassigned runtime must invalidate the old dispatch")
+	}
+	other = waiting
+	other.StartedAt = &now
+	if SameActiveSnapshot(waiting, other) {
+		t.Fatal("an agent acknowledgement must invalidate the old dispatch")
+	}
+	if OwnsAttempt(waiting, waiting) {
+		t.Fatal("waiting for an agent cannot confer managed worker ownership")
+	}
+}

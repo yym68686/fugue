@@ -101,7 +101,8 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 }
 
 func TestCanonicalStableBaselineRetriesPreserveTrafficVersion(t *testing.T) {
-	st, app, _, op := newSafeRolloutTestState(t)
+	st, app, _, op := newQueuedSafeRolloutTestState(t)
+	op = queuetest.MustStart(t, st.OperationQueue(), op)
 	s := &Service{Store: st}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
 	testkit.NoErr(t, testkit.Err(s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal)))

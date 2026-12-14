@@ -112,7 +112,8 @@ func (r *testRepository) FailBeforeClaim(expected model.Operation, _ string) (mo
 	op, err := r.consume(id)
 	return op, op.ID != r.snapshotLost && err == nil, err
 }
-func (r *testRepository) CancelSupersededDeploy(id, _ string) (bool, error) {
+func (r *testRepository) CancelSupersededDeploy(expected model.Operation, _ string) (bool, error) {
+	id := expected.ID
 	r.writes = append(r.writes, "cancel:"+id)
 	_, err := r.consume(id)
 	return err == nil, err

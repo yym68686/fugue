@@ -19,7 +19,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 	for _, scenario := range []string{"valid", "defaults", "kubernetes_serialization", "omitted_zero_delay", "omitted_nonzero_delay", "wrong_owner", "wrong_release", "wrong_uid", "wrong_selector", "extra_selector", "wrong_image", "wrong_key", "wrong_service_port", "missing_resource", "deleting", "replaced_between_reads", "generation_changed", "wrong_operation", "operation_finished"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			st, _, app, op := newSafeRolloutTestState(t)
+			st, _, app, op := newQueuedSafeRolloutTestState(t)
 			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
@@ -97,7 +97,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			case "wrong_operation":
 				op.AppID = "other"
 			case "operation_finished":
-				testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "synthetic cancellation")))
+				testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, op.ID, "synthetic cancellation")))
 			}
 			reads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,10 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			// stable revision even if the business AppSpec has since changed.
 			principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
 			baseline, err := svc.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, changed, principal)
-			testkit.Require(t, !(err != nil || !reflect.DeepEqual(baseline, aligned)), "next baseline rewrote bound stable", err)
+			mustNoErr(t, err)
+			if !reflect.DeepEqual(baseline, aligned) {
+				t.Fatal("next baseline rewrote the previously verified stable revision")
+			}
 			mismatch := &safeRolloutState{Enabled: true, StableAlignmentAllowed: true, CandidateApp: changed, Candidate: aligned}
 			if ok, err := svc.alignSafeRolloutPromotedStableRelease(context.Background(), op, mismatch); err == nil || ok {
 				t.Fatal("promoted alignment accepted different intent")

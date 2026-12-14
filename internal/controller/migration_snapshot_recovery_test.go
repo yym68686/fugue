@@ -44,7 +44,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 			if running {
 				ctx = withManagedAppApplySource(ctx, managedAppApplySourceOperation, op.ID)
 			} else {
-				testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "initialization deadline")))
+				testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, op.ID, "initialization deadline")))
 				if _, ok, err := svc.recoverManagedAppPendingDeploySnapshot(ctx, managed, app, key); err != nil || ok {
 					t.Fatal("background adopted retained migration", ok, err)
 				}

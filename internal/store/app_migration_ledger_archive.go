@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -37,26 +38,37 @@ func (s *Store) latestAppMigrationLedgerArchiveByOperation() (map[string]latestA
 
 func (s *Store) pgRecordAppMigrationLedgerArchive(ledger model.AppMigrationLedger) error {
 	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
-		payload, err := json.Marshal(ledger)
-		if err != nil {
-			return err
-		}
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return mapDBErr(err)
 		}
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `
+		if err := recordMigrationArchiveTx(ctx, tx, ledger); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return mapDBErr(err)
+		}
+		return nil
+	})
+}
+
+func recordMigrationArchiveTx(ctx context.Context, tx *sql.Tx, ledger model.AppMigrationLedger) error {
+	payload, err := json.Marshal(ledger)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO fugue_app_migration_ledgers (
 	id, tenant_id, project_id, app_id, operation_id, observed_at,
 	collected_at, retain_until, ledger_json, created_at
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (id) DO NOTHING
 `, ledger.ID, ledger.TenantID, ledger.ProjectID, ledger.AppID, ledger.OperationID,
-			ledger.ObservedAt, ledger.UpdatedAt, ledger.RetainUntil, payload, ledger.CreatedAt); err != nil {
-			return mapDBErr(err)
-		}
-		if _, err := tx.ExecContext(ctx, `
+		ledger.ObservedAt, ledger.UpdatedAt, ledger.RetainUntil, payload, ledger.CreatedAt); err != nil {
+		return mapDBErr(err)
+	}
+	if _, err := tx.ExecContext(ctx, `
 DELETE FROM fugue_app_migration_ledgers AS old
 WHERE old.retain_until < $1
   AND EXISTS (
@@ -66,13 +78,9 @@ WHERE old.retain_until < $1
 	  AND (newer.collected_at > old.collected_at OR (newer.collected_at = old.collected_at AND newer.id > old.id))
   )
 `, time.Now().UTC()); err != nil {
-			return mapDBErr(err)
-		}
-		if err := tx.Commit(); err != nil {
-			return mapDBErr(err)
-		}
-		return nil
-	})
+		return mapDBErr(err)
+	}
+	return nil
 }
 
 func (s *Store) pgListAppMigrationLedgerArchive(filter model.OperationEvidenceFilter) ([]model.AppMigrationLedger, error) {

@@ -228,9 +228,9 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 				bound.PromotedAt = &now
 				rel = testkit.Must(st.UpdateAppRelease(bound))(t)
 				testkit.NoErr(t, testkit.Err(storetest.Complete(st, claimed.ID, "", "fixture complete")))
-				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: rel.ID, StableWeight: 100})))
+				testkit.NoErr(t, testkit.Err(storetest.SetTraffic(st, model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: rel.ID, StableWeight: 100})))
 			}
-			op := queueSafeRolloutTestAttempt(t, st, app, candidate)
+			op := queuetest.MustStart(t, st.OperationQueue(), queueSafeRolloutTestAttempt(t, st, app, candidate))
 			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, app, app)
 			mustNoErr(t, err)
 			if tc.wantCandidate {

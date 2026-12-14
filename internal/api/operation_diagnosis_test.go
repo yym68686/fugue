@@ -153,7 +153,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 	source := model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile}
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	op = testkit.Must(stateStore.FailOperation(op.ID, "select builder placement: no eligible builder nodes for profile heavy"))(t)
+	op = testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "select builder placement: no eligible builder nodes for profile heavy"))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed", ObservedAt: observedAt, Summary: "Build attempt rejected", PayloadVersion: 1, Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"}, "builder_diagnostics": map[string]any{"builder_placement": inspection}}})))
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {
@@ -181,7 +181,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 
 func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
 	state, server, key, app, op := setupOperationEvidenceAPITest(t)
-	testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "select builder placement: builder_memory_not_increased: no eligible memory allocation")))
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(state, op.ID, "select builder placement: builder_memory_not_increased: no eligible memory allocation")))
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", key, nil)
 	var payload struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -205,7 +205,7 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "expected failed backup run to be app-visible, got %+v", runs)
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	op = testkit.Must(stateStore.FailOperation(op.ID, "deploy failed"))(t)
+	op = testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "deploy failed"))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {

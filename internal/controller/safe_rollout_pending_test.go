@@ -33,7 +33,7 @@ func (o *canonicalAlignmentRetryObserver) WaitForSafeRolloutEdgeRouteBundle(_ co
 }
 
 func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
@@ -52,7 +52,7 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 }
 
 func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newQueuedSafeRolloutTestState(t)
 	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
@@ -87,7 +87,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 }
 
 func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newQueuedSafeRolloutTestState(t)
 	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
@@ -135,7 +135,7 @@ func claimRolloutRetry(t *testing.T, st *store.Store, id string, reason model.Op
 }
 
 func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
-	st, _, _, op := newSafeRolloutTestState(t)
+	st, _, _, op := newQueuedSafeRolloutTestState(t)
 	op, _, _ = queuetest.Start(st.OperationQueue(), op)
 	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, op, "operator canceled")))
 	s := &Service{Store: st}
@@ -154,7 +154,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			name = "unhealthy"
 		}
 		t.Run(name, func(t *testing.T) {
-			st, previous, candidate, op := newSafeRolloutTestState(t)
+			st, previous, candidate, op := newQueuedSafeRolloutTestState(t)
 			candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 50, MaxWeight: 100, StepWeights: []int{50, 100}}
 			candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.1}
 			op, claimed, err := queuetest.Start(st.OperationQueue(), op)

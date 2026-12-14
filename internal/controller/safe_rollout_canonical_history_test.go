@@ -12,7 +12,7 @@ import (
 func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {
 	for _, scenario := range []string{"exact", "wrong_key", "not_ready", "wrong_image", "snapshot_changed", "missing_ready_receipt", "runtime_changed", "status_key_changed", "retired", "retired_unpromoted", "retired_not_ready", "retired_bad_order"} {
 		t.Run(scenario, func(t *testing.T) {
-			st, source, desired, _ := newSafeRolloutTestState(t)
+			st, source, desired, _ := newQueuedSafeRolloutTestState(t)
 			s := &Service{Store: st}
 			live, _ := s.expectedManagedAppDeployment(s.Renderer.PrepareApp(source), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)

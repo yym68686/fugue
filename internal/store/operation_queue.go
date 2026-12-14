@@ -35,17 +35,18 @@ func (r operationQueueRepository) TryClaimPendingOperation(expected model.Operat
 }
 
 func (r operationQueueRepository) FailBeforeClaim(expected model.Operation, reason string) (model.Operation, bool, error) {
-	op, err := r.store.failOperationGuarded(expected.ID, reason, &operationFinalizationGuard{
-		Operation: expected, PendingSnapshotOnly: true,
-	})
+	if expected.Status != model.OperationStatusPending {
+		return model.Operation{}, false, nil
+	}
+	op, err := r.store.FailActiveOperation(expected, reason)
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 		return model.Operation{}, false, nil
 	}
 	return op, err == nil, err
 }
 
-func (r operationQueueRepository) CancelSupersededDeploy(id, reason string) (bool, error) {
-	_, err := r.store.pgCancelOperation(id, reason, nil)
+func (r operationQueueRepository) CancelSupersededDeploy(expected model.Operation, reason string) (bool, error) {
+	_, err := r.store.pgCancelOperation(expected.ID, reason, nil, &expected)
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 		return false, nil
 	}

@@ -2,45 +2,20 @@ package controller
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"strings"
-	"syscall"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/operationexecution"
 
 	"fugue/internal/store"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var errOperationPersistenceInterrupted = operationexecution.ErrPersistenceInterrupted
 
-func operationStoreTransient(err error) bool {
-	if err == nil || errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalidInput) {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
-		return true
-	}
-	var network net.Error
-	if errors.As(err, &network) {
-		return true
-	}
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) {
-		return strings.HasPrefix(pg.Code, "08") || pg.Code == "57P01" || pg.Code == "57P02" || pg.Code == "57P03" || pg.Code == "40001" || pg.Code == "40P01" || pg.Code == "53300" || pg.Code == "53200"
-	}
-	return false
-}
-
 func retryOperationStore(ctx context.Context, delay time.Duration, pending func(int), call func() error) error {
-	return operationexecution.RetryPersistence(ctx, delay, pending, call, operationStoreTransient)
+	return operationexecution.RetryPersistence(ctx, delay, pending, call, store.IsTransientOperationError)
 }
 
 func (s *Service) operationPersistencePending(id, stage string) func(int) {

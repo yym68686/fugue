@@ -2,6 +2,7 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestAppNodeLossDefaultAndConfigurationSurviveOldClientsAndObservation(t *te
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	testkit.Require(t, !(op.DesiredSpec.NodeLoss == nil || op.DesiredSpec.NodeLoss.Mode != model.AppNodeLossWait), "old client reset existing policy")
-	testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "fixture")))
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, op.ID, "fixture")))
 	observed, err := s.SyncObservedManagedAppBaseline(app.ID, desired, nil)
 	testkit.Require(t, !(err != nil || observed.Spec.NodeLoss == nil || observed.Spec.NodeLoss.Mode != model.AppNodeLossWait), "old observed snapshot reset durable policy", err)
 	desired.NodeLoss = &model.AppNodeLossPolicy{Mode: model.AppNodeLossLegacy}

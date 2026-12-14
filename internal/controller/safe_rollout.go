@@ -17,6 +17,7 @@ import (
 	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
+	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 )
@@ -433,55 +434,9 @@ func (s *Service) ensureSafeRolloutCanonicalStableBaseline(ctx context.Context, 
 	if s == nil || s.Store == nil {
 		return model.AppRelease{}, fmt.Errorf("app release store is nil")
 	}
-	releases, err := s.Store.ListAppReleases(model.AppReleaseFilter{
-		TenantID:      app.TenantID,
-		AppID:         app.ID,
-		ActiveOnly:    true,
-		PlatformAdmin: true,
-	})
+	desired := s.safeRolloutNewCanonicalStableRelease(ctx, app)
+	stable, err := s.Store.EstablishStableBaseline(ctx, op, principal, desired)
 	if err != nil {
-		return model.AppRelease{}, err
-	}
-	policy, policyFound, err := s.safeRolloutTrafficPolicyForApp(app, principal)
-	if err != nil {
-		return model.AppRelease{}, err
-	}
-
-	stable, found := safeRolloutSelectStableBaselineRelease(releases, policy, policyFound)
-	if !found {
-		stable = s.safeRolloutNewCanonicalStableRelease(ctx, app)
-		created, err := s.Store.CreateAppRelease(stable)
-		if err != nil {
-			return model.AppRelease{}, err
-		}
-		stable = created
-	} else if stable.RevisionWorkload == nil {
-		aligned := s.safeRolloutApplyCanonicalStableFields(ctx, app, stable, "safe rollout canonical stable baseline")
-		updated, err := s.Store.UpdateAppRelease(aligned)
-		if err != nil {
-			return model.AppRelease{}, err
-		}
-		stable = updated
-	} else if stable.Role != model.AppReleaseRoleStable ||
-		(stable.Status != model.AppReleaseStatusReady && stable.Status != model.AppReleaseStatusServing) {
-		return model.AppRelease{}, fmt.Errorf("bound baseline is not an active stable release")
-	}
-	// An already bound stable keeps its verified target and executable intent.
-	// A later AppSpec is not evidence that the canonical workload serves it.
-
-	for _, release := range releases {
-		if release.ID == stable.ID || release.Role != model.AppReleaseRoleStable {
-			continue
-		}
-		release.Role = model.AppReleaseRolePrevious
-		release.Status = model.AppReleaseStatusDraining
-		release.StatusReason = "superseded by canonical safe rollout stable baseline " + stable.ID
-		release.ReleaseMessage = "previous stable kept draining as rollback target"
-		_, _ = s.Store.UpdateAppRelease(release)
-	}
-
-	policy = safeRolloutCanonicalStableTrafficPolicy(policy, policyFound, app, principal, stable.ID)
-	if _, err := s.Store.UpsertAppTrafficPolicy(policy); err != nil {
 		return model.AppRelease{}, err
 	}
 	s.recordSafeRolloutReleaseStep(op, app, "stable_baseline", model.ReleaseStepStatusCompleted, "canonical stable release ready before safe rollout", stable.ID, map[string]any{
@@ -493,112 +448,30 @@ func (s *Service) ensureSafeRolloutCanonicalStableBaseline(ctx context.Context, 
 	return stable, nil
 }
 
-func (s *Service) safeRolloutTrafficPolicyForApp(app model.App, principal model.Principal) (model.AppTrafficPolicy, bool, error) {
-	policy, err := s.Store.GetAppTrafficPolicy(principal.TenantID, principal.IsPlatformAdmin(), app.ID)
-	if err == nil {
-		return policy, true, nil
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return model.AppTrafficPolicy{}, false, nil
-	}
-	return model.AppTrafficPolicy{}, false, err
-}
-
-func safeRolloutSelectStableBaselineRelease(releases []model.AppRelease, policy model.AppTrafficPolicy, policyFound bool) (model.AppRelease, bool) {
-	if policyFound && strings.TrimSpace(policy.StableReleaseID) != "" {
-		for _, release := range releases {
-			if release.ID == strings.TrimSpace(policy.StableReleaseID) && release.AppID == policy.AppID {
-				return release, true
-			}
-		}
-	}
-	for _, release := range releases {
-		if release.Role == model.AppReleaseRoleStable {
-			return release, true
-		}
-	}
-	for _, release := range releases {
-		if release.Role == model.AppReleaseRolePrevious {
-			return release, true
-		}
-	}
-	return model.AppRelease{}, false
-}
-
-func safeRolloutCanonicalStableTrafficPolicy(policy model.AppTrafficPolicy, policyFound bool, app model.App, principal model.Principal, stableReleaseID string) model.AppTrafficPolicy {
-	if !policyFound {
-		policy = model.AppTrafficPolicy{
-			TenantID:      app.TenantID,
-			AppID:         app.ID,
-			StickyCookie:  "Fugue-Release-Stickiness",
-			UpdatedByType: principal.ActorType,
-			UpdatedByID:   principal.ActorID,
-		}
-	}
-	policy.Mode = model.AppTrafficModeSingle
-	policy.StableReleaseID = strings.TrimSpace(stableReleaseID)
-	policy.CandidateReleaseID = ""
-	policy.StableWeight = 100
-	policy.CandidateWeight = 0
-	policy.UpdatedByType = principal.ActorType
-	policy.UpdatedByID = principal.ActorID
-	if strings.TrimSpace(policy.StickyCookie) == "" {
-		policy.StickyCookie = "Fugue-Release-Stickiness"
-	}
-	return policy
-}
-
 func (s *Service) safeRolloutNewCanonicalStableRelease(ctx context.Context, app model.App) model.AppRelease {
 	now := time.Now().UTC()
 	status := model.AppReleaseStatusReady
 	if app.Status.CurrentReplicas <= 0 {
 		status = model.AppReleaseStatusCreating
 	}
-	spec := cloneControllerAppSpec(&app.Spec)
-	release := model.AppRelease{
-		TenantID:         app.TenantID,
-		AppID:            app.ID,
-		Role:             model.AppReleaseRoleStable,
-		SourceRef:        releaseflow.AppReleaseSourceRef(app),
-		ResolvedImageRef: strings.TrimSpace(app.Spec.Image),
-		RuntimeID:        strings.TrimSpace(app.Spec.RuntimeID),
-		Status:           status,
-		ReleaseMessage:   "safe rollout canonical stable baseline",
-		SpecSnapshot:     spec,
-		ReadyAt:          &now,
+	prepared := s.Renderer.PrepareApp(app)
+	options := runtime.RenderOptions{StrictDrain: s.Renderer.StrictDrain}
+	return model.AppRelease{
+		TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable,
+		SourceRef: releaseflow.AppReleaseSourceRef(app), ResolvedImageRef: strings.TrimSpace(app.Spec.Image),
+		RuntimeID: strings.TrimSpace(app.Spec.RuntimeID), Status: status,
+		ReleaseMessage: "safe rollout canonical stable baseline",
+		SpecSnapshot:   cloneControllerAppSpec(&app.Spec), ReadyAt: &now,
+		UpstreamURL:    s.controllerServiceURLForApp(ctx, app),
+		DeploymentName: runtime.RuntimeAppResourceNameWithOptions(prepared, options),
+		ServiceName:    runtime.RuntimeAppServiceNameWithOptions(prepared, options),
 	}
-	return s.safeRolloutApplyCanonicalStableFields(ctx, app, release, release.ReleaseMessage)
 }
 
 func (s *Service) safeRolloutApplyCanonicalStableFields(ctx context.Context, app model.App, release model.AppRelease, message string) model.AppRelease {
-	now := time.Now().UTC()
-	prepared := s.Renderer.PrepareApp(app)
-	originalRole := release.Role
-	if release.RevisionWorkload == nil {
-		release.TenantID = app.TenantID
-		release.AppID = app.ID
-		release.SourceRef = releaseflow.AppReleaseSourceRef(app)
-		release.ResolvedImageRef = strings.TrimSpace(app.Spec.Image)
-		release.RuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
-		release.SpecSnapshot = cloneControllerAppSpec(&app.Spec)
-	}
-	release.Role = model.AppReleaseRoleStable
-	if release.Status == "" ||
-		release.Status == model.AppReleaseStatusFailed ||
-		release.Status == model.AppReleaseStatusRetired ||
-		release.Status == model.AppReleaseStatusDraining ||
-		originalRole != model.AppReleaseRoleStable {
-		release.Status = model.AppReleaseStatusReady
-	}
-	release.UpstreamURL = s.controllerServiceURLForApp(ctx, app)
-	release.DeploymentName = runtime.RuntimeAppResourceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: s.Renderer.StrictDrain})
-	release.ServiceName = runtime.RuntimeAppServiceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: s.Renderer.StrictDrain})
-	release.StatusReason = ""
-	if strings.TrimSpace(message) != "" {
-		release.ReleaseMessage = strings.TrimSpace(message)
-	}
-	release.ReadyAt = releaseflow.FirstNonNilTime(release.ReadyAt, &now)
-	return release
+	desired := s.safeRolloutNewCanonicalStableRelease(ctx, app)
+	desired.ReleaseMessage = strings.TrimSpace(message)
+	return releasevalues.AlignCanonicalStable(release, desired)
 }
 
 func (s *Service) safeRolloutBoundReleaseMatchesApp(app model.App, release model.AppRelease) bool {

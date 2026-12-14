@@ -106,7 +106,7 @@ func (k *releaseSecretTestCluster) client(t *testing.T) *kubeClient {
 func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusCreating, model.AppReleaseStatusReady, model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
-			st, app, _, _ := newSafeRolloutTestState(t)
+			st, app, _, _ := newQueuedSafeRolloutTestState(t)
 			release := testkit.Must(st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status, DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
 			name := runtime.RuntimeAppResourceNameWithOptions(app, runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)})
 			// Include each Kubernetes Secret reference form, including old file
@@ -148,7 +148,7 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 	for _, scenario := range []string{"missing", "ready", "chunked", "existing", "retired_existing", "create_conflict", "wrong_uid", "wrong_generation", "wrong_key", "wrong_template_key", "wrong_owner", "deleting", "stopped", "draining", "failed", "retired", "unbound", "wrong_layout", "wrong_reference", "retired_before_write", "replaced_before_write"} {
 		t.Run(scenario, func(t *testing.T) {
-			st, app, _, op := newSafeRolloutTestState(t)
+			st, app, _, op := newQueuedSafeRolloutTestState(t)
 			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
@@ -267,7 +267,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 func TestSecretPruningFailsClosedWithoutCompletePodInventory(t *testing.T) {
 	for _, scenario := range []string{"error", "continued"} {
 		t.Run(scenario, func(t *testing.T) {
-			_, app, _, _ := newSafeRolloutTestState(t)
+			_, app, _, _ := newQueuedSafeRolloutTestState(t)
 			cluster := &releaseSecretTestCluster{secrets: map[string]map[string]any{"old-secret": {"metadata": map[string]any{"name": "old-secret"}}}, podError: scenario == "error", podContinue: scenario == "continued"}
 			client := cluster.client(t)
 			if err := (&Service{}).pruneManagedAppStaleObjects(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app, nil); err == nil || len(cluster.deleted) != 0 {

@@ -30,7 +30,7 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	mock.ExpectExec("(?s)UPDATE fugue_operations.*").WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("(?s)UPDATE fugue_apps.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	op := testkit.Must(s.FailOperation("op-demo", "  capacity exhausted  "))(t)
+	op := testkit.Must(s.FailActiveOperation(model.Operation{ID: "op-demo", TenantID: "tenant-demo", AppID: "app-demo", Type: model.OperationTypeDatabaseLocalize, Status: model.OperationStatusRunning, ExecutionMode: model.ExecutionModeManaged, StartedAt: &now, UpdatedAt: now}, "  capacity exhausted  "))(t)
 	if op.Status != model.OperationStatusFailed {
 		t.Fatalf("status = %q, want failed", op.Status)
 	}
@@ -57,7 +57,12 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").WithArgs(op.ID).WillReturnRows(sqlmock.NewRows(strings.Split(releaseAttemptSelectColumns, ", ")).AddRow(attemptValues...))
-	mock.ExpectExec("(?s)INSERT INTO fugue_operation_evidence .* VALUES").WillReturnResult(sqlmock.NewResult(0, 1))
+	refusal := sqlmock.NewRows(strings.Split(operationEvidenceSelectColumns, ", ")).AddRow(
+		"refusal", op.TenantID, "", op.AppID, op.ID, "rel_123", model.OperationEvidenceTypeOperationFailed, model.OperationEvidenceSourceController,
+		model.OperationEvidenceSeverityError, model.OperationEvidenceConfidenceConfirmed, "agent_operation_preflight", op.AssignedRuntimeID, "", "",
+		now, now, "refused", "zero-downtime deploy refused", "zero_downtime_preflight_refused", nil, nil, now,
+		"", "", "", "", "", model.OperationEvidenceRedactionRedacted, []byte("{}"), 1, now)
+	mock.ExpectQuery("(?s)INSERT INTO fugue_operation_evidence .* RETURNING").WillReturnRows(refusal)
 	for _, scope := range []struct {
 		value string
 		limit int

@@ -13,7 +13,7 @@ import (
 )
 
 func TestConstraintPolicyCompletesWithoutKubernetesOrImageAvailability(t *testing.T) {
-	st, app, _, pending := newSafeRolloutTestState(t)
+	st, app, _, pending := newQueuedSafeRolloutTestState(t)
 	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, pending, "fixture pending code release")))
 	app, err := st.GetApp(app.ID)
 	mustNoErr(t, err)

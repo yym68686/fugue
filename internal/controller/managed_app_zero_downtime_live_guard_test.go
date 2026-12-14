@@ -217,7 +217,7 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	mustNoErr(t, err)
 	failedDeploy, claimed, err := queuetest.Start(stateStore.OperationQueue(), failedDeploy)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedDeploy.ID, "status publish failed after rollout became ready")), "fail prior deploy")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, failedDeploy.ID, "status publish failed after rollout became ready")), "fail prior deploy")
 	failedDeploy, err = stateStore.GetOperation(failedDeploy.ID)
 	testkit.Require(t, !(err != nil || failedDeploy.CompletedAt == nil), "failed deploy must have a durable completion timestamp", err)
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
@@ -277,7 +277,7 @@ func TestManagedAppLiveGuardRecoversPromotedServingSnapshotDuringBackgroundRecon
 	mustNoErr(t, err)
 	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim deploy: claimed=%v err=%v", claimed, err)
-	failed, err = stateStore.FailOperation(failed.ID, "status commit interrupted after workload became ready")
+	failed, err = queuetest.FailCurrent(stateStore, failed.ID, "status commit interrupted after workload became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	serving := app
@@ -346,7 +346,7 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	mustNoErr(t, err)
 	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
-	failed, err = stateStore.FailOperation(failed.ID, "candidate runtime dependency was unavailable")
+	failed, err = queuetest.FailCurrent(stateStore, failed.ID, "candidate runtime dependency was unavailable")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	attempted := app
@@ -452,7 +452,7 @@ func TestManagedAppLiveGuardRecoversFailedRuntimeMoveUsingTargetScheduling(t *te
 	mustNoErr(t, err)
 	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
-	failed, err = stateStore.FailOperation(failed.ID, "status publish interrupted after runtime move became ready")
+	failed, err = queuetest.FailCurrent(stateStore, failed.ID, "status publish interrupted after runtime move became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	serving := app
@@ -703,7 +703,12 @@ func TestPatchManagedAppZeroDowntimeBlockedStatusPreservesServingStateAndIsDetec
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
 	testkit.ErrIs(t, patchManagedAppZeroDowntimeBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause), cause, "expected original refusal error")
 	testkit.Requiref(t, !(patched.ReadyReplicas != 1 || patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey || len(patched.BackingServices) != 1), "blocked status must preserve the last serving state, got %+v", patched)
-	testkit.Requiref(t, managedAppZeroDowntimeBlockedStatusCurrent(patched, cause), "the next reconcile must recognize the same block without another status write: %+v", patched)
+	testkit.Requiref(t, managedAppZeroDowntimeBlockedStatusCurrent(patched), "the next reconcile must recognize the structured block: %+v", patched)
+
+	patched.Message = "zero-downtime deployment refused because the live release identity is unproven"
+	testkit.Requiref(t, managedAppZeroDowntimeBlockedStatusCurrent(patched), "rewriting human-readable text must preserve the structured block: %+v", patched)
+	patched.Conditions[0].Reason = ""
+	testkit.Require(t, !managedAppZeroDowntimeBlockedStatusCurrent(patched), "a missing machine-readable reason must not be treated as the current block")
 }
 
 func TestPatchManagedAppErrorStatusPreservesServingReplicaEvidence(t *testing.T) {

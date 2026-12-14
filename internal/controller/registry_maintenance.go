@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fugue/internal/kubeauth"
 )
 
 const (
@@ -119,7 +121,7 @@ func (s *Service) registryGCInProgress(ctx context.Context) (bool, error) {
 	}
 	client, err := s.kubeClient()
 	if err != nil {
-		if strings.Contains(err.Error(), "kubernetes service host/port is not available") || strings.Contains(err.Error(), "resolve kubernetes namespace") {
+		if kubeauth.MissingConfiguration(err) {
 			return false, nil
 		}
 		return false, err

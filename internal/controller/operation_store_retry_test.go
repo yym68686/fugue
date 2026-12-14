@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/store"
-	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
 	"net"
 	"syscall"
@@ -17,12 +16,16 @@ func TestOperationStoreRetryStopsOnFenceAndLeadershipLoss(t *testing.T) {
 	for _, err := range []error{store.ErrConflict, store.ErrNotFound, store.ErrInvalidInput, &pgconn.PgError{Code: "23505"}} {
 		calls := 0
 		got := retryOperationStore(context.Background(), time.Millisecond, nil, func() error { calls++; return err })
-		testkit.Requiref(t, !(!errors.Is(got, err) || calls != 1), "non-transient write retried: %v", got)
+		if !errors.Is(got, err) || calls != 1 {
+			t.Fatalf("expected one write returning %v, got %v after %d calls", err, got, calls)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
 	err := retryOperationStore(ctx, time.Millisecond, func(int) { cancel() }, func() error { calls++; return &pgconn.PgError{Code: "57P01"} })
-	testkit.Require(t, !(!errors.Is(err, context.Canceled) || calls != 1), err, calls)
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("leadership loss should stop after one write, got %v after %d calls", err, calls)
+	}
 }
 func TestFinalizationRetriesLostCommitResponseWithoutReplayingOperation(t *testing.T) {
 	s, _, op := recoveryFixture(t)
@@ -36,7 +39,15 @@ func TestFinalizationRetriesLostCommitResponseWithoutReplayingOperation(t *testi
 		}
 		return result, err
 	})
-	testkit.Require(t, !(err != nil || result.Status != model.OperationStatusCompleted || writes != 2 || commits != 1), result.Status, err, writes, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != model.OperationStatusCompleted {
+		t.Fatalf("lost completion receipt, got %s", result.Status)
+	}
+	if writes != 2 || commits != 1 {
+		t.Fatalf("expected one retry and one durable commit, writes=%d commits=%d", writes, commits)
+	}
 }
 func TestFinalizationCannotResurrectCancelledTaskAfterOutage(t *testing.T) {
 	s, _, op := recoveryFixture(t)
@@ -49,8 +60,16 @@ func TestFinalizationCannotResurrectCancelledTaskAfterOutage(t *testing.T) {
 			}
 			return model.Operation{}, &pgconn.PgError{Code: "57P01"}
 		}
-		return s.Store.FailManagedOperationGuarded(op, "late failure")
+		return s.Store.FailManagedOperationGuarded(op, errors.New("late failure"))
 	})
-	current, _ := s.Store.GetOperation(op.ID)
-	testkit.Require(t, !(!errors.Is(err, errOperationNoLongerActive) || calls != 2 || current.Status != model.OperationStatusCanceled), err, calls, current.Status)
+	if !errors.Is(err, errOperationNoLongerActive) || calls != 2 {
+		t.Fatalf("expected retry to stop at ownership check, err=%v calls=%d", err, calls)
+	}
+	current, err := s.Store.GetOperation(op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != model.OperationStatusCanceled {
+		t.Fatalf("retry overwrote cancellation with %s", current.Status)
+	}
 }

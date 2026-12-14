@@ -93,6 +93,30 @@ func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stable, afterStable)), "rejected promotion changed current stable", err)
 }
 
+func TestPromotionAuditUsesCommittedSelection(t *testing.T) {
+	db, server, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
+	path := "/v1/apps/" + app.ID + "/releases"
+	created := mustJSONRequest(t, server, http.MethodPost, path, key, appReleaseCreateRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal", Status: model.AppReleaseStatusReady}, http.StatusCreated)
+	var candidate appReleaseResponse
+	mustDecodeJSON(t, created, &candidate)
+	promote := path + "/" + candidate.Release.ID + "/promote"
+	invalid := 101
+	mustJSONRequest(t, server, http.MethodPost, promote, key, appReleasePromoteRequest{CandidateWeight: &invalid}, http.StatusBadRequest)
+	for _, weight := range []int{15, 100, 25} {
+		mustJSONRequest(t, server, http.MethodPost, promote, key, appReleasePromoteRequest{CandidateWeight: &weight}, http.StatusOK)
+	}
+	seen := map[string]string{}
+	for _, event := range testkit.Must(db.ListAuditEvents(app.TenantID, false, 100))(t) {
+		if event.Action == "app.release.promote" && event.TargetID == candidate.Release.ID {
+			seen[event.Metadata["requested_weight"]] = event.Metadata["weight"]
+		}
+	}
+	want := map[string]string{"15": "15", "100": "100", "25": "100"}
+	if !reflect.DeepEqual(seen, want) {
+		t.Fatalf("audited requested and selected weights %v, want %v", seen, want)
+	}
+}
+
 func TestAppReleaseTrafficAPI(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)

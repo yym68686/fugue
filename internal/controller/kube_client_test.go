@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -18,6 +19,72 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
+}
+
+func TestKubernetesHTTPStatusIsTypedAndSurvivesWrapping(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"permission denied"}`))
+	}))
+	defer server.Close()
+
+	client := &kubeClient{client: server.Client(), baseURL: server.URL}
+	var response map[string]any
+	status, err := client.doJSON(context.Background(), http.MethodGet, "/api/v1/pods", nil, &response)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected HTTP 403, got %d", status)
+	}
+	if err == nil {
+		t.Fatal("expected forbidden response error")
+	}
+	wrapped := fmt.Errorf("spec.selector immutable: read pod snapshot: %w", err)
+	deployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment"}
+	if shouldRecreateDeploymentAfterImmutableSelector(deployment, wrapped) {
+		t.Fatal("a forbidden request cannot authorize Deployment recreation")
+	}
+	if !isKubernetesForbidden(wrapped) {
+		t.Fatalf("wrapped 403 was not recognized: %v", wrapped)
+	}
+	if isKubernetesResourceNotFound(wrapped) || shouldRetryKubernetesApplyError(wrapped) {
+		t.Fatalf("403 was classified as a different HTTP outcome: %v", wrapped)
+	}
+	if got := wrapped.Error(); !strings.Contains(got, "status=403") || !strings.Contains(got, "permission denied") {
+		t.Fatalf("human-readable response detail was lost: %s", got)
+	}
+}
+
+func TestKubernetesRetryUsesHTTPStatusInsteadOfErrorText(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		status    int
+		wantRetry bool
+	}{
+		{name: "server busy", status: http.StatusServiceUnavailable, wantRetry: true},
+		{name: "missing object", status: http.StatusNotFound},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(`{"message":"status=503"}`))
+			}))
+			defer server.Close()
+
+			client := &kubeClient{client: server.Client(), baseURL: server.URL}
+			var response map[string]any
+			_, err := client.doJSON(context.Background(), http.MethodGet, "/api/v1/pods", nil, &response)
+			if got := shouldRetryKubernetesApplyError(err); got != test.wantRetry {
+				t.Fatalf("retry decision = %t, want %t, error %v", got, test.wantRetry, err)
+			}
+		})
+	}
+
+	if isKubernetesForbidden(fmt.Errorf("an unrelated error mentions status=403")) {
+		t.Fatal("error text alone must not establish an HTTP status")
+	}
 }
 
 func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {

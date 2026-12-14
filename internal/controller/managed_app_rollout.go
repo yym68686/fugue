@@ -191,7 +191,7 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 			podSnapshot, err := client.listPodSnapshotBySelector(waitCtx, namespace, managedAppRevisionPodLabelSelector(app, revision))
 			pods := podSnapshot.Items
 			if err != nil {
-				if !isKubernetesResourceNotFound(err) && !strings.Contains(strings.ToLower(err.Error()), "status=403") {
+				if !isKubernetesResourceNotFound(err) && !isKubernetesForbidden(err) {
 					return fmt.Errorf("list candidate revision pods for %s/%s: %w", namespace, expectedName, err)
 				}
 				pods = nil
@@ -325,7 +325,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 			podSnapshot, err := client.listPodSnapshotBySelector(waitCtx, namespace, managedAppPodLabelSelector(app))
 			pods := podSnapshot.Items
 			if err != nil {
-				if !isKubernetesResourceNotFound(err) && !strings.Contains(strings.ToLower(err.Error()), "status=403") {
+				if !isKubernetesResourceNotFound(err) && !isKubernetesForbidden(err) {
 					return fmt.Errorf("list deployment pods for %s/%s: %w", namespace, strings.TrimSpace(deployment.Metadata.Name), err)
 				}
 				pods = nil
@@ -642,7 +642,7 @@ func (s *Service) managedBackingServicesRolloutReady(
 			podSnapshot, err := client.listPodSnapshotBySelector(ctx, namespace, fmt.Sprintf(managedPostgresPodSelectorTemplate, deployment.ResourceName))
 			pods := podSnapshot.Items
 			if err != nil {
-				if !isKubernetesResourceNotFound(err) && !strings.Contains(strings.ToLower(err.Error()), "status=403") {
+				if !isKubernetesResourceNotFound(err) && !isKubernetesForbidden(err) {
 					return false, "", watchTargets, fmt.Errorf("list backing service pods %s/%s: %w", namespace, deployment.ResourceName, err)
 				}
 				if deployment.Suspended && requireObservedZeroPods {

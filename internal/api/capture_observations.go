@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fugue/internal/kubestatus"
 	"io"
 	"net"
 	"slices"
@@ -374,9 +375,8 @@ func captureHTTPStatus(err error) int {
 	if errors.As(err, &observation) {
 		return observation.status
 	}
-	var kubernetes *kubernetesHTTPStatusError
-	if errors.As(err, &kubernetes) {
-		return kubernetes.status
+	if status := kubestatus.Code(err); status != 0 {
+		return status
 	}
 	var status apierrors.APIStatus
 	if errors.As(err, &status) {
@@ -384,16 +384,6 @@ func captureHTTPStatus(err error) int {
 	}
 	return 0
 }
-
-// Preserve the existing error text while making its numeric response status
-// available to metadata-only diagnostics without parsing an arbitrary body.
-type kubernetesHTTPStatusError struct {
-	status int
-	detail error
-}
-
-func (e *kubernetesHTTPStatusError) Error() string { return e.detail.Error() }
-func (e *kubernetesHTTPStatusError) Unwrap() error { return e.detail }
 
 type dnsObservationReadFailure struct {
 	class       string

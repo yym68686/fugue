@@ -7,6 +7,7 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -136,7 +137,7 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 		release.SpecSnapshot = &spec
 		release = testkit.Must(stateStore.UpdateAppRelease(release))(t)
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})), "create stable traffic policy")
+	testkit.NoErr(t, testkit.Err(storetest.SetTraffic(stateStore, model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})), "create stable traffic policy")
 	var endpointMissing atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if writeManagedAppClusterIdentity(w, r) {

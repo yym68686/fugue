@@ -25,7 +25,7 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 	for _, actor := range []model.Principal{{TenantID: tenant.ID}, {TenantID: "other-tenant", Scopes: map[string]struct{}{"app.write": {}}}, {TenantID: tenant.ID, ProjectID: "other-project", Scopes: map[string]struct{}{"project.write": {}}}} {
 		testkit.ErrIs(t, testkit.Err(s.OperationCancellation(actor).Cancel(op.ID, "not authorized")), operationcancel.ErrNotVisible, "expected scope rejection")
 	}
-	if wrote, err := s.OperationQueue().CancelSupersededDeploy(op.ID, "not a deploy"); err != nil || wrote {
+	if wrote, err := s.OperationQueue().CancelSupersededDeploy(op, "not a deploy"); err != nil || wrote {
 		t.Fatalf("queue cancellation touched a migration: %v %v", wrote, err)
 	}
 	current, err := s.GetOperation(op.ID)

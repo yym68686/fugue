@@ -39,7 +39,7 @@ func testImportBuildResult(t *testing.T, s *Store) {
 	spec, source := *cloneAppSpec(op.DesiredSpec), *model.CloneAppSource(op.DesiredSource)
 	spec.Image, source.ResolvedImageRef = "registry.example/service@sha256:verified", "registry.example/service:build"
 	testkit.NoErr(t, testkit.Err(s.RecordImportBuildResult(op, spec, source, &source)))
-	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "queue deploy after import: billing balance depleted")))
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, errors.New("queue deploy after import: billing balance depleted"))))
 	persisted := testkit.Must(s.GetOperation(op.ID))(t)
 	testkit.Require(t, !(persisted.DesiredSpec.Image != spec.Image || persisted.DesiredSource.ResolvedImageRef != source.ResolvedImageRef || persisted.DesiredOriginSource.CommitSHA != source.CommitSHA || persisted.ConfigBaseSpec == nil), "build identity lost after admission failure", persisted)
 	after, _ := s.GetApp(app.ID)

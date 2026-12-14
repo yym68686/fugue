@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
 	"net/http"
 	"net/url"
@@ -185,11 +186,11 @@ func (c *clusterNodeClient) patchNode(ctx context.Context, nodeName string, patc
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", http.MethodPatch, apiPath, resp.StatusCode, strings.TrimSpace(string(body)))
+		return kubestatus.Request(http.MethodPatch, apiPath, resp.StatusCode, body)
 	}
 	return nil
 }
 
 func isKubernetesNodeNotFound(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "status=404")
+	return isKubeNotFound(err)
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,7 +50,7 @@ func (c clusterNodeCoordinationLeaseClient) Get(ctx context.Context, namespace, 
 	var lease coordinationv1.Lease
 	err := c.client.doJSON(ctx, http.MethodGet, coordinationLeaseAPIPath(namespace, name), &lease)
 	if err != nil {
-		if kubernetesRequestHasStatus(err, http.StatusNotFound) {
+		if kubestatus.Code(err) == http.StatusNotFound {
 			return coordinationv1.Lease{}, false, nil
 		}
 		return coordinationv1.Lease{}, false, err
@@ -76,18 +77,11 @@ func normalizeCoordinationLeaseWriteError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if kubernetesRequestHasStatus(err, http.StatusConflict) {
+	if kubestatus.Code(err) == http.StatusConflict {
 		return kubelease.ErrConflict
 	}
-	if kubernetesRequestHasStatus(err, http.StatusNotFound) {
+	if kubestatus.Code(err) == http.StatusNotFound {
 		return kubelease.ErrNotFound
 	}
 	return err
-}
-
-func kubernetesRequestHasStatus(err error, status int) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), fmt.Sprintf("status=%d", status))
 }

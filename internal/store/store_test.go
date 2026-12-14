@@ -1495,7 +1495,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected operation to be claimed")
 	}
-	testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "git clone failed")), "fail operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, op.ID, "git clone failed")), "fail operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "failed", "expected app phase failed, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == op.ID, "expected last operation %s, got %s", op.ID, app.Status.LastOperationID)
@@ -1547,7 +1547,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected rebuild import operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.FailOperation(rebuildOp.ID, "kaniko failed")), "fail rebuild import operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, rebuildOp.ID, "kaniko failed")), "fail rebuild import operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "unknown", "expected unknown phase until fresh runtime evidence, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == rebuildOp.ID, "expected last operation %s, got %s", rebuildOp.ID, app.Status.LastOperationID)
@@ -1611,7 +1611,7 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected failed import operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.FailOperation(failedOp.ID, "old build failed")), "fail old operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, failedOp.ID, "old build failed")), "fail old operation")
 	deploySpec := app.Spec
 	deploySpec.Image = "registry.example.com/demo:new"
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
@@ -1631,7 +1631,7 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desired}))(t)
 	testkit.NoErr(t, testkit.Err2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)), "claim operation")
 	beforeFailure := testkit.Must(s.GetApp(app.ID))(t)
-	failed := testkit.Must(s.FailOperation(op.ID, "image missing"))(t)
+	failed := testkit.Must(queuetest.FailCurrent(s, op.ID, "image missing"))(t)
 	testkit.Requiref(t, !(failed.Status != model.OperationStatusFailed || failed.ResultMessage != "image missing" || failed.CompletedAt == nil), "failure must replace in-progress message and set terminal state: %+v", failed)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if app.Status.LastFailedOperation == nil || app.Status.LastFailedOperation.ID != failed.ID || app.Status.LastFailedOperation.ErrorMessage != "image missing" {
@@ -1844,7 +1844,7 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected failed deploy on tombstone")
 	}
-	testkit.NoErr(t, testkit.Err(s.FailOperation(failedDeploy.ID, "registry missing")), "fail deploy on tombstone")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, failedDeploy.ID, "registry missing")), "fail deploy on tombstone")
 	testkit.ErrIs(t, testkit.Err(s.GetApp(app.ID)), ErrNotFound, "expected deleted tombstone to stay hidden")
 	apps := testkit.Must(s.ListAppsMetadataByProjectIDs([]string{project.ID}))(t)
 	testkit.Requiref(t, len(apps) == 0, "expected deleted tombstone to be excluded from project app metadata, got %+v", apps)

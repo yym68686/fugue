@@ -435,8 +435,7 @@ func validDiagnosticSessionID(value string) bool {
 }
 
 func writeDiagnosticBackendError(w http.ResponseWriter, err error) {
-	var statusErr *kubeStatusError
-	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+	if isKubeNotFound(err) {
 		httpx.WriteError(w, http.StatusNotFound, "diagnostic session not found")
 		return
 	}

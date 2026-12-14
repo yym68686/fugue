@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -36,7 +37,7 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: kind, SourceRuntimeID: source.ID, TargetRuntimeID: destination.ID, DesiredSpec: &final})
 			mustNoErr(t, err)
 			if scenario == "inactive" {
-				testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "test")))
+				testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, op.ID, "test")))
 			}
 			ns := runtime.NamespaceForTenant(tenant.ID)
 			clusterPath := cloudNativePGClusterAPIPath(ns, "sample-postgres")

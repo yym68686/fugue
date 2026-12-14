@@ -33,14 +33,14 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 	}
 	stable, candidate := createRelease(), createRelease()
 	base := model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100, StickyCookie: "release-stickiness", UpdatedByType: model.ActorTypeSystem, UpdatedByID: "promotion-controller"}
-	policy, err := s.UpsertAppTrafficPolicy(base)
+	policy, err := s.seedTrafficPolicy(base)
 	mustNoErr(t, err)
 	for i := 0; i < 3; i++ {
 		retry := base // No ID or timestamps: a caller can reconstruct the same intent.
 		retry.Mode = " SINGLE "
 		retry.StableReleaseID = " " + stable.ID + " "
 		retry.UpdatedByType, retry.UpdatedByID = "user", "different-retry-actor"
-		got, err := s.UpsertAppTrafficPolicy(retry)
+		got, err := s.seedTrafficPolicy(retry)
 		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, policy)), "identical normalized intent renewed traffic version or actor: got=%+v want=%+v err=%v", got, policy, err)
 	}
 	changes := map[string]func(*model.AppTrafficPolicy){
@@ -55,12 +55,12 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			before, err := s.UpsertAppTrafficPolicy(base)
+			before, err := s.seedTrafficPolicy(base)
 			mustNoErr(t, err)
 			updated := base
 			change(&updated)
 			updated.UpdatedByType, updated.UpdatedByID = "user", "intent-changing-actor"
-			got, err := s.UpsertAppTrafficPolicy(updated)
+			got, err := s.seedTrafficPolicy(updated)
 			testkit.Requiref(t, !(err != nil || !got.UpdatedAt.After(before.UpdatedAt) || got.UpdatedByID != updated.UpdatedByID || got.ID != before.ID || !got.CreatedAt.Equal(before.CreatedAt)), "real routing change did not advance its version and actor: got=%+v before=%+v err=%v", got, before, err)
 			stored, err := s.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 			testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored, got)), "returned policy differs from persisted intent", err)

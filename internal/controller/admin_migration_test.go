@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"reflect"
@@ -134,7 +135,7 @@ func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testin
 	if _, ok := svc.activeAdministratorMigration(unknown, app); ok {
 		t.Fatal("explicit missing operation inherited another operation")
 	}
-	testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "test completion")))
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, op.ID, "test completion")))
 	for _, ctx := range []context.Context{context.Background(), explicit} {
 		if _, ok := svc.activeAdministratorMigration(ctx, app); ok {
 			t.Fatal("completed operation retained maintenance authority")

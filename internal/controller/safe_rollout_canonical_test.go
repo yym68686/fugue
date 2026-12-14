@@ -23,7 +23,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 	for _, scenario := range []string{"valid", "next_desired", "wrong_uid", "wrong_image", "wrong_key", "changed_desired", "missing_source", "stopping", "stopping_changed_desired"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			st, source, desired, op := newSafeRolloutTestState(t)
+			st, source, desired, op := newQueuedSafeRolloutTestState(t)
 			svc := &Service{Store: st, Renderer: runtime.Renderer{}}
 			promoted, err := st.CreateAppRelease(model.AppRelease{ID: "promoted", AppID: desired.ID, TenantID: desired.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&desired.Spec), DeploymentName: "independent-revision", ServiceName: "independent-revision", RuntimeID: desired.Spec.RuntimeID, ResolvedImageRef: desired.Spec.Image, RollbackTargetID: "previous-canonical"})
 			mustNoErr(t, err)
@@ -34,7 +34,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			mustNoErr(t, err)
 			promoted.Role, promoted.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
 			testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(promoted)))
-			testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
+			testkit.NoErr(t, testkit.Err(storetest.SetTraffic(st, model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
 			if scenario != "missing_source" {
 				testkit.NoErr(t, testkit.Err(st.CreateAppRelease(model.AppRelease{ID: "previous-canonical", AppID: source.ID, TenantID: source.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: cloneControllerAppSpec(&source.Spec)})))
 			}
@@ -135,7 +135,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			var err error
 			candidate, err = s.Store.UpdateAppRelease(candidate)
 			mustNoErr(t, err)
-			_, err = s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: candidate.ID, StableWeight: 100})
+			_, err = storetest.SetTraffic(s.Store, model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: candidate.ID, StableWeight: 100})
 			mustNoErr(t, err)
 			oldImage := "ghcr.io/example/api:old"
 			sourceApp := app
@@ -677,7 +677,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 				promoted.RollbackTargetID = "unrelated"
 			}
 			testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(promoted)))
-			testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
+			testkit.NoErr(t, testkit.Err(storetest.SetTraffic(st, model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
 			live, _ := s.expectedManagedAppDeployment(s.Renderer.PrepareApp(original), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)
 			live.Metadata.UID = "original-uid"

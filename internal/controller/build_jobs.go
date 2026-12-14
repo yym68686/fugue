@@ -22,7 +22,7 @@ type builderJobClient interface {
 func (s *Service) cleanupZombieBuildJobs(ctx context.Context) error {
 	client, err := s.kubeClient()
 	if err != nil {
-		if strings.Contains(err.Error(), "kubernetes service host/port is not available") || strings.Contains(err.Error(), "resolve kubernetes namespace") {
+		if kubeauth.MissingConfiguration(err) {
 			return nil
 		}
 		return fmt.Errorf("create kubernetes client for build job cleanup: %w", err)

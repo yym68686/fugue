@@ -18,7 +18,7 @@ func TestRouteBusinessSnapshotPostgresIsRepeatableAcrossBusinessWrites(t *testin
 	mustNoErr(t, err)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, UpstreamURL: "http://old"})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
+	testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
 	opID := model.NewID("snapshot_deploy")
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_operations (id,tenant_id,app_id,type,status,execution_mode,requested_by_type,requested_by_id,created_at,updated_at)
 VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now())`, opID, tenant.ID, app.ID)))

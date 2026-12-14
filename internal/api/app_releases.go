@@ -11,6 +11,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
+	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/store"
 )
 
@@ -225,6 +226,15 @@ func (s *Server) handleGetAppTrafficPolicy(w http.ResponseWriter, r *http.Reques
 	httpx.WriteJSON(w, http.StatusOK, appTrafficResponse{AppID: app.ID, Traffic: policy, Releases: releases})
 }
 
+func (s *Server) writeTrafficError(w http.ResponseWriter, err error) {
+	var invalid releasevalues.InvalidTrafficInput
+	if errors.As(err, &invalid) {
+		httpx.WriteError(w, http.StatusBadRequest, invalid.Error())
+		return
+	}
+	s.writeStoreError(w, err)
+}
+
 func (s *Server) handlePatchAppTrafficPolicy(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
 	if !principal.IsPlatformAdmin() && !principal.HasScope("app.deploy") {
@@ -240,7 +250,7 @@ func (s *Server) handlePatchAppTrafficPolicy(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	policy, err := s.appReleaseService().PatchTrafficPolicy(r.Context(), principal, app, releaseflow.TrafficPatch{
+	policy, err := s.appReleaseService().PatchTrafficPolicy(r.Context(), principal, app, releasevalues.TrafficPatch{
 		Mode:               req.Mode,
 		StableReleaseID:    req.StableReleaseID,
 		CandidateReleaseID: req.CandidateReleaseID,
@@ -250,11 +260,7 @@ func (s *Server) handlePatchAppTrafficPolicy(w http.ResponseWriter, r *http.Requ
 		StickyCookie:       req.StickyCookie,
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "belongs to another app") || strings.Contains(err.Error(), "upstream_url") {
-			httpx.WriteError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		s.writeStoreError(w, err)
+		s.writeTrafficError(w, err)
 		return
 	}
 	s.appendAudit(principal, "app.release.traffic.update", "app", app.ID, app.TenantID, map[string]string{
@@ -351,14 +357,16 @@ func (s *Server) handlePromoteAppRelease(w http.ResponseWriter, r *http.Request)
 	}
 	policy, err := s.appReleaseService().PromoteRelease(r.Context(), principal, app, release, weight)
 	if err != nil {
-		if strings.Contains(err.Error(), "candidate_weight") {
-			httpx.WriteError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		s.writeStoreError(w, err)
+		s.writeTrafficError(w, err)
 		return
 	}
-	s.appendAudit(principal, "app.release.promote", "app_release", release.ID, app.TenantID, map[string]string{"app_id": app.ID, "weight": "100"})
+	selectedWeight := policy.CandidateWeight
+	if policy.StableReleaseID == release.ID {
+		selectedWeight = policy.StableWeight
+	}
+	s.appendAudit(principal, "app.release.promote", "app_release", release.ID, app.TenantID, map[string]string{
+		"app_id": app.ID, "requested_weight": fmt.Sprint(weight), "weight": fmt.Sprint(selectedWeight),
+	})
 	httpx.WriteJSON(w, http.StatusOK, appTrafficResponse{AppID: app.ID, Traffic: policy})
 }
 

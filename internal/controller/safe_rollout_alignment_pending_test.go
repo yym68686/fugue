@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -21,7 +22,7 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 			candidate, err := s.Store.UpdateAppRelease(candidate)
 			mustNoErr(t, err)
 			policy := model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: candidate.ID, StableWeight: 100}
-			testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
+			testkit.NoErr(t, testkit.Err(storetest.SetTraffic(s.Store, policy)))
 			name, serviceName := runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 			canonical := cloneKubeMap(f.deployment)
 			metadata := objectMapField(canonical, "metadata")
@@ -59,9 +60,10 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 				s.safeRolloutEdgeBundleObserver = staticSafeRolloutEdgeObserver{}
 			}
 			if scenario == "policy_changed" {
+				other := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusReady, UpstreamURL: "http://canary.internal"}))(t)
 				s.safeRolloutEdgeBundleObserver = retirementTestObserver(func() {
-					policy.StableWeight, policy.CandidateWeight, policy.Mode, policy.CandidateReleaseID = 50, 50, model.AppTrafficModeCanary, "other"
-					testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
+					policy.StableWeight, policy.CandidateWeight, policy.Mode, policy.CandidateReleaseID = 50, 50, model.AppTrafficModeCanary, other.ID
+					testkit.CheckNoErr(t, testkit.Err(storetest.SetTraffic(s.Store, policy)))
 				})
 			}
 			writes := 0

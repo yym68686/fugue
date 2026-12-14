@@ -3,6 +3,7 @@ package integration_test
 import (
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
@@ -131,7 +132,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	} else if !found {
 		t.Fatal("expected redis import to be claimed")
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(redisImport.ID, "resolve image digest: MANIFEST_UNKNOWN")), "fail redis import")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, redisImport.ID, "resolve image digest: MANIFEST_UNKNOWN")), "fail redis import")
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
 	appSource := *app.Source

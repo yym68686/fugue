@@ -753,40 +753,6 @@ func (s *Store) CreateOperationWithResult(op model.Operation) (model.Operation, 
 	result := OperationCreateResult{
 		Created: strings.TrimSpace(created.ID) != "" && !outcome.ReusedExistingOperation,
 	}
-	// Every migration gets an immutable ledger entry before a worker can act on
-	// it.  If the audit write cannot be made, fail the operation closed so no
-	// target artifact can be promoted without a 90-day record.
-	if created.Type == model.OperationTypeMigrate && strings.TrimSpace(created.ID) != "" {
-		if _, found, ledgerErr := s.LatestAppMigrationLedger(created.ID); ledgerErr != nil {
-			return created, result, ledgerErr
-		} else if !found {
-			initialLedger := model.AppMigrationLedger{
-				TenantID:              created.TenantID,
-				AppID:                 created.AppID,
-				OperationID:           created.ID,
-				OldRuntimeID:          created.SourceRuntimeID,
-				NewRuntimeID:          created.TargetRuntimeID,
-				CutoverStatus:         model.AppMigrationCutoverPending,
-				OldArtifactsProtected: true,
-			}
-			// Capture the image and desired replica baseline at ledger creation
-			// time.  The app's durable spec may be updated after a migration is
-			// queued; retaining this immutable baseline is what lets global cache
-			// cleanup protect the source artifact while cutover is pending.
-			if migrationApp, appErr := s.GetApp(created.AppID); appErr == nil {
-				initialLedger.ImageRef = strings.TrimSpace(migrationApp.Spec.Image)
-				initialLedger.DesiredReplicas = migrationApp.Spec.Replicas
-				initialLedger.ProjectID = migrationApp.ProjectID
-			} else if !errors.Is(appErr, ErrNotFound) {
-				_, _ = s.FailOperation(created.ID, "migration ledger initialization could not load app: "+appErr.Error())
-				return created, result, appErr
-			}
-			if _, ledgerErr := s.RecordAppMigrationLedger(initialLedger); ledgerErr != nil {
-				_, _ = s.FailOperation(created.ID, "migration ledger initialization failed: "+ledgerErr.Error())
-				return created, result, fmt.Errorf("initialize migration ledger for operation %s: %w", created.ID, ledgerErr)
-			}
-		}
-	}
 	return created, result, nil
 }
 
@@ -956,29 +922,9 @@ func (s *Store) SetOperationControllerTiming(id string, segments []model.Operati
 func (s *Store) completeOperationGuarded(id, runtimeID, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource, guard *operationFinalizationGuard) (model.Operation, error) {
 	return s.pgCompleteOperationGuarded(id, runtimeID, manifestPath, message, desiredSpec, desiredSource, desiredOriginSource, guard)
 }
-func (s *Store) DispatchOperationToRuntime(id, runtimeID string) (model.Operation, error) {
-	return s.pgDispatchOperationToRuntime(id, runtimeID)
-}
 
 func (s *Store) RequeueInFlightManagedOperations(message string) (int, error) {
 	return s.pgRequeueInFlightManagedOperations(message)
-}
-
-func (s *Store) FailOperation(id, message string) (model.Operation, error) {
-	return s.failOperationGuarded(id, message, nil)
-}
-
-func (s *Store) failOperationGuarded(id, message string, guard *operationFinalizationGuard) (model.Operation, error) {
-	op, err := s.pgFailOperationGuarded(id, message, guard)
-	if err != nil {
-		return op, err
-	}
-	if op.Type == model.OperationTypeMigrate {
-		if ledgerErr := s.recordMigrationFailureLedger(op, message, model.OperationEvidenceSourceController); ledgerErr != nil {
-			return op, errors.Join(err, ledgerErr)
-		}
-	}
-	return op, nil
 }
 
 // FailAssignedAgentOperation atomically rejects a task that is still waiting
@@ -991,14 +937,7 @@ func (s *Store) FailAssignedAgentOperation(id, runtimeID, message string) (model
 	if id == "" || runtimeID == "" {
 		return model.Operation{}, false, ErrInvalidInput
 	}
-	op, claimed, err := s.pgFailAssignedAgentOperation(id, runtimeID, message)
-	if err != nil || !claimed || op.Type != model.OperationTypeMigrate {
-		return op, claimed, err
-	}
-	if ledgerErr := s.recordMigrationFailureLedger(op, message, model.OperationEvidenceSourceController); ledgerErr != nil {
-		return op, claimed, ledgerErr
-	}
-	return op, claimed, nil
+	return s.pgFailAssignedAgentOperation(id, runtimeID, message)
 }
 
 func releaseAttemptTerminal(status string) bool {

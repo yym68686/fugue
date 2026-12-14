@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
 	"net/http"
 	"net/url"
@@ -144,18 +144,6 @@ type kubeLogOptions struct {
 	Follow     bool
 	SinceTime  *time.Time
 	Timestamps bool
-}
-
-type kubeStatusError struct {
-	StatusCode int
-	Message    string
-}
-
-func (e *kubeStatusError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return e.Message
 }
 
 func newKubeLogsClient(namespace string) (*kubeLogsClient, error) {
@@ -382,10 +370,7 @@ func (c *kubeLogsClient) streamPodLogs(ctx context.Context, namespace, podName s
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return nil, &kubeStatusError{
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("kubernetes log stream %s failed: status=%d body=%s", req.URL.Path, resp.StatusCode, strings.TrimSpace(string(body))),
-		}
+		return nil, kubestatus.New(resp.StatusCode, fmt.Errorf("kubernetes log stream %s failed: status=%d body=%s", req.URL.Path, resp.StatusCode, strings.TrimSpace(string(body))))
 	}
 	return resp.Body, nil
 }
@@ -450,7 +435,7 @@ func (c *kubeLogsClient) doJSONBody(ctx context.Context, method, apiPath string,
 	defer resp.Body.Close()
 	responseBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return &kubeStatusError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))}
+		return kubestatus.Request(method, apiPath, resp.StatusCode, responseBody)
 	}
 	if out != nil && len(responseBody) > 0 {
 		if err := json.Unmarshal(responseBody, out); err != nil {
@@ -484,35 +469,25 @@ func (c *kubeLogsClient) doRequest(ctx context.Context, method, apiPath string) 
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, &kubeStatusError{
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(body))),
-		}
+		return nil, kubestatus.Request(method, apiPath, resp.StatusCode, body)
 	}
 	return body, nil
 }
 
 func isKubeNotFound(err error) bool {
-	var statusErr *kubeStatusError
-	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound
+	return kubestatus.Code(err) == http.StatusNotFound
 }
 
 func isForbiddenStatusError(err error) bool {
-	var statusErr *kubeStatusError
-	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden {
-		return true
-	}
-	message := strings.ToLower(strings.TrimSpace(err.Error()))
-	return strings.Contains(message, "status=403")
+	return kubestatus.Code(err) == http.StatusForbidden
 }
 
 func writeKubeReadError(w http.ResponseWriter, err error) {
 	status := http.StatusServiceUnavailable
-	var statusErr *kubeStatusError
-	if errors.As(err, &statusErr) {
-		switch statusErr.StatusCode {
+	if responseStatus := kubestatus.Code(err); responseStatus != 0 {
+		switch responseStatus {
 		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
-			status = statusErr.StatusCode
+			status = responseStatus
 		}
 	}
 	httpx.WriteError(w, status, err.Error())

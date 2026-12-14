@@ -649,7 +649,7 @@ func managedPostgresPVCNode(
 	}
 	pv, found, err := client.getPersistentVolume(ctx, volumeName)
 	if err != nil {
-		if strings.Contains(err.Error(), "status=403") {
+		if isKubernetesForbidden(err) {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("read persistent volume %s for pvc %s/%s: %w", volumeName, namespace, pvcName, err)

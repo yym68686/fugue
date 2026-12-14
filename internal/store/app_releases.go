@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/store/internal/apprelease"
 )
@@ -98,13 +99,35 @@ func (s *Store) ListAppTrafficPolicies(tenantID string, platformAdmin bool) ([]m
 	return s.appReleases().ListTrafficPolicies(context.Background(), tenantID, platformAdmin)
 }
 
-func (s *Store) UpsertAppTrafficPolicy(policy model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
-	repository := s.appReleases()
-	policy, err := repository.NormalizeTraffic(policy)
+// EstablishStableBaseline validates the attempt before taking the app lock,
+// in the same order as operation finalization. Rendering has already completed.
+func (s *Store) EstablishStableBaseline(ctx context.Context, expected model.Operation, actor model.Principal, desired model.AppRelease) (model.AppRelease, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return model.AppTrafficPolicy{}, err
+		return model.AppRelease{}, err
 	}
-	return repository.UpsertTrafficPolicy(policy)
+	defer tx.Rollback()
+	op, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
+	if err != nil {
+		return model.AppRelease{}, mapDBErr(err)
+	}
+	if !operationexecution.OwnsAttempt(expected, op) || op.AppID != desired.AppID || op.TenantID != desired.TenantID || actor.TenantID != op.TenantID {
+		return model.AppRelease{}, ErrConflict
+	}
+	if err := s.lockAppOutsideRecovery(ctx, tx, op.AppID); err != nil {
+		return model.AppRelease{}, err
+	}
+	return s.appReleases().EstablishStableBaseline(ctx, tx, actor, desired)
+}
+
+func (s *Store) InitializeAppTrafficPolicy(ctx context.Context, initial model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
+	return s.appReleases().InitializeTraffic(ctx, initial)
+}
+
+func (s *Store) PatchAppTrafficPolicy(ctx context.Context, actor model.Principal, app model.App, patch releasevalues.TrafficPatch) (model.AppTrafficPolicy, error) {
+	return s.appReleases().PatchTraffic(ctx, actor, app, patch)
 }
 
 func AppReleaseIsRetired(release model.AppRelease) bool {

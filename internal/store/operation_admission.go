@@ -431,6 +431,7 @@ func (s *Store) validateOperationBillingTx(ctx context.Context, tx *sql.Tx, app 
 func (s *Store) insertQueuedOperationTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation, policy operationCreatePolicy, now time.Time) (model.Operation, error) {
 	op.ID = model.NewID("op")
 	op.OperationWait = model.OperationWait{}
+	op.FailureCode = ""
 	op.Status = model.OperationStatusPending
 	op.ExecutionMode = model.ExecutionModeManaged
 	op.ResultMessage = defaultInFlightOperationMessage(op)
@@ -450,6 +451,11 @@ INSERT INTO fugue_operations (`+operationread.Columns+`)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, '', '', '', $16, $17, NULL, NULL, jsonb_build_object('status', $4::text))
 `, op.ID, op.TenantID, op.Type, op.Status, op.ExecutionMode, op.RequestedByType, op.RequestedByID, op.AppID, op.ServiceID, op.SourceRuntimeID, op.TargetRuntimeID, intPointerValue(op.DesiredReplicas), desiredSpecJSON, desiredSourceJSON, op.ResultMessage, op.CreatedAt, op.UpdatedAt); err != nil {
 		return model.Operation{}, mapDBErr(err)
+	}
+	if op.Type == model.OperationTypeMigrate {
+		if err := recordMigrationTransitionTx(ctx, tx, app, op); err != nil {
+			return model.Operation{}, fmt.Errorf("initialize migration ledger for operation %s: %w", op.ID, err)
+		}
 	}
 	if policy.ImportOperationID != "" {
 		_, err = recordOperationEvidenceTx(ctx, tx, model.OperationEvidence{

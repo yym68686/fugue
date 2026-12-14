@@ -8,6 +8,7 @@ import (
 	"fugue/internal/operationqueue"
 	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/sourceimport"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
@@ -58,7 +59,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 		Logger: log.New(io.Discard, "", 0),
 		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
 			attempts++
-			return "", "", errors.New("git ls-remote HEAD: exit status 128: fatal: could not read Username for 'https://github.com': terminal prompts disabled")
+			return "", "", sourceimport.NewGitHubHeadError("auth_required", true, errors.New("git ls-remote HEAD: exit status 128: fatal: could not read Username for 'https://github.com': terminal prompts disabled"))
 		},
 		now: func() time.Time { return now },
 	}
@@ -104,6 +105,16 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	app = testkit.Must(stateStore.UpdateAppOriginSource(app.ID, *originSource))(t)
 	if app.Status.SourceSync != nil {
 		t.Fatalf("expected source rebind to clear sync status, got %#v", app.Status.SourceSync)
+	}
+}
+
+func TestGitHubSourceSyncUsesStructuredProviderError(t *testing.T) {
+	if got := classifyGitHubSourceSyncError(errors.New("fatal: authentication failed")); got.Code != "unknown" || got.NeedsUserAction {
+		t.Fatalf("message text changed source sync policy: %+v", got)
+	}
+	got := classifyGitHubSourceSyncError(sourceimport.NewGitHubHeadError("auth_required", true, errors.New("provider response changed")))
+	if got.Code != "auth_required" || !got.NeedsUserAction {
+		t.Fatalf("structured authentication failure was lost: %+v", got)
 	}
 }
 
@@ -205,7 +216,7 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected failed github sync import")
 	}
-	op = testkit.Must(stateStore.FailOperation(op.ID, "build failed"))(t)
+	op = testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "build failed"))(t)
 	svc := &Service{
 		Store:              stateStore,
 		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
@@ -233,7 +244,7 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected failed github sync import")
 	}
-	op = testkit.Must(stateStore.FailOperation(op.ID, "build failed"))(t)
+	op = testkit.Must(queuetest.FailCurrent(stateStore, op.ID, "build failed"))(t)
 	svc := &Service{
 		Store:              stateStore,
 		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
@@ -260,12 +271,8 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncActivate); err != nil {
-		t.Fatalf("claim failed github sync deploy: %v", err)
-	} else if !found {
-		t.Fatal("expected failed github sync deploy")
-	}
-	op = testkit.Must(stateStore.FailOperation(op.ID, "apply managed app desired state app_123: check active app operations: iterate operations by app: context deadline exceeded"))(t)
+	claimed := queuetest.MustStart(t, stateStore.OperationQueue(), op)
+	op = testkit.Must(stateStore.FailManagedOperationGuarded(claimed, context.DeadlineExceeded))(t)
 	svc := &Service{
 		Store:              stateStore,
 		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
@@ -303,7 +310,7 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected deploy on tombstone")
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedDeploy.ID, "registry missing")), "fail deploy on tombstone")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, failedDeploy.ID, "registry missing")), "fail deploy on tombstone")
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
@@ -332,14 +339,14 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected first failed github sync import")
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op1.ID, "builder unavailable")), "fail first github sync import")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(stateStore, op1.ID, "builder unavailable")), "fail first github sync import")
 	op2 := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim second failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected second failed github sync import")
 	}
-	op2 = testkit.Must(stateStore.FailOperation(op2.ID, "builder unavailable"))(t)
+	op2 = testkit.Must(queuetest.FailCurrent(stateStore, op2.ID, "builder unavailable"))(t)
 	svc := &Service{
 		Store:              stateStore,
 		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
@@ -371,7 +378,7 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 		} else if !found {
 			t.Fatalf("expected failed github sync import %d", attempt+1)
 		}
-		failedOp = testkit.Must(stateStore.FailOperation(failedOp.ID, "builder unavailable"))(t)
+		failedOp = testkit.Must(queuetest.FailCurrent(stateStore, failedOp.ID, "builder unavailable"))(t)
 	}
 	svc := &Service{
 		Store:              stateStore,
@@ -409,7 +416,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 		} else if !found {
 			t.Fatalf("expected failed github sync import %d", attempt+1)
 		}
-		if _, err := stateStore.FailOperation(autoOp.ID, "builder unavailable"); err != nil {
+		if _, err := queuetest.FailCurrent(stateStore, autoOp.ID, "builder unavailable"); err != nil {
 			t.Fatalf("fail github sync import %d: %v", attempt+1, err)
 		}
 	}
@@ -422,7 +429,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected manual import")
 	}
-	manualOp = testkit.Must(stateStore.FailOperation(manualOp.ID, "manual retry failed"))(t)
+	manualOp = testkit.Must(queuetest.FailCurrent(stateStore, manualOp.ID, "manual retry failed"))(t)
 	svc := &Service{
 		Store:              stateStore,
 		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},

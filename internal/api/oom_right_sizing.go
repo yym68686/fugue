@@ -128,8 +128,7 @@ func appOOMServingSelector(ctx context.Context, reader interface {
 	}
 	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/services/" + url.PathEscape(runtime.RuntimeAppServiceName(app))
 	if err := reader.doJSON(ctx, http.MethodGet, path, &svc); err != nil {
-		var status *kubeStatusError
-		if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+		if isKubeNotFound(err) {
 			// A managed worker without a Service can only use its canonical
 			// deployment's workload label, never a revision or preview.
 			return map[string]string{runtime.FugueLabelAppWorkload: runtime.RuntimeAppResourceName(app)}, nil

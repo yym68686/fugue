@@ -34,7 +34,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	r.Role, r.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
 	r.DeploymentName, r.ServiceName = runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 	r = testkit.Must(s.Store.UpdateAppRelease(r))(t)
-	testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: r.ID, StableWeight: 100})))
+	testkit.NoErr(t, testkit.Err(storetest.SetTraffic(s.Store, model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: r.ID, StableWeight: 100})))
 	objectMapField(f.deployment, "metadata")["labels"].(map[string]any)[runtime.FugueLabelAppReleaseID] = r.ID
 	mapSlice(nestedObjectValue(f.deployment, "spec", "template", "spec", "containers"))[0]["image"] = app.Spec.Image
 	canonical := map[string]any{
@@ -103,7 +103,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 				f.change = func(*drainWorkloadFixture) {
 					p, _ := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 					p.StickyCookie = "changed-during-drain"
-					testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(p)))
+					testkit.CheckNoErr(t, testkit.Err(storetest.SetTraffic(s.Store, p)))
 				}
 			case "changed_app":
 				f.change = func(*drainWorkloadFixture) {

@@ -3351,47 +3351,6 @@ FOR UPDATE SKIP LOCKED
 	return op, true, nil
 }
 
-func (s *Store) pgDispatchOperationToRuntime(id, runtimeID string) (model.Operation, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Operation{}, fmt.Errorf("begin dispatch operation transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	op, err := s.pgGetOperationTx(ctx, tx, id, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
-	}
-	now := time.Now().UTC()
-	op.OperationWait = model.OperationWait{}
-	op.Status = model.OperationStatusWaitingAgent
-	op.ExecutionMode = model.ExecutionModeAgent
-	op.AssignedRuntimeID = runtimeID
-	op.ResultMessage = "task dispatched to external runtime agent"
-	op.UpdatedAt = now
-
-	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
-	}
-	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
-		return model.Operation{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Operation{}, fmt.Errorf("commit dispatch operation transaction: %w", err)
-	}
-	return op, nil
-}
-
 func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource, guard *operationFinalizationGuard) (model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -3580,7 +3539,22 @@ func (s *Store) pgUpdateOperationProgress(id, message string) (model.Operation, 
 	return op, nil
 }
 
-func (s *Store) pgFailOperationGuarded(id, message string, guard *operationFinalizationGuard) (model.Operation, error) {
+// The caller has already checked the worker, runtime or actor against the
+// locked rows. A rejected operation must never outlive its audit trail.
+func (s *Store) persistUnsuccessfulOperationTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation) error {
+	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
+		return err
+	}
+	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+		return err
+	}
+	if op.Type == model.OperationTypeMigrate {
+		return recordMigrationTransitionTx(ctx, tx, app, op)
+	}
+	return nil
+}
+
+func (s *Store) pgFailOperationGuarded(expected model.Operation, cause error, writer failureWriter) (model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -3590,26 +3564,18 @@ func (s *Store) pgFailOperationGuarded(id, message string, guard *operationFinal
 	}
 	defer tx.Rollback()
 
-	op, err := s.pgGetOperationTx(ctx, tx, id, true)
+	op, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
 	if err != nil {
 		return model.Operation{}, mapDBErr(err)
 	}
-	if (op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType) && op.Status == model.OperationStatusRunning && guard == nil {
+	if !writer.allowed(expected, op) {
 		return model.Operation{}, ErrConflict
 	}
-
-	if guard != nil {
-		currentApp, e := s.pgGetAppTx(ctx, tx, op.AppID, true)
-		if e != nil {
-			return model.Operation{}, e
-		}
-		if e = validateOperationFinalization(op, currentApp, guard); e != nil {
-			return model.Operation{}, e
-		}
-	}
 	now := time.Now().UTC()
+	message := cause.Error()
 	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusFailed
+	op.FailureCode = operationFailureCode(cause)
 	op.UpdatedAt = now
 	op.CompletedAt = &now
 	op.ErrorMessage = strings.TrimSpace(message)
@@ -3624,10 +3590,7 @@ func (s *Store) pgFailOperationGuarded(id, message string, guard *operationFinal
 	}
 	applyFailedOperationToAppModel(&app, &op)
 
-	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+	if err := s.persistUnsuccessfulOperationTx(ctx, tx, app, op); err != nil {
 		return model.Operation{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -3638,7 +3601,7 @@ func (s *Store) pgFailOperationGuarded(id, message string, guard *operationFinal
 
 // The internal queue may cancel only a deploy. API calls always supply the
 // authenticated actor, whose scope is verified in this same transaction.
-func (s *Store) pgCancelOperation(id, message string, actor *model.Principal) (model.Operation, error) {
+func (s *Store) pgCancelOperation(id, message string, actor *model.Principal, superseded *model.Operation) (model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -3650,7 +3613,7 @@ func (s *Store) pgCancelOperation(id, message string, actor *model.Principal) (m
 	if err != nil {
 		return model.Operation{}, mapDBErr(err)
 	}
-	if actor == nil && op.Type != model.OperationTypeDeploy {
+	if actor == nil && (superseded == nil || op.Type != model.OperationTypeDeploy || !operationexecution.SameActiveSnapshot(*superseded, op)) {
 		return model.Operation{}, ErrConflict
 	}
 	if actor != nil && !operationcancel.AllowsTenant(*actor, op) {
@@ -3668,10 +3631,7 @@ func (s *Store) pgCancelOperation(id, message string, actor *model.Principal) (m
 		return model.Operation{}, ErrConflict
 	}
 	applyCanceledOperationToAppModel(&app, &op)
-	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+	if err := s.persistUnsuccessfulOperationTx(ctx, tx, app, op); err != nil {
 		return model.Operation{}, err
 	}
 	if err := s.notifyOperationTx(ctx, tx, op.ID); err != nil {
@@ -3716,10 +3676,7 @@ func (s *Store) pgFailAssignedAgentOperation(id, runtimeID, message string) (mod
 		return model.Operation{}, false, mapDBErr(err)
 	}
 	applyFailedOperationToAppModel(&app, &op)
-	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, false, err
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+	if err := s.persistUnsuccessfulOperationTx(ctx, tx, app, op); err != nil {
 		return model.Operation{}, false, err
 	}
 	if err := s.pgFinalizeAssignedAgentReleaseFailureTx(ctx, tx, op, now, message); err != nil {
@@ -3741,7 +3698,7 @@ func (s *Store) pgFinalizeAssignedAgentReleaseFailureTx(ctx context.Context, tx 
 		attemptID = strings.TrimSpace(attempt.ID)
 	}
 
-	evidence := normalizeOperationEvidence(model.OperationEvidence{
+	evidence, err := recordOperationEvidenceTx(ctx, tx, model.OperationEvidence{
 		TenantID:         op.TenantID,
 		AppID:            op.AppID,
 		OperationID:      op.ID,
@@ -3764,33 +3721,7 @@ func (s *Store) pgFinalizeAssignedAgentReleaseFailureTx(ctx context.Context, tx 
 			"runtime_id":     strings.TrimSpace(op.AssignedRuntimeID),
 		},
 	})
-	payloadJSON, err := marshalJSON(evidence.Payload)
 	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_operation_evidence (
-	id, tenant_id, project_id, app_id, operation_id, release_attempt_id, evidence_type, source,
-	severity, confidence, subject_kind, subject_name, subject_namespace, subject_uid,
-	observed_at, collected_at, summary, message, reason, exit_code, started_at, finished_at,
-	container_name, pod_name, deployment_name, replica_set_name, node_name, redaction_status,
-	payload_json, payload_version, created_at
-) VALUES (
-	$1, $2, $3, $4, $5, $6, $7, $8,
-	$9, $10, $11, $12, $13, $14,
-	$15, $16, $17, $18, $19, $20, $21, $22,
-	$23, $24, $25, $26, $27, $28,
-	$29, $30, $31
-)`,
-		evidence.ID, evidence.TenantID, evidence.ProjectID, evidence.AppID, evidence.OperationID, evidence.ReleaseAttemptID, evidence.Type, evidence.Source,
-		evidence.Severity, evidence.Confidence, evidence.SubjectKind, evidence.SubjectName, evidence.SubjectNamespace, evidence.SubjectUID,
-		evidence.ObservedAt, evidence.CollectedAt, evidence.Summary, evidence.Message, evidence.Reason, evidence.ExitCode, evidence.StartedAt, evidence.FinishedAt,
-		evidence.ContainerName, evidence.PodName, evidence.DeploymentName, evidence.ReplicaSetName, evidence.NodeName, evidence.RedactionStatus,
-		payloadJSON, evidence.PayloadVersion, evidence.CreatedAt,
-	); err != nil {
-		return mapDBErr(err)
-	}
-	if err := pruneOperationEvidenceTx(ctx, tx, evidence); err != nil {
 		return err
 	}
 	if !found || releaseAttemptTerminal(attempt.Status) {
@@ -4728,7 +4659,7 @@ WHERE id = $1
 }
 
 func (s *Store) pgUpdateOperationTx(ctx context.Context, tx *sql.Tx, op model.Operation) error {
-	waitJSON, err := operationread.MarshalWait(op)
+	waitJSON, err := operationread.MarshalControllerState(op)
 	if err != nil {
 		return err
 	}

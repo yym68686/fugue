@@ -23,7 +23,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	}
 	first, second := createRelease("old"), createRelease("new")
 	policy := model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: first.ID, StableWeight: 100}
-	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(policy)))
+	testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(policy)))
 	w, err := s.NextAppTrafficShadow(ctx)
 	testkit.Requiref(t, !(err != nil || w.AppID != app.ID || len(w.Proposal) != 0), "expected pending work for the changed app, got %+v, %v", w, err)
 	captured, rt, capturedPolicy, releases, err := s.CaptureAppTrafficShadow(ctx, w)
@@ -40,7 +40,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 		t.Fatalf("old attempt overwrote the proposal: saved=%v, error=%v", saved, err)
 	}
 	policy.StableReleaseID = second.ID
-	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(policy)))
+	testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(policy)))
 	testkit.ErrIs(t, testkit.Err4(s.CaptureAppTrafficShadow(ctx, current)), ErrConflict, "stale work did not lose its revision")
 	if saved, err := s.RecordAppTrafficShadow(ctx, current, "equivalent", proposal, now); err != nil || saved {
 		t.Fatalf("old revision overwrote its successor: saved=%v, error=%v", saved, err)

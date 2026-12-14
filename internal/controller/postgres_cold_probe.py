@@ -6,7 +6,9 @@ data=os.environ.get('PGDATA') if mode=='source' else sys.argv[2]
 if not data or os.path.realpath(data)!=data:raise RuntimeError('PGDATA must be a canonical directory')
 if mode=='source':
  metrics=urllib.request.urlopen('http://127.0.0.1:9187/metrics',timeout=10).read().decode()
- if not re.search(r'^cnpg_collector_fencing_on 1(?:\.0)?$',metrics,re.M):raise RuntimeError('instance manager has not acknowledged fencing')
+ if not re.search(r'^cnpg_collector_fencing_on 1(?:\.0)?$',metrics,re.M):
+  print('instance manager has not acknowledged fencing', file=sys.stderr)
+  sys.exit(75)  # EX_TEMPFAIL is reserved for pending fencing in this probe.
 if mode in ('source','offline'):
  status=subprocess.run(['pg_ctl','-D',data,'status'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  if status.returncode!=3:raise RuntimeError('PostgreSQL is running or its stopped state is unknown')

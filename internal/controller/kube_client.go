@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"fugue/internal/kubestatus"
 
 	"encoding/json"
 	"errors"
@@ -991,7 +992,7 @@ func (c *kubeClient) doJSON(ctx context.Context, method, apiPath string, body an
 
 	responseBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))
+		return resp.StatusCode, kubestatus.Request(method, apiPath, resp.StatusCode, responseBody)
 	}
 	if out != nil && len(responseBody) > 0 {
 		if err := json.Unmarshal(responseBody, out); err != nil {
@@ -1032,7 +1033,7 @@ func (c *kubeClient) doRaw(ctx context.Context, method, apiPath string, body io.
 	defer resp.Body.Close()
 	responseBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return resp.StatusCode, responseBody, fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))
+		return resp.StatusCode, responseBody, kubestatus.Request(method, apiPath, resp.StatusCode, responseBody)
 	}
 	return resp.StatusCode, responseBody, nil
 }

@@ -53,7 +53,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			mustNoErr(t, err)
 			stable, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
 			mustNoErr(t, err)
-			policy, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
+			policy, err := s.seedTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
 			mustNoErr(t, err)
 			w := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "dep-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "svc-uid", ReleaseKey: "observed-key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -62,7 +62,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			case "policy_changed":
 				copy := policy
 				copy.StableReleaseID = r.ID
-				testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
+				testkit.NoErr(t, testkit.Err(s.seedTrafficPolicy(copy)))
 			case "retention":
 				future := time.Now().Add(time.Hour)
 				r.RetentionUntil = &future
@@ -93,7 +93,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 					<-start
 					p := policy
 					p.StableReleaseID = r.ID
-					_, err := s.UpsertAppTrafficPolicy(p)
+					_, err := s.seedTrafficPolicy(p)
 					results <- err
 				}()
 				close(start)
@@ -161,7 +161,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 				mustNoErr(t, s.AppendAuditEvent(event))
 			}
 			if scenario == "failed" {
-				_, err = s.FailOperation(op.ID, "canary gate failed")
+				_, err = queuetest.FailCurrent(s, op.ID, "canary gate failed")
 			} else if scenario == "final_spec_changed" {
 				final := app.Spec
 				final.Env = map[string]string{"REVISION": "later"}

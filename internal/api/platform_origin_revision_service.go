@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fugue/internal/kubestatus"
 	"maps"
 	"net/http"
 	"net/netip"
@@ -239,6 +239,5 @@ func (c *managedAppStatusClient) deleteIdleRevisionOriginService(ctx context.Con
 }
 
 func originKubeConflict(err error) bool {
-	var status *kubeStatusError
-	return errors.As(err, &status) && status.StatusCode == http.StatusConflict
+	return kubestatus.Code(err) == http.StatusConflict
 }

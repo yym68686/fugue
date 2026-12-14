@@ -3,15 +3,41 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
+
+	kubeexec "k8s.io/client-go/util/exec"
 )
+
+func TestColdSourceFencePendingRequiresProbeExitStatus(t *testing.T) {
+	if coldSourceFencePending(errors.New("instance manager has not acknowledged fencing")) {
+		t.Fatal("transport detail cannot establish an observation of pending fencing")
+	}
+	if coldSourceFencePending(kubeexec.CodeExitError{Code: 1, Err: errors.New("has not acknowledged fencing")}) {
+		t.Fatal("a failed probe must stop the migration")
+	}
+	// Run the embedded probe with a local metrics stub. No PGDATA reads are
+	// allowed before the instance manager acknowledges fencing.
+	stub := "import io, urllib.request, os\nos.environ['PGDATA']='/fixture'\nurllib.request.urlopen=lambda *a,**kw:io.BytesIO(b'cnpg_collector_fencing_on 0\\n')\n"
+	cmd := exec.CommandContext(t.Context(), "python3", "-B", "-c", stub+coldProbeProgram, "source")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("expected probe to stop before reading PGDATA, got %v %s", err, out)
+	}
+	wrapped := fmt.Errorf("exec: %w", kubeexec.CodeExitError{Code: exit.ExitCode(), Err: errors.New("等待隔离确认")})
+	if !coldSourceFencePending(wrapped) {
+		t.Fatalf("source probe exit %d was not recognized: %s", exit.ExitCode(), out)
+	}
+}
 
 func TestColdSeedEvidenceReadsCompleteLargeReceipt(t *testing.T) {
 	want := coldFileEvidence{SystemID: "123", FileDigest: strings.Repeat("a", 64)}

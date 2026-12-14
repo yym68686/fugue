@@ -19,7 +19,8 @@ type AppReleaseStore interface {
 	GetAppRelease(tenantID string, platformAdmin bool, releaseID string) (model.AppRelease, error)
 	ListAppReleases(model.AppReleaseFilter) ([]model.AppRelease, error)
 	GetAppTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error)
-	UpsertAppTrafficPolicy(model.AppTrafficPolicy) (model.AppTrafficPolicy, error)
+	InitializeAppTrafficPolicy(context.Context, model.AppTrafficPolicy) (model.AppTrafficPolicy, error)
+	PatchAppTrafficPolicy(context.Context, model.Principal, model.App, releasevalues.TrafficPatch) (model.AppTrafficPolicy, error)
 }
 
 type AppReleaseService struct {
@@ -45,16 +46,6 @@ type CreateReleaseRequest struct {
 	SpecSnapshot     *model.AppSpec
 }
 
-type TrafficPatch struct {
-	Mode               string
-	StableReleaseID    string
-	CandidateReleaseID string
-	StableWeight       *int
-	CandidateWeight    *int
-	StickyHeader       string
-	StickyCookie       string
-}
-
 func (s AppReleaseService) EnsureStableTrafficPolicy(ctx context.Context, principal model.Principal, app model.App) (model.AppTrafficPolicy, error) {
 	if s.Store == nil {
 		return model.AppTrafficPolicy{}, fmt.Errorf("app release store is nil")
@@ -72,7 +63,7 @@ func (s AppReleaseService) EnsureStableTrafficPolicy(ctx context.Context, princi
 	if stickyCookie == "" {
 		stickyCookie = "Fugue-Release-Stickiness"
 	}
-	return s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
+	return s.Store.InitializeAppTrafficPolicy(ctx, model.AppTrafficPolicy{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
 		Mode:            model.AppTrafficModeSingle,
@@ -167,43 +158,16 @@ func (s AppReleaseService) CreateRelease(ctx context.Context, app model.App, req
 	}))
 }
 
-func (s AppReleaseService) PatchTrafficPolicy(ctx context.Context, principal model.Principal, app model.App, patch TrafficPatch) (model.AppTrafficPolicy, error) {
-	current, err := s.EnsureStableTrafficPolicy(ctx, principal, app)
-	if err != nil {
+func (s AppReleaseService) PatchTrafficPolicy(ctx context.Context, principal model.Principal, app model.App, patch releasevalues.TrafficPatch) (model.AppTrafficPolicy, error) {
+	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
-	if patch.Mode != "" {
-		current.Mode = patch.Mode
-	}
-	if patch.StableReleaseID != "" {
-		current.StableReleaseID = strings.TrimSpace(patch.StableReleaseID)
-	}
-	if patch.CandidateReleaseID != "" {
-		current.CandidateReleaseID = strings.TrimSpace(patch.CandidateReleaseID)
-	}
-	if patch.StableWeight != nil {
-		current.StableWeight = *patch.StableWeight
-	}
-	if patch.CandidateWeight != nil {
-		current.CandidateWeight = *patch.CandidateWeight
-	}
-	if patch.StickyHeader != "" {
-		current.StickyHeader = strings.TrimSpace(patch.StickyHeader)
-	}
-	if patch.StickyCookie != "" {
-		current.StickyCookie = strings.TrimSpace(patch.StickyCookie)
-	}
-	current.UpdatedByType = principal.ActorType
-	current.UpdatedByID = principal.ActorID
-	if err := s.ValidateTrafficPolicyReferences(principal, app, current); err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	return s.Store.UpsertAppTrafficPolicy(current)
+	return s.Store.PatchAppTrafficPolicy(ctx, principal, app, patch)
 }
 
 func (s AppReleaseService) PromoteRelease(ctx context.Context, principal model.Principal, app model.App, release model.AppRelease, candidateWeight int) (model.AppTrafficPolicy, error) {
 	if candidateWeight < 0 || candidateWeight > 100 {
-		return model.AppTrafficPolicy{}, fmt.Errorf("candidate_weight must be between 0 and 100")
+		return model.AppTrafficPolicy{}, releasevalues.InvalidTrafficInput("candidate_weight must be between 0 and 100")
 	}
 	current, err := s.Store.GetAppRelease(app.TenantID, false, release.ID)
 	if err != nil {
@@ -239,28 +203,6 @@ func (s AppReleaseService) restoreReleaseTraffic(ctx context.Context, principal 
 		TenantID: app.TenantID, AppID: app.ID, AbortedReleaseID: releaseID,
 		ActorType: principal.ActorType, ActorID: principal.ActorID, MarkFailed: markFailed, Reason: reason,
 	})
-}
-
-func (s AppReleaseService) ValidateTrafficPolicyReferences(principal model.Principal, app model.App, policy model.AppTrafficPolicy) error {
-	if s.Store == nil {
-		return fmt.Errorf("app release store is nil")
-	}
-	if _, err := s.Store.GetAppRelease(principal.TenantID, principal.IsPlatformAdmin(), policy.StableReleaseID); err != nil {
-		return fmt.Errorf("stable_release_id is invalid")
-	}
-	if policy.CandidateReleaseID != "" {
-		release, err := s.Store.GetAppRelease(principal.TenantID, principal.IsPlatformAdmin(), policy.CandidateReleaseID)
-		if err != nil {
-			return fmt.Errorf("candidate_release_id is invalid")
-		}
-		if release.AppID != app.ID {
-			return fmt.Errorf("candidate_release_id belongs to another app")
-		}
-		if policy.CandidateWeight > 0 && strings.TrimSpace(release.UpstreamURL) == "" {
-			return fmt.Errorf("candidate release has no upstream_url")
-		}
-	}
-	return nil
 }
 
 func AppReleaseSourceRef(app model.App) string {

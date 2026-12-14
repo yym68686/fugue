@@ -21,7 +21,7 @@ type Repository interface {
 	ListAppsMetadataByProjectIDs([]string) ([]model.App, error)
 	TryClaimPendingOperation(model.Operation) (model.Operation, bool, error)
 	FailBeforeClaim(model.Operation, string) (model.Operation, bool, error)
-	CancelSupersededDeploy(string, string) (bool, error)
+	CancelSupersededDeploy(model.Operation, string) (bool, error)
 }
 
 type Lane = policy.Lane
@@ -183,7 +183,7 @@ func cancelDeploysSupersededByDeletion(repo Repository, operations []model.Opera
 		if !snapshot.SupersededByDeletion(op) {
 			continue
 		}
-		canceled, err := repo.CancelSupersededDeploy(op.ID, "deployment superseded by app deletion")
+		canceled, err := repo.CancelSupersededDeploy(op, "deployment superseded by app deletion")
 		if err != nil {
 			return changed, fmt.Errorf("cancel deploy before app deletion: %w", err)
 		}

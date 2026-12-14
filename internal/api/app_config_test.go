@@ -745,7 +745,7 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	} else if !found {
 		t.Fatal("expected failed deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.FailOperation(failedDeployOp.ID, "runtime exited with code 3")), "fail deploy operation")
+	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(s, failedDeployOp.ID, "runtime exited with code 3")), "fail deploy operation")
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, storedApp.Spec.Image == "", "expected stored app image to remain empty after failed deploy, got %q", storedApp.Spec.Image)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})

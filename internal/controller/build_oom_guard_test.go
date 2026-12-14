@@ -8,6 +8,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
 	"io"
@@ -130,7 +131,7 @@ func TestOOMHistorySeedsOnlyExecutedOOMForMatchingInputs(t *testing.T) {
 		op := testkit.Must(state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSource: &input, DesiredSpec: &app.Spec}))(t)
 		fact := model.BuilderAttemptEvidence{Attempt: 1, Outcome: tc.outcome, MemoryLimitBytes: tc.limit, Causes: []string{tc.cause}}
 		testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: tenant.ID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, ObservedAt: time.Now(), Payload: sourceimport.BuilderAttemptPayload(fact)})))
-		testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "fixture build failure")))
+		testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(state, op.ID, "fixture build failure")))
 	}
 	svc := &Service{Store: state}
 	fp := buildadmission.OOMInputFingerprint(src, app.Spec)
@@ -157,7 +158,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 	// budget was exhausted, without creating duplicate pending operations.
 	for i := 0; i < githubsync.MaxAutomaticFailures; i++ {
 		op := testkit.Must(state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &next}))(t)
-		testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "fixture resource failure")))
+		testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(state, op.ID, "fixture resource failure")))
 	}
 	svc := &Service{Store: state, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{GitHubSyncTimeout: time.Second}, latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
 		return next.CommitSHA, "main", nil

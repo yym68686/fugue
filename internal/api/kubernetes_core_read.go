@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"io"
 	"mime"
 	"net/http"
@@ -45,7 +46,7 @@ func (c *clusterNodeClient) getKubernetesCoreResource(ctx context.Context, path,
 
 func (c *clusterNodeClient) getKubernetesResource(ctx context.Context, path, subject, accept string, decode func([]byte, string) error) error {
 	err := c.getKubernetesCoreResourceWithAccept(ctx, path, subject, accept, decode)
-	if kubernetesReadStatus(err, http.StatusNotAcceptable) && ctx.Err() == nil {
+	if kubestatus.Code(err) == http.StatusNotAcceptable && ctx.Err() == nil {
 		return c.getKubernetesCoreResourceWithAccept(ctx, path, subject, kuberuntime.ContentTypeJSON, decode)
 	}
 	return err
@@ -95,11 +96,6 @@ func (c *clusterNodeClient) getKubernetesObjectRevision(ctx context.Context, pat
 	})
 }
 
-func kubernetesReadStatus(err error, code int) bool {
-	var status *kubernetesHTTPStatusError
-	return errors.As(err, &status) && status.status == code
-}
-
 func (c *clusterNodeClient) getKubernetesCoreResourceWithAccept(ctx context.Context, path, subject, accept string, decode func([]byte, string) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
@@ -114,7 +110,7 @@ func (c *clusterNodeClient) getKubernetesCoreResourceWithAccept(ctx context.Cont
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		// A negotiated error may be a binary Status. Do not expose the body.
-		return &kubernetesHTTPStatusError{status: resp.StatusCode, detail: fmt.Errorf("kubernetes %s failed: status=%d", subject, resp.StatusCode)}
+		return kubestatus.New(resp.StatusCode, fmt.Errorf("kubernetes %s failed: status=%d", subject, resp.StatusCode))
 	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -176,7 +172,7 @@ func (c *clusterNodeClient) getNodeCapacitySummary(ctx context.Context, nodeName
 	}
 	path := "/api/v1/nodes/" + url.PathEscape(strings.TrimSpace(nodeName)) + "/proxy/stats/summary"
 	err := c.doJSON(ctx, http.MethodGet, path+"?only_cpu_and_memory=true", &sample)
-	if ctx.Err() == nil && (kubernetesReadStatus(err, http.StatusBadRequest) || kubernetesReadStatus(err, http.StatusNotAcceptable)) {
+	if ctx.Err() == nil && (kubestatus.Code(err) == http.StatusBadRequest || kubestatus.Code(err) == http.StatusNotAcceptable) {
 		// An older proxy may explicitly reject the query. Do not retry a
 		// permission failure, timeout, invalid sample, or server error.
 		err = c.doJSON(ctx, http.MethodGet, path, &sample)

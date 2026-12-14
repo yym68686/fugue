@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/auth"
+	"fugue/internal/kubestatus"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
@@ -92,7 +94,7 @@ func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return clusterLogsErrorClient{err: &kubeStatusError{StatusCode: http.StatusBadRequest, Message: "container not-a-container is not valid for pod fugue-api"}}, nil
+		return clusterLogsErrorClient{err: kubestatus.New(http.StatusBadRequest, errors.New("container not-a-container is not valid for pod fugue-api"))}, nil
 	}
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/logs?namespace=fugue-system&pod=fugue-api&container=not-a-container", "bootstrap-secret", nil, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "container not-a-container is not valid"), "expected Kubernetes error body, got %s", recorder.Body.String())

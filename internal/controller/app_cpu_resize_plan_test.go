@@ -93,7 +93,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	testkit.Requiref(t, !(err != nil || len(ops) != 2), "expected exactly one restore operation: %d %v", len(ops), err)
 	for _, candidate := range ops {
 		if candidate.Status == model.OperationStatusPending {
-			testkit.NoErr(t, testkit.Err(st.FailOperation(candidate.ID, "preflight raced with a rollout")))
+			testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(st, candidate.ID, "preflight raced with a rollout")))
 		}
 	}
 	queued, err = svc.reconcileAppCPUResizeTarget(t.Context(), c, app)

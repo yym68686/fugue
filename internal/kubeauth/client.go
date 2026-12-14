@@ -3,6 +3,7 @@ package kubeauth
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,12 +13,21 @@ import (
 
 const ServiceAccountNamespacePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
+var (
+	ErrNoEndpoint  = errors.New("kubernetes service host/port is not available in the environment")
+	ErrNoNamespace = errors.New("resolve kubernetes namespace")
+)
+
+func MissingConfiguration(err error) bool {
+	return errors.Is(err, ErrNoEndpoint) || errors.Is(err, ErrNoNamespace)
+}
+
 type Config struct{ BaseURL, Token, Namespace string }
 
 func Load(namespace string, timeout time.Duration, maxIdle, maxIdleHost int, forceHTTP2 bool) (Config, *http.Client, error) {
 	host, port := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")), strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT"))
 	if host == "" || port == "" {
-		return Config{}, nil, fmt.Errorf("kubernetes service host/port is not available in the environment")
+		return Config{}, nil, ErrNoEndpoint
 	}
 	token, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
 	if err != nil {
@@ -38,7 +48,7 @@ func Load(namespace string, timeout time.Duration, maxIdle, maxIdleHost int, for
 		}
 	}
 	if namespace == "" {
-		return Config{}, nil, fmt.Errorf("resolve kubernetes namespace")
+		return Config{}, nil, ErrNoNamespace
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: forceHTTP2}
 	if maxIdle > 0 {

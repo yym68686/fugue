@@ -192,6 +192,29 @@ app status update. The cancellation domain verifies which operation states
 can transition. The operation view owns audience-specific diagnostic
 projections, evidence ranking and historical scheduling reconstruction.
 API loads authorized evidence and serves the HTTP contract.
+
+Queue supersession and force deletion compare the active snapshot under the
+row lock. Progress, a new wait or an Agent reassignment invalidates that
+snapshot. A managed executor can still finish its original attempt after
+progress. A later claim, cancellation or terminal state ends that authority.
+Test setup must take the claimed operation returned by `queuetest.MustStart`
+before preparing a rollout. A pending operation has no execution authority.
+
+The `controller_wait` JSON value is scoped to the operation status.
+`operationread` decodes scheduling facts for pending or running work and
+the failure code for a failed operation. Only legacy NULL waits use the old
+compatibility reader. Historical failures without a code use the ordinary
+retry budget and backoff. Changing the displayed failure cannot grant a
+billing exception or shorten the delay. The code is internal to the worker
+and is excluded from HTTP responses.
+
+Migration admission, cancellation and failure commit the operation, app,
+90-day archive and diagnostic copy together. Later runtime observations
+still go to the independent archive first. App deletion cannot remove that
+history. Cold migration waits for the source probe's explicit temporary exit
+while fencing is pending. Only a successful probe with the required database
+identity and stopped-writer evidence permits the transfer.
+
 Define interruption semantics in `operationexecution.OnInterruption`. The
 Controller uses the same rule for a worker interruption, startup and periodic
 observation. API exposes the policy for a running managed attempt. The policy
@@ -214,6 +237,17 @@ An accepted stage waits for convergence before planning remaining steps.
 The release reader obtains promoted traffic and release data in one
 repeatable-read transaction. External traffic and old connections still need
 independent observations.
+
+Traffic initialization preserves a concurrently created policy. A PATCH
+merges the supplied fields into the latest policy under the same app lock
+as promotion, then checks release references against the tenant and app.
+The promotion audit records both requested and selected weights. Neither
+is a measurement of delivered traffic. The Controller renders its canonical
+target before opening the baseline transaction. Store checks the running
+attempt and recovery hold, then the release repository commits the stable
+target, prior rollback targets and route together. A workload-bound stable
+keeps its verified endpoint and identity. A failed traffic write rolls back
+the release changes.
 
 For an offline Edge change, `scripts/configure_edge_offline.py` invokes the
 local Go preview with declarations, observations and a capture time on stdin.

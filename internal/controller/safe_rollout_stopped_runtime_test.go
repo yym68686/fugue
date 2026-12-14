@@ -9,6 +9,7 @@ import (
 	"fugue/internal/livediagnostics"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -239,7 +240,7 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 					if scenario == "policy_changed" {
 						policy, _ := s.Store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 						policy.StickyCookie = "changed"
-						testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
+						testkit.CheckNoErr(t, testkit.Err(storetest.SetTraffic(s.Store, policy)))
 					}
 					encode(report)
 				default:

@@ -51,14 +51,28 @@ func CanRequeue(op model.Operation) bool {
 	return action == Requeue || action == Observe
 }
 
-// SamePendingSnapshot compares the version evaluated by the scheduler with
-// the one seen by diagnostics, pre-claim failure or the locked claim row.
+// SameActiveSnapshot fences administrative and scheduler decisions against
+// progress, reassignment, cancellation and replacement. An agent may still
+// be waiting for dispatch acknowledgement without a start timestamp.
+func SameActiveSnapshot(expected, current model.Operation) bool {
+	switch current.Status {
+	case model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent:
+	default:
+		return false
+	}
+	return expected.Status == current.Status && sameOperation(expected, current) &&
+		expected.ExecutionMode == current.ExecutionMode && expected.AssignedRuntimeID == current.AssignedRuntimeID &&
+		SameTimestamp(expected.StartedAt, current.StartedAt) && SameTimestamp(&expected.UpdatedAt, &current.UpdatedAt) &&
+		expected.WaitReason == current.WaitReason && SameTimestamp(expected.RetryAt, current.RetryAt)
+}
+
 func SamePendingSnapshot(expected, current model.Operation) bool {
-	return expected.Status == model.OperationStatusPending && current.Status == model.OperationStatusPending &&
-		expected.ID == current.ID && expected.TenantID == current.TenantID && expected.AppID == current.AppID &&
-		expected.Type == current.Type && expected.ServiceID == current.ServiceID &&
-		SameTimestamp(&expected.UpdatedAt, &current.UpdatedAt) && expected.WaitReason == current.WaitReason &&
-		SameTimestamp(expected.RetryAt, current.RetryAt)
+	return current.Status == model.OperationStatusPending && SameActiveSnapshot(expected, current)
+}
+
+func sameOperation(expected, current model.Operation) bool {
+	return expected.ID != "" && expected.ID == current.ID && expected.TenantID == current.TenantID &&
+		expected.AppID == current.AppID && expected.Type == current.Type && expected.ServiceID == current.ServiceID
 }
 
 // SameTimestamp compares optional operation times at PostgreSQL precision.
@@ -73,8 +87,7 @@ func SameTimestamp(a, b *time.Time) bool {
 // SameAttempt uses PostgreSQL's durable precision. UpdatedAt is deliberately
 // absent because a progress update does not transfer execution ownership.
 func SameAttempt(expected, current model.Operation) bool {
-	return expected.ID != "" && expected.ID == current.ID && expected.TenantID == current.TenantID &&
-		expected.AppID == current.AppID && expected.Type == current.Type && expected.ServiceID == current.ServiceID &&
+	return sameOperation(expected, current) &&
 		expected.StartedAt != nil && current.StartedAt != nil && !expected.StartedAt.IsZero() &&
 		SameTimestamp(expected.StartedAt, current.StartedAt)
 }

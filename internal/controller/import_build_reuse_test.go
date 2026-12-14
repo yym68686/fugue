@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/sourceimport"
+	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -40,6 +43,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			var saved model.Operation
 			for i := 0; i < 3; i++ {
 				op := testkit.Must(state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSource: &source, DesiredSpec: &originalSpec}))(t)
+				op = queuetest.MustStart(t, state.OperationQueue(), op)
 				if i == 2 {
 					finalSpec := cloneImportSpec(originalSpec)
 					finalSpec.Image = "registry.example/service:build"
@@ -53,7 +57,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					saved = op
 					mustNoErr(t, svc.saveImportBuildLocator(ctx, app, op, fingerprint, importImageDestination{CacheEndpoint: "http://192.0.2.10:5000"}))
 				}
-				testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "queue deploy after import: billing balance depleted")))
+				mustNoErr(t, svc.finishManagedAttempt(ctx, op, fmt.Errorf("resource admission: %w", store.ErrBillingBalanceDepleted)))
 			}
 			if scenario == "billing-restored" {
 				testkit.NoErr(t, testkit.Err(state.SetTenantBillingBalance(tenant.ID, 0, map[string]string{"note": "fixture depleted"})))

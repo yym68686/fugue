@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func testPromotedTerminalReleaseRetirement(t *testing.T, terminalStatus string) 
 			case "still_referenced":
 				policy.Mode, policy.CandidateReleaseID = model.AppTrafficModeCanary, previous.ID
 				policy.StableWeight, policy.CandidateWeight = 99, 1
-				if policy, err = s.Store.UpsertAppTrafficPolicy(policy); err != nil {
+				if policy, err = storetest.SetTraffic(s.Store, policy); err != nil {
 					t.Fatal(err)
 				}
 			case "retire_grace":

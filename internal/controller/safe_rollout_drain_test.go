@@ -50,7 +50,7 @@ func newDrainWorkloadFixtureWithSnapshot(t *testing.T, failed, snapshot bool, hi
 
 func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, canceled bool, historical ...bool) (*Service, model.App, model.AppRelease, *drainWorkloadFixture) {
 	t.Helper()
-	st, app, _, op := newSafeRolloutTestState(t)
+	st, app, _, op := newQueuedSafeRolloutTestState(t)
 	if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 		t.Fatal("claim", err)
 	}
@@ -60,7 +60,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 		specSnapshot.RuntimeID = "runtime-old"
 		specSnapshot.Replicas = 2
 	}
-	old, err := st.CreateAppRelease(model.AppRelease{ID: "release-old", TenantID: app.TenantID, AppID: app.ID, RuntimeID: "runtime-old", ResolvedImageRef: app.Spec.Image, DeploymentName: "workload-old", ServiceName: "service-old", Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: specSnapshot})
+	old, err := st.CreateAppRelease(model.AppRelease{ID: "release-old", TenantID: app.TenantID, AppID: app.ID, RuntimeID: "runtime-old", ResolvedImageRef: app.Spec.Image, DeploymentName: "workload-old", ServiceName: "service-old", UpstreamURL: "http://service-old.internal", Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: specSnapshot})
 	mustNoErr(t, err)
 	unbound := len(historical) > 0 && historical[0]
 	if !unbound {
@@ -90,14 +90,14 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	if canceled {
 		_, err = cancelFixtureOperation(st, op, "superseded after promotion")
 	} else if failed {
-		_, err = st.FailOperation(op.ID, old.StatusReason)
+		_, err = queuetest.FailCurrent(st, op.ID, old.StatusReason)
 	} else {
 		_, err = storetest.Complete(st, op.ID, "", "done")
 	}
 	mustNoErr(t, err)
 	old = testkit.Must(st.GetAppRelease(app.TenantID, false, old.ID))(t)
 	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID, RuntimeID: "runtime-current", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "workload-current", Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}))(t)
-	testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})))
+	testkit.NoErr(t, testkit.Err(storetest.SetTraffic(st, model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})))
 	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: old.ID, runtime.FugueLabelAppWorkload: old.DeploymentName}
 	metadata := func(name, uid, ownerKind, ownerName, ownerUID string) map[string]any {
 		return map[string]any{"name": name, "namespace": runtime.NamespaceForTenant(app.TenantID), "creationTimestamp": op.CreatedAt.Truncate(time.Second).Format(time.RFC3339), "uid": uid, "resourceVersion": "1", "labels": labels, "generation": 1, "annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "release-key"},
@@ -202,7 +202,7 @@ func TestFailedCandidateRetiresOnlyAfterVerifiedRollbackAndDrain(t *testing.T) {
 			case "still_referenced":
 				policy.Mode, policy.CandidateReleaseID = model.AppTrafficModeCanary, failed.ID
 				policy.StableWeight, policy.CandidateWeight = 99, 1
-				if _, err = s.Store.UpsertAppTrafficPolicy(policy); err != nil {
+				if _, err = storetest.SetTraffic(s.Store, policy); err != nil {
 					t.Fatal(err)
 				}
 			case "retention":
@@ -304,7 +304,7 @@ func TestBoundRetirementRetainsResourcesWhenPostDrainStateChanges(t *testing.T) 
 				switch change {
 				case "policy":
 					p.StickyCookie = "changed"
-					testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(p)))
+					testkit.NoErr(t, testkit.Err(storetest.SetTraffic(s.Store, p)))
 				case "stable":
 					stable.ServiceName = "different"
 					testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(stable)))
@@ -454,7 +454,7 @@ func TestReleaseDrainRequiresCompleteStablePodSet(t *testing.T) {
 				f.change = nil
 				p, _ := s.Store.GetAppTrafficPolicy(a.TenantID, true, a.ID)
 				p.StableReleaseID = r.ID
-				_, _ = s.Store.UpsertAppTrafficPolicy(p)
+				_, _ = storetest.SetTraffic(s.Store, p)
 			}
 		}},
 		{name: "release_changed", mutate: func(s *Service, _ model.App, r *model.AppRelease, f *drainWorkloadFixture) {

@@ -94,7 +94,7 @@ func (s *Server) handleForceDeleteApp(
 			continue
 		}
 
-		if _, err := s.store.FailOperation(operation.ID, forceDeleteAbortMessage(operation)); err != nil {
+		if _, err := s.store.FailActiveOperation(operation, forceDeleteAbortMessage(operation)); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}

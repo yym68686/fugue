@@ -23,7 +23,7 @@ func Scan(scanner rowScanner) (model.Operation, error) {
 	if err := scanner.Scan(&op.ID, &op.TenantID, &op.Type, &op.Status, &op.ExecutionMode, &op.RequestedByType, &op.RequestedByID, &op.AppID, &op.ServiceID, &op.SourceRuntimeID, &op.TargetRuntimeID, &desiredReplicas, &desiredSpecRaw, &desiredSourceRaw, &op.ResultMessage, &op.ManifestPath, &op.AssignedRuntimeID, &op.ErrorMessage, &op.CreatedAt, &op.UpdatedAt, &startedAt, &completedAt, &waitRaw); err != nil {
 		return model.Operation{}, err
 	}
-	if err := readWait(&op, waitRaw); err != nil {
+	if err := readControllerState(&op, waitRaw); err != nil {
 		return model.Operation{}, err
 	}
 	if desiredReplicas.Valid {

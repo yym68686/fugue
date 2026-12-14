@@ -127,9 +127,6 @@ func (s *Store) RecordAppMigrationLedger(ledger model.AppMigrationLedger) (model
 		return model.AppMigrationLedger{}, ErrInvalidInput
 	}
 	ledger = model.NormalizeAppMigrationLedger(ledger, time.Now().UTC())
-	if ledger.ID == "" {
-		ledger.ID = model.NewID("migration")
-	}
 	if ledger.TenantID == "" || ledger.AppID == "" || ledger.OperationID == "" {
 		return model.AppMigrationLedger{}, ErrInvalidInput
 	}
@@ -150,6 +147,59 @@ func (s *Store) RecordAppMigrationLedger(ledger model.AppMigrationLedger) (model
 		if app, appErr := s.GetApp(ledger.AppID); appErr == nil {
 			ledger.ProjectID = app.ProjectID
 		}
+	}
+	if ledger.AssociatedOperationID != "" && ledger.AssociatedOperationID != op.ID {
+		return model.AppMigrationLedger{}, ErrInvalidInput
+	}
+	ledger = bindMigrationLedger(ledger, op)
+	// The independent archive is the retention authority. Write it before the
+	// diagnostic copy so a later app/operation/tenant cascade cannot erase the
+	// mandatory audit record.
+	if err := s.recordAppMigrationLedgerArchive(ledger); err != nil {
+		return model.AppMigrationLedger{}, err
+	}
+	if _, err := s.RecordOperationEvidence(migrationEvidence(ledger)); err != nil {
+		return model.AppMigrationLedger{}, err
+	}
+	return ledger, nil
+}
+
+// Write the queue transition, retention archive and diagnostic copy together.
+// The caller holds the app lock, fixing the source image and replica baseline.
+func recordMigrationTransitionTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation) error {
+	ledger := model.AppMigrationLedger{
+		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID,
+		ImageRef: app.Spec.Image, DesiredReplicas: app.Spec.Replicas,
+		OldArtifactsProtected: true,
+	}
+	switch op.Status {
+	case model.OperationStatusPending:
+		ledger.CutoverStatus = model.AppMigrationCutoverPending
+	case model.OperationStatusCanceled:
+		ledger.CutoverStatus = model.AppMigrationCutoverFailed
+		ledger.EvidenceSource = model.OperationEvidenceSourceAPI
+		ledger.FailureReason = op.ResultMessage
+	case model.OperationStatusFailed:
+		ledger.CutoverStatus = model.AppMigrationCutoverFailed
+		ledger.FailureReason = op.ErrorMessage
+		if ledger.FailureReason == "" {
+			ledger.FailureReason = "migration operation failed"
+		}
+	default:
+		return ErrInvalidInput
+	}
+	ledger = model.NormalizeAppMigrationLedger(ledger, op.UpdatedAt)
+	ledger = bindMigrationLedger(ledger, op)
+	if err := recordMigrationArchiveTx(ctx, tx, ledger); err != nil {
+		return err
+	}
+	_, err := recordOperationEvidenceTx(ctx, tx, migrationEvidence(ledger))
+	return err
+}
+
+func bindMigrationLedger(ledger model.AppMigrationLedger, op model.Operation) model.AppMigrationLedger {
+	if ledger.ID == "" {
+		ledger.ID = model.NewID("migration")
 	}
 	if ledger.OperatorType == "" {
 		ledger.OperatorType = op.RequestedByType
@@ -172,17 +222,9 @@ func (s *Store) RecordAppMigrationLedger(ledger model.AppMigrationLedger) (model
 	if ledger.NewRuntimeID == "" {
 		ledger.NewRuntimeID = op.TargetRuntimeID
 	}
-	if ledger.AssociatedOperationID == "" {
-		ledger.AssociatedOperationID = op.ID
-	} else if ledger.AssociatedOperationID != op.ID {
-		return model.AppMigrationLedger{}, ErrInvalidInput
-	}
-	if ledger.RetainUntil.IsZero() {
-		ledger.RetainUntil = ledger.CreatedAt.Add(90 * 24 * time.Hour)
-	}
-	if ledger.UpdatedAt.IsZero() {
-		ledger.UpdatedAt = ledger.ObservedAt
-	}
+	return ledger
+}
+func migrationEvidence(ledger model.AppMigrationLedger) model.OperationEvidence {
 	evidence := model.OperationEvidence{
 		ID:              ledger.ID,
 		TenantID:        ledger.TenantID,
@@ -208,16 +250,7 @@ func (s *Store) RecordAppMigrationLedger(ledger model.AppMigrationLedger) (model
 		evidence.Severity = model.OperationEvidenceSeverityError
 		evidence.Confidence = model.OperationEvidenceConfidenceConfirmed
 	}
-	// The independent archive is the retention authority. Write it before the
-	// diagnostic copy so a later app/operation/tenant cascade cannot erase the
-	// mandatory audit record.
-	if err := s.recordAppMigrationLedgerArchive(ledger); err != nil {
-		return model.AppMigrationLedger{}, err
-	}
-	if _, err := s.RecordOperationEvidence(evidence); err != nil {
-		return model.AppMigrationLedger{}, err
-	}
-	return ledger, nil
+	return evidence
 }
 
 func (s *Store) LatestAppMigrationLedger(operationID string) (model.AppMigrationLedger, bool, error) {
@@ -561,44 +594,6 @@ func (s *Store) RecordMigrationArtifactRetirementBlocked(appID, reason string) e
 	latest.ObservedAt = time.Now().UTC()
 	latest.UpdatedAt = latest.ObservedAt
 	_, err = s.RecordAppMigrationLedger(latest)
-	return err
-}
-
-func (s *Store) recordMigrationFailureLedger(op model.Operation, message, source string) error {
-	if op.Type != model.OperationTypeMigrate {
-		return nil
-	}
-	var projectID, imageRef string
-	var desiredReplicas int
-	if app, err := s.GetApp(op.AppID); err == nil {
-		projectID = app.ProjectID
-		imageRef = strings.TrimSpace(app.Spec.Image)
-		desiredReplicas = app.Spec.Replicas
-	} else if !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	ledger := model.AppMigrationLedger{
-		TenantID:              op.TenantID,
-		ProjectID:             projectID,
-		AppID:                 op.AppID,
-		OperationID:           op.ID,
-		OldRuntimeID:          op.SourceRuntimeID,
-		NewRuntimeID:          op.TargetRuntimeID,
-		ImageRef:              imageRef,
-		DesiredReplicas:       desiredReplicas,
-		CutoverStatus:         model.AppMigrationCutoverFailed,
-		OldArtifactsProtected: true,
-		FailureReason:         strings.TrimSpace(message),
-		OperatorType:          op.RequestedByType,
-		OperatorID:            op.RequestedByID,
-	}
-	if ledger.FailureReason == "" {
-		ledger.FailureReason = "migration operation failed"
-	}
-	if source != "" {
-		ledger.EvidenceSource = strings.TrimSpace(source)
-	}
-	_, err := s.RecordAppMigrationLedger(ledger)
 	return err
 }
 

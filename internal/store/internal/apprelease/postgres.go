@@ -149,6 +149,12 @@ func (s Repository) List(ctx context.Context, filter model.AppReleaseFilter, pro
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	return s.list(ctx, s.db, filter, projection, releaseIDs)
+}
+
+func (s Repository) list(ctx context.Context, reader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, filter model.AppReleaseFilter, projection SpecProjection, releaseIDs []string) ([]model.AppRelease, error) {
 	clauses := []string{}
 	args := []any{}
 	if len(releaseIDs) > 0 {
@@ -216,7 +222,7 @@ func (s Repository) List(ctx context.Context, filter model.AppReleaseFilter, pro
 	}
 	query += " ORDER BY app_id ASC, role ASC, created_at DESC"
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, s.mapDBErr(err)
 	}
@@ -259,21 +265,6 @@ func (s Repository) ListTrafficPolicies(ctx context.Context, tenantID string, pl
 	}
 	defer rows.Close()
 	return s.scanAppTrafficPolicyRows(rows)
-}
-
-func (s Repository) UpsertTrafficPolicy(policy model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.beginWrite(ctx, policy.AppID)
-	if err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	defer tx.Rollback()
-	out, err := s.upsertTrafficPolicyTx(ctx, tx, policy, true)
-	if err != nil {
-		return out, err
-	}
-	return out, tx.Commit()
 }
 
 // SyncTrafficPolicyTx applies a completed deploy or recovery event in its

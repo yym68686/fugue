@@ -388,10 +388,7 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 		desiredScheduling = s.onlineDurableRolloutScheduling(ctx, runtime.AppFromManagedApp(managed), app, desiredScheduling)
 		preparedApp, guardErr := s.prepareManagedAppReconcileRolloutWithEvidence(ctx, client, namespace, managed, app, "", desiredScheduling)
 		if guardErr != nil {
-			if managedAppZeroDowntimeBlockedStatusCurrent(managed.Status, guardErr) {
-				return s.reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(ctx, client, namespace, managed, app)
-			}
-			return s.patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx, client, namespace, managed, app, guardErr)
+			return s.reconcileManagedAppZeroDowntimeBlock(ctx, client, namespace, managed, app, guardErr)
 		}
 		app = preparedApp
 		rolloutPrepared = true
@@ -417,10 +414,7 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 	if !rolloutPrepared {
 		preparedApp, guardErr := s.prepareManagedAppReconcileRolloutWithEvidence(ctx, client, namespace, managed, app, "", managed.Spec.Scheduling)
 		if guardErr != nil {
-			if managedAppZeroDowntimeBlockedStatusCurrent(managed.Status, guardErr) {
-				return s.reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(ctx, client, namespace, managed, app)
-			}
-			return s.patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx, client, namespace, managed, app, guardErr)
+			return s.reconcileManagedAppZeroDowntimeBlock(ctx, client, namespace, managed, app, guardErr)
 		}
 		app = preparedApp
 	}
@@ -1713,17 +1707,32 @@ func (s *Service) patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx 
 	return cause
 }
 
-func managedAppZeroDowntimeBlockedStatusCurrent(status runtime.ManagedAppStatus, cause error) bool {
-	if !strings.EqualFold(strings.TrimSpace(status.Phase), runtime.ManagedAppPhaseError) || cause == nil || strings.TrimSpace(status.Message) != strings.TrimSpace(cause.Error()) {
+func managedAppZeroDowntimeBlockedStatusCurrent(status runtime.ManagedAppStatus) bool {
+	if !strings.EqualFold(strings.TrimSpace(status.Phase), runtime.ManagedAppPhaseError) {
 		return false
 	}
 	for _, condition := range status.Conditions {
 		if strings.EqualFold(strings.TrimSpace(condition.Type), "ZeroDowntimeBlocked") &&
-			strings.EqualFold(strings.TrimSpace(condition.Status), "True") {
+			strings.EqualFold(strings.TrimSpace(condition.Status), "True") &&
+			strings.EqualFold(strings.TrimSpace(condition.Reason), "UnsupportedRolloutTopology") {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Service) reconcileManagedAppZeroDowntimeBlock(
+	ctx context.Context,
+	client *kubeClient,
+	namespace string,
+	managed runtime.ManagedAppObject,
+	app model.App,
+	cause error,
+) error {
+	if managed.Status.ObservedGeneration != managed.Metadata.Generation || !managedAppZeroDowntimeBlockedStatusCurrent(managed.Status) {
+		return s.patchManagedAppZeroDowntimeBlockedStatusWithObservedStore(ctx, client, namespace, managed, app, cause)
+	}
+	return s.reconcileCurrentManagedAppZeroDowntimeBlockWithObservedStore(ctx, client, namespace, managed, app)
 }
 
 // reconcileCurrentManagedAppZeroDowntimeBlock keeps the durable blocked status

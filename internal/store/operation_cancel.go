@@ -20,14 +20,5 @@ func (c operationCancellation) Cancel(id, message string) (model.Operation, erro
 	if !operationcancel.MayRequest(c.actor) {
 		return model.Operation{}, operationcancel.ErrNotVisible
 	}
-	op, err := c.store.pgCancelOperation(id, message, &c.actor)
-	if err != nil {
-		return op, err
-	}
-	if op.Type == model.OperationTypeMigrate {
-		if err := c.store.recordMigrationFailureLedger(op, op.ResultMessage, model.OperationEvidenceSourceAPI); err != nil {
-			return op, err
-		}
-	}
-	return op, nil
+	return c.store.pgCancelOperation(id, message, &c.actor, nil)
 }

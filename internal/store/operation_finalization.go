@@ -15,11 +15,10 @@ import (
 // but a requeue, cancellation, changed intent or newer configuration invalidates
 // a previously observed result. This is internal, not an API-supplied assertion.
 type operationFinalizationGuard struct {
-	Operation            model.Operation
-	App                  *model.App
-	AttemptOnly          bool
+	Operation model.Operation
+	App       *model.App
+
 	ConstraintPolicyOnly bool
-	PendingSnapshotOnly  bool
 }
 
 func validateOperationFinalization(op model.Operation, app model.App, guard *operationFinalizationGuard) error {
@@ -27,19 +26,13 @@ func validateOperationFinalization(op model.Operation, app model.App, guard *ope
 		return nil
 	}
 	expected := guard.Operation
-	if guard.PendingSnapshotOnly {
-		if !operationexecution.SamePendingSnapshot(op, expected) {
-			return ErrConflict
-		}
-		return nil
-	}
 	if !operationexecution.OwnsAttempt(expected, op) {
 		return ErrConflict
 	}
-	if !guard.AttemptOnly && (!finalizationIntentEqual(op.DesiredSpec, expected.DesiredSpec) ||
+	if !finalizationIntentEqual(op.DesiredSpec, expected.DesiredSpec) ||
 		!finalizationIntentEqual(op.ConfigBaseSpec, expected.ConfigBaseSpec) || !finalizationIntentEqual(op.DesiredSource, expected.DesiredSource) ||
 		!finalizationIntentEqual(op.DesiredOriginSource, expected.DesiredOriginSource) ||
-		!finalizationIntentEqual(op.StorageUnmount, expected.StorageUnmount)) {
+		!finalizationIntentEqual(op.StorageUnmount, expected.StorageUnmount) {
 		return ErrConflict
 	}
 	if previous := guard.App; previous != nil && (!finalizationIntentEqual(app.Spec, previous.Spec) ||
@@ -85,9 +78,6 @@ func operationOnlyChangesRolloutConstraints(app model.App, op model.Operation) b
 func (s *Store) CompleteManagedOperationGuarded(expected model.Operation, expectedApp *model.App, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource) (model.Operation, error) {
 	return s.completeOperationGuarded(expected.ID, "", manifestPath, message, desiredSpec, desiredSource, desiredOriginSource, &operationFinalizationGuard{Operation: expected, App: expectedApp})
 }
-func (s *Store) FailManagedOperationGuarded(expected model.Operation, message string) (model.Operation, error) {
-	return s.failOperationGuarded(expected.ID, message, &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
-}
 
 // RequeueManagedOperationGuarded prevents a worker that lost leadership from
 // requeueing a newer execution attempt after the next leader has claimed it.
@@ -115,7 +105,7 @@ func (s *Store) RecordManagedOperationStage(ctx context.Context, expected model.
 	if expected.WaitReason != model.WaitCanonicalEdge || expected.Status != model.OperationStatusRunning {
 		return ErrInvalidInput
 	}
-	wait, err := operationread.MarshalWait(expected)
+	wait, err := operationread.MarshalControllerState(expected)
 	if err != nil {
 		return err
 	}

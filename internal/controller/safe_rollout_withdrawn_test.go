@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
-	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -24,7 +24,7 @@ func (q *unhealthyRetirementMetrics) QueryReleaseGateMetrics(context.Context, st
 var _ releaseflow.ReleaseGateMetricsQuerier = (*unhealthyRetirementMetrics)(nil)
 
 func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *testing.T) {
-	st, previous, candidate, op := newSafeRolloutTestState(t)
+	st, previous, candidate, op := newRunningSafeRolloutTestState(t)
 	s := &Service{Store: st}
 	s.Config.KubectlApply = true
 	s.newKubeClient = func(string) (*kubeClient, error) {
@@ -33,9 +33,6 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 	}
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
-		t.Fatal("claim", err)
-	}
 	state.Candidate.DeploymentName, state.Candidate.ServiceName = "independent", "independent"
 	state.Candidate, err = st.UpdateAppRelease(state.Candidate)
 	mustNoErr(t, err)
@@ -43,9 +40,15 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 	mustNoErr(t, err)
 	mustNoErr(t, s.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate could not be scheduled"))
 	failed, err := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	testkit.Require(t, !(err != nil || failed.Status != model.AppReleaseStatusFailed), "abort did not persist failed release", err)
+	mustNoErr(t, err)
+	if failed.Status != model.AppReleaseStatusFailed {
+		t.Fatalf("aborted candidate status = %s", failed.Status)
+	}
 	policy, err := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	testkit.Require(t, !(err != nil || policy.StableReleaseID != state.StableRelease.ID || policy.CandidateReleaseID != ""), "abort lost stable traffic", err)
+	mustNoErr(t, err)
+	if policy.StableReleaseID != state.StableRelease.ID || policy.CandidateReleaseID != "" {
+		t.Fatalf("abort did not preserve stable traffic: %+v", policy)
+	}
 }
 
 func TestWithdrawnRetirementDoesNotDependOnServingBusinessHealth(t *testing.T) {
@@ -93,7 +96,7 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 					if scenario == "policy_changed" && captures == 4 {
 						policy, _ := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 						policy.Mode, policy.CandidateReleaseID, policy.StableWeight, policy.CandidateWeight = model.AppTrafficModeCanary, old.ID, 99, 1
-						_, _ = s.Store.UpsertAppTrafficPolicy(policy)
+						_, _ = storetest.SetTraffic(s.Store, policy)
 					}
 				}
 				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/replicasets/revision") {

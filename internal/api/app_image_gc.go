@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/kubestatus"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,7 +55,7 @@ func (s *Server) requestAppImageRegistryGarbageCollect(ctx context.Context, reas
 		lease.Annotations[appImageRegistryGCRequestedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
 		lease.Annotations[appImageRegistryGCRequestReasonAnnotation] = truncateAppImageGCReason(reason, 240)
 		if err := client.doJSONWithBody(ctx, http.MethodPut, apiPath, lease, nil); err != nil {
-			if strings.Contains(err.Error(), "status=409") {
+			if kubestatus.Code(err) == http.StatusConflict {
 				continue
 			}
 			return fmt.Errorf("update registry GC lease: %w", err)

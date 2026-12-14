@@ -36,7 +36,7 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			if tc.status == model.OperationStatusCompleted {
 				_, err = storetest.Complete(s, op.ID, "manifest", "complete")
 			} else {
-				_, err = s.FailOperation(op.ID, "failed")
+				_, err = queuetest.FailCurrent(s, op.ID, "failed")
 			}
 			mustNoErr(t, err)
 			now := time.Now()

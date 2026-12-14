@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
+	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 )
 
@@ -166,35 +167,14 @@ func gitHubSourceSyncRetryDelay(baseDelay, maxDelay time.Duration, consecutiveFa
 }
 
 func classifyGitHubSourceSyncError(err error) gitHubSourceSyncErrorClass {
-	message := strings.ToLower(strings.TrimSpace(fmt.Sprint(err)))
-	switch {
-	case strings.Contains(message, "branch ") && strings.Contains(message, " was not found"):
-		return gitHubSourceSyncErrorClass{Code: "branch_not_found", NeedsUserAction: true}
-	case strings.Contains(message, "invalid github repository url"):
-		return gitHubSourceSyncErrorClass{Code: "invalid_repo_url", NeedsUserAction: true}
-	case strings.Contains(message, "could not read username") ||
-		strings.Contains(message, "authentication failed") ||
-		strings.Contains(message, "permission denied") ||
-		strings.Contains(message, "support for password authentication was removed"):
-		return gitHubSourceSyncErrorClass{Code: "auth_required", NeedsUserAction: true}
-	case strings.Contains(message, "repository not found") ||
-		strings.Contains(message, "not found"):
-		return gitHubSourceSyncErrorClass{Code: "repo_not_found", NeedsUserAction: true}
-	case strings.Contains(message, "rate limit"):
-		return gitHubSourceSyncErrorClass{Code: "rate_limited"}
-	case errors.Is(err, context.DeadlineExceeded) ||
-		strings.Contains(message, "context deadline exceeded") ||
-		strings.Contains(message, "operation timed out") ||
-		strings.Contains(message, "i/o timeout"):
-		return gitHubSourceSyncErrorClass{Code: "timeout"}
-	case strings.Contains(message, "could not resolve host") ||
-		strings.Contains(message, "connection refused") ||
-		strings.Contains(message, "connection reset") ||
-		strings.Contains(message, "temporary failure"):
-		return gitHubSourceSyncErrorClass{Code: "network"}
-	default:
-		return gitHubSourceSyncErrorClass{Code: "unknown"}
+	var sourceError *sourceimport.GitHubHeadError
+	if errors.As(err, &sourceError) {
+		return gitHubSourceSyncErrorClass{Code: sourceError.Code, NeedsUserAction: sourceError.NeedsUserAction}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return gitHubSourceSyncErrorClass{Code: "timeout"}
+	}
+	return gitHubSourceSyncErrorClass{Code: "unknown"}
 }
 
 func sanitizeGitHubSourceSyncError(err error) string {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
@@ -145,7 +146,7 @@ func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {
 	mustNoErr(t, err)
 	// Keep the original request as the history cursor, without leaving
 	// an earlier pending operation in front of the deployments under test.
-	if _, err := st.FailOperation(stale.ID, "historical request"); err != nil {
+	if _, err := queuetest.FailCurrent(st, stale.ID, "historical request"); err != nil {
 		t.Fatal(err)
 	}
 	live := app.Spec
