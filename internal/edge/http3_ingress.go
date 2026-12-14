@@ -517,6 +517,17 @@ func (g *http3Ingress) server() *http3.Server {
 
 // RunHTTP3Ingress is a separate, read-only role. No route-reader, API
 // credentials, signing authority, admin listener or writable host directory.
+// The Worker host port can lag a new Pod's process startup. Recheck that
+// read-only proof promptly, without retrying any client traffic. On success
+// allow time for a fresh proof before the current one expires.
+func nextHTTP3Check(validFor, previousDelay time.Duration) time.Duration {
+	const interval = 15 * time.Second
+	if validFor > 0 {
+		return min(interval, max(time.Second, validFor/2))
+	}
+	return min(interval, max(time.Second, 2*previousDelay))
+}
+
 func RunHTTP3Ingress(ctx context.Context) error {
 	g := &http3Ingress{name: os.Getenv("FUGUE_HTTP3_NAME"), node: os.Getenv("FUGUE_HTTP3_NODE"),
 		activationFile: "/activation/activation.json", certDir: "/tls"}
@@ -553,16 +564,25 @@ func RunHTTP3Ingress(ctx context.Context) error {
 	defer ticker.Stop()
 	var next time.Time
 	var observed uint64
+	var retry time.Duration
 	for {
-		// A new generation gets an immediate check. A failed proof for an
-		// unchanged selection retains the normal refresh interval.
 		live, _, _ := edgegroupfront.ReadActivationState(g.activationFile)
-		if live.Generation != observed || !time.Now().Before(next) {
+		if live.Generation != observed {
 			observed = live.Generation
+			next, retry = time.Time{}, 0
+		}
+		if !time.Now().Before(next) {
 			if err := g.refresh(ctx); err != nil {
 				log.Printf("HTTP/3 readiness withheld: %v", err)
 			}
-			next = time.Now().Add(15 * time.Second)
+			now := time.Now()
+			if proof := g.current(g.name); proof != nil {
+				retry = 0
+				next = now.Add(nextHTTP3Check(proof.until.Sub(now), 0))
+			} else {
+				retry = nextHTTP3Check(0, retry)
+				next = now.Add(retry)
+			}
 		}
 		select {
 		case <-ctx.Done():

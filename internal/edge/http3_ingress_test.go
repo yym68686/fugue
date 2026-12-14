@@ -44,6 +44,21 @@ func ingressFixture(t *testing.T, host, cert, key string) *http3Ingress {
 	return &http3Ingress{name: host, node: "edge-one", activationFile: file, certDir: dir, nodeIP: netip.MustParseAddr("127.0.0.1"), expected: state.Current, roots: roots}
 }
 
+func TestHTTP3IngressProofRefreshSchedule(t *testing.T) {
+	var delay time.Duration
+	for _, seconds := range []time.Duration{1, 2, 4, 8, 15, 15} {
+		delay = nextHTTP3Check(0, delay)
+		if delay != seconds*time.Second {
+			t.Fatalf("unavailable Worker recheck after %v, want %ds", delay, seconds)
+		}
+	}
+	for ttl, want := range map[time.Duration]time.Duration{45: 15, 10: 5, 1: 1} {
+		if got := nextHTTP3Check(ttl*time.Second, delay); got != want*time.Second {
+			t.Fatalf("proof valid for %ds scheduled after %v, want %ds", ttl, got, want)
+		}
+	}
+}
+
 func TestHTTP3IngressFollowsMonotonicWorkerActivation(t *testing.T) {
 	cert, key := testCaddyTLSKeyPair(t, "app.example.test")
 	g := ingressFixture(t, "app.example.test", cert, key)
