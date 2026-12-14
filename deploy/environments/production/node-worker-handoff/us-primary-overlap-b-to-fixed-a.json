@@ -21,22 +21,23 @@
   "guardian": {
     "deployment": "fugue-release-guardian",
     "proberDeployment": "fugue-release-canary-prober",
-    "source": "5c456141a58cc8fde2e1f2d889522ce0ffc4d571",
-    "imageDigest": "sha256:8ae2784f09018da57776ad5eaedaaf1dddd20646ca06c499457df44898a69b66"
+    "source": "ea1a9585cfc53bd2adf229860edacfc04ccc1381",
+    "imageDigest": "sha256:1f5b1121170599991b9cfb3a8188cabb9e09c0933c3996455b491656c072c3ff"
   },
   "expected": {
     "schema": "edge-front-group-activation/v1",
     "edge_group_id": "edge-group-country-us",
-    "generation": 924,
+    "generation": 926,
     "active_slot": "b",
     "previous_slot": "a",
     "bundle_generation": "edgegroupbundle_b74e7d904634bb65cda9bb4b9e6d6d992421fef0317ddc3a6a80d08af14c4b07.p69885.r185",
     "worker_source_commit": "46c265262b8a37d3c3ac28092255269d33494c35",
     "worker_image_digest": "sha256:23e80b97a20a73617b605a465a35789f9e2f398560f301dc25ef43200d55d2e1",
     "authority": "edge-control",
-    "operation": "promote",
-    "reason": "advance node Worker using journal sha256:77b090099729e7a6bb745f633c89ff906d0d422c496854683cc84d139c1ee3e1",
-    "updated_at": "2026-12-07T01:37:18.456312165Z"
+    "operation": "rollback",
+    "rollback_of_generation": 925,
+    "reason": "restore node Worker using journal sha256:a7d35cd68321789a92de4aa57165123d312a53aa39cf121aa30902ba0bdbefb2",
+    "updated_at": "2026-12-14T01:48:59.901721118Z"
   },
   "candidate": {
     "daemonSet": "fugue-edge-worker-us-primary-fixed-a",
@@ -45,7 +46,7 @@
     "source": "83ea93cc699e134db9d9035e86a57e7ee1d795b3",
     "imageDigest": "sha256:6ade17ef3a2169a8e87f7c7f5ba5ffab93bb3bc6524ed7fd60fbbdb57a60a15e",
     "releaseDigest": "sha256:f0ac852d79e645634df2a3cf80115826791e63553b4dd68b874065cdf69ccb63",
-    "bundleGeneration": "edgegroupbundle_94e0a38a2454c1d792dce972bf7c50486527335029fda0cc5bad807e6add39c0.p75178.r185"
+    "bundleGeneration": "edgegroupbundle_65f14e37b21c517bb0bd4b61274b63a7ee9769f0564d3b35173a7061c805657c.p75199.r185"
   },
   "probe": {
     "host": "edge-observe-canary-0731-1333.fugue.pro",
