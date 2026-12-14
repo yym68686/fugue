@@ -2364,11 +2364,13 @@ jobs:
           set -euo pipefail
           [[ "$CONFIG" =~ ^deploy/environments/production/routing-dynamic-quality/[a-z0-9][a-z0-9-]*\.json$ ]]
           git fetch origin main
-          if git diff --quiet HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml cmd/fugue-offline-preview internal/platformproducer internal/platformconfig internal/model go.mod go.sum scripts/configure_edge_offline.py scripts/configure_dynamic_quality.py scripts/test_configure_dynamic_quality.py scripts/dns_availability_recovery.py scripts/test_dns_availability_recovery.py scripts/configure_business_exploration.py scripts/test_configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py scripts/observe_front_candidate.py scripts/stage_dns_authority_transition.py; then
-            python3 -m unittest scripts.test_configure_dynamic_quality scripts.test_configure_business_exploration scripts.test_dns_availability_recovery scripts.test_stage_dns_authority_transition
-            python3 -m scripts.configure_dynamic_quality "$CONFIG" --validate-only
-            echo 'selected=true' >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml cmd/fugue-offline-preview internal/platformproducer internal/platformconfig internal/model go.mod go.sum scripts/configure_edge_offline.py scripts/configure_dynamic_quality.py scripts/test_configure_dynamic_quality.py scripts/dns_availability_recovery.py scripts/test_dns_availability_recovery.py scripts/configure_business_exploration.py scripts/test_configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py scripts/observe_front_candidate.py scripts/stage_dns_authority_transition.py; then
+            echo "::error title=Superseded routing configuration::Declaration, workflow, or a release dependency changed since checkout. No routing policy was published."
+            exit 1
           fi
+          python3 -m unittest scripts.test_configure_dynamic_quality scripts.test_configure_business_exploration scripts.test_dns_availability_recovery scripts.test_stage_dns_authority_transition
+          python3 -m scripts.configure_dynamic_quality "$CONFIG" --validate-only
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Apply independent fenced producer configuration
         if: steps.configuration.outputs.selected == 'true'
         env:

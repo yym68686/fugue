@@ -93,17 +93,40 @@ def check_delta(previous, successor, hostname):
         raise ValueError("transition may only add the declared hostname without changing existing policy")
 
 
+class BaselinePending(ValueError):
+    """The selected publication has not settled yet."""
+
+
+class BaselineChanged(BaselinePending):
+    """The selection advanced between reads, invalidating pinned previews."""
+
+
+def verified_lkg(full, producer_release_id, api):
+    release = full["release"]
+    artifact = full["artifact"]
+    if (artifact.get("content", {}).get("publication_role")
+            or artifact.get("metadata", {}).get("producer_policy_release_id") != producer_release_id
+            or release.get("released_by_type") != "bootstrap"
+            or release.get("released_by_id") != "platform-config-producer"):
+        raise ValueError("full publication does not belong to the declared producer")
+    if release.get("verification_state") == "serving_unverified":
+        raise BaselinePending("full publication is awaiting verification")
+    if release.get("verification_state") != "verified" or release.get("verified_lkg_generation") != artifact["generation"]:
+        raise ValueError("baseline is not the predecessor's verified producer publication")
+    lkg = api("GET", "/v1/admin/artifacts/" + full["artifact"]["id"] + "/lkg").get("lkg", {})
+    if lkg.get("artifact_id") != full["artifact"]["id"] or lkg.get("content_hash") != full["artifact"]["content_hash"] or lkg.get("scope_key") != "global" or lkg.get("artifact_kind") != "release_set" or lkg.get("verified_by_release_id") != release["id"] or timestamp(lkg["expires_at"]) <= now():
+        raise ValueError("exact unexpired positive LKG required")
+    return lkg
+
+
 def baseline(config, api):
     precondition = config["precondition"]
     full = selected(api, "global", "full", "release_set")
-    if authority_identity(full) != precondition["serving_full"] or full["artifact"].get("content", {}).get("publication_role"):
-        raise ValueError("serving full publication changed")
-    release = full["release"]
-    if release.get("verification_state") != "verified" or release.get("verified_lkg_generation") != full["artifact"]["generation"] or release.get("released_by_type") != "bootstrap" or release.get("released_by_id") != "platform-config-producer" or full["artifact"].get("metadata", {}).get("producer_policy_release_id") != precondition["previous_policy"]["release_id"]:
-        raise ValueError("baseline is not the predecessor's verified producer publication")
-    lkg = api("GET", "/v1/admin/artifacts/" + full["artifact"]["id"] + "/lkg").get("lkg", {})
-    if lkg.get("artifact_id") != full["artifact"]["id"] or lkg.get("content_hash") != full["artifact"]["content_hash"] or lkg.get("scope_key") != "global" or lkg.get("artifact_kind") != "release_set" or lkg.get("verified_by_release_id") != release["id"] or lkg.get("verification_evidence_hash") != precondition["verification_evidence_hash"] or timestamp(lkg["expires_at"]) <= now():
-        raise ValueError("exact unexpired positive LKG required")
+    if authority_identity(full) != precondition["serving_full"]:
+        raise BaselineChanged("serving full publication changed")
+    lkg = verified_lkg(full, precondition["previous_policy"]["release_id"], api)
+    if lkg.get("verification_evidence_hash") != precondition["verification_evidence_hash"]:
+        raise BaselinePending("exact unexpired positive LKG required")
     return full
 
 
@@ -113,15 +136,14 @@ def resolve_baseline(config, api):
     full = selected(api, "global", "full", "release_set")
     reference = authority_identity(full)
     declared = config["precondition"]["serving_full"]
-    if (reference != declared and reference["fencing_token"] <= declared["fencing_token"]) or full["artifact"].get("metadata", {}).get("producer_policy_release_id") != config["precondition"]["previous_policy"]["release_id"]:
-        raise ValueError("renewed baseline changed the declared producer or regressed its fence")
-    lkg = api("GET", "/v1/admin/artifacts/" + full["artifact"]["id"] + "/lkg").get("lkg", {})
+    if reference != declared and reference["fencing_token"] <= declared["fencing_token"]:
+        raise ValueError("renewed baseline regressed its fence")
+    lkg = verified_lkg(full, config["precondition"]["previous_policy"]["release_id"], api)
     evidence_hash = lkg.get("verification_evidence_hash", "")
     if not DIGEST.fullmatch(evidence_hash):
         raise ValueError("renewed baseline lacks verified LKG evidence")
     resolved = copy.deepcopy(config)
     resolved["precondition"].update(serving_full=reference, verification_evidence_hash=evidence_hash)
-    baseline(resolved, api)
     return resolved
 
 

@@ -14,7 +14,7 @@ from scripts.bootstrap_cell_producer import authority_identity, digest, ensure_i
 from scripts.observe_front_candidate import now, timestamp
 from scripts.publish_agent_edge_shadow import API, ArtifactHTTPError, ArtifactTransportError, canonical
 from scripts.reconfigure_cell_producer import DIGEST, IDENTITY, validate_ref
-from scripts.reconfigure_physical_dns import POLICY_FIELDS, SCOPE, baseline, bounded_json, resolve_baseline, network_policy_fields, validate_runtime_summary
+from scripts.reconfigure_physical_dns import POLICY_FIELDS, SCOPE, BaselineChanged, BaselinePending, baseline, bounded_json, resolve_baseline, network_policy_fields, validate_runtime_summary
 from scripts.configure_business_exploration import BusinessBaselineChanged, check_business_delta, check_business_retirement, resolve_business_anchors, validate_business_preview, validate_business_retirement, validate_business_retirement_preview, validate_business_routes
 
 
@@ -331,10 +331,8 @@ def publish_once(config, api, save):
     if config.get("business_anchor_mode") == "latest_verified_same_baseline":
         try:
             baseline(config, api)
-        except ValueError as error:
-            if str(error) == "serving full publication changed":
-                raise BusinessBaselineChanged("business baseline advanced during preview") from error
-            raise
+        except BaselineChanged as error:
+            raise BusinessBaselineChanged("business baseline advanced during preview") from error
     else:
         config = wait_verified_baseline(config, api)
     precondition = config["precondition"]
@@ -359,20 +357,21 @@ def wait_verified_baseline(config, api):
         config = dns_availability_recovery.resolve_baseline(config, api)
         dns_availability_recovery.baseline(config, api)
         return config
-    transient = {"baseline is not the predecessor's verified producer publication", "serving full publication changed", "exact unexpired positive LKG required", "a newer gray publication is still in progress"}
-    for attempt in range(25):
+    # Allow both gray rollout and full verification to finish. Only the
+    # same producer may advance, and every observation rechecks the fence.
+    waits = 18 if config.get("baseline_mode") == "latest_verified_same_policy" else 0
+    for attempt in range(waits + 1):
         try:
             resolved = resolve_baseline(config, api)
             full = baseline(resolved, api)
             gray = selected(api, "global", "gray", "release_set").get("release")
             if gray and gray.get("verification_state") != "failed" and timestamp(gray["released_at"]) > timestamp(full["release"]["released_at"]):
-                raise ValueError("a newer gray publication is still in progress")
+                raise BaselinePending("a newer gray publication is still in progress")
             return resolved
-        except ValueError as error:
-            if config.get("baseline_mode") != "latest_verified_same_policy" or str(error) not in transient or attempt == 24:
+        except BaselinePending:
+            if attempt == waits:
                 raise
-            time.sleep(10)
-    raise ValueError("verified producer baseline did not settle")
+            time.sleep(30)
 
 
 def main():

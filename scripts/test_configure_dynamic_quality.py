@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import configure_dynamic_quality as quality
-from scripts.test_reconfigure_physical_dns import fixture as physical_fixture
+from scripts.test_reconfigure_physical_dns import Ledger, fixture as physical_fixture
 
 
 def fixture():
@@ -325,16 +325,55 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
             config['api_connect_address'] = value
             with self.subTest(value=value), self.assertRaises(ValueError): quality.validate(config)
 
-    def test_configuration_waits_only_for_verified_same_producer_baseline(self):
+    def test_gray_then_new_same_producer_full_can_finish_before_activation(self):
+        config, old, source = physical_fixture()
+        config["baseline_mode"] = "latest_verified_same_policy"
+        ledger = Ledger(config, old, source)
+        full = ledger.authorities[("release_set", "global", "full")]
+        release = full["release"]
+        release["released_at"] = "2020-01-01T00:00:00Z"
+        gray = {"release": {"released_at": "2020-01-01T00:01:00Z", "verification_state": "serving_unverified"}}
+        elapsed = 0
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            if elapsed == 330:
+                release.update(id="next-full", fencing_token=release["fencing_token"] + 1,
+                               released_at="2020-01-01T00:06:30Z", verification_state="serving_unverified")
+                ledger.lkg = None
+            if elapsed == 480:
+                release["verification_state"] = "verified"
+                ledger.lkg = dict(previous_lkg, verified_by_release_id="next-full")
+
+        previous_lkg = ledger.lkg
+        with patch.object(quality, "selected", return_value=gray), patch.object(quality.time, "sleep", advance):
+            result = quality.wait_verified_baseline(config, ledger)
+        self.assertEqual(elapsed, 480)
+        self.assertEqual(result["precondition"]["serving_full"]["release_id"], "next-full")
+        self.assertEqual(result["precondition"]["previous_policy"], config["precondition"]["previous_policy"])
+
+    def test_configuration_wait_is_bounded_and_only_for_structured_pending_state(self):
         config, _ = fixture()
-        resolved = copy.deepcopy(config)
-        resolved["precondition"]["serving_full"]["fencing_token"] += 2
-        with patch.object(quality, "resolve_baseline", side_effect=[ValueError("baseline is not the predecessor's verified producer publication"), resolved]), patch.object(quality, "baseline"), patch.object(quality, "selected", return_value={}), patch.object(quality.time, "sleep") as wait:
-            self.assertEqual(quality.wait_verified_baseline(config, None), resolved)
-            wait.assert_called_once_with(10)
-        with patch.object(quality, "resolve_baseline", side_effect=ValueError("renewed baseline changed the declared producer or regressed its fence")), patch.object(quality.time, "sleep") as wait:
+        with patch.object(quality, "resolve_baseline", side_effect=quality.BaselinePending("pending")), patch.object(quality.time, "sleep") as wait:
+            with self.assertRaises(quality.BaselinePending):
+                quality.wait_verified_baseline(config, None)
+            self.assertEqual(wait.call_count, 18)
+        with patch.object(quality, "resolve_baseline", side_effect=ValueError("a newer gray publication is still in progress")), patch.object(quality.time, "sleep") as wait:
             with self.assertRaises(ValueError):
                 quality.wait_verified_baseline(config, None)
+            wait.assert_not_called()
+
+    def test_pending_publication_cannot_change_producer(self):
+        config, old, source = physical_fixture()
+        config["baseline_mode"] = "latest_verified_same_policy"
+        ledger = Ledger(config, old, source)
+        full = ledger.authorities[("release_set", "global", "full")]
+        full["release"]["verification_state"] = "serving_unverified"
+        full["artifact"]["metadata"]["producer_policy_release_id"] = "different"
+        with patch.object(quality.time, "sleep") as wait:
+            with self.assertRaisesRegex(ValueError, "does not belong to the declared producer"):
+                quality.wait_verified_baseline(config, ledger)
             wait.assert_not_called()
 
     def test_configuration_waits_for_newer_gray_without_bypassing_failed_or_declared_guards(self):
@@ -343,7 +382,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         gray = {'release': {'released_at': '2020-01-01T00:01:00Z', 'verification_state': 'serving_unverified'}}
         with patch.object(quality, 'resolve_baseline', return_value=config), patch.object(quality, 'baseline', return_value=full), patch.object(quality, 'selected', side_effect=[gray, {}]), patch.object(quality.time, 'sleep') as wait:
             self.assertEqual(quality.wait_verified_baseline(config, None), config)
-            wait.assert_called_once_with(10)
+            wait.assert_called_once_with(30)
         gray['release']['verification_state'] = 'failed'
         with patch.object(quality, 'resolve_baseline', return_value=config), patch.object(quality, 'baseline', return_value=full), patch.object(quality, 'selected', return_value=gray), patch.object(quality.time, 'sleep') as wait:
             quality.wait_verified_baseline(config, None)
