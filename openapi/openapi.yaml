@@ -6930,6 +6930,38 @@ paths:
                 $ref: "#/components/schemas/RevokeNodeKeyResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/cluster/network:
+    get:
+      operationId: getClusterNetworkQuality
+      summary: Read cluster network observations
+      description: >-
+        Platform administrators only. Returns a bounded read-only snapshot for all
+        nodes or a single node with diagnostic series. Does not change DNS,
+        routes, policies or admission. Missing measurements are unknown. Times
+        are UTC, rates are fractions, throughputs are bytes per second and
+        interface bandwidth is bits per second.
+      tags: [Admin]
+      x-fugue-handler: handleGetClusterNetworkQuality
+      security: [{BearerAuth: []}]
+      parameters:
+        - in: query
+          name: window
+          schema: {type: string, enum: [15m, 1h, 6h, 24h, 7d], default: 15m}
+        - in: query
+          name: node
+          schema: {type: string, minLength: 1, maxLength: 253}
+        - in: query
+          name: stall_ms
+          description: A measured maximum read gap strictly above this value counts as stalled.
+          schema: {type: integer, minimum: 1000, maximum: 29999, default: 5000}
+      responses:
+        '200':
+          description: Observations with independent source availability
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClusterNetworkQuality'}
+        default:
+          $ref: '#/components/responses/ErrorResponse'
   /v1/cluster/nodes:
     get:
       operationId: listClusterNodes
@@ -32560,6 +32592,151 @@ components:
           type: string
         error_message:
           type: string
+    ClusterNetworkQuality:
+      type: object
+      additionalProperties: false
+      required: [generated_at, since, step_seconds, stall_ms, unavailable, summary, nodes]
+      properties:
+        generated_at: {type: string, format: date-time}
+        since: {type: string, format: date-time}
+        step_seconds: {type: integer}
+        stall_ms: {type: integer}
+        unavailable: {type: array, items: {type: string}}
+        summary: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
+        nodes: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkNode'}}
+    ClusterNetworkNode:
+      type: object
+      additionalProperties: false
+      required: [name, metrics]
+      properties:
+        name: {type: string}
+        metrics: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
+        series: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkBucket'}}
+        sizes: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkBucket'}}
+        protocols: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkProtocol'}}
+        peers: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkPeer'}}
+        slow: {type: array, items: {$ref: '#/components/schemas/ClusterNetworkCause'}}
+        interface: {type: string}
+        requests_since: {type: string, format: date-time, description: First observed external request in this window}
+    ClusterNetworkMetric:
+      type: object
+      additionalProperties: false
+      required: [value, samples, observed_at]
+      properties:
+        value: {type: number, minimum: 0}
+        samples: {type: integer, minimum: 1}
+        observed_at: {type: string, format: date-time}
+    ClusterNetworkMetrics:
+      type: object
+      additionalProperties: false
+      description: >-
+        Sample count is metric-specific. Delivery uses qualified public TCP
+        windows. Retransmission is segment-weighted over measured deltas.
+        Upload timing uses individual request observations. Origin wait includes
+        service processing. No metric authorizes a routing change.
+      properties:
+        rtt_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        jitter_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        retransmission_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        delivery_bytes_sec: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        upload_bytes_sec: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        read_p50_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        read_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        read_p99_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        gap_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        stall_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        inbound_bps: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        outbound_bps: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        incomplete_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        cancel_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        write_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        dispatch_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        file_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        connect_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        origin_write_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        origin_wait_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        connect_failure_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        rejected_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        dns_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        origin_ttfb_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        failure_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        share: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        active_connections: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        listener_responses: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        listener_forward_errors: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        listener_active_requests: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        handshake_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        connection_failure_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        public_queue_bytes: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        internal_queue_bytes: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        internal_rtt_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        rto_count: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        slow_uploads: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        slow_downloads: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        today_rx_bytes: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        today_tx_bytes: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        month_bytes: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        utilization_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        errors: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        drops: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        tcp_connections: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        mesh_rtt_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+    ClusterNetworkBucket:
+      type: object
+      additionalProperties: false
+      required: [key, metrics]
+      properties:
+        key: {type: string, description: 'UTC bucket start or request size band'}
+        metrics: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
+        stalls: {type: array, minItems: 4, maxItems: 4, items: {type: integer, minimum: 0}, description: 'Counts below 1s, through stall_ms, above stall_ms but below 30s, and at least 30s'}
+    ClusterNetworkProtocol:
+      type: object
+      additionalProperties: false
+      required: [protocol, metrics]
+      properties:
+        protocol: {type: string, enum: [h2, h3]}
+        metrics: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
+        configured: {type: boolean}
+        ready: {type: boolean, description: Readiness of the pod selected by the public service}
+        listening: {type: boolean, description: Positive evidence from successful protocol negotiation at the public service address}
+        reachable: {type: boolean}
+        alt_svc: {type: boolean, description: Whether the verified HTTP/2 route proof advertises HTTP/3}
+        observed_at: {type: string, format: date-time}
+        requests: {type: integer, minimum: 0, description: External requests with this protocol at the Worker during the selected window}
+    ClusterNetworkPeer:
+      type: object
+      additionalProperties: false
+      description: Public peer network only. The peer may be a proxy.
+      required: [network, connections, total, metrics]
+      properties:
+        network: {type: string}
+        region: {type: string}
+        connections: {type: integer}
+        total: {type: integer}
+        metrics: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
+    ClusterNetworkCause:
+      type: object
+      additionalProperties: false
+      required: [cause, count, examples]
+      properties:
+        cause: {type: string, enum: [dispatch, disk, origin_wait, origin_connect, origin_write, response_write, read_gap, internal, shared_flow, unknown]}
+        count: {type: integer, minimum: 1}
+        examples: {type: array, maxItems: 5, items: {$ref: '#/components/schemas/ClusterNetworkExample'}}
+    ClusterNetworkExample:
+      type: object
+      additionalProperties: false
+      required: [id, duration_ms]
+      properties:
+        id: {type: string, description: Irreversibly hashed request identifier}
+        duration_ms: {type: integer}
+        read_ms: {type: integer}
+        gap_ms: {type: integer}
+        write_ms: {type: integer}
+        dispatch_ms: {type: integer}
+        file_ms: {type: integer}
+        connect_ms: {type: integer}
+        origin_write_ms: {type: integer}
+        origin_wait_ms: {type: integer}
     ClusterNodeListResponse:
       type: object
       additionalProperties: false

@@ -173,6 +173,7 @@ var (
 	opListAutomationPolicies                     = openAPIEndpoint{Method: "GET", Path: "/v1/admin/automations", Field: ""}
 	opGetAutomationPolicy                        = openAPIEndpoint{Method: "GET", Path: "/v1/admin/automations/{policy_id}", Field: "policy"}
 	opGetAdminBackupStatus                       = openAPIEndpoint{Method: "GET", Path: "/v1/admin/backups/status", Field: ""}
+	opGetClusterNetworkQuality                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/cluster/network", Field: ""}
 	opPromoteControlPlaneStore                   = openAPIEndpoint{Method: "POST", Path: "/v1/admin/control-plane/store/promote", Field: ""}
 	opGetControlPlaneStoreStatus                 = openAPIEndpoint{Method: "GET", Path: "/v1/admin/control-plane/store/status", Field: "status"}
 	opListPlatformDiagnosticProbes               = openAPIEndpoint{Method: "GET", Path: "/v1/admin/diagnostics/probes", Field: ""}

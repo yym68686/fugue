@@ -50,3 +50,7 @@ func (s *Store) ListEdgeClientProbeReports(ctx context.Context, hostname string,
 func (s *Store) LatestClientProbeTimes(ctx context.Context, since, now time.Time) (map[string]time.Time, error) {
 	return s.edgeNetwork().LatestClientProbeTimes(ctx, since, now)
 }
+
+func (s *Store) EdgeServiceRTT(ctx context.Context, edge string, since, before time.Time) (float64, int, time.Time, error) {
+	return s.edgeNetwork().ServiceRTT(ctx, edge, since, before)
+}
