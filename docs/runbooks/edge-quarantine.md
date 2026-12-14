@@ -8,14 +8,27 @@ it is unhealthy, draining, route-not-ready, TLS-not-ready, or node-quarantined.
 ## Read-Only Diagnosis
 
 ```bash
-fugue admin edge nodes --json
-fugue admin edge quality-shadow capture <hostname> --dns-node-id <dns-node-id> --json
+fugue admin edge nodes ls --json
+fugue admin edge quality-shadow capture "$host" --traffic-class "$class" --path-prefix "$prefix" --dns-node-id "$dns_node" --json
 fugue admin traffic-safety explain <hostname> --json
 fugue admin robustness status --json
 ```
 
 Confirm the `edge_id`, `edge_group_id`, route generation, TLS state, Caddy route
 count, and quarantine reason.
+
+For an eligible but slower route, use the exact serving traffic class and
+normalized path prefix. Save the complete capture privately and replay it
+offline with `fugue admin edge quality-shadow replay receipt.json --buckets --json`.
+This verifies the receipt and any embedded DNS answer before explaining one
+service. Inspect `result.blockers` and `result.comparisons` first. An empty
+`buckets` array means no comparison was evaluated. Each comparison lists
+completed windows newest first, with UTC bounds and an exclusive end.
+Only consecutive passing windows starting at the newest count. After the
+first failure, older windows are marked `not_evaluated`. A failure can mean
+missing evidence or insufficient advantage. Whole-window scores do not
+explain individual intervals.
+Neither capture nor replay publishes an answer.
 
 ## Safety Rules
 

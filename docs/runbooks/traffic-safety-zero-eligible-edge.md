@@ -9,8 +9,8 @@ Use this when `service.healthy_edge_count_zero` fires or
 
 ```bash
 fugue admin traffic-safety explain <hostname> --json
-fugue admin edge quality-shadow capture <hostname> --dns-node-id <dns-node-id> --json
-fugue admin edge nodes --json
+fugue admin edge quality-shadow capture "$host" --traffic-class "$class" --path-prefix "$prefix" --dns-node-id "$dns_node" --json
+fugue admin edge nodes ls --json
 ```
 
 Check service-level exclusions, edge group health, node quarantine, route

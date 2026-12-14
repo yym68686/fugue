@@ -28,7 +28,15 @@ func (c *CLI) newAdminEdgeQualityMeasureCommand() *cobra.Command {
 				RoutingAuthorized bool                          `json:"routing_authorized"`
 				Reports           []model.EdgeClientProbeReport `json:"reports"`
 				AcceptedDigests   []string                      `json:"accepted_digests"`
+				StoppedAt         string                        `json:"stopped_at,omitempty"`
 			}{Reports: []model.EdgeClientProbeReport{}, AcceptedDigests: []string{}}
+			stop := func(stage string, cause error) error {
+				result.StoppedAt = stage
+				if err := c.writeJSON(result); err != nil {
+					return fmt.Errorf("%w (writing partial measurement: %v)", cause, err)
+				}
+				return fmt.Errorf("round %d %s: %w", len(result.AcceptedDigests)+1, stage, cause)
+			}
 			var nextRound time.Time
 			for round := 0; round < rounds; round++ {
 				if round > 0 {
@@ -36,8 +44,7 @@ func (c *CLI) newAdminEdgeQualityMeasureCommand() *cobra.Command {
 					select {
 					case <-command.Context().Done():
 						timer.Stop()
-						_ = c.writeJSON(result)
-						return command.Context().Err()
+						return stop("interval", command.Context().Err())
 					case <-timer.C:
 					}
 				}
@@ -45,14 +52,12 @@ func (c *CLI) newAdminEdgeQualityMeasureCommand() *cobra.Command {
 				var plan model.EdgeClientProbePlan
 				request := model.EdgeClientProbeRequest{Hostname: args[0], Path: path, TrafficClass: trafficClass, ObserverLabel: observer}
 				if err := client.doJSONWithTimeout(http.MethodPost, "/v1/admin/edge-quality/client-probes", request, &plan, 20*time.Second); err != nil {
-					_ = c.writeJSON(result)
-					return err
+					return stop("plan", err)
 				}
 				report, err := clientmeasurement.MeasureRound(command.Context(), plan)
 				result.Reports = append(result.Reports, report)
 				if err != nil {
-					_ = c.writeJSON(result)
-					return err
+					return stop("measure", err)
 				}
 				var accepted struct {
 					Accepted          bool   `json:"accepted"`
@@ -60,15 +65,19 @@ func (c *CLI) newAdminEdgeQualityMeasureCommand() *cobra.Command {
 					ReportDigest      string `json:"report_digest"`
 				}
 				if err := client.doJSONWithTimeout(http.MethodPost, "/v1/admin/edge-quality/client-probes/report", report, &accepted, 10*time.Second); err != nil {
-					_ = c.writeJSON(result)
-					return err
+					return stop("report", err)
 				}
 				if !accepted.Accepted || accepted.RoutingAuthorized || accepted.ReportDigest == "" {
-					_ = c.writeJSON(result)
-					return fmt.Errorf("unexpected client measurement retention response")
+					return stop("report", fmt.Errorf("unexpected client measurement retention response"))
 				}
 				result.AcceptedDigests = append(result.AcceptedDigests, accepted.ReportDigest)
-				fmt.Fprintf(command.ErrOrStderr(), "Client measurement round %d/%d retained; DNS unchanged.\n", round+1, rounds)
+				failed := 0
+				for _, outcome := range report.Outcomes {
+					if outcome.Failure != "" {
+						failed++
+					}
+				}
+				fmt.Fprintf(command.ErrOrStderr(), "Client measurement round %d/%d retained with %d/%d failed probes. DNS unchanged.\n", round+1, rounds, failed, len(report.Outcomes))
 			}
 			return c.writeJSON(result)
 		}}

@@ -15,7 +15,8 @@ import (
 
 func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {
 	command := &cobra.Command{Use: "quality-shadow", Short: "Capture and replay network-only physical-edge shadow; never changes DNS"}
-	var trafficClass, scope, dnsNodeID string
+	var trafficClass, scope, dnsNodeID, pathPrefix string
+	var buckets bool
 	capture := &cobra.Command{Use: "capture <hostname>", Short: "Capture current evidence and explicit promotion blockers, not an actual DNS answer", Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
 			client, err := c.newClient()
@@ -23,6 +24,9 @@ func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {
 				return err
 			}
 			query := url.Values{"traffic_class": {trafficClass}, "scope": {scope}}
+			if command.Flags().Changed("path-prefix") {
+				query.Set("path_prefix", pathPrefix)
+			}
 			timeout := time.Duration(0)
 			if dnsNodeID != "" {
 				query.Set("dns_node_id", dnsNodeID)
@@ -38,6 +42,7 @@ func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {
 			return c.writeJSON(result)
 		}}
 	capture.Flags().StringVar(&trafficClass, "traffic-class", "", "Required explicit traffic class; never mixes streaming and static traffic")
+	capture.Flags().StringVar(&pathPrefix, "path-prefix", "", "Exact normalized serving path prefix for service-specific evidence")
 	capture.Flags().StringVar(&scope, "scope", "global", "Exact evidence scope, not a country eligibility filter")
 	capture.Flags().StringVar(&dnsNodeID, "dns-node-id", "", "Bind a replay-verified actual answer and exact route proofs from this public DNS process")
 	_ = capture.MarkFlagRequired("traffic-class")
@@ -76,11 +81,55 @@ func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.writeJSON(struct {
+			output := struct {
 				Matched bool               `json:"matched"`
 				Result  edgequality.Result `json:"result"`
-			}{true, result})
+				Buckets *[]qualityBucket   `json:"buckets,omitempty"`
+			}{Matched: true, Result: result}
+			if buckets {
+				s := receipt.Snapshot
+				if !edgequality.IsNetworkPolicy(s.Policy.Version) || len(s.ServiceReceipts) > 0 {
+					return errors.New("bucket replay requires a single network service receipt")
+				}
+				windows := qualityBuckets(s.CapturedAt, s.Policy, result.Comparisons)
+				output.Buckets = &windows
+			}
+			return c.writeJSON(output)
 		}}
+	replay.Flags().BoolVar(&buckets, "buckets", false, "Show the verified winning streak and first failed window for one network route")
 	command.AddCommand(capture, replay)
 	return command
+}
+
+type qualityBucket struct {
+	Incumbent  string    `json:"incumbent_edge_id"`
+	Challenger string    `json:"edge_id"`
+	Cohort     string    `json:"cohort"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end_exclusive"`
+	State      string    `json:"state"`
+}
+
+// Replay verifies the streak for each comparison. Evaluation stops on the
+// first failure, so earlier windows cannot be classified from the receipt.
+func qualityBuckets(at time.Time, p edgequality.Policy, comparisons []edgequality.NetworkComparison) []qualityBucket {
+	rows := []qualityBucket{}
+	width := time.Duration(p.BucketSeconds) * time.Second
+	lastEnd := time.Unix(at.Unix()/int64(p.BucketSeconds)*int64(p.BucketSeconds), 0).UTC()
+	for _, c := range comparisons {
+		end := lastEnd
+		for i := 0; i < p.RequiredBuckets; i++ {
+			state := "not_evaluated"
+			switch {
+			case i < c.SustainedBuckets:
+				state = "passed"
+			case i == c.SustainedBuckets:
+				state = "failed"
+			}
+			start := end.Add(-width)
+			rows = append(rows, qualityBucket{c.IncumbentEdgeID, c.EdgeID, c.Cohort, start, end, state})
+			end = start
+		}
+	}
+	return rows
 }
