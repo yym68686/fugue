@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-backend-admission/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-15",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-16",
   "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
   "backends": [
     {
@@ -32,7 +32,7 @@
         "name": "fugue-dns-us-e",
         "uid": "cc01882f-f230-4829-9f75-8c7717c03efb",
         "container": "dns",
-        "image": "ghcr.io/yym68686/fugue-edge@sha256:19b0dfc22cc121897ae4f01a3f2a2cfbc1ca9899cec95654bf53ed75432b689d",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:f84e8bec0c02573cb0e819723cc9af600b465ccb706ebdbd974c43a67ffbeab9",
         "role": "dns"
       },
       "selector": {
@@ -188,12 +188,12 @@
     }
   ],
   "rotation": {
-    "component": "edge-client-dns-de-g",
-    "name": "fugue-dns-de-g",
-    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:af10d715fe7b401654ddbe0131692b1daa684f34d8b83fded8090a78e14d8b5a",
+    "component": "edge-client-dns-us-e",
+    "name": "fugue-dns-us-e",
+    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:19b0dfc22cc121897ae4f01a3f2a2cfbc1ca9899cec95654bf53ed75432b689d",
     "revision": "5bfb9c84a3d7ee4e5c9afc79f0190edac9859457",
-    "receiptDigest": "sha256:fb5f697d1cab38af03b148a21b36bd17e98906b3102444ef033f79d6ea048d33",
+    "receiptDigest": "sha256:013bc97508211b0a884cfffcc2bf7dcde7bbc74d207cc2a23d3c84db28007893",
     "planDigest": "sha256:bcdc3178583b0e5a8776067acc898c3ac2213cc2be66e5f6c1ea220b5aa19f4f",
-    "generation": 16
+    "generation": 41
   }
 }
