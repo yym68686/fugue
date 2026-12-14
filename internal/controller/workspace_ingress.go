@@ -90,7 +90,7 @@ func workspaceAppIngressPolicy(namespace, controlNamespace, name string, owner *
 			{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": controlNamespace}}},
 		}}}
 		var ports []map[string]any
-		if model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec) {
+		if model.AppRequiresKubernetesService(app.Spec) {
 			for _, port := range app.Spec.Ports {
 				if port > 0 && port <= 65535 {
 					ports = append(ports, map[string]any{"protocol": "TCP", "port": port})

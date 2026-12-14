@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 func TestManagedAppLiveGuardAllowsInitialDeploymentOnlyWhenDeploymentIsAbsent(t *testing.T) {
@@ -41,6 +43,62 @@ func TestManagedAppLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testin
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{}))(t)
 	deployment := svc.zeroDowntimeManagedAppDeployment(prepared, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, zeroDowntimeDeploymentStrategyIsSafe(deployment), "expected safe RollingUpdate after preparation: %#v", deployment)
+}
+
+func TestManagedAppLiveGuardMatchesServiceRequirementForStrategyRepair(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		ports         []int
+		ssh           *model.AppSSHSpec
+		unready       bool
+		readyEndpoint bool
+		removePorts   bool
+		wantError     string
+	}{
+		{name: "ready worker without a Service"},
+		{name: "worker still needs a ready deployment", unready: true, wantError: "live deployment is not fully ready"},
+		{name: "unexpected live endpoint cannot be removed", readyEndpoint: true, wantError: "would remove a live cluster service"},
+		{name: "SSH must not mask application port removal", ports: []int{8080}, ssh: &model.AppSSHSpec{Enabled: true, TargetPort: 2222}, removePorts: true, readyEndpoint: true, wantError: "would remove a live cluster service"},
+		{name: "HTTP service without a ready endpoint", ports: []int{8080}, wantError: "live service has no ready endpoint"},
+		{name: "SSH only service with a ready endpoint", ssh: &model.AppSSHSpec{Enabled: true, TargetPort: 2222}, readyEndpoint: true},
+		{name: "SSH only service without a ready endpoint", ssh: &model.AppSSHSpec{Enabled: true, TargetPort: 2222}, wantError: "live service has no ready endpoint"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app := managedAppLiveGuardTestApp(nil)
+			app.Spec.Ports = test.ports
+			app.Spec.SSH = test.ssh
+			scheduling := runtime.SchedulingConstraints{}
+			managed := managedAppLiveGuardObject(t, app, scheduling)
+			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
+			svc := &Service{Renderer: runtime.Renderer{}}
+			live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), scheduling)
+			testkit.Require(t, found, "expected rendered deployment")
+			managedAppLiveGuardMarkReady(&live, 1)
+			if test.unready {
+				live.Status.AvailableReplicas = 0
+			}
+			live.Spec.Strategy.Type = "Recreate"
+			live.Spec.Strategy.RollingUpdate.MaxUnavailable = nil
+			live.Spec.Strategy.RollingUpdate.MaxSurge = nil
+			if test.removePorts {
+				app.Spec.Ports = nil
+			}
+			writes := 0
+			client := managedAppLiveGuardClient(t, managed, live, true, test.readyEndpoint, &writes)
+			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, scheduling)
+			if writes != 0 {
+				t.Fatalf("preflight wrote to the cluster %d times", writes)
+			}
+			if test.wantError != "" {
+				testkit.ErrContains(t, err, test.wantError)
+				return
+			}
+			testkit.NoErr(t, err)
+			if prepared.Spec.Replicas != app.Spec.Replicas || prepared.Spec.Image != app.Spec.Image || len(prepared.Spec.Ports) != 0 {
+				t.Fatalf("strategy repair changed worker intent: %+v", prepared.Spec)
+			}
+		})
+	}
 }
 
 func TestManagedAppLiveGuardAllowsTerminalUnavailableStatelessRecovery(t *testing.T) {
@@ -895,4 +953,212 @@ func TestManagedAppLiveGuardStartRequiresLiveStoppedEvidence(t *testing.T) {
 			testkit.Require(t, !(err == nil && got.Spec.Image != desired.Spec.Image), "desired image was not preserved")
 		})
 	}
+}
+
+func TestReconcileManagedAppWorkerRepairsStrategyWithoutReplacingPods(t *testing.T) {
+	db := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, db, "background tasks")
+	project := mustCreateProject(t, db, tenant.ID, "jobs", "")
+	app := testkit.Must(db.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
+		Image: "registry.example/worker:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
+	}))(t)
+	svc := &Service{Store: db}
+	managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
+	managed.Metadata.Generation = 3
+	managed.Metadata.UID = "managed-worker"
+	ns := managed.Metadata.Namespace
+	objects := svc.Renderer.BuildManagedAppChildObjectsWithPlacements(svc.Renderer.PrepareApp(app), managed.Spec.Scheduling, nil, runtime.ManagedAppOwnerReference(managed))
+	live := firstManagedAppDeploymentObject(objects, runtime.RuntimeAppResourceName(app))
+	testkit.Require(t, live != nil, "expected a Deployment for the worker")
+	meta := objectMapField(live, "metadata")
+	meta["uid"], meta["generation"] = "worker-deploy", 1
+	key := objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey]
+	testkit.Require(t, key != "", "expected an exact worker release key")
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, CurrentReleaseKey: key, ReadyReplicas: 1, DesiredReplicas: 1, ObservedGeneration: 3}
+	objectMapField(live, "spec")["strategy"] = map[string]any{"type": "Recreate"}
+	live["status"] = map[string]any{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}
+	deploymentPath := deploymentAPIPath(ns, runtime.RuntimeAppResourceName(app))
+	var status runtime.ManagedAppStatus
+	var repaired bool
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		path := req.URL.Path
+		switch {
+		case req.Method == http.MethodGet && path == deploymentPath:
+			return okJSONResponse(string(testkit.Must(json.Marshal(live))(t))), nil
+		case req.Method == http.MethodGet && path == managedAppAPIPath(ns, managed.Metadata.Name):
+			return okJSONResponse(string(testkit.Must(json.Marshal(managed))(t))), nil
+		case req.Method == http.MethodGet && req.URL.RawQuery != "":
+			return okJSONResponse(`{"items":[]}`), nil
+		case req.Method == http.MethodGet:
+			return notFoundJSONResponse(), nil
+		case req.Method == http.MethodPatch && path == managedAppAPIPath(ns, managed.Metadata.Name)+"/status":
+			var body struct {
+				Status runtime.ManagedAppStatus `json:"status"`
+			}
+			testkit.NoErr(t, json.NewDecoder(req.Body).Decode(&body))
+			status = body.Status
+		case req.Method == http.MethodPatch && path == deploymentPath:
+			data := testkit.Must(io.ReadAll(req.Body))(t)
+			var updated map[string]any
+			// The API server owns generation, UID and status. Applying the
+			// desired object changes the spec without discarding those facts.
+			before := testkit.Must(json.Marshal(live))(t)
+			switch req.Header.Get("Content-Type") {
+			case "application/json-patch+json":
+				patch := testkit.Must(jsonpatch.DecodePatch(data))(t)
+				data = testkit.Must(patch.Apply(before))(t)
+			case "application/apply-patch+yaml":
+				data = testkit.Must(jsonpatch.MergePatch(before, data))(t)
+			default:
+				t.Fatalf("unexpected deployment patch format: %s", req.Header.Get("Content-Type"))
+			}
+			testkit.NoErr(t, json.Unmarshal(data, &updated))
+			testkit.Require(t, normalizedKubeValueEqual(nestedObjectValue(live, "spec", "template"), nestedObjectValue(updated, "spec", "template")), "strategy repair must preserve the Pod template")
+			testkit.Require(t, normalizedKubeValueEqual(nestedObjectValue(updated, "spec", "replicas"), 1), "strategy repair changed replica count")
+			if !normalizedKubeValueEqual(live["spec"], updated["spec"]) {
+				objectMapField(updated, "metadata")["generation"] = 2
+			}
+			live = updated
+			repaired = deploymentStrategyTypeFromObject(updated) == "RollingUpdate"
+			return okJSONResponse(string(testkit.Must(json.Marshal(live))(t))), nil
+		default:
+			t.Fatalf("unexpected Kubernetes mutation %s %s", req.Method, path)
+		}
+		return okJSONResponse(`{}`), nil
+	})
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test"}
+	testkit.NoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
+	if !repaired || status.Phase != runtime.ManagedAppPhaseProgressing {
+		t.Fatalf("worker must wait for the strategy generation: repaired=%t status=%+v", repaired, status)
+	}
+	managed.Status = status
+	objectMapField(live, "status")["observedGeneration"] = 2
+	testkit.NoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
+	if status.Phase != runtime.ManagedAppPhaseReady || status.CurrentReleaseKey != key || status.ReadyReplicas != 1 {
+		t.Fatalf("worker strategy repaired=%t status=%+v", repaired, status)
+	}
+	stored := testkit.Must(db.GetApp(app.ID))(t)
+	if stored.Status.Phase != "deployed" || stored.Status.CurrentReplicas != 1 || stored.Spec.Replicas != 1 || model.AppRequiresKubernetesService(stored.Spec) {
+		t.Fatalf("worker status after reconcile: %+v", stored.Status)
+	}
+}
+
+func TestReconcileManagedAppWorkerObservesLegacyIdentityWithoutRestart(t *testing.T) {
+	db := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, db, "background tasks")
+	project := mustCreateProject(t, db, tenant.ID, "jobs", "")
+	app := testkit.Must(db.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
+		Image: "registry.example/worker:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
+	}))(t)
+	svc := &Service{Store: db}
+	managed, live, key := legacyIdentityFixture(t, svc, app)
+	managed.Metadata.Generation, managed.Metadata.ResourceVersion = 3, "24"
+	managed.Status.ObservedGeneration = 3
+	managed.Status.ReadyReplicas, managed.Status.DesiredReplicas = 1, 1
+	managed.Status.Phase = runtime.ManagedAppPhaseError
+	managed.Status.Conditions = []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True", Reason: "UnsupportedRolloutTopology"}}
+	readyAt := managed.Status.CurrentReleaseReadyAt
+	ns := managed.Metadata.Namespace
+	statusWrites := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		path := req.URL.Path
+		switch {
+		case req.Method == http.MethodGet && path == deploymentAPIPath(ns, runtime.RuntimeAppResourceName(app)):
+			return okJSONResponse(string(testkit.Must(json.Marshal(live))(t))), nil
+		case req.Method == http.MethodGet && path == managedAppAPIPath(ns, managed.Metadata.Name):
+			return okJSONResponse(string(testkit.Must(json.Marshal(managed))(t))), nil
+		case req.Method == http.MethodGet && req.URL.RawQuery != "":
+			return okJSONResponse(`{"items":[]}`), nil
+		case req.Method == http.MethodGet:
+			return notFoundJSONResponse(), nil
+		case req.Method == http.MethodPatch && path == managedAppAPIPath(ns, managed.Metadata.Name)+"/status":
+			var body struct {
+				Status runtime.ManagedAppStatus `json:"status"`
+			}
+			testkit.NoErr(t, json.NewDecoder(req.Body).Decode(&body))
+			managed.Status = body.Status
+			statusWrites++
+		default:
+			t.Fatalf("background audit attempted %s %s", req.Method, path)
+		}
+		return okJSONResponse(`{}`), nil
+	})
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test"}
+	for range 2 {
+		testkit.NoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
+	}
+	status := managed.Status
+	if statusWrites != 1 || status.Phase != runtime.ManagedAppPhaseReady || status.ReadyReplicas != 1 ||
+		status.CurrentReleaseKey != key || status.CurrentReleaseReadyAt != readyAt || status.PendingReleaseKey != "" {
+		t.Fatalf("expected one status update retaining the serving worker, got %d updates, %+v", statusWrites, status)
+	}
+	stored := testkit.Must(db.GetApp(app.ID))(t)
+	if stored.Status.Phase != "deployed" || stored.Status.CurrentReplicas != 1 || stored.Spec.Replicas != 1 {
+		t.Fatalf("incorrect worker status after observation: %+v", stored.Status)
+	}
+	if _, found := stored.Spec.Env["FUGUE_TOKEN"]; found {
+		t.Fatal("retired platform field leaked into durable intent")
+	}
+}
+
+func TestLegacyWorkerObservationRequiresUnchangedVerifiedRelease(t *testing.T) {
+	for _, name := range []string{"pending release", "new generation", "changed image", "changed placement", "explicit deployment", "wrong owner", "unready", "live endpoint", "canonical handoff", "scaled target", "service added"} {
+		t.Run(name, func(t *testing.T) {
+			svc := &Service{}
+			app := managedAppLiveGuardTestApp(nil)
+			app.Spec.Ports = nil
+			managed, live, _ := legacyIdentityFixture(t, svc, app)
+			managed.Metadata.Generation, managed.Metadata.ResourceVersion = 2, "37"
+			managed.Status.ObservedGeneration, managed.Status.ReadyReplicas = 2, 1
+			desired := svc.Renderer.PrepareApp(app)
+			scheduling := managed.Spec.Scheduling
+			ctx := context.Background()
+			switch name {
+			case "pending release":
+				managed.Status.PendingReleaseKey = "next"
+			case "new generation":
+				managed.Metadata.Generation++
+			case "changed image":
+				desired.Spec.Image = "registry.example/worker:v2"
+			case "changed placement":
+				scheduling.NodeSelector = map[string]string{"zone": "other"}
+			case "explicit deployment":
+				ctx = withManagedAppApplySource(ctx, managedAppApplySourceOperation, "operation")
+			case "wrong owner":
+				live.Metadata.OwnerReferences[0].UID = "another-owner"
+			case "unready":
+				live.Status.AvailableReplicas = 0
+			case "canonical handoff":
+				live.Metadata.Annotations[safeCanonicalHandoffAnnotation] = "{}"
+			case "scaled target":
+				desired.Spec.Replicas = 2
+			case "service added":
+				desired.Spec.Ports = []int{8080}
+			}
+			writes := 0
+			client := managedAppLiveGuardClient(t, managed, live, true, name == "live endpoint", &writes)
+			observed, err := svc.observeUnchangedLegacyWorker(ctx, client, managed.Metadata.Namespace, managed, desired, scheduling)
+			testkit.NoErr(t, err)
+			if observed || writes != 0 {
+				t.Fatalf("unsafe legacy status projection: observed=%t writes=%d", observed, writes)
+			}
+		})
+	}
+}
+
+func TestManagedAppLiveGuardWorkerReplacementRequiresOperation(t *testing.T) {
+	svc := &Service{}
+	current := managedAppLiveGuardTestApp(nil)
+	current.Spec.Ports = nil
+	managed, live, _ := legacyIdentityFixture(t, svc, current)
+	desired := current
+	desired.Spec.Image = "registry.example/worker:v2"
+	writes := 0
+	client := managedAppLiveGuardClient(t, managed, live, true, false, &writes)
+	_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, "", managed.Spec.Scheduling)
+	testkit.ErrContains(t, err, "requires an explicit operation")
+	got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
+	testkit.NoErr(t, err)
+	testkit.Equal(t, got.Spec.Image, desired.Spec.Image)
+	testkit.Equal(t, writes, 0)
 }

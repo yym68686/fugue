@@ -1077,7 +1077,7 @@ func (s *Service) reconcileServingReleaseCanonicalTargetIfReady(ctx context.Cont
 		!s.migrationImageRefsEquivalent(app, deploymentPrimaryContainerImage(deployment), app.Spec.Image) {
 		return nil
 	}
-	if model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec) {
+	if model.AppRequiresKubernetesService(app.Spec) {
 		serviceFound, err := client.getService(ctx, namespace, canonicalService)
 		if err != nil || !serviceFound {
 			return err

@@ -377,21 +377,30 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 	if credentialErr != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("reconcile postgres credentials: %w", credentialErr))
 	}
+	app = s.appWithResolvedLaunchOverride(ctx, app)
 	if syncStoredManagedAppSnapshot {
-		app = s.appWithResolvedLaunchOverride(ctx, app)
 		app = storedManagedAppDesiredWithRolloutIntent(runtime.AppFromManagedApp(managed), app)
-		app = s.Renderer.PrepareApp(app)
-		desiredScheduling, err := s.managedSchedulingConstraintsForApp(ctx, app)
+	}
+	app = s.Renderer.PrepareApp(app)
+	desiredScheduling := managed.Spec.Scheduling
+	if syncStoredManagedAppSnapshot {
+		resolved, err := s.managedSchedulingConstraintsForApp(ctx, app)
 		if err != nil {
 			return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("resolve stored managed app scheduling: %w", err))
 		}
-		desiredScheduling = s.onlineDurableRolloutScheduling(ctx, runtime.AppFromManagedApp(managed), app, desiredScheduling)
+		desiredScheduling = s.onlineDurableRolloutScheduling(ctx, runtime.AppFromManagedApp(managed), app, resolved)
+	}
+	if !rolloutPrepared {
+		if observed, err := s.observeUnchangedLegacyWorker(ctx, client, namespace, managed, app, desiredScheduling); observed || err != nil {
+			return err
+		}
 		preparedApp, guardErr := s.prepareManagedAppReconcileRolloutWithEvidence(ctx, client, namespace, managed, app, "", desiredScheduling)
 		if guardErr != nil {
 			return s.reconcileManagedAppZeroDowntimeBlock(ctx, client, namespace, managed, app, guardErr)
 		}
 		app = preparedApp
-		rolloutPrepared = true
+	}
+	if syncStoredManagedAppSnapshot {
 		desiredObjects := runtime.BuildManagedAppStateObjects(app, desiredScheduling)
 		if err := client.applyObjects(ctx, desiredObjects); err != nil {
 			return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("sync managed app desired snapshot from store: %w", err))
@@ -407,16 +416,6 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 			managed = updatedManaged
 		}
 		managed.Spec.Scheduling = cloneControllerSchedulingConstraints(desiredScheduling)
-	}
-
-	app = s.appWithResolvedLaunchOverride(ctx, app)
-	app = s.Renderer.PrepareApp(app)
-	if !rolloutPrepared {
-		preparedApp, guardErr := s.prepareManagedAppReconcileRolloutWithEvidence(ctx, client, namespace, managed, app, "", managed.Spec.Scheduling)
-		if guardErr != nil {
-			return s.reconcileManagedAppZeroDowntimeBlock(ctx, client, namespace, managed, app, guardErr)
-		}
-		app = preparedApp
 	}
 	if err := model.ValidateAppStorageWriterPolicy(app.Spec); err != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
@@ -877,8 +876,20 @@ func (s *Service) syncManagedAppObservedStatus(
 	if err != nil {
 		return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("read deployment status: %w", err))
 	}
+	return s.syncManagedAppDeploymentStatus(ctx, client, namespace, managed, app, postgresPlacements, releaseKey, recoverStoredBaseline, deployment, found, additionalConditions...)
+}
+
+// Consume the exact Deployment snapshot when the serving identity has
+// already been verified. A second informer read could name another revision.
+func (s *Service) syncManagedAppDeploymentStatus(
+	ctx context.Context, client *kubeClient, namespace string,
+	managed runtime.ManagedAppObject, app model.App,
+	postgresPlacements map[string][]runtime.SchedulingConstraints, releaseKey string, recoverStoredBaseline bool,
+	deployment kubeDeployment, found bool, additionalConditions ...runtime.ManagedAppCondition,
+) error {
 	appPods := make([]kubePod, 0)
 	if found {
+		var err error
 		appPods, err = client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(app))
 		if err != nil {
 			return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("list app pods: %w", err))

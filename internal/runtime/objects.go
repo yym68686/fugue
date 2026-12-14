@@ -1612,7 +1612,7 @@ func mergedRuntimeEnv(app model.App) map[string]string {
 
 func buildAppServiceObjectWithOptions(namespace string, app model.App, labels map[string]string, options RenderOptions) map[string]any {
 	options = normalizeRenderOptions(options)
-	if !model.AppHasClusterService(app.Spec) && !model.AppSSHEnabled(app.Spec) {
+	if !model.AppRequiresKubernetesService(app.Spec) {
 		return nil
 	}
 

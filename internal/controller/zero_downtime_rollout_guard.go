@@ -714,11 +714,17 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 	unavailableRecovery := false
 	readyDesiredCohortRecovery := false
 	exclusiveWriter := model.AppUsesExclusiveStorageWriter(desired.Spec)
-	if desiredReplicas > 0 && workloadChange && !administratorMigration && !exclusiveWriter {
-		readyEndpoint, err := liveManagedAppHasReadyEndpoint(ctx, client, namespace, current)
+	checkReplacement := desiredReplicas > 0 && workloadChange && !administratorMigration && !exclusiveWriter
+	requiresService := model.AppRequiresKubernetesService(desired.Spec)
+	var readyEndpoint bool
+	if checkReplacement || (desiredReplicas > 0 && !requiresService) {
+		var err error
+		readyEndpoint, err = liveManagedAppHasReadyEndpoint(ctx, client, namespace, current)
 		if err != nil {
 			return model.App{}, err
 		}
+	}
+	if checkReplacement {
 		podFailure := false
 		if !readyEndpoint && deployment.Status.ReadyReplicas == 0 && deployment.Status.AvailableReplicas == 0 && !hasDeploymentFailureCondition(deployment.Status.Conditions) {
 			pods, podErr := client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(current))
@@ -761,7 +767,13 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 			if !deploymentReady && !unavailableRecovery && !failedCandidateRecovery {
 				return model.App{}, fmt.Errorf("live deployment is not fully ready before an online replacement")
 			}
-			if !readyEndpoint && !unavailableRecovery && !failedCandidateRecovery {
+			// A worker with no Service on either side has no endpoint to prove.
+			// The independent removal check below still protects any live endpoint.
+			serviceRequired := model.AppRequiresKubernetesService(current.Spec) || requiresService
+			if !serviceRequired && liveKey != desiredKey && operationType == "" && !unavailableRecovery {
+				return model.App{}, fmt.Errorf("replacing a running worker requires an explicit operation")
+			}
+			if serviceRequired && !readyEndpoint && !unavailableRecovery && !failedCandidateRecovery {
 				return model.App{}, fmt.Errorf("live service has no ready endpoint before an online replacement")
 			}
 		}
@@ -769,12 +781,10 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 	if desiredReplicas > 0 && model.AppHasClusterService(current.Spec) && !model.AppHasClusterService(desired.Spec) {
 		return model.App{}, fmt.Errorf("requested reconciliation would remove a live cluster service")
 	}
-	if desiredReplicas > 0 && !model.AppHasClusterService(desired.Spec) {
-		if ready, err := liveManagedAppHasReadyEndpoint(ctx, client, namespace, current); err != nil {
-			return model.App{}, err
-		} else if ready {
-			return model.App{}, fmt.Errorf("requested reconciliation would remove a live cluster service")
-		}
+	// An SSH-only workload retains its Service. The application port check
+	// above still forbids replacing an existing application port with SSH.
+	if desiredReplicas > 0 && !requiresService && readyEndpoint {
+		return model.App{}, fmt.Errorf("requested reconciliation would remove a live cluster service")
 	}
 	if readyDesiredCohortRecovery {
 		return desired, nil

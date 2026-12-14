@@ -335,7 +335,7 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 		intPointerAtLeast(status.ReadyReplicas, app.Spec.Replicas) &&
 		intPointerAtLeast(status.PhysicalReplicas, app.Spec.Replicas) &&
 		intPointerAtLeast(status.PhysicalDesired, app.Spec.Replicas) &&
-		(!(model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec)) ||
+		(!model.AppRequiresKubernetesService(app.Spec) ||
 			(boolPointerIsTrue(status.ServicePresent) && boolPointerIsTrue(status.EndpointPresent) && boolPointerIsTrue(status.EndpointReady))) {
 		status.ServingReleaseID = strings.TrimSpace(evidence.ServingReleaseID)
 	}

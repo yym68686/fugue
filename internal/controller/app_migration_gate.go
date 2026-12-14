@@ -281,7 +281,7 @@ func (s *Service) verifyManagedAppMigrationCutover(ctx context.Context, op model
 		objectResult = fmt.Sprintf("ManagedApp phase is %s, expected %s", strings.TrimSpace(managed.Status.Phase), expectedPhase)
 		invariants = append(invariants, "managed_app_unready")
 	}
-	hasService := model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec)
+	hasService := model.AppRequiresKubernetesService(app.Spec)
 	endpointRequired := hasService && desiredReplicas > 0
 	endpointStatus := model.AppMigrationEvidenceNotApplicable
 	endpointResult := "app has no cluster Service endpoint"

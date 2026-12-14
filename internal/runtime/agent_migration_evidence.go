@@ -164,7 +164,7 @@ func (s *AgentService) collectAgentMigrationLedger(ctx context.Context, op model
 		objectResult = "ManagedApp is not Ready"
 		invariants = append(invariants, "managed_app_unready")
 	}
-	endpointRequired := model.AppHasClusterService(desired.Spec) || model.AppSSHEnabled(desired.Spec)
+	endpointRequired := model.AppRequiresKubernetesService(desired.Spec)
 	endpointStatus := model.AppMigrationEvidenceNotApplicable
 	endpointResult := "app has no cluster Service endpoint"
 	var endpointReady *bool

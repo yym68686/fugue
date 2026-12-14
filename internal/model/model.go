@@ -564,6 +564,12 @@ func AppHasClusterService(spec AppSpec) bool {
 	return AppServicePort(spec) > 0
 }
 
+// AppRequiresKubernetesService includes SSH-only workloads, even when the app
+// exposes no application port. A background worker can have neither.
+func AppRequiresKubernetesService(spec AppSpec) bool {
+	return AppHasClusterService(spec) || AppSSHEnabled(spec)
+}
+
 func AppPublicServicePort(spec AppSpec) int {
 	if !AppManagedRouteEnabled(spec) {
 		return 0

@@ -108,3 +108,44 @@ func (s *Service) safeRolloutAwaitsLegacyCanonicalPromotion(ctx context.Context,
 	}
 	return s.matchesLegacyCanonicalRelease(previous, deployment, managed.Metadata.UID, liveKey, scheduling), nil
 }
+
+// A retired injected field may be the only difference between a running
+// worker and today's renderer. Prove the recorded identity against both
+// snapshots before observing it. An audit must never restart the worker
+// to normalize that field or copy it into a new manifest.
+func (s *Service) observeUnchangedLegacyWorker(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, desired model.App, scheduling runtime.SchedulingConstraints) (bool, error) {
+	current := runtime.AppFromManagedApp(managed)
+	key := managed.Status.CurrentReleaseKey
+	if key == "" || desired.Spec.Replicas <= 0 || current.Spec.Replicas != desired.Spec.Replicas ||
+		model.AppRequiresKubernetesService(current.Spec) || model.AppRequiresKubernetesService(desired.Spec) ||
+		managed.Status.ObservedGeneration != managed.Metadata.Generation || managed.Status.PendingReleaseKey != "" ||
+		parseManagedAppStatusTimestamp(managed.Status.CurrentReleaseStartedAt) == nil ||
+		parseManagedAppStatusTimestamp(managed.Status.CurrentReleaseReadyAt) == nil ||
+		managedAppApplySourceFromContext(ctx).Source != managedAppApplySourceBackgroundReconcile ||
+		!managedSchedulingConstraintsEqual(managed.Spec.Scheduling, scheduling) ||
+		key == s.Renderer.ManagedAppReleaseKey(desired, scheduling) {
+		return false, nil
+	}
+	if _, migrating := s.activeAdministratorMigration(ctx, desired); migrating {
+		return false, nil
+	}
+	live, found, err := client.getDeployment(ctx, namespace, runtime.RuntimeAppResourceName(desired))
+	if err != nil || !found {
+		return false, err
+	}
+	if !s.matchesLegacyCanonicalRelease(current, live, managed.Metadata.UID, key, scheduling) ||
+		!s.matchesLegacyCanonicalRelease(desired, live, managed.Metadata.UID, key, scheduling) {
+		return false, nil
+	}
+	if _, proven, err := blockedReleaseReadiness(ctx, client, namespace, managed, desired, live); err != nil || !proven {
+		return false, err
+	}
+	if ready, err := liveManagedAppHasReadyEndpoint(ctx, client, namespace, current); err != nil || ready {
+		return false, err
+	}
+	placements, err := s.managedPostgresPlacements(ctx, desired)
+	if err != nil {
+		return false, err
+	}
+	return true, s.syncManagedAppDeploymentStatus(ctx, client, namespace, managed, desired, placements, key, false, live, true)
+}

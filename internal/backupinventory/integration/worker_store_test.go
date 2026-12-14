@@ -95,9 +95,14 @@ print(activation_sql(provision, uid))
 		t.Helper()
 		prior := testkit.Must(api.GetBackupBackendForUse(backend.ID, "", true))(t)
 		got := testkit.Must(reader.BackendForInventory(backend.ID))(t)
-		oldJSON, _ := json.Marshal(prior)
-		newJSON, _ := json.Marshal(got)
-		testkit.Require(t, bytes.Equal(oldJSON, newJSON), "backend projection changed the existing checkpoint identity")
+		// pgx returns local time while to_jsonb uses the database time zone.
+		// Inventory keys exclude these two timestamps. Still verify their
+		// instants, and compare every checkpoint input without alteration.
+		prior.CreatedAt, got.CreatedAt = prior.CreatedAt.UTC(), got.CreatedAt.UTC()
+		prior.UpdatedAt, got.UpdatedAt = prior.UpdatedAt.UTC(), got.UpdatedAt.UTC()
+		oldJSON := testkit.Must(json.Marshal(prior))(t)
+		newJSON := testkit.Must(json.Marshal(got))(t)
+		testkit.Require(t, bytes.Equal(oldJSON, newJSON), "worker backend differs from the API projection")
 	}
 	checkBackend(worker)
 	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID)))
