@@ -985,6 +985,10 @@ def run_independent(config, evidence_path):
                 record(observation="verified_and_drained")
                 print(f"Guardian verified and drained {operation}; predecessor retained", flush=True)
                 return
+            if config.get("overlapPredecessor") and result.get("outcome") == "verified" and not status.get("front_drain"):
+                record(observation="verified_drain_pending")
+                print(f"Guardian verified {operation}; predecessor remains retained while existing connections drain", flush=True)
+                return
             if time.monotonic() >= end:
                 if config.get("drainMode") == "natural" and result.get("outcome") == "verified" and not status.get("front_drain"):
                     record(observation="verified_drain_pending")

@@ -540,15 +540,24 @@ class NodeWorkerDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no Front drain receipt"):
                 driver.run(config, path)
 
-            pending = dict(terminal, phase="claimed")
-            c.exec_guardian.return_value = json.dumps(pending).encode()
-            with patch.object(driver.time, "monotonic", side_effect=[0, 18 * 60]):
-                driver.run(config, path)
-            evidence = json.loads(path.read_text())
-            self.assertEqual(evidence["observation"], "verified_drain_pending")
-            self.assertEqual(evidence["guardian"], pending)
-            self.assertNotIn("observation_error", evidence)
-            c.exact_actors.assert_not_called()
+            for retained_config in (config, dict(independent_declaration(), overlapPredecessor=True)):
+                pending_plan = dict(terminal["plan"], declaration_digest=driver.kube.digest(retained_config))
+                pending = dict(terminal, phase="claimed", plan=pending_plan)
+                with self.subTest(overlapPredecessor=retained_config.get("overlapPredecessor")), \
+                        TemporaryDirectory() as pending_dir, \
+                        patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+                        patch.object(driver, "ActiveCluster") as pending_cluster, \
+                        patch.object(driver.time, "monotonic", side_effect=[0] if retained_config.get("overlapPredecessor") else [0, 18 * 60]), \
+                        patch.object(driver.time, "sleep") as wait:
+                    pending_path = Path(pending_dir) / "receipt.json"
+                    pending_cluster.return_value.exec_guardian.return_value = json.dumps(pending).encode()
+                    driver.run(retained_config, pending_path)
+                    evidence = json.loads(pending_path.read_text())
+                    self.assertEqual(evidence["observation"], "verified_drain_pending")
+                    self.assertEqual(evidence["guardian"], pending)
+                    self.assertNotIn("observation_error", evidence)
+                    pending_cluster.return_value.exact_actors.assert_not_called()
+                    wait.assert_not_called()
 
     def test_independent_lost_claim_reply_only_recovers_the_submitted_journal(self):
         config = independent_declaration()
