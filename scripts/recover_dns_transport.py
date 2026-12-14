@@ -191,7 +191,6 @@ def verify_ordinary_backend(candidate, config, verifier, expected):
     # matches them to a wire challenge and the exact Service CAS. On a
     # recognized disk/runtime read race, redo the complete verification
     # against a new pair, not a checkpoint spliced onto the preceding facts.
-    from scripts.dns_transport_rollback_authority import utc_timestamp
     pod = candidate['pod']['metadata']
     def same_pod():
         actual = transport.read_json('get', 'pod', pod['name'], '-n', config['namespace'], '-o', 'json')
@@ -206,10 +205,10 @@ def verify_ordinary_backend(candidate, config, verifier, expected):
             keys = lambda req: {k:v for k,v in req.items() if k not in ('checkpoint', 'snapshot')}
             try:
                 if (keys(previous) != keys(request) or
-                    utc_timestamp(request['checkpoint']['applied_at']) < utc_timestamp(previous['checkpoint']['applied_at']) or
+                    not ordinary_checkpoint_at_least(previous['checkpoint'], request['checkpoint']) or
                     not ordinary_assignment_at_least(previous['snapshot']['assignment'], request['snapshot']['assignment'])):
                     raise rejected
-            except (KeyError, TypeError):
+            except (KeyError, TypeError, ValueError):
                 raise rejected from None
         try:
             verify_observation_input(request, verifier, [], expected)
@@ -226,6 +225,21 @@ def verify_ordinary_backend(candidate, config, verifier, expected):
             return
 
 
+def ordinary_checkpoint_at_least(old, new):
+    from scripts.dns_transport_rollback_authority import utc_timestamp
+    if utc_timestamp(new['applied_at']) < utc_timestamp(old['applied_at']):
+        return False
+    before, after = old['candidate'], new['candidate']
+    if not ordinary_assignment_at_least(before['assignment'], after['assignment']):
+        return False
+    # Match the serving consumer's replay rule. Each lane owns its fence.
+    # Only a newer signed release may cross lanes. The entire new pair must
+    # still pass the verifier before this observation can be used.
+    if before['assignment']['release_channel'] != after['assignment']['release_channel']:
+        return utc_timestamp(after['release']['released_at']) > utc_timestamp(before['release']['released_at'])
+    return True
+
+
 def ordinary_assignment_at_least(old, new):
     if any(a.get('artifact_kind') != 'dns_answer_bundle' or a.get('scope_key') != 'global' or
            a.get('release_channel') not in ('gray', 'full') or type(a.get('fencing_token')) is not int or
@@ -234,7 +248,9 @@ def ordinary_assignment_at_least(old, new):
         return False
     if old == new:
         return True
-    if old['artifact_release_id'] == new['artifact_release_id'] or new['fencing_token'] <= old['fencing_token']:
+    if old['artifact_release_id'] == new['artifact_release_id']:
+        return False
+    if old['release_channel'] == new['release_channel'] and new['fencing_token'] <= old['fencing_token']:
         return False
     # Gray and full are different assignments of the same compiled program.
     # The sequence is nondecreasing; equality is only a gray-to-full promotion.

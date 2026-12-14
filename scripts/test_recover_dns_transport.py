@@ -50,6 +50,37 @@ class RecoveryTests(unittest.TestCase):
                     if verify.call_count == 2:
                         self.assertIs(verify.call_args.args[0],after)
 
+    def test_ordinary_handoff_compares_signed_release_times_across_independent_lanes(self):
+        pod = {'metadata': {'name': 'server', 'uid': 'id', 'resourceVersion': '8'},
+               'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}]}}
+        old = {'artifact_kind': 'dns_answer_bundle', 'scope_key': 'global', 'release_channel': 'full',
+               'artifact_release_id': 'full', 'fencing_token': 40, 'generation_sequence': 9}
+        new = dict(old, release_channel='gray', artifact_release_id='gray', fencing_token=3, generation_sequence=10)
+        def checkpoint(assignment, released, applied):
+            return {'node_id': 'node', 'group_id': 'region', 'applied_at': applied,
+                    'candidate': {'assignment': assignment, 'release': {'released_at': released}}}
+        live = {'node_id': 'node', 'edge_group_id': 'region', 'assignment': new}
+        before = {'snapshot': live, 'checkpoint': checkpoint(old, '2026-01-01T00:00:10Z', '2026-01-01T00:00:15Z')}
+        self.assertFalse(recovery.ordinary_assignment_at_least(old, dict(new, generation_sequence=9)))
+        self.assertFalse(recovery.ordinary_assignment_at_least(old, dict(new, release_channel='full')))
+        self.assertFalse(recovery.ordinary_assignment_at_least(old, dict(new, fencing_token=0)))
+        for released, valid in [('2026-01-01T00:00:20Z', True), ('2026-01-01T00:00:10Z', False),
+                                ('2026-01-01T00:00:05Z', False), (None, False)]:
+            after = {'snapshot': dict(live), 'checkpoint': checkpoint(new, released, '2026-01-01T00:00:30Z')}
+            mismatch = recovery.DNSObservationRejected('authority_mismatch')
+            with self.subTest(released=released), \
+                 patch.object(recovery, 'candidate_request', side_effect=[before, after]), \
+                 patch.object(recovery, 'verify_observation_input', side_effect=[mismatch, None]) as verify, \
+                 patch.object(transport, 'read_json', return_value=pod), patch.object(recovery.time, 'sleep'):
+                if valid:
+                    recovery.verify_candidate({'pod': pod}, {'namespace': 'dns'}, '/verify', ordinary_handoff=True)
+                    self.assertEqual(verify.call_count, 2)
+                    self.assertIs(verify.call_args.args[0], after)
+                else:
+                    with self.assertRaises(recovery.DNSObservationRejected):
+                        recovery.verify_candidate({'pod': pod}, {'namespace': 'dns'}, '/verify', ordinary_handoff=True)
+                    self.assertEqual(verify.call_count, 1)
+
     def test_ordinary_pair_detection_preserves_lane_fence_and_original_deadline(self):
         old = {'artifact_kind':'dns_answer_bundle','scope_key':'global','release_channel':'gray', 'artifact_release_id':'gray','release_set_id':'parent','fencing_token':40,'generation_sequence':9}
         self.assertTrue(recovery.ordinary_assignment_at_least(old, dict(old, release_channel='full', artifact_release_id='full', fencing_token=41)))
