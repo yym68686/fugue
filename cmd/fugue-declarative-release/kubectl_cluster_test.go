@@ -1732,7 +1732,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-12"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-13"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-3"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
