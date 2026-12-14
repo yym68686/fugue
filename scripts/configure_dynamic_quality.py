@@ -264,10 +264,12 @@ def publish_once(config, api, save):
         raise ValueError("pinned source integrity mismatch")
     business = precondition["operation"] == "business_exploration"
     availability = precondition["operation"] in ["dns_availability", "dns_availability_recovery"]
+    paired_preview = False
     if recovery:
         changed_hostname = dns_availability_recovery.check_delta(source["content"], config["projection_policy"])
     elif availability:
         changed_hostname = check_availability_delta(source["content"], config["projection_policy"])
+        paired_preview = True
     elif business:
         changed_hostname = check_business_delta(source["content"], config["projection_policy"])
         if "business_retirement" in config:
@@ -277,8 +279,7 @@ def publish_once(config, api, save):
         check_business_delta(source["content"], config["projection_policy"])
     else:
         check_delta(source["content"], config["projection_policy"])
-    paired_preview = precondition["operation"] == "dynamic_quality" and fleet_default_only_delta(
-        source["content"], config["projection_policy"])
+        paired_preview = fleet_default_only_delta(source["content"], config["projection_policy"])
     current = selected(api, SCOPE, "shadow")
     if authority_identity(current) != precondition["previous_policy"] and current.get("artifact", {}).get("generation") != config["producer_generation"]:
         raise ValueError("producer changed")

@@ -1,4 +1,5 @@
 import copy
+from itertools import product
 from threading import Barrier
 import unittest
 from unittest.mock import patch
@@ -161,34 +162,50 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             wait.assert_called_once_with(2)
 
-    def publication_fixture(self, *, fleet=False):
+    def publication_fixture(self, *, change="dynamic_quality"):
         from scripts.test_reconfigure_physical_dns import Ledger, fixture as baseline_fixture
         config, source = fixture()
         _, old, _ = baseline_fixture()
         route = {"hostname": "app.example.test", "traffic_class": "streaming", "policy": copy.deepcopy(config["projection_policy"]["dns_query_policy"]["dynamic_quality"]["policy"])}
         source["dns_query_policy"]["physical_routes"] = [copy.deepcopy(route)]
         config["projection_policy"]["dns_query_policy"]["physical_routes"] = [route]
-        if fleet:
+        if change == "dns_availability":
+            config["precondition"]["operation"] = "dns_availability"
+            query = config["projection_policy"]["dns_query_policy"]
+            query["availability_routes"] = [{"hostname": "app.example.test", "policy": {
+                "version": "dns-availability-v1", "ordered_edge_ids": ["edge-a", "edge-b"],
+                "recovery_successes": 3, "recovery_min_seconds": 60}}]
+            source = copy.deepcopy(config["projection_policy"])
+            source["generation"] = "previous"
+            query["availability_routes"][0]["policy"].update(version="dns-availability-redundant-v2", max_answers=2)
+        elif change == "fleet_default":
             dynamic = config["projection_policy"]["dns_query_policy"]["dynamic_quality"]
             source["dns_query_policy"]["dynamic_quality"] = copy.deepcopy(dynamic)
             dynamic.update(fleet_default="active", fleet_default_hosts=["app.example.test"])
         old["dns_policy_digest"] = quality.digest(source)
         config["precondition"]["previous_policy"]["content_hash"] = quality.digest(old)
         ledger = Ledger(dict(config, hostname="app.example.test"), old, source)
+        if change == "dns_availability":
+            ledger.preview["policy"]["dns_answer_rules"] = [{"hostname": "app.example.test"}]
+            ledger.preview["runtime_snapshot"]["dns_selections"][0]["candidates"] = [{"edge_id": "edge-a"}]
         ledger.preview.update(intent={"generation": "unchanged"}, business_snapshot_revision="fixed")
         ledger.preview["runtime_snapshot"]["facts"] = {"dynamic_quality_coverage": {"mode": "all_dynamic", "query_count": 1, "hostnames": {"app.example.test": "learning_current_ready_primary"}}}
         return config, ledger
 
-    def test_fleet_only_preview_reads_start_together_without_relaxing_release_checks(self):
-        for scenario in ("matching", "changed_intent", "new_issue", "incomplete_summary", "changed_authority"):
-            config, ledger = self.publication_fixture(fleet=True)
-            previous = ledger.artifacts["dns-source"]["content"]
-            successor = config["projection_policy"]
-            self.assertTrue(quality.fleet_default_only_delta(previous, successor))
-            mixed = copy.deepcopy(successor)
-            mixed["dns_query_policy"]["dynamic_quality"]["refresh_concurrency"] = 2
-            self.assertFalse(quality.fleet_default_only_delta(previous, mixed))
-            self.assertFalse(quality.fleet_default_only_delta(successor, successor))
+    def test_fleet_delta_rejects_mixed_changes(self):
+        config, ledger = self.publication_fixture(change="fleet_default")
+        previous = ledger.artifacts["dns-source"]["content"]
+        successor = config["projection_policy"]
+        self.assertTrue(quality.fleet_default_only_delta(previous, successor))
+        mixed = copy.deepcopy(successor)
+        mixed["dns_query_policy"]["dynamic_quality"]["refresh_concurrency"] = 2
+        self.assertFalse(quality.fleet_default_only_delta(previous, mixed))
+        self.assertFalse(quality.fleet_default_only_delta(successor, successor))
+
+    def test_fleet_and_single_host_read_together_without_relaxing_release_checks(self):
+        scenarios = ("matching", "changed_intent", "new_issue", "incomplete_summary", "changed_authority")
+        for change, scenario in product(("fleet_default", "dns_availability"), scenarios):
+            config, ledger = self.publication_fixture(change=change)
             checkpoint, captures = [], []
             overlap = Barrier(2, timeout=3)
             predecessor = quality.urllib.parse.urlencode({"producer_policy_artifact_id": config["precondition"]["previous_policy"]["artifact_id"]})
@@ -205,7 +222,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
                 preview = ledger(method, path, body)
                 if is_successor:
                     if scenario == "changed_intent":
-                        preview["intent"]["generation"] = "different"
+                        preview["intent"]["routes"] = [{"deployment_generation": "different"}]
                     elif scenario == "new_issue":
                         preview["issues"].append({"code": "new_issue"})
                     elif scenario == "incomplete_summary":
@@ -215,7 +232,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
                         full["artifact"]["metadata"]["producer_policy_release_id"] = "other-producer"
                 return preview
 
-            with self.subTest(scenario=scenario):
+            with self.subTest(change=change, scenario=scenario):
                 if scenario == "matching":
                     result = quality.publish_once(config, api, checkpoint.append)
                     self.assertTrue(result["producer_activated"])
