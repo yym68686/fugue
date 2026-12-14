@@ -1794,7 +1794,7 @@ func (s *Service) reconcileCurrentManagedAppZeroDowntimeBlock(
 	if proven && ready != managed.Status.ReadyReplicas {
 		body := map[string]any{
 			"metadata": map[string]string{"uid": managed.Metadata.UID, "resourceVersion": managed.Metadata.ResourceVersion},
-			"status": map[string]int{"readyReplicas": ready},
+			"status":   map[string]int{"readyReplicas": ready},
 		}
 		if _, err := client.doRequest(ctx, http.MethodPatch, managedAppAPIPath(namespace, managed.Metadata.Name)+"/status", "application/merge-patch+json", body, nil); err != nil {
 			return fmt.Errorf("refresh blocked release readiness: %w", err)
