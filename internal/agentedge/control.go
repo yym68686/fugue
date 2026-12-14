@@ -3,10 +3,12 @@ package agentedge
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/httpx"
 	"fugue/internal/routeprobe"
 )
 
@@ -208,6 +211,8 @@ func (m *Control) acceptGrant(raw []byte, measured ...Round) error {
 	return nil
 }
 
+var errAuthorityUnavailable = errors.New("Agent Edge acquisition returned HTTP 503")
+
 func (m *Control) fetchGrant(ctx context.Context, hint string) ([]byte, error) {
 	clients := []*http.Client{}
 	if choice, err := m.selector.Current(m.currentKeys(), m.now()); err == nil && choice.Mode == "active" {
@@ -221,7 +226,9 @@ func (m *Control) fetchGrant(ctx context.Context, hint string) ([]byte, error) {
 		if err == nil {
 			return raw, nil
 		}
-		if ctx.Err() != nil {
+		// A completed API rejection depends on current authority evidence.
+		// Reaching the same API by another route cannot refresh that evidence.
+		if ctx.Err() != nil || errors.Is(err, errAuthorityUnavailable) {
 			break
 		}
 	}
@@ -242,7 +249,10 @@ func (m *Control) fetchGrantThrough(ctx context.Context, hint string, client *ht
 		return nil, errors.New("Agent Edge acquisition unavailable")
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 {
+	if response.StatusCode == http.StatusServiceUnavailable && isGrantAuthorityRejection(response) {
+		return nil, errAuthorityUnavailable
+	}
+	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("Agent Edge acquisition returned HTTP %d", response.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, MaxGrantBytes+1))
@@ -250,6 +260,25 @@ func (m *Control) fetchGrantThrough(ctx context.Context, hint string, client *ht
 		return nil, errors.New("Agent Edge acquisition body invalid")
 	}
 	return raw, nil
+}
+
+// Transport failures, gateway pages and incomplete responses still permit
+// one fallback. A structured API rejection waits for the next refresh.
+func isGrantAuthorityRejection(response *http.Response) bool {
+	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	const maxErrorBytes = 4096
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxErrorBytes+1))
+	if err != nil || len(body) > maxErrorBytes {
+		return false
+	}
+	var failure httpx.ErrorResponse
+	if json.Unmarshal(body, &failure) != nil {
+		return false
+	}
+	return failure.Code == "temporarily_unavailable" && failure.Retryable
 }
 
 // Step is serialized independently from request execution. Failed refreshes

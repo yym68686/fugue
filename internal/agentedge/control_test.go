@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -464,4 +466,82 @@ func TestControlNegativeProofAfterFailedAcquisitionKeepsBackoff(t *testing.T) {
 	*now = now.Add(10 * time.Millisecond)
 	_ = m.Step(context.Background())
 	testkit.Require(t, !(fetches != 1 || m.Status().ValidUntil != original.ValidUntil || m.Status().Primary != ""), "backoff reacquired or renewed failed permission", fetches, m.Status())
+}
+
+type acquisitionRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f acquisitionRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestControlDefersRepeatedAcquisitionAfterAuthorityUnavailable(t *testing.T) {
+	for _, kind := range []string{"authority", "transport", "proxy", "incomplete", "oversized", "other-code"} {
+		t.Run(kind, func(t *testing.T) {
+			m, g, key, _, now := controlFixture(t)
+			testkit.NoErr(t, m.Step(context.Background()))
+			active := activateControl(t, m, g, key, now)
+			original := m.Status()
+			calls, alternate := 0, 0
+			m.selected.Transport = acquisitionRoundTrip(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if kind == "transport" {
+					return nil, errors.New("connection lost")
+				}
+				w := httptest.NewRecorder()
+				switch kind {
+				case "authority":
+					w.Header().Set("Cache-Control", "private, no-store")
+					httpx.WriteError(w, http.StatusServiceUnavailable, "temporarily busy")
+				case "incomplete":
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Cache-Control", "private, no-store")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					w.Write([]byte(`{"retryable":true`))
+				case "other-code":
+					httpx.WriteJSON(w, http.StatusServiceUnavailable, httpx.ErrorResponse{Code: "upstream_unavailable", Retryable: true})
+				case "oversized":
+					httpx.WriteError(w, http.StatusServiceUnavailable, strings.Repeat("x", 5000))
+				case "proxy":
+					http.Error(w, "proxy unavailable", http.StatusServiceUnavailable)
+				}
+				return w.Result(), nil
+			})
+			m.acquisition.Transport = acquisitionRoundTrip(func(r *http.Request) (*http.Response, error) {
+				alternate++
+				return nil, errors.New("alternate unavailable")
+			})
+			m.fetch = m.fetchGrant
+			m.refreshAt = *now
+			if err := m.Step(context.Background()); err == nil {
+				t.Fatal("failed grant attempt reported success")
+			}
+			if calls != 1 {
+				t.Fatalf("expected one selected request, got %d", calls)
+			}
+			if kind == "authority" && alternate != 0 {
+				t.Fatalf("repeated a completed authority decision on %d alternate paths", alternate)
+			}
+			if kind != "authority" && alternate != 1 {
+				t.Fatalf("missing bounded recovery after %s failure, attempts=%d", kind, alternate)
+			}
+			if m.Status().ValidUntil != active.ValidUntil || m.Status().GrantDigest != original.GrantDigest {
+				t.Fatal("failed request changed the signed lease")
+			}
+			if delay := m.NextStepDelay(); delay != 5*time.Second {
+				t.Fatalf("unexpected retry delay %s", delay)
+			}
+			*now = now.Add(time.Second)
+			_ = m.Step(context.Background())
+			if calls != 1 {
+				t.Fatal("reissued acquisition during backoff")
+			}
+			*now = now.Add(4 * time.Second)
+			_ = m.Step(context.Background())
+			if calls != 2 {
+				t.Fatalf("expected one new attempt at retry deadline, total %d", calls)
+			}
+			*now = active.ValidUntil
+			if m.Status().Primary != "" {
+				t.Fatal("failed renewal kept an expired primary")
+			}
+		})
+	}
 }
