@@ -35,7 +35,7 @@ func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {
 			if c.edit != nil {
 				after = c.edit(after)
 			}
-			id, err := offlineCapacityOnlyChangedEdge(before, after)
+			id, err := offlineCapacityOnlyChangedEdge(before, after, time.Time{})
 			testkit.Requiref(t, !((err == nil) != c.want || c.want && id != old.EdgeID), "unexpected handoff validation: %q, %v", id, err)
 		})
 	}
@@ -134,7 +134,54 @@ func TestPassiveQuotaHandoffSeparatesResetFromTrial(t *testing.T) {
 			h, policy := next, p
 			h.Recovery = &policy
 			tc.change(&h)
-			testkit.WantErr(t, testkit.Err(offlineCapacityOnlyChangedEdge(before, []OfflineEdge{h, other})), "unrelated change accepted")
+			testkit.WantErr(t, testkit.Err(offlineCapacityOnlyChangedEdge(before, []OfflineEdge{h, other}, start)), "unrelated change accepted")
 		})
+	}
+}
+
+func TestElapsedOneTimeQuotaHandoffToPassiveNetworkRecovery(t *testing.T) {
+	old, proof, start := singleRecoveryFixture(t)
+	reset := start.Add(time.Hour).UTC().Truncate(time.Second)
+	old.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1, QuotaReset: &QuotaReset{Mode: "scheduled_reset", ResetAt: reset}}
+	next := old
+	next.Reason = "network_unavailable"
+	policy := *old.Recovery
+	policy.QuotaReset = nil
+	next.Recovery = &policy
+	parent := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: reset}}
+	before, after := []OfflineEdge{old}, []OfflineEdge{next}
+	_, required, err := OfflineHandoffHolds(parent, before, after)
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(required) == 1 && required[0].Reason == next.Reason, "the handoff itself must remain isolated")
+	for _, tc := range []struct {
+		name  string
+		reset *QuotaReset
+	}{
+		{"no authorization", nil},
+		{"not due at signing", &QuotaReset{Mode: "scheduled_reset", ResetAt: reset.Add(time.Second)}},
+		{"recurring", &QuotaReset{Mode: "scheduled_reset", MonthlyDay: 1, TimeZone: "UTC"}},
+		{"provider pending", &QuotaReset{Mode: "provider_reported"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev, recovery := old, *old.Recovery
+			recovery.QuotaReset = tc.reset
+			prev.Recovery = &recovery
+			_, _, err := OfflineHandoffHolds(parent, []OfflineEdge{prev}, after)
+			testkit.WantErr(t, err, "removed a live quota constraint")
+		})
+	}
+	code := proof.Capacity.Code
+	var empty time.Time
+	state := (OfflineRecoveryObservation{}).RecordPassive(next, code, empty, empty, reset)
+	for _, gap := range []time.Duration{time.Hour, 11 * 24 * time.Hour, 37 * time.Minute} {
+		at := state.LastAttempt.Add(gap)
+		trial := state.ForPublication(next, at)
+		testkit.Require(t, trial.Trial && !trial.Admitted && trial.Ready(next, at), "idle eligible node must enter trial only")
+		success := at.Add(time.Second)
+		state = state.RecordPassive(next, code, empty, success, success)
+		testkit.Require(t, state.ForPublication(next, success).Admitted, "fresh forwarding did not confirm recovery")
+		failed := success.Add(time.Second)
+		state = state.RecordPassive(next, code, failed, success, failed)
+		testkit.Require(t, !state.ForPublication(next, failed).Ready(next, failed), "failure did not immediately isolate a recovered node")
 	}
 }

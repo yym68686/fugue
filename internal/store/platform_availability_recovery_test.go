@@ -143,3 +143,30 @@ func TestAvailabilityRecoveryPostgres(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) { testAvailabilityRecoveryTransaction(t, disposablePhysicalDNSDatabase(t), scenario) })
 	}
 }
+
+func TestOfflineRollbackBindsCurrentFenceAndOriginalLKG(t *testing.T) {
+	for _, scenario := range []string{"success", "ordinary_unverified", "no_message", "wrong_message", "wrong_message_time", "stale_full", "stale_policy", "wrong_rollback_target", "nonproducer", "override", "bypassed", "future_rollback"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := availabilityRecoveryFixture(t, "", scenario)
+			pre := f.request.ProducerReconfiguration
+			ctx := context.Background()
+			testkit.WantErr(t, f.s.ValidateDNSProducerSelection(ctx, pre.PreviousPolicy, pre.ServingFull), "ordinary publication accepted an unverified rollback")
+			proof, err := f.s.ReadOfflineRollback(ctx, pre.PreviousPolicy, pre.ServingFull)
+			if scenario != "success" {
+				testkit.WantErr(t, err, "invalid rollback source")
+				return
+			}
+			testkit.NoErr(t, err)
+			_, current, found, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
+			testkit.NoErr(t, err)
+			testkit.Require(t, found && proof.Matches(current, f.lkg), "current rollback or original LKG not bound")
+			base := proof.Baseline()
+			testkit.Require(t, base.ID == f.lkg.VerifiedByReleaseID && base.FencingToken < current.FencingToken, "live fence substituted for verified baseline")
+			current.FencingToken++
+			testkit.Require(t, !proof.Matches(current, f.lkg), "replacement lease reused old proof")
+			current.FencingToken--
+			f.lkg.VerificationEvidenceHash = "sha256:" + strings.Repeat("f", 64)
+			testkit.Require(t, !proof.Matches(current, f.lkg), "different LKG borrowed verification")
+		})
+	}
+}

@@ -181,7 +181,7 @@ func ValidateOfflineCapacityHandoff(previous, next Policy, static, oldDNS, newDN
 	return validateOfflineCapacityHandoffMembership(prior, candidate, before.OfflineEdges, after.OfflineEdges)
 }
 
-func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error) {
+func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge, signedAt time.Time) (string, error) {
 	bad := fmt.Errorf("hosted custody transition must change only one existing quota capacity recovery contract")
 	if len(before) != len(after) {
 		return "", bad
@@ -199,10 +199,18 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 		recovery := *next.Recovery
 		switch {
 		case !old.Recovery.PassiveSince.IsZero():
-			// An existing passive contract may change its reset authorization
-			// only. Never reset the failure epoch, thresholds or Worker binding.
 			if old.Recovery.Validate() != nil || recovery.Validate() != nil {
 				return "", bad
+			}
+			// Retire only an elapsed one-time authorization. Use the signed
+			// predecessor's time so capture and later replay agree. Recurring
+			// and provider controls cannot turn into network-only admission.
+			if next.Reason == "network_unavailable" && recovery.QuotaReset == nil {
+				reset := old.Recovery.QuotaReset
+				if reset == nil || reset.Mode != "scheduled_reset" || reset.ResetAt.IsZero() || !old.TrialAuthorized(signedAt) {
+					return "", bad
+				}
+				next.Reason = old.Reason
 			}
 			recovery.QuotaReset = old.Recovery.QuotaReset
 		case !recovery.PassiveSince.IsZero():
@@ -233,7 +241,7 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 // A change of recovery contract cannot simultaneously admit the changed
 // endpoint or admit another previously excluded member.
 func OfflineHandoffHolds(prior model.PlatformArtifact, before, after []OfflineEdge) (previous, required []OfflineEdge, err error) {
-	changed, err := offlineCapacityOnlyChangedEdge(before, after)
+	changed, err := offlineCapacityOnlyChangedEdge(before, after, prior.Provenance.SignedAt)
 	if err != nil {
 		return nil, nil, err
 	}

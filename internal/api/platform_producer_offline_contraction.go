@@ -15,7 +15,9 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/retainedtraffic"
 	"fugue/internal/routeprobe"
+	"fugue/internal/store"
 )
 
 func checkOfflineContractionSurvivors(status model.PlatformConsumerConvergenceStatus, offline map[string]string, proveDNS func(model.PlatformConsumerEvidenceAssessment) error) error {
@@ -555,7 +557,7 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 	if policy.TargetScope != platformconfig.GlobalScopeKey || policy.PublicationRole != "" || policy.Mode != "serving" || policy.InputSource != "business-static-intent" || policy.DNSPolicyArtifactID == "" {
 		return nil, provenance, nil
 	}
-	parent, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, policy.TargetScope, model.PlatformArtifactReleaseChannelFull)
+	parent, live, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, policy.TargetScope, model.PlatformArtifactReleaseChannelFull)
 	if err != nil || !found {
 		return nil, provenance, err
 	}
@@ -609,11 +611,31 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 		return nil, provenance, nil
 	}
 	effectiveAddresses := offlineHostedAddressHolds(holds)
-	source, err := s.readHostedAddressSourceWith(ctx, policy, authority, effectiveAddresses, s.observeHostedDraftBase)
+	observe := s.observeHostedDraftBase
+	var rollback *store.OfflineRollback
+	if live.VerificationState == model.PlatformArtifactVerificationStateServingUnverified {
+		producer, err := s.store.GetPlatformArtifact(authority.ArtifactID)
+		if err != nil {
+			return nil, provenance, err
+		}
+		proof, err := s.store.ReadOfflineRollback(ctx,
+			model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: authority.ID, FencingToken: authority.FencingToken},
+			model.PlatformPublicationPrecondition{ArtifactID: parent.ID, ContentHash: parent.ContentHash, ReleaseID: live.ID, FencingToken: live.FencingToken})
+		if err != nil {
+			return nil, provenance, fmt.Errorf("offline rollback authority: %w", err)
+		}
+		rollback = &proof
+		observe = func(ctx context.Context, _ string) (retainedTrafficSource, error) {
+			reader := retainedtraffic.Observer{Store: s.store, Keyring: s.bundleKeyring(), CheckConsumers: s.checkReleaseConsumerSets}
+			source, err := reader.ObserveOfflineRollback(ctx, proof)
+			return fromRetainedTrafficSource(source), err
+		}
+	}
+	source, err := s.readHostedAddressSourceFor(ctx, policy, authority, effectiveAddresses, observe, false, rollback)
 	if err != nil {
 		return nil, provenance, err
 	}
-	if source.Publication.ReleaseSetID != parent.ID || source.Publication.ReleaseSetDigest != parent.ContentHash {
+	if source.Publication.ReleaseSetID != parent.ID || source.Publication.ReleaseSetDigest != parent.ContentHash || source.Publication.ReleaseID != live.ID || source.Publication.FencingToken != live.FencingToken {
 		return nil, provenance, errors.New("offline contraction predecessor changed during selection")
 	}
 	compiler := platformconfig.ConfigurationInputCompilerVersion
@@ -638,10 +660,11 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 	if err := setOfflineRecoveryFact(&req.RuntimeSnapshot, observations, now); err != nil {
 		return nil, provenance, err
 	}
-	compiled, err := s.compileHostedOfflineContraction(ctx, req, source)
+	compiled, err := s.compileHostedOfflineContraction(ctx, req, source, rollback)
 	if err != nil {
 		return nil, provenance, err
 	}
+	source.Publication = offlineCompilationPin(source.Publication, rollback)
 	provenance = platformCompilationSource{PolicyReleaseID: authority.ID, SourceDigest: digest, StaticIntentID: policy.StaticIntentArtifactID,
 		StaticIntentDigest: policy.StaticIntentDigest, DNSPolicyID: policy.DNSPolicyArtifactID, DNSPolicyDigest: policy.DNSPolicyDigest,
 		OfflinePredecessor: model.PlatformPublicationPrecondition{ArtifactID: source.Publication.ReleaseSetID, ContentHash: source.Publication.ReleaseSetDigest,
@@ -656,7 +679,7 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 // verified predecessor. Complete a membership-only withdrawal before allowing
 // an ordinary release to consume new business input. Readmission and unrelated
 // stale receipts must still go through the ordinary convergence gate.
-func (s *Server) compileHostedOfflineContraction(ctx context.Context, req platformconfig.CompileRequest, source platformconfig.HostedAddressSource) (platformconfig.CompileResult, error) {
+func (s *Server) compileHostedOfflineContraction(ctx context.Context, req platformconfig.CompileRequest, source platformconfig.HostedAddressSource, rollback *store.OfflineRollback) (platformconfig.CompileResult, error) {
 	bad := func(reason string) error { return fmt.Errorf("offline contraction: %s", reason) }
 	held := newlyHeldEdges(source.PriorHolds, source.EffectiveHolds)
 	if len(held) == 0 {
@@ -685,7 +708,9 @@ func (s *Server) compileHostedOfflineContraction(ctx context.Context, req platfo
 		current.ID != source.Publication.ReleaseID || current.FencingToken != source.Publication.FencingToken {
 		return platformconfig.CompileResult{}, bad("verified predecessor changed")
 	}
-	out, err := compileOfflineContractionCandidate(req, source, heldByID, omittedIDs, exclusions)
+	compilation := source
+	compilation.Publication = offlineCompilationPin(source.Publication, rollback)
+	out, err := compileOfflineContractionCandidate(req, compilation, heldByID, omittedIDs, exclusions)
 	if err != nil {
 		return out, err
 	}
@@ -704,6 +729,16 @@ func (s *Server) compileHostedOfflineContraction(ctx context.Context, req platfo
 		return platformconfig.CompileResult{}, bad(gate.Message)
 	}
 	return out, nil
+}
+
+// Reservation lineage and offline predecessor metadata name the verified
+// release. The source digest and live DNS validation keep the active fence.
+func offlineCompilationPin(live platformconfig.PreviousTrafficPublicationReference, rollback *store.OfflineRollback) platformconfig.PreviousTrafficPublicationReference {
+	if rollback != nil {
+		base := rollback.Baseline()
+		live.ReleaseID, live.FencingToken = base.ID, base.FencingToken
+	}
+	return live
 }
 
 func compileOfflineContractionCandidate(current platformconfig.CompileRequest, source platformconfig.HostedAddressSource, heldByID map[string]platformconfig.HostedAddressHold, omittedIDs map[string]bool, exclusions []platformproducer.OfflineEdge) (platformconfig.CompileResult, error) {

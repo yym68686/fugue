@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/store"
 )
 
 type Source struct {
@@ -46,17 +47,34 @@ var ErrFullConsumerNotConverged = errors.New("retained partition current consume
 // inputs. Its caller must re-read the selection after checking the complete
 // input proof, and must never authorize reuse based on a partial result.
 func (o Observer) Observe(ctx context.Context, scope string, requireLiveConvergence bool) (Source, error) {
+	return o.observe(ctx, scope, requireLiveConvergence, nil)
+}
+
+// ObserveOfflineRollback reads live consumer identities from the current fence.
+// No other capture may substitute the earlier positive verification.
+func (o Observer) ObserveOfflineRollback(ctx context.Context, proof store.OfflineRollback) (Source, error) {
+	return o.observe(ctx, platformconfig.GlobalScopeKey, false, &proof)
+}
+
+func (o Observer) observe(ctx context.Context, scope string, requireLiveConvergence bool, proof *store.OfflineRollback) (Source, error) {
 	var source Source
 	if o.Store == nil || o.CheckConsumers == nil {
 		return source, errors.New("retained partition observer is not configured")
 	}
 	parent, release, found, err := o.Store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, scope, model.PlatformArtifactReleaseChannelFull)
-	if err != nil || !found || release.VerificationState != model.PlatformArtifactVerificationStateVerified || release.VerifiedLKGGeneration != parent.Generation || !platformconfig.ValidateReleaseSetReferences(parent, o.Store.GetPlatformArtifact).Pass {
+	if err != nil || !found || release.VerifiedLKGGeneration != parent.Generation || !platformconfig.ValidateReleaseSetReferences(parent, o.Store.GetPlatformArtifact).Pass {
 		return source, fmt.Errorf("retained partition has no verified full source")
 	}
 	lkg, err := o.Store.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, scope)
-	if err != nil || lkg == nil || lkg.VerifiedByReleaseID != release.ID || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, parent, o.Keyring, time.Now().UTC()).Pass {
+	if err != nil || lkg == nil || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, parent, o.Keyring, time.Now().UTC()).Pass {
 		return source, fmt.Errorf("retained partition positive LKG unavailable")
+	}
+	if proof != nil {
+		if !proof.Matches(release, *lkg) {
+			return source, fmt.Errorf("offline rollback changed during capture")
+		}
+	} else if release.VerificationState != model.PlatformArtifactVerificationStateVerified || lkg.VerifiedByReleaseID != release.ID {
+		return source, fmt.Errorf("retained partition has no verified full source")
 	}
 	route, err := o.routeChild(parent)
 	if err != nil || !platformsafety.EvaluateArtifactIntegrity(route, o.Keyring).Pass {

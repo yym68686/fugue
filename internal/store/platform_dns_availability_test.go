@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
@@ -19,7 +20,7 @@ func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *t
 			mustNoErr(t, err)
 			source.Content["generation"] = "availability-source"
 			query := source.Content["dns_query_policy"].(map[string]any)
-			routes := []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}
+			routes := []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}
 			if scenario == "two_hosts" {
 				other := routes[0]
 				other.Hostname = "other.example.test"
@@ -60,8 +61,21 @@ func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *t
 			testkit.Require(t, !(err != nil || !found || artifact.ID != want), "failed transaction changed authority", err)
 			lkg, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 			testkit.Require(t, !(err != nil || !reflect.DeepEqual(lkg, &fixture.lkg)), "configuration overwrote positive LKG", err)
-			_, full, found, err := fixture.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
+			parent, full, found, err := fixture.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
 			testkit.Require(t, !(err != nil || !found || full.ID != fixture.request.ProducerReconfiguration.ServingFull.ReleaseID), "configuration changed serving publication", err)
+			if scenario == "success" {
+				// Replay the actual activation through the hosted custody gate.
+				ref := platformconfig.PreviousTrafficPublicationReference{
+					ReleaseSetID: "prior-set", ReleaseID: "prior-release", FencingToken: 1, ReleaseSetDigest: parent.ContentHash,
+					RouteArtifactID: "prior-route", RouteArtifactDigest: parent.ContentHash,
+					TLSArtifactID: "prior-tls", TLSArtifactDigest: parent.ContentHash,
+					DNSArtifactID: "prior-dns", DNSArtifactDigest: parent.ContentHash,
+				}
+				parent.Metadata[platformconfig.HostedAddressSourceMetadata] = string(testkit.Must(json.Marshal(ref))(t))
+				parent.Metadata[platformconfig.HostedAddressReservationsDigestMetadata] = parent.ContentHash
+				read := dnsRouteSourceReader{artifact: fixture.s.GetPlatformArtifact, release: fixture.s.GetPlatformArtifactRelease}
+				mustNoErr(t, validateHostedFleetHandoff(read, release.ID, parent, full, *lkg, fixture.s.platformArtifactSigningKeyring(), nil))
+			}
 		})
 	}
 }

@@ -88,7 +88,10 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 		}
 		inputs.PlatformArtifacts = append(inputs.PlatformArtifacts, input)
 	}
-	if operation == "dynamic_quality" {
+	switch operation {
+	case "dns_availability":
+		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateDNSAvailabilityUpdate)
+	case "dynamic_quality":
 		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateFleetDefaultOnlyUpdate)
 	}
 	return validateProducerDNSInputChange(inputs, b, a, keys, func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
@@ -142,7 +145,7 @@ func requireHostedHandoffDNSExclusion(read dnsRouteSourceReader, parent model.Pl
 }
 
 func hostedFleetHandoffOperation(next model.PlatformArtifact, precondition model.PlatformProducerReconfiguration, key string) (string, error) {
-	for _, operation := range []string{"dynamic_quality", "edge_offline"} {
+	for _, operation := range []string{"dynamic_quality", "edge_offline", "dns_availability"} {
 		precondition.Operation = operation
 		expected, err := producerReconfigurationKey(next, precondition)
 		if err == nil && key == expected {

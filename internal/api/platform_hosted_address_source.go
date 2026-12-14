@@ -152,7 +152,7 @@ func (s *Server) readHostedAddressSource(ctx context.Context, policy platformpro
 }
 
 func (s *Server) readHostedAddressSourceWith(ctx context.Context, policy platformproducer.Policy, authority model.PlatformArtifactRelease, effective []platformconfig.HostedAddressHold, observe trafficSourceObservation) (platformconfig.HostedAddressSource, error) {
-	return s.readHostedAddressSourceFor(ctx, policy, authority, effective, observe, false)
+	return s.readHostedAddressSourceFor(ctx, policy, authority, effective, observe, false, nil)
 }
 
 func (s *Server) hostedPriorPolicy(parent model.PlatformArtifact, policy platformproducer.Policy, static platformproducer.StaticIntentInput) (model.PlatformArtifact, platformproducer.ProjectionPolicyInput, error) {
@@ -192,7 +192,7 @@ func (s *Server) deferredHostedRecoveries(policy platformproducer.Policy, static
 	return required, err
 }
 
-func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platformproducer.Policy, authority model.PlatformArtifactRelease, effective []platformconfig.HostedAddressHold, observe trafficSourceObservation, handoff bool) (platformconfig.HostedAddressSource, error) {
+func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platformproducer.Policy, authority model.PlatformArtifactRelease, effective []platformconfig.HostedAddressHold, observe trafficSourceObservation, handoff bool, rollback *store.OfflineRollback) (platformconfig.HostedAddressSource, error) {
 	var out platformconfig.HostedAddressSource
 	bad := errors.New("hosted DNS reservation requires current verified global producer, full and physical input")
 	if policy.TargetScope != platformconfig.GlobalScopeKey || policy.Mode != "serving" || policy.PublicationRole != "" || policy.InputSource != "business-static-intent" || authority.ID == "" || authority.FencingToken < 1 {
@@ -314,7 +314,13 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	if handoff {
 		validate = s.store.ValidateHostedFleetHandoffSelection
 	}
-	if err = validate(ctx, model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID, FencingToken: active.FencingToken}, model.PlatformPublicationPrecondition{ArtifactID: old.parent.ID, ContentHash: old.parent.ContentHash, ReleaseID: old.release.ID, FencingToken: old.release.FencingToken}); err != nil {
+	if rollback != nil {
+		if handoff || !rollback.Matches(old.release, old.lkg) {
+			return out, bad
+		}
+		// The dedicated read already checked both selected lanes together.
+		// CheckPlatformInputRead above rechecks the live release and LKG.
+	} else if err = validate(ctx, model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID, FencingToken: active.FencingToken}, model.PlatformPublicationPrecondition{ArtifactID: old.parent.ID, ContentHash: old.parent.ContentHash, ReleaseID: old.release.ID, FencingToken: old.release.FencingToken}); err != nil {
 		return out, fmt.Errorf("hosted address producer release %s and full release %s selection: %w", active.ID, old.release.ID, err)
 	}
 	return platformconfig.HostedAddressSource{Publication: pin, PriorIntent: old.intent, Prior: payload, PriorRuntime: old.snapshot, PriorRoute: &old.route, PriorTLS: &tls,

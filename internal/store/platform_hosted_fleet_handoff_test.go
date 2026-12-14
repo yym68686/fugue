@@ -50,14 +50,14 @@ func TestHostedCustodyHandoffRequiresExactActivationBinding(t *testing.T) {
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	artifact := model.PlatformArtifact{ID: "next", ContentHash: digest("a")}
 	pre := model.PlatformProducerReconfiguration{PreviousPolicy: model.PlatformPublicationPrecondition{ArtifactID: "previous", ContentHash: digest("b"), ReleaseID: "previous-release", FencingToken: 7}, ServingFull: model.PlatformPublicationPrecondition{ArtifactID: "parent", ContentHash: digest("c"), ReleaseID: "full-release", FencingToken: 29}, VerificationEvidenceHash: digest("d")}
-	for _, operation := range []string{"edge_offline", "dynamic_quality", "physical_dns"} {
+	for _, operation := range []string{"edge_offline", "dynamic_quality", "dns_availability", "dns_availability_recovery", "physical_dns"} {
 		t.Run(operation, func(t *testing.T) {
 			activation := pre
 			activation.Operation = operation
 			key, err := producerReconfigurationKey(artifact, activation)
 			mustNoErr(t, err)
 			got, err := hostedFleetHandoffOperation(artifact, pre, key)
-			if operation == "physical_dns" {
+			if operation == "physical_dns" || operation == "dns_availability_recovery" {
 				testkit.Require(t, err != nil, "unrelated DNS activation authorized a custody transfer")
 				return
 			}

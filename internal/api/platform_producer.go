@@ -303,7 +303,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 	provenance = platformCompilationSource{PolicyReleaseID: authority.ID, SourceDigest: sourceDigest, StaticIntentID: policy.StaticIntentArtifactID, StaticIntentDigest: policy.StaticIntentDigest, DNSPolicyID: policy.DNSPolicyArtifactID, DNSPolicyDigest: policy.DNSPolicyDigest}
 	if handoff {
 		advance("compile_hosted_fleet_handoff")
-		source, e := s.readHostedAddressSourceFor(ctx, policy, authority, projection.hostedAddressHolds, s.observeRetainedTrafficSource, true)
+		source, e := s.readHostedAddressSourceFor(ctx, policy, authority, projection.hostedAddressHolds, s.observeRetainedTrafficSource, true, nil)
 		if e != nil {
 			return interval, fmt.Errorf("hosted fleet handoff base unavailable: %w", e)
 		}
@@ -353,7 +353,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 				return interval, globalGate
 			}
 			advance("compile_offline_consumer_contraction")
-			compiled, err = s.compileHostedOfflineContraction(ctx, req, source)
+			compiled, err = s.compileHostedOfflineContraction(ctx, req, source, nil)
 			if err != nil {
 				return interval, errors.Join(globalGate, err)
 			}
