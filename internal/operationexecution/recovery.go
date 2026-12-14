@@ -51,13 +51,32 @@ func CanRequeue(op model.Operation) bool {
 	return action == Requeue || action == Observe
 }
 
+// SamePendingSnapshot compares the version evaluated by the scheduler with
+// the one seen by diagnostics, pre-claim failure or the locked claim row.
+func SamePendingSnapshot(expected, current model.Operation) bool {
+	return expected.Status == model.OperationStatusPending && current.Status == model.OperationStatusPending &&
+		expected.ID == current.ID && expected.TenantID == current.TenantID && expected.AppID == current.AppID &&
+		expected.Type == current.Type && expected.ServiceID == current.ServiceID &&
+		SameTimestamp(&expected.UpdatedAt, &current.UpdatedAt) && expected.WaitReason == current.WaitReason &&
+		SameTimestamp(expected.RetryAt, current.RetryAt)
+}
+
+// SameTimestamp compares optional operation times at PostgreSQL precision.
+// An in-memory admission or claim can still carry the original nanoseconds.
+func SameTimestamp(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
 // SameAttempt uses PostgreSQL's durable precision. UpdatedAt is deliberately
 // absent because a progress update does not transfer execution ownership.
 func SameAttempt(expected, current model.Operation) bool {
 	return expected.ID != "" && expected.ID == current.ID && expected.TenantID == current.TenantID &&
 		expected.AppID == current.AppID && expected.Type == current.Type && expected.ServiceID == current.ServiceID &&
 		expected.StartedAt != nil && current.StartedAt != nil && !expected.StartedAt.IsZero() &&
-		expected.StartedAt.Truncate(time.Microsecond).Equal(current.StartedAt.Truncate(time.Microsecond))
+		SameTimestamp(expected.StartedAt, current.StartedAt)
 }
 
 func OwnsAttempt(expected, current model.Operation) bool {

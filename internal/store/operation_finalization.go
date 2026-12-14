@@ -22,20 +22,13 @@ type operationFinalizationGuard struct {
 	PendingSnapshotOnly  bool
 }
 
-func samePendingSnapshot(op, expected model.Operation) bool {
-	return op.Status == model.OperationStatusPending && expected.Status == model.OperationStatusPending &&
-		op.ID == expected.ID && op.TenantID == expected.TenantID && op.AppID == expected.AppID && op.Type == expected.Type && op.ServiceID == expected.ServiceID &&
-		op.UpdatedAt.Truncate(time.Microsecond).Equal(expected.UpdatedAt.Truncate(time.Microsecond)) &&
-		op.WaitReason == expected.WaitReason && sameOperationTimestamp(op.RetryAt, expected.RetryAt)
-}
-
 func validateOperationFinalization(op model.Operation, app model.App, guard *operationFinalizationGuard) error {
 	if guard == nil {
 		return nil
 	}
 	expected := guard.Operation
 	if guard.PendingSnapshotOnly {
-		if !samePendingSnapshot(op, expected) {
+		if !operationexecution.SamePendingSnapshot(op, expected) {
 			return ErrConflict
 		}
 		return nil
@@ -159,15 +152,6 @@ func backingServiceIntent(services []model.BackingService) map[string]model.Back
 		intent[service.ID] = service.Spec
 	}
 	return intent
-}
-
-func sameOperationTimestamp(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	// PostgreSQL timestamptz stores microseconds; claim responses can still carry
-	// the pre-serialization nanoseconds. Compare durable precision and instants.
-	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
 }
 
 func finalizationIntentEqual(a, b any) bool {

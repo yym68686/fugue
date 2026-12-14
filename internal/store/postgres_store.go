@@ -3297,7 +3297,7 @@ FOR UPDATE SKIP LOCKED
 	}
 	// Another worker can claim and defer the same ID between a queue scan
 	// and this row lock. Only the snapshot that passed scheduling may run.
-	if !samePendingSnapshot(op, expected) {
+	if !operationexecution.SamePendingSnapshot(op, expected) {
 		return model.Operation{}, false, nil
 	}
 

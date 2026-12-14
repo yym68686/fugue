@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
@@ -145,9 +146,9 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 func TestOperationStartedAtDurablePrecision(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
 	b := a.Truncate(time.Microsecond).In(time.FixedZone("offset", 3600))
-	testkit.Require(t, sameOperationTimestamp(&a, &b), "PostgreSQL precision incorrectly fenced current worker")
+	testkit.Require(t, operationexecution.SameTimestamp(&a, &b), "PostgreSQL precision incorrectly fenced current worker")
 	b = b.Add(time.Microsecond)
-	testkit.Require(t, !sameOperationTimestamp(&a, &b), "different attempt accepted")
+	testkit.Require(t, !operationexecution.SameTimestamp(&a, &b), "different attempt accepted")
 }
 
 func TestGuardedFinalizationPostgres(t *testing.T) {

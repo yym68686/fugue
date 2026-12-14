@@ -100,6 +100,7 @@ func appendUniqueStrings(values []string, additions ...string) []string {
 
 // Use one permission-scoped observation for readiness, explanation and rank.
 type diagnosisQueue struct {
+	pending  *model.Operation
 	snapshot policy.Snapshot
 	lane     []model.Operation
 	decision policy.Decision
@@ -129,8 +130,7 @@ func (s *Server) diagnosisQueue(ctx context.Context, principal model.Principal, 
 	}
 	var q diagnosisQueue
 	var ops []model.Operation
-	found := false
-	for _, item := range active {
+	for i, item := range active {
 		if !visible[item.AppID] || item.TenantID != op.TenantID {
 			continue
 		}
@@ -139,8 +139,8 @@ func (s *Server) diagnosisQueue(ctx context.Context, principal model.Principal, 
 			continue
 		}
 		q.lane = append(q.lane, item)
-		if item.ID == op.ID && item.Status == op.Status && item.UpdatedAt.Equal(op.UpdatedAt) {
-			found = true
+		if operationexecution.SamePendingSnapshot(op, item) {
+			q.pending = &active[i]
 		}
 	}
 	apps, err := operationqueue.WithDependencyApps(s.store, ops, policy.LaneFor(op), scoped)
@@ -156,8 +156,8 @@ func (s *Server) diagnosisQueue(ctx context.Context, principal model.Principal, 
 	q.snapshot = policy.NewSnapshot(ops, allowed)
 	q.now = time.Now().UTC()
 	q.decision = policy.Decision{Reason: policy.Unknown}
-	if found {
-		q.decision = q.snapshot.Evaluate(op, q.now)
+	if q.pending != nil {
+		q.decision = q.snapshot.Evaluate(*q.pending, q.now)
 	}
 	return q, nil
 }
@@ -166,6 +166,10 @@ func (s *Server) diagnoseOperation(ctx context.Context, principal model.Principa
 	q, err := s.diagnosisQueue(ctx, principal, op)
 	if err != nil {
 		return model.OperationDiagnosis{}, err
+	}
+	if q.pending != nil {
+		// Use the same persisted timestamps for turn order, retry and rank.
+		op = *q.pending
 	}
 	diagnosis, err := s.explainOperation(ctx, op, q)
 	if err != nil {

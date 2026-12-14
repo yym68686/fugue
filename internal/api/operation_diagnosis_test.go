@@ -78,6 +78,7 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"worker": provider.ID}, HealthyServices: []string{"worker"}}
 	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: &target, DesiredSpec: &spec}
 	op = testkit.Must(st.CreateOperation(op))(t)
+	op.UpdatedAt = op.UpdatedAt.Truncate(time.Microsecond).Add(1 * time.Nanosecond)
 	server := &Server{store: st}
 	diagnosis := testkit.Must(server.diagnoseOperation(t.Context(), model.Principal{TenantID: tenant.ID}, op))(t)
 	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") || len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID || diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)

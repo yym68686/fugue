@@ -134,9 +134,17 @@ func TestLaneDiagnosisDoesNotExposeAnotherProjectInSameTenant(t *testing.T) {
 		t.Fatalf("tenant view did not see the active worker: %+v", tenantLane.Active)
 	}
 	principal := model.Principal{TenantID: visible.TenantID, ProjectID: visible.ProjectID, ActorType: model.ActorTypeWorkload, AppID: visible.ID}
+	// A newly admitted operation can retain sub-microsecond precision that
+	// PostgreSQL does not store. Simulate it even on microsecond-only clocks.
+	op.UpdatedAt = op.UpdatedAt.Truncate(time.Microsecond).Add(987 * time.Nanosecond)
 	diagnosis := testkit.Must(server.diagnoseOperation(t.Context(), principal, op))(t)
 	if lane := diagnosis.ControllerLane; lane == nil || len(lane.Active) != 0 || lane.QueuePosition != 1 {
-		t.Fatalf("project view included another project's work: %+v", lane)
+		t.Fatalf("expected only this project’s ready deploy in position one, got %q and %+v", diagnosis.QueueDecision, lane)
+	}
+	op.UpdatedAt = op.UpdatedAt.Add(time.Microsecond)
+	stale := testkit.Must(server.diagnoseOperation(t.Context(), principal, op))(t)
+	if stale.QueueDecision != "unknown" || stale.ControllerLane == nil || stale.ControllerLane.QueuePosition != 0 {
+		t.Fatalf("a different persisted version must not get a ready position: %+v", stale)
 	}
 }
 

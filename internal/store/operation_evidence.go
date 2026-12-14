@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"sort"
 	"strings"
 	"time"
@@ -355,7 +356,7 @@ func (s *Store) LatestResizeCheckpoint(op model.Operation) (model.OperationEvide
 	}
 	e := items[0]
 	if e.Source != model.OperationEvidenceSourceKubernetesAPI || e.CollectedAt.Before(*op.StartedAt) ||
-		(e.StartedAt != nil && !sameOperationTimestamp(e.StartedAt, op.StartedAt)) {
+		(e.StartedAt != nil && !operationexecution.SameTimestamp(e.StartedAt, op.StartedAt)) {
 		return model.OperationEvidence{}, ErrConflict
 	}
 	return items[0], nil
