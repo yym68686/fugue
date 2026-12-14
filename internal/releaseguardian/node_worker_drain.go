@@ -34,6 +34,10 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	if err != nil || !found || result.Outcome != "verified" || result.DrainStart == nil {
 		return empty, errors.Join(errors.New("bounded Worker drain lacks a durable verified cutover"), err)
 	}
+	plan, _, err := store.RequireNodeWorkerPlan(ctx, fence)
+	if err != nil {
+		return empty, err
+	}
 	group, node := j.Recipient.Group, j.Recipient.Node
 	grant := edgegroupfront.WorkerDrainGrant{
 		Schema: edgegroupfront.WorkerDrainSchema, FrontUID: j.Recipient.PodUID, Node: node,
@@ -42,6 +46,14 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	}
 	if err := grant.ValidateFor(j.Recipient.PodUID, node, group); err != nil {
 		return empty, err
+	}
+	// A verified independent handoff retains its predecessor. Project the
+	// immutable two-ingress witness for counting and quiet completion only.
+	// Later serving checks remain mandatory but must not renew the legacy
+	// Front's permission to interrupt streams at the drain deadline.
+	retained := plan.ProbeProtocol == NodeWorkerProbeIndependent
+	if retained {
+		grant.HealthyAt = grant.Start
 	}
 	raw, err := json.Marshal(grant)
 	if err != nil {
@@ -77,14 +89,20 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	if err := old.ValidateFor(old.FrontUID, node, group); err != nil {
 		return empty, err
 	}
-	if old.Serving.Generation > grant.Serving.Generation || old.HealthyAt.After(grant.HealthyAt) {
-		return empty, errors.New("bounded Worker drain projection would regress")
-	}
 	if old.Serving.Generation == grant.Serving.Generation {
-		old.HealthyAt = grant.HealthyAt
-		if old != grant {
+		// A rollout can encounter a projection already renewed by an
+		// older Guardian. Preserve that exact observation without renewal.
+		same := grant
+		same.HealthyAt = old.HealthyAt
+		if same != old {
 			return empty, errors.New("bounded Worker drain cutover changed at the same generation")
 		}
+		if retained && !old.HealthyAt.After(healthyAt) {
+			return old, nil
+		}
+	}
+	if old.Serving.Generation > grant.Serving.Generation || old.HealthyAt.After(grant.HealthyAt) {
+		return empty, errors.New("bounded Worker drain projection would regress")
 	}
 	if current.Data["grant.json"] == string(raw) {
 		return grant, nil

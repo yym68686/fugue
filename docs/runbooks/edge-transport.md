@@ -108,6 +108,20 @@ not evict running streams.
   `bash scripts/rehearse_edge_origin_relay.sh`. It runs the real pinned
   Caddy image offline before the private origin relay exercise.
 
+## Independent handoff with a retained Worker
+
+An `independent_canary_v1` plan retains the previous Worker. Guardian
+checks both serving listeners before each drain observation. It projects
+the original verified cutover time once, so even a legacy Front receives
+no renewed authority to close streams at the ten-minute deadline. A Front
+configured for natural drain also enforces retention locally.
+
+A verified cutover can stay claimed after CI stops waiting. Read back the
+same submission and check the selected generation, remaining connections,
+forced count and final Front receipt. Keep the old listener and its identity
+until the receipt is archived. A timeout does not authorize resubmission or
+retirement.
+
 ## Replacing a drained fixed listener
 
 A verified handoff may leave the previous process running on a shared

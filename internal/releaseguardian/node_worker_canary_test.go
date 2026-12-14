@@ -110,4 +110,23 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		signed := signFor(untrusted, fence)
 		testkit.Require(t, signed.ValidateCutover(fence, loaded, on, witness.ObservedAt) != nil, "even a signed witness must preserve the armed route and socket identities")
 	}
+
+	// The independent plan retains the old Worker. Refreshing serving
+	// health after a restart must not issue a new force-close permission.
+	start := witness.ObservedAt.Add(time.Second)
+	mustNoErr(t, store.RecordNodeWorkerDrainStart(ctx, fence, on, witness, start))
+	first, err := store.ProjectNodeWorkerDrain(ctx, fence, start)
+	mustNoErr(t, err)
+	for _, observed := range []time.Time{first.Deadline, first.Deadline.Add(time.Hour)} {
+		after, err := restarted.ProjectNodeWorkerDrain(ctx, fence, observed)
+		mustNoErr(t, err)
+		if after != first || !after.HealthyAt.Equal(start) {
+			t.Fatalf("retained handoff renewed forced closure at %v, original witness %v", after.HealthyAt, start)
+		}
+	}
+	pending, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	mustNoErr(t, err)
+	if pending.Phase != "claimed" || pending.FrontDrain != nil {
+		t.Fatal("elapsed time cannot replace the Front drain receipt")
+	}
 }
