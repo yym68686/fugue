@@ -302,13 +302,13 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 	}
 	var compiled, attemptedDue, compiledDue atomic.Int32
 	completed := 0
-	for len(work) > 0 && captureBudget.Err() == nil {
-		n := dnsCaptureBatchSize(work)
-		batch := work[:n]
-		work = work[n:]
+	prefetch := func(batch []dynamicQualityJob) *physicalDNSBatchPrefetch {
 		before := time.Now()
-		prefetched := s.prefetchPhysicalDNSAnswersByNode(captureBudget, batch, consumers, policy.RefreshConcurrency)
+		answers := s.prefetchPhysicalDNSAnswersByNode(captureBudget, batch, consumers, policy.RefreshConcurrency)
 		prefetchTime += time.Since(before)
+		return answers
+	}
+	capture := func(batch []dynamicQualityJob, prefetched *physicalDNSBatchPrefetch) {
 		completed += dynamicquality.CaptureJobs(captureBudget, batch, policy.RefreshConcurrency, func(ctx context.Context, job dynamicQualityJob) {
 			ok := s.captureDynamicQualityJob(ctx, job, consumers, contextFor, prefetched)
 			if ok {
@@ -322,6 +322,7 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 			}
 		})
 	}
+	processDNSBatches(captureBudget, work, prefetch, capture)
 	exhausted := captureBudget.Err() != nil
 	if s.log != nil && scheduled > 0 {
 		s.log.Printf("dynamic quality capture scheduled=%d attempted=%d compiled=%d probe_due=%d probe_attempted=%d probe_compiled=%d budget_exhausted=%t prefetch_ms=%d elapsed_ms=%d", scheduled, completed, compiled.Load(), due, attemptedDue.Load(), compiledDue.Load(), exhausted, prefetchTime.Milliseconds(), time.Since(started).Milliseconds())

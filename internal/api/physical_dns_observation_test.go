@@ -270,3 +270,72 @@ func TestPhysicalDNSCaptureCountsOnlyCompiledEvidence(t *testing.T) {
 		t.Fatalf("cancelled round repeated old failures: %s", logs.String())
 	}
 }
+
+func TestDNSBatchPrefetchOverlapsOnlyOneCaptureAndJoinsOnCancel(t *testing.T) {
+	work := make([]dynamicQualityJob, 3*physicalDNSBatchChunkSize)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	nextStarted := make(chan struct{})
+	nextFinished := make(chan struct{})
+	first := &physicalDNSBatchPrefetch{}
+	var reads, captures atomic.Int32
+	prefetch := func(batch []dynamicQualityJob) *physicalDNSBatchPrefetch {
+		switch reads.Add(1) {
+		case 1:
+			return first
+		case 2:
+			close(nextStarted)
+			<-ctx.Done()
+			close(nextFinished)
+		default:
+			t.Error("prefetched past the next chunk")
+		}
+		return nil
+	}
+	processDNSBatches(ctx, work, prefetch, func(batch []dynamicQualityJob, answers *physicalDNSBatchPrefetch) {
+		if captures.Add(1) != 1 || answers != first || &batch[0] != &work[0] {
+			t.Error("wrong batch or answer")
+		}
+		select {
+		case <-nextStarted:
+			cancel()
+		case <-ctx.Done():
+			t.Error("verification blocked the next DNS read")
+		}
+	})
+	select {
+	case <-nextFinished:
+	default:
+		t.Error("returned before the next read stopped")
+	}
+	if reads.Load() != 2 || captures.Load() != 1 {
+		t.Fatalf("reads=%d captures=%d", reads.Load(), captures.Load())
+	}
+}
+
+func TestDNSBatchMaintainsReceiptOrderAndBoundsLookahead(t *testing.T) {
+	work := make([]dynamicQualityJob, 5*physicalDNSBatchChunkSize+1)
+	var reads, captured atomic.Int32
+	answers := make([]physicalDNSBatchPrefetch, 6)
+	prefetch := func(batch []dynamicQualityJob) *physicalDNSBatchPrefetch {
+		i := reads.Add(1) - 1
+		if i > captured.Load()+1 {
+			t.Error("more than one batch prefetched ahead")
+		}
+		return &answers[i]
+	}
+	processDNSBatches(context.Background(), work, prefetch, func(batch []dynamicQualityJob, a *physicalDNSBatchPrefetch) {
+		i := captured.Load()
+		if a != &answers[i] || &batch[0] != &work[i*physicalDNSBatchChunkSize] {
+			t.Error("mixed receipts from different chunks")
+		}
+		captured.Add(1)
+	})
+	if reads.Load() != 6 || captured.Load() != 6 {
+		t.Fatalf("reads=%d captures=%d", reads.Load(), captured.Load())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	processDNSBatches(ctx, work, nil, nil)
+	processDNSBatches(context.Background(), nil, nil, nil)
+}

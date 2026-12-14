@@ -29,6 +29,28 @@ func dnsCaptureBatchSize(work []dynamicQualityJob) int {
 	return len(work)
 }
 
+// Overlap one verified DNS read with the previous chunk's capture. Only
+// one capture group owns the worker budget at a time. Join it even when
+// cancellation stops the next DNS read, before releasing any reservation.
+func processDNSBatches(ctx context.Context, work []dynamicQualityJob,
+	prefetch func([]dynamicQualityJob) *physicalDNSBatchPrefetch,
+	capture func([]dynamicQualityJob, *physicalDNSBatchPrefetch),
+) {
+	var active sync.WaitGroup
+	for len(work) > 0 && ctx.Err() == nil {
+		n := dnsCaptureBatchSize(work)
+		batch := work[:n]
+		work = work[n:]
+		answers := prefetch(batch)
+		active.Wait()
+		if ctx.Err() != nil {
+			return
+		}
+		active.Go(func() { capture(batch, answers) })
+	}
+	active.Wait()
+}
+
 type physicalDNSExchangeResult struct {
 	key      string
 	nodeID   string
