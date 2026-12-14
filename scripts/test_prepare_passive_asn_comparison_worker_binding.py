@@ -189,6 +189,11 @@ class ComparisonWorkerBindingTest(TestCase):
                 git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
                 return git("rev-parse", "HEAD")
 
+            shared = checkout / "internal/declarativerelease"
+            shared.mkdir(parents=True)
+            grants = shared / "public_configmaps.json"
+            owners = [{"component": "direct-observation", "name": "existing"}]
+            grants.write_text(json.dumps(owners))
             base = commit()
             output = checkout / "github-output"
 
@@ -198,12 +203,12 @@ class ComparisonWorkerBindingTest(TestCase):
 
             (config / worker_admission.DECLARATION).write_text(json.dumps(self.declaration))
             for number, mode in enumerate(("worker", "backends", "mixed"), start=1):
-                if mode == "worker":
-                    release_tool = checkout / "cmd/fugue-declarative-release"
-                    release_tool.mkdir(parents=True)
-                    (release_tool / "kubectl_cluster.go").write_text("scoped mapping\n")
+                name = self.name if mode == "worker" else self.name + "-next"
                 if mode != "worker":
-                    (config / backend_admission.DECLARATION).write_text(str(number))
+                    (config / backend_admission.DECLARATION).write_text(json.dumps({"bindingName": name, "generation": number}))
+                if mode != "mixed":
+                    owners.append({"component": "observation-identity", "name": name})
+                    grants.write_text(json.dumps(owners))
                 if mode == "mixed":
                     (config / worker_admission.DECLARATION).write_text(json.dumps({**self.declaration, "bindingName": self.name + "-new"}))
                 for name in ("intent.json", "resources.json"):
@@ -222,8 +227,16 @@ class ComparisonWorkerBindingTest(TestCase):
             def fence():
                 return subprocess.run(["bash", str(root / "scripts/observation_issuer_release.sh"), "fence"], cwd=checkout, text=True, capture_output=True, timeout=15)
 
-            shared = checkout / "internal/declarativerelease"
-            shared.mkdir(parents=True)
+            (config / backend_admission.DECLARATION).write_text(json.dumps({"bindingName": "another"}))
+            for name in ("intent.json", "resources.json"):
+                (config / name).write_text("4")
+            new = {"component": "observation-identity", "name": "another"}
+            for invalid in (owners + [dict(new, name="wrong")], owners[1:] + [new],
+                            owners + [dict(new, component="direct-observation")], owners + [new, new]):
+                grants.write_text(json.dumps(invalid))
+                commit()
+                self.assertNotEqual(select(base).returncode, 0, invalid)
+            base = git("rev-parse", "HEAD")
             (shared / "other_release_test.go").write_text("test fixture\n")
             fixture_revision = commit()
             git("checkout", "-q", "--detach", base)

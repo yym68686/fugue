@@ -37,20 +37,20 @@ case "$phase" in
     git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null
     test "$(git rev-parse HEAD^)" = "$BASE_SHA"
     printf '%s\n' "$SELECTED" | jq -e '. == ["observation-identity"]' >/dev/null
-    # The issuer's release-tool support may travel with its declaration.
-    # The production plan, reviewed manifest and full runtime fence still
-    # apply; this exception cannot select a second component or access mode.
+    grants=internal/declarativerelease/public_configmaps.json
     changed=$(git diff --name-only "$BASE_SHA" HEAD -- . \
-      ':(exclude)cmd/fugue-declarative-release/kubectl_cluster.go' \
-      ':(exclude)cmd/fugue-declarative-release/kubectl_cluster_test.go' \
+      ":(exclude)$grants" \
       ':(exclude)scripts/observation_issuer_release.sh' \
       ':(exclude)scripts/test_prepare_passive_asn_comparison_worker_binding.py')
     if [[ "$changed" == "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")" ]]; then
       mode=worker
+      binding=$declaration
     elif [[ "$changed" == "$(printf '%s\n' "$backend" "$config/intent.json" "$config/resources.json")" ]]; then
       test -f "$backend" && test ! -L "$backend"
       mode=backends
+      binding=$backend
     elif [[ "$changed" == "$config/intent.json" ]]; then
+      git diff --quiet "$BASE_SHA" HEAD -- "$grants"
       intent="$config/intent.json"
       failed=$(jq -er '.supersedesFailedConfigSha | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
       previous=$(jq -er '.expectedPreviousManifestSha | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
@@ -63,6 +63,15 @@ case "$phase" in
     else
       echo 'expected exactly one issuer binding or backend-extension atom' >&2
       exit 1
+    fi
+    # Only the exact new immutable binding may acquire ownership in this change.
+    if ! git diff --quiet "$BASE_SHA" HEAD -- "$grants"; then
+      test -f "$grants" && test ! -L "$grants"
+      name=$(jq -er '.bindingName | strings | select(length > 0)' "$binding")
+      git show "$BASE_SHA:$grants" | jq -es --arg name "$name" '
+        length == 2 and (.[0] | all(.name != $name)) and
+        ((.[0] + [{component:"observation-identity",name:$name}] | sort) == (.[1] | sort))
+      ' - "$grants" >/dev/null
     fi
     fence
     python3 -B -c 'import json,sys; from scripts.prepare_passive_asn_comparison_worker_binding import load_declaration; d=load_declaration(json.load(sys.stdin)); print("run="+d["stageRun"], "attempt="+d["stageAttempt"], "revision="+d["workerRevision"], sep="\n")' \
