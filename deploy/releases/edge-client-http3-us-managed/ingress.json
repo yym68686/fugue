@@ -1,0 +1,11 @@
+{
+  "service": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+  "serviceGeneration": "10",
+  "frontUID": "75952120-3064-4e45-b983-27512db4ef1c",
+  "frontRevision": "8080840af8060bb9bd9484955638af0096c56ba2",
+  "frontImage": "ghcr.io/yym68686/fugue-edge@sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606",
+  "workerUID": "80f8f256-495b-4d56-b03e-ea12153a8a32",
+  "workerController": "b50498fc-69ac-4fbc-af99-5b19a201e504",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "workerCaddyImage": "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
+}

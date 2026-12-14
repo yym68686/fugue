@@ -33,3 +33,40 @@ class IngressGuard(unittest.TestCase):
         pod["status"]["conditions"][0]["status"] = "False"
         with self.assertRaisesRegex(ValueError, "no longer serving"):
             check_pod(*args)
+
+    def test_separate_caddy_and_shared_material_are_exactly_bound(self):
+        from scripts.check_http3_ingress import check_worker
+
+        digest = "sha256:" + "a" * 64
+        caddy = "registry.example/caddy@sha256:" + "b" * 64
+        activation = {"worker_image_digest": digest, "active_slot": "a"}
+        pins = {"workerCaddyImage": caddy}
+        worker = {"spec": {"containers": [
+            {"name": "edge", "image": "registry.example/edge@" + digest,
+             "env": [{"name": "FUGUE_EDGE_CADDY_TLS_MODE", "value": "shared-only"}]},
+            {"name": "caddy", "image": caddy, "ports": [{"hostPort": 18443, "containerPort": 18443}]}
+        ], "volumes": [
+            {"name": "activation-state", "hostPath": {"path": "/test/state"}},
+            {"name": "caddy-data", "hostPath": {"path": "/test/data"}},
+            {"name": "caddy-static-tls", "secret": {"secretName": "shared-cert"}}]}}
+        listener = {"env": [{"name": "FUGUE_HTTP3_AUTHORITIES", "value": "worker"}],
+                    "volumeMounts": [{"name": key, "readOnly": True, "mountPath": "/"+key}
+                                     for key in ("activation", "tls", "static")]}
+        pod = {"volumes": [
+            {"name": "activation", "hostPath": {"path": "/test/state", "type": "Directory"}},
+            {"name": "tls", "hostPath": {"path": "/test/data/caddy/fugue-loaded-certificates", "type": "Directory"}},
+            {"name": "static", "secret": {"secretName": "shared-cert", "defaultMode": 256, "optional": False}}]}
+        check_worker(worker, activation, pins, listener, pod)
+        for obj, key, replacement in [
+            (pins, "workerCaddyImage", "other@" + digest),
+            (activation, "active_slot", "b"),
+            (worker["spec"]["containers"][0], "image", caddy),
+            (listener["volumeMounts"][1], "readOnly", False),
+            (pod["volumes"][2]["secret"], "secretName", "another-secret"),
+            (pod["volumes"][1]["hostPath"], "path", "/test/data"),
+        ]:
+            saved = obj[key]
+            obj[key] = replacement
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_worker(worker, activation, pins, listener, pod)
+            obj[key] = saved

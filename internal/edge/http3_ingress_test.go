@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -12,10 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/routeproof"
+
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -43,12 +48,12 @@ func TestHTTP3IngressAuthority(t *testing.T) {
 	g := ingressFixture(t, host, cert, key)
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
 	mustNoErr(t, err)
-	if _, err := g.matchingPair([]byte("unselected")); err == nil {
+	if _, err := g.matchingPair(host, []byte("unselected")); err == nil {
 		t.Fatal("authority accepted an unrelated Worker certificate")
 	}
-	match, err := g.matchingPair(pair.Certificate[0])
+	match, err := g.matchingPair(host, pair.Certificate[0])
 	mustNoErr(t, err)
-	g.proof.Store(&http3Proof{match, time.Now().Add(time.Minute)})
+	g.store(host, &http3Proof{match, time.Now().Add(time.Minute)})
 	if _, err := g.certificate(&tls.ClientHelloInfo{ServerName: "other.example.test"}); err == nil {
 		t.Fatal("unexpected SNI selected a certificate")
 	}
@@ -72,13 +77,13 @@ func TestHTTP3IngressAuthority(t *testing.T) {
 			t.Fatalf("%s %s status=%d expected %d", tc.method, tc.host, w.Code, tc.status)
 		}
 	}
-	g.proof.Store(&http3Proof{match, time.Now().Add(-time.Second)})
-	if g.current() != nil {
+	g.store(host, &http3Proof{match, time.Now().Add(-time.Second)})
+	if g.current(host) != nil {
 		t.Fatal("expired route still accepted")
 	}
-	g.proof.Store(&http3Proof{match, time.Now().Add(time.Minute)})
+	g.store(host, &http3Proof{match, time.Now().Add(time.Minute)})
 	mustNoErr(t, os.Remove(g.activationFile))
-	if g.current() != nil {
+	if g.current(host) != nil {
 		t.Fatal("missing activation still accepted")
 	}
 }
@@ -135,7 +140,132 @@ func exerciseIngress(t *testing.T, ctx context.Context, g *http3Ingress, logs *r
 	if n != 32<<20 {
 		t.Fatalf("Worker change truncated in-flight response: %d", n)
 	}
-	if err := g.refresh(ctx); err == nil || g.proof.Load() != nil {
+	if err := g.refresh(ctx); err == nil || g.cached(g.name) != nil {
 		t.Fatal("stale Worker reacquired admission")
+	}
+}
+
+// Accept PROXY v1 before the TLS handshake, just like the fixed Caddy slots.
+// Read exactly one line without consuming any of the client's TLS records.
+type testWorkerListener struct{ net.Listener }
+
+func (l testWorkerListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var line [108]byte
+	for i := range line {
+		if _, err = io.ReadFull(c, line[i:i+1]); err != nil {
+			break
+		}
+		if line[i] == '\n' && strings.HasPrefix(string(line[:i]), "PROXY TCP4 ") {
+			_ = c.SetReadDeadline(time.Time{})
+			return c, nil
+		}
+	}
+	c.Close()
+	return nil, errors.New("missing PROXY line")
+}
+
+func TestHTTP3IngressWorkerAuthorities(t *testing.T) {
+	const platform = "status.example.test"
+	const tenant = "customer.example.org"
+	wildcard, wkey := testCaddyTLSKeyPair(t, "*.example.test")
+	custom, ckey := testCaddyTLSKeyPair(t, tenant)
+	g := ingressFixture(t, platform, custom, ckey)
+	root := t.TempDir()
+	mustNoErr(t, os.Rename(g.certDir, filepath.Join(root, tenant)))
+	g.certDir = root
+	g.staticDir = t.TempDir()
+	g.probes = make(chan struct{}, 2)
+	mustNoErr(t, os.WriteFile(filepath.Join(g.staticDir, "tls.crt"), []byte(wildcard), 0600))
+	mustNoErr(t, os.WriteFile(filepath.Join(g.staticDir, "tls.key"), []byte(wkey), 0600))
+	g.roots.AppendCertsFromPEM([]byte(wildcard))
+	wc, err := tls.X509KeyPair([]byte(wildcard), []byte(wkey))
+	mustNoErr(t, err)
+	cc, err := tls.X509KeyPair([]byte(custom), []byte(ckey))
+	mustNoErr(t, err)
+	var checks atomic.Int64
+	var deny atomic.Bool
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != r.TLS.ServerName {
+			t.Error("authority mismatch")
+		}
+		if r.Method != http.MethodHead {
+			io.WriteString(w, r.Host)
+			return
+		}
+		if r.Host == tenant {
+			checks.Add(1)
+		}
+		if (r.Host != platform && r.Host != tenant) || (deny.Load() && r.Host == tenant) {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set(routeproof.NonceHeader, r.Header.Get(routeproof.NonceHeader))
+		w.Header().Set(routeproof.DigestHeader, "sha256:"+strings.Repeat("a", 64))
+		w.Header().Set(routeproof.EdgeHeader, g.node)
+		w.Header().Set(routeproof.GroupHeader, g.expected.GroupID)
+		w.Header().Set(routeproof.VersionHeader, "bundle")
+		w.Header().Set(routeproof.ExpiryHeader, time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Listener = testWorkerListener{server.Listener}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{wc, cc}}
+	server.StartTLS()
+	defer server.Close()
+	g.target = server.Listener.Addr().String()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	mustNoErr(t, g.refresh(ctx))
+	if g.lookup(ctx, "unrouted.example.test") != nil || g.cached("unrouted.example.test") != nil {
+		t.Fatal("wildcard alone authorized an unknown host")
+	}
+	if g.lookup(ctx, "../"+tenant) != nil {
+		t.Fatal("invalid authority accepted")
+	}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if g.lookup(ctx, tenant) == nil {
+				t.Error("missing custom domain")
+			}
+		})
+	}
+	wg.Wait()
+	if checks.Load() != 1 {
+		t.Fatalf("concurrent checks=%d", checks.Load())
+	}
+	sock, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	mustNoErr(t, err)
+	defer sock.Close()
+	srv := g.server()
+	defer srv.Close()
+	go srv.Serve(sock)
+	for _, host := range []string{platform, tenant} {
+		tr := &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: g.roots, ServerName: host}}
+		r, err := http.NewRequestWithContext(ctx, "GET", "https://"+sock.LocalAddr().String()+"/", nil)
+		mustNoErr(t, err)
+		r.Host = host
+		response, err := tr.RoundTrip(r)
+		mustNoErr(t, err)
+		b, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		tr.Close()
+		mustNoErr(t, err)
+		if string(b) != host || response.ProtoMajor != 3 {
+			t.Fatalf("wrong route for %s", host)
+		}
+	}
+	deny.Store(true)
+	g.store(tenant, &http3Proof{cert: &cc, until: time.Now().Add(-time.Second)})
+	if g.lookup(ctx, tenant) != nil || g.current(platform) == nil {
+		t.Fatal("route withdrawal isolation failed")
+	}
+	g.draining.Store(true)
+	if g.lookup(ctx, platform) != nil {
+		t.Fatal("draining listener admitted new work")
 	}
 }

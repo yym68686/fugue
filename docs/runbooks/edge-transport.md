@@ -229,3 +229,22 @@ wait for its cache lifetime, close new admission, and require zero active
 requests and connections before retiring the old listener through the
 declarative release lane. Rebind and reverify with the new activation before
 enabling discovery. Do not use a forced pod restart for this transition.
+
+### Shared certificate consumers
+
+For an independent listener with `FUGUE_HTTP3_AUTHORITIES=worker`, declare
+the active Worker's read-only loaded certificate directory and its existing
+static certificate volume. Keep the activation directory read-only. Pin the
+Caddy image separately if the verified Worker uses a standalone Caddy.
+`FUGUE_HTTP3_NAME` is a readiness probe hostname for this mode. It needs a
+fresh, non-retained serving proof on the selected address.
+
+Every additional SNI requires an independent nonce-bound check on the
+same selected Worker. A wildcard certificate does not grant a route.
+Concurrent first uses of the same hostname share one check. Failed names
+do not populate the cache, and each proof expires within 45 seconds.
+Cache eviction runs during the periodic readiness check. TLS authority
+must agree with the HTTP authority. Certificates, connections and
+scheduling are scoped to the node, with no per-domain pod or listener.
+This preparation step never changes an existing TCP selector or enables
+automatic discovery. Test from outside the node for each advertised address.

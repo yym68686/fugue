@@ -19,7 +19,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,18 +32,25 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+	"golang.org/x/sync/singleflight"
 )
 
-// One ingress is a certificate consumer for one declared authority. It has
+// A listener consumes certificates for the selected Worker only. It has
 // no ability to publish routes, write activation, issue certificates or
 // choose a different transport in response to a client header.
 type http3Ingress struct {
 	name, node, target, activationFile, certDir string
 	expected                                    edgegroupfront.ActivationState
 	roots                                       *x509.CertPool
-	proof                                       atomic.Pointer[http3Proof]
-	flows                                       edgeFlowControl
-	connections, active, served, failures       atomic.Int64
+	// An empty staticDir preserves the single-authority mount contract.
+	staticDir                             string
+	mu                                    sync.Mutex
+	proofs                                map[string]*http3Proof
+	checking                              singleflight.Group
+	probes                                chan struct{}
+	draining                              atomic.Bool
+	flows                                 edgeFlowControl
+	connections, active, served, failures atomic.Int64
 }
 
 type http3Proof struct {
@@ -54,27 +63,125 @@ func (g *http3Ingress) selected() bool {
 	return err == nil && ok && live == g.expected
 }
 
-func (g *http3Ingress) current() *http3Proof {
-	p := g.proof.Load()
-	if p == nil || !time.Now().Before(p.until) || !g.selected() {
+func (g *http3Ingress) cached(name string) *http3Proof {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.proofs[name]
+}
+
+func (g *http3Ingress) store(name string, proof *http3Proof) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if proof == nil {
+		delete(g.proofs, name)
+		return
+	}
+	if g.proofs == nil {
+		g.proofs = make(map[string]*http3Proof)
+	}
+	g.proofs[name] = proof
+}
+
+func (g *http3Ingress) current(name string) *http3Proof {
+	p := g.cached(name)
+	if p == nil || g.draining.Load() || !time.Now().Before(p.until) || !g.selected() {
 		return nil
 	}
 	return p
 }
 
+// Only successful route checks populate the shared cache. Collapse concurrent
+// misses by authority, independently of request admission. A burst of new SNI
+// values must never reserve a probe goroutine or socket per client.
+func (g *http3Ingress) lookup(ctx context.Context, name string) *http3Proof {
+	if p := g.current(name); p != nil {
+		return p
+	}
+	if g.staticDir == "" || !tlsissuance.ValidHostname(name) || net.ParseIP(name) != nil || g.current(g.name) == nil {
+		return nil
+	}
+	result, err, _ := g.checking.Do(name, func() (any, error) {
+		if p := g.current(name); p != nil {
+			return p, nil
+		}
+		select {
+		case g.probes <- struct{}{}:
+			defer func() { <-g.probes }()
+		default:
+			return nil, errors.New("certificate verification busy")
+		}
+		if err := g.check(ctx, name); err != nil {
+			return nil, err
+		}
+		return g.current(name), nil
+	})
+	if err != nil {
+		return nil
+	}
+	p, _ := result.(*http3Proof)
+	return p
+}
+
+func (g *http3Ingress) refresh(ctx context.Context) error {
+	g.mu.Lock()
+	now := time.Now()
+	for host, p := range g.proofs {
+		if !now.Before(p.until) {
+			delete(g.proofs, host)
+		}
+	}
+	g.mu.Unlock()
+	return g.check(ctx, g.name)
+}
+
 // Match the public certificate actually served by this Worker. A directory
 // can contain old generations during renewal. Neither mtime nor filename
 // constitutes evidence that the Worker selected a given certificate.
-func (g *http3Ingress) matchingPair(leaf []byte) (*tls.Certificate, error) {
-	if p := g.proof.Load(); p != nil && bytes.Equal(p.cert.Certificate[0], leaf) {
+func (g *http3Ingress) matchingPair(name string, leaf []byte) (*tls.Certificate, error) {
+	if p := g.cached(name); p != nil && bytes.Equal(p.cert.Certificate[0], leaf) {
 		return p.cert, nil
+	}
+	// Read the shared wildcard only when its leaf exactly matches the
+	// authenticated certificate, including after a projected Secret rotation.
+	if g.staticDir != "" {
+		if !tlsissuance.ValidHostname(name) || net.ParseIP(name) != nil {
+			return nil, errors.New("invalid authority")
+		}
+		chain, err := os.ReadFile(filepath.Join(g.staticDir, "tls.crt"))
+		if err == nil {
+			block, _ := pem.Decode(chain)
+			if block != nil && bytes.Equal(block.Bytes, leaf) {
+				key, err := os.ReadFile(filepath.Join(g.staticDir, "tls.key"))
+				if err != nil {
+					return nil, err
+				}
+				pair, err := tls.X509KeyPair(chain, key)
+				if err != nil {
+					return nil, err
+				}
+				return &pair, nil
+			}
+		}
 	}
 	root, err := os.OpenRoot(g.certDir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	dirs, err := os.ReadDir(g.certDir)
+	if g.staticDir != "" {
+		host, err := root.OpenRoot(name)
+		if err != nil {
+			return nil, err
+		}
+		defer host.Close()
+		root = host
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	dirs, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +216,7 @@ func (g *http3Ingress) matchingPair(leaf []byte) (*tls.Certificate, error) {
 // Each TLS connection carries one PROXY address. Never pool across peers,
 // even after a QUIC path change. A new upstream also prevents net/http
 // from replaying a POST after a stale keepalive connection fails.
-func (g *http3Ingress) transport(peer *net.TCPAddr, proof *http3Proof) *http.Transport {
+func (g *http3Ingress) transport(name string, peer *net.TCPAddr, proof *http3Proof) *http.Transport {
 	return &http.Transport{DisableKeepAlives: true, DisableCompression: true,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -137,7 +244,7 @@ func (g *http3Ingress) transport(peer *net.TCPAddr, proof *http3Proof) *http.Tra
 				raw.Close()
 				return nil, err
 			}
-			conn := tls.Client(raw, &tls.Config{ServerName: g.name, RootCAs: g.roots, NextProtos: []string{"http/1.1"}})
+			conn := tls.Client(raw, &tls.Config{ServerName: name, RootCAs: g.roots, NextProtos: []string{"http/1.1"}})
 			if err = conn.HandshakeContext(ctx); err != nil {
 				conn.Close()
 				return nil, err
@@ -147,8 +254,8 @@ func (g *http3Ingress) transport(peer *net.TCPAddr, proof *http3Proof) *http.Tra
 				return nil, errors.New("Worker activation changed during handshake")
 			}
 			if proof != nil {
-				current := g.proof.Load()
-				if current == nil || current.cert != proof.cert || !time.Now().Before(current.until) || !bytes.Equal(conn.ConnectionState().PeerCertificates[0].Raw, current.cert.Certificate[0]) {
+				current := g.current(name)
+				if current == nil || current.cert != proof.cert || !bytes.Equal(conn.ConnectionState().PeerCertificates[0].Raw, current.cert.Certificate[0]) {
 					conn.Close()
 					return nil, errors.New("Worker or certificate changed before dispatch")
 				}
@@ -161,15 +268,15 @@ func (g *http3Ingress) transport(peer *net.TCPAddr, proof *http3Proof) *http.Tra
 		}}
 }
 
-func (g *http3Ingress) refresh(ctx context.Context) (err error) {
+func (g *http3Ingress) check(ctx context.Context, name string) (err error) {
 	defer func() {
 		if err != nil {
-			g.proof.Store(nil)
+			g.store(name, nil)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+g.name+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+name+"/", nil)
 	if err != nil {
 		return err
 	}
@@ -178,7 +285,7 @@ func (g *http3Ingress) refresh(ctx context.Context) (err error) {
 	nonce := hex.EncodeToString(challenge[:])
 	req.Header.Set(routeproof.RequestHeader, "1")
 	req.Header.Set(routeproof.NonceHeader, nonce)
-	resp, err := g.transport(nil, nil).RoundTrip(req)
+	resp, err := g.transport(name, nil, nil).RoundTrip(req)
 	if err != nil {
 		return err
 	}
@@ -196,7 +303,7 @@ func (g *http3Ingress) refresh(ctx context.Context) (err error) {
 		return errors.New("missing fresh route proof from selected Worker")
 	}
 	leaf := resp.TLS.PeerCertificates[0]
-	pair, err := g.matchingPair(leaf.Raw)
+	pair, err := g.matchingPair(name, leaf.Raw)
 	if err != nil {
 		return err
 	}
@@ -206,22 +313,24 @@ func (g *http3Ingress) refresh(ctx context.Context) (err error) {
 	if limit := now.Add(45 * time.Second); limit.Before(until) {
 		until = limit
 	}
-	g.proof.Store(&http3Proof{pair, until})
+	g.store(name, &http3Proof{pair, until})
 	return nil
 }
 
 func (g *http3Ingress) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if strings.EqualFold(hello.ServerName, g.name) {
-		if p := g.current(); p != nil {
-			return p.cert, nil
-		}
+	if p := g.lookup(hello.Context(), strings.ToLower(hello.ServerName)); p != nil {
+		return p.cert, nil
 	}
 	return nil, errors.New("HTTP/3 authority unavailable")
 }
 
 func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.ProtoMajor != 3 || r.TLS == nil || !strings.EqualFold(r.TLS.ServerName, g.name) ||
-		!(strings.EqualFold(r.Host, g.name) || strings.EqualFold(r.Host, g.name+":443")) {
+	if r.ProtoMajor != 3 || r.TLS == nil {
+		w.WriteHeader(http.StatusMisdirectedRequest)
+		return
+	}
+	name := strings.ToLower(r.TLS.ServerName)
+	if name == "" || !strings.EqualFold(strings.TrimSuffix(r.Host, ":443"), name) {
 		w.WriteHeader(http.StatusMisdirectedRequest)
 		return
 	}
@@ -238,7 +347,7 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	p := g.current()
+	p := g.lookup(r.Context(), name)
 	if p == nil {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -247,7 +356,7 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.active.Add(1)
 	defer g.active.Add(-1)
 	g.flows.observeProtocol(r.Proto)
-	f, err := g.flows.acquire(r.Context(), g.name)
+	f, err := g.flows.acquire(r.Context(), name)
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Retry-After", "1")
@@ -262,10 +371,10 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writer := newEdgeProxyObservationResponseWriter(w, start, nil)
 	writer.flow = f
 	proxy := httputil.ReverseProxy{
-		Transport: g.transport(addr, p),
+		Transport: g.transport(name, addr, p),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "https"
-			pr.Out.URL.Host = g.name
+			pr.Out.URL.Host = name
 			pr.Out.Host = pr.In.Host
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Header.Del(edgeClientProtocolHeader)
@@ -298,7 +407,7 @@ func (g *http3Ingress) health() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
-		p := g.current()
+		p := g.current(g.name)
 		if p == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -330,6 +439,14 @@ func (g *http3Ingress) server() *http3.Server {
 func RunHTTP3Ingress(ctx context.Context) error {
 	g := &http3Ingress{name: os.Getenv("FUGUE_HTTP3_NAME"), node: os.Getenv("FUGUE_HTTP3_NODE"),
 		activationFile: "/activation/activation.json", certDir: "/tls"}
+	switch os.Getenv("FUGUE_HTTP3_AUTHORITIES") {
+	case "":
+	case "worker":
+		g.staticDir = "/static"
+		g.probes = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)))
+	default:
+		return errors.New("unrecognized HTTP/3 certificate policy")
+	}
 	ip, err := netip.ParseAddr(os.Getenv("FUGUE_HTTP3_NODE_IP"))
 	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || g.node == "" || !tlsissuance.ValidHostname(g.name) || net.ParseIP(g.name) != nil {
 		return errors.New("invalid HTTP/3 listener identity")
@@ -357,7 +474,7 @@ func RunHTTP3Ingress(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			g.proof.Store(nil)
+			g.draining.Store(true)
 			return srv.Shutdown(context.Background())
 		case err := <-errs:
 			return err

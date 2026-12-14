@@ -1,5 +1,6 @@
 """Read-only bootstrap guard for an additional UDP ingress on a live TCP address."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +42,43 @@ def check_pod(pods, uid, node, namespace, revision):
             and any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"]["conditions"]),
             "the pinned Pod is no longer serving this revision on this node")
     return pod
+
+
+def check_worker(worker, activation, pins, listener, pod):
+    containers = {c["name"]: c for c in worker["spec"]["containers"]}
+    require(set(containers) == {"edge", "caddy"}, "unexpected Worker containers")
+    edge, caddy = containers["edge"], containers["caddy"]
+    digest = activation["worker_image_digest"]
+    require(edge["image"].endswith("@" + digest), "Worker executable changed")
+    # Some Workers use the upstream Caddy image. Pin both artifacts independently.
+    expected_caddy = pins.get("workerCaddyImage", edge["image"])
+    require(re.fullmatch(r"[^@]+@sha256:[a-f0-9]{64}", expected_caddy)
+            and caddy["image"] == expected_caddy, "Worker Caddy release changed")
+    tls_port = {"a": 18443, "b": 28443}[activation["active_slot"]]
+    require(any(p.get("hostPort") == tls_port and p["containerPort"] == tls_port
+                and p.get("protocol", "TCP") == "TCP" for p in caddy["ports"]), "not a fixed HTTPS Worker")
+    paths = {v["name"]: v for v in worker["spec"]["volumes"]}
+    cert_path = paths["caddy-data"]["hostPath"]["path"] + "/caddy/fugue-loaded-certificates"
+    env = {e["name"]: e.get("value") for e in listener["env"]}
+    mounts = {"activation": "/activation", "tls": "/tls"}
+    expected = {"activation": paths["activation-state"]["hostPath"]["path"]}
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    if env.get("FUGUE_HTTP3_AUTHORITIES") == "worker":
+        mode = one((e.get("value") for e in edge["env"] if e["name"] == "FUGUE_EDGE_CADDY_TLS_MODE"), "Worker TLS mode")
+        require(mode == "shared-only", "HTTP/3 requires a read-only certificate consumer")
+        mounts["static"] = "/static"
+        secret = paths["caddy-static-tls"]["secret"]["secretName"]
+        require(volumes["static"] == {"name": "static", "secret": {
+            "secretName": secret, "defaultMode": 256, "optional": False}}, "unexpected shared certificate")
+    else:
+        require("FUGUE_HTTP3_AUTHORITIES" not in env, "unknown HTTP/3 authority policy")
+        cert_path += "/" + env["FUGUE_HTTP3_NAME"]
+    expected["tls"] = cert_path
+    require(set(volumes) == set(mounts) and len(volumes) == len(pod["volumes"])
+            and {v["name"]: v["mountPath"] for v in listener["volumeMounts"]} == mounts
+            and all(v.get("readOnly") and not ({"subPath", "subPathExpr"} & v.keys()) for v in listener["volumeMounts"])
+            and all(volumes[name]["hostPath"] == {"path": path, "type": "Directory"}
+                    for name, path in expected.items()), "unexpected certificate or activation mounts")
 
 
 def check_binding(resources, pins, node, services, pods, endpoints, namespace, workload):
@@ -93,14 +131,10 @@ def check_binding(resources, pins, node, services, pods, endpoints, namespace, w
     require(one(selected, "ready TCP endpoint")["targetRef"]["uid"] == pins["frontUID"], "TCP endpoint changed")
     worker = check_pod(pods, pins["workerUID"], name, namespace, activation["worker_source_commit"])
     require(any(o["uid"] == pins["workerController"] and o.get("controller") for o in worker["metadata"]["ownerReferences"])
-            and all(c["image"].endswith("@"+activation["worker_image_digest"]) for c in worker["spec"]["containers"])
             and worker["metadata"]["labels"]["fugue.io/edge-slot"] == activation["active_slot"]
             and worker["metadata"]["labels"]["fugue.io/edge-group-id"] == activation["edge_group_id"]
             and worker["status"]["hostIP"] == address, "Worker release no longer matches activation")
-    paths = {v["name"]: v["hostPath"]["path"] for v in worker["spec"]["volumes"] if "hostPath" in v}
-    expected = {"activation": paths["activation-state"],
-                "tls": paths["caddy-data"] + "/caddy/fugue-loaded-certificates/" + env["FUGUE_HTTP3_NAME"]}
-    require({v["name"]: v["hostPath"]["path"] for v in pod["volumes"]} == expected, "unexpected host mounts")
+    check_worker(worker, activation, pins, listener, pod)
     return front["metadata"]["name"], activation
 
 

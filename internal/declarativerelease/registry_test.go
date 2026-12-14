@@ -36,7 +36,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	want = append(want, "edge-client-front-public-a-drain", "edge-client-front-public-b-primary-drain")
 	want = append(want, "edge-client-front-us-managed", "edge-client-front-us-managed-quality")
 	want = append(want, "edge-client-dns-us-e")
-	want = append(want, "edge-client-http3-us-primary")
+	want = append(want, "edge-client-http3-us-primary", "edge-client-http3-us-managed", "edge-client-http3-de")
 	want = append(want, "edge-client-dns-de-f", "edge-client-dns-us-f")
 	want = append(want, "edge-client-dns-de-g", "edge-client-dns-de-h")
 	want = append(want, "edge-client-dns-independent-a", "edge-client-dns-independent-b")
