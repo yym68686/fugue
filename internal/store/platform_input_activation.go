@@ -867,7 +867,13 @@ func (s *Store) consumePreparedCompilerInputWithBegin(ctx context.Context, proof
 		current := original
 		if err := readCompilerInputActivationTupleMode(ctx, tx, &current, true, proof.lkgReadOnly); err != nil {
 			observePlatformInputReadFailure(ctx, "admission", "dependency_read", &original, nil, err)
-			return fmt.Errorf("activation dependency no longer available: %w", ErrConflict)
+			conflict := fmt.Errorf("activation dependency no longer available: %w", ErrConflict)
+			// A publisher may still hold this selector FOR UPDATE. Let the
+			// existing consumer retry recheck the entire proof after rollback.
+			if proof.lkgReadOnly && original.table == "fugue_platform_lkg_snapshots" && isAdmissionLockTimeout(err) {
+				return &preApplyAdmissionLockBusy{conflict}
+			}
+			return conflict
 		}
 		if current != original {
 			observePlatformInputReadFailure(ctx, "admission", "dependency_changed", &original, compilerInputTupleChangedFields(original, current), ErrConflict)
