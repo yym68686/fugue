@@ -18,11 +18,17 @@ import (
 )
 
 func main() {
-	cfg := config.EdgeFromEnv()
 	logger := log.Default()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 2 && os.Args[1] == "serve-http3" {
+		if err := edge.RunHTTP3Ingress(ctx); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	}
+	cfg := config.EdgeFromEnv()
 	if len(os.Args) == 3 && os.Args[1] == "check-loopback-http3" {
 		result, err := edge.CheckLoopbackHTTP3(ctx, cfg, os.Args[2])
 		if err != nil {

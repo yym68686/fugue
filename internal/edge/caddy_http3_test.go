@@ -153,6 +153,7 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 	dir := t.TempDir()
 	cert, key := testCaddyTLSKeyPair(t, host)
 	cfg := recoveryConfig(t)
+	cfg.EdgeID, cfg.EdgeGroupID = "edge-one", "edge-group-default"
 	cfg.RequestBodyBufferReserveBytes = 0
 	cfg.CaddyStaticTLSCertFile = filepath.Join(dir, "cert.pem")
 	cfg.CaddyStaticTLSKeyFile = filepath.Join(dir, "key.pem")
@@ -234,7 +235,7 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 	}()
 	waitForTCP(frontAddr)
 	t.Run("QUIC path change during response", func(t *testing.T) {
-		exerciseHTTP3PathChange(t, ctx, tlsCfg, quicAddr, logs)
+		exerciseHTTP3PathChange(t, ctx, tlsCfg, quicAddr, logs, "HTTP/3.0")
 	})
 	for _, tc := range []struct {
 		addr      string
@@ -324,8 +325,18 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 	if _, err := checkLoopbackHTTP3(ctx, cfg, "wrong.example.test", roots); err == nil {
 		t.Fatal("untrusted name accepted")
 	}
-	if hits.Load() != 2 {
-		t.Fatalf("two requests generated %d origin calls", hits.Load())
+	t.Run("independent ingress", func(t *testing.T) {
+		g := ingressFixture(t, host, cert, key)
+		g.target = cfg.CaddyListenAddr
+		if err := g.refresh(ctx); err == nil {
+			t.Fatal("private listener without route proof admitted")
+		}
+		b.ValidUntil = time.Now().Add(time.Hour)
+		s.recordSyncSuccess(b, "verified", time.Now(), false)
+		exerciseIngress(t, ctx, g, logs, payload)
+	})
+	if hits.Load() != 3 {
+		t.Fatalf("three requests generated %d origin calls", hits.Load())
 	}
 }
 
@@ -349,7 +360,7 @@ func TestEdgeHTTP3TransportProbeBoundToLocalConsumer(t *testing.T) {
 // Use a single client connection without a redialer. Changing UDP endpoints
 // must not truncate an ongoing response or freeze the original address into
 // all subsequent requests. This exercises the Caddy listener, not a UDP Front.
-func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config, address string, logs *recoveryLog) {
+func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config, address string, logs *recoveryLog, workerProtocol string) {
 	t.Helper()
 	session, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -404,7 +415,7 @@ func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config,
 		t.Fatal("path did not switch")
 	}
 	for _, tr := range []*quic.Transport{first, second} {
-		if !strings.Contains(logs.String(), "client_remote_addr="+tr.Conn.LocalAddr().String()+" protocol=HTTP/3.0 method=GET") {
+		if !strings.Contains(logs.String(), "client_remote_addr="+tr.Conn.LocalAddr().String()+" protocol="+workerProtocol+" method=GET") {
 			t.Fatalf("missing migrated HTTP/3 address %s", tr.Conn.LocalAddr())
 		}
 	}

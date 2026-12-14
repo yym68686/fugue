@@ -198,3 +198,34 @@ Front with natural drain may own this transaction. Both sides of the session
 inventory recheck these facts and the control records. If the journal has
 already been archived, the normal empty-transaction check still applies.
 This operation cannot retire a Worker, switch ingress or terminate sessions.
+
+### Independent public HTTP/3 ingress
+
+A node may add a dedicated UDP-only Service while its selected TCP Front
+retains long-lived connections. The edge-client HTTP/3 lane bootstraps an
+OnDelete DaemonSet and verifies the existing TCP Service, ready endpoint,
+Front, node, Worker image, activation and exclusive UDP address before apply.
+It never edits either Front selector. External traffic policy must be Local.
+The pod has no account token and reads only the activation directory and
+one configured authority's immutable Caddy certificate generations, including
+the private key. Keep this consumer within the same node trust boundary.
+
+The listener chooses the certificate actually served by the selected
+Worker after a nonce-bound route check. Check the pod's private /readyz,
+the UDP Service's single ready EndpointSlice and the selected image digest.
+Independently verify from off-node using a certificate-verifying HTTP/3-only
+client with the authority as SNI, the explicit public address and port 443.
+Compare a fresh route-proof HEAD and a safe application GET to HTTP/2.
+Use the Edge request ID to join the HTTP/3 log and Worker dispatch. The
+Worker sees HTTP/1.1 on this local PROXY+TLS hop. No upstream connection
+is shared between requests or retried after a POST. Requests on a migrated
+connection use the current peer address.
+
+This lane does not advertise Alt-Svc. A new activation, missing certificate
+or lost proof closes admission. In-flight exchanges retain a separate Worker
+socket visible to its retirement inventory. The bootstrap guard refuses to
+roll an existing listener. For replacement, first withdraw discovery,
+wait for its cache lifetime, close new admission, and require zero active
+requests and connections before retiring the old listener through the
+declarative release lane. Rebind and reverify with the new activation before
+enabling discovery. Do not use a forced pod restart for this transition.

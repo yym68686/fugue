@@ -170,6 +170,20 @@ runs:
           ns="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.namespace' "$PLAN")"
           python3 -B -m scripts.check_unselected_dns_roll "$guard" --target "$target" --namespace "$ns"
         fi
+    - name: Verify the exact TCP predecessor and exclusive UDP binding
+      if: startsWith(inputs.component, 'edge-client-http3-')
+      shell: bash
+      env:
+        COMPONENT: ${{ inputs.component }}
+        PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
+      run: |
+        set -euo pipefail
+        git fetch origin main
+        git diff --exit-code HEAD origin/main -- "deploy/releases/$COMPONENT" scripts/check_http3_ingress.py scripts/test_check_http3_ingress.py .github/actions/deploy-declarative-component/action.yml
+        python3 -B -m unittest scripts.test_check_http3_ingress
+        target="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.name' "$PLAN")"
+        ns="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.namespace' "$PLAN")"
+        python3 -B -m scripts.check_http3_ingress "deploy/releases/$COMPONENT" "$ns" "$target"
     - name: Verify dormant Passive ASN backend wiring
       if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
       shell: bash

@@ -1,0 +1,10 @@
+{
+  "service": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+  "serviceGeneration": "14",
+  "frontUID": "d5a56a72-ec62-464c-a30f-8573a24c13ef",
+  "frontRevision": "87b1602b68054f7072037fda07ae8e495ad83ea2",
+  "frontImage": "ghcr.io/yym68686/fugue-edge@sha256:b441f0700fbcab0a199832522de23db0f665290c0a152bc5de8ab3fa8aaa3e1c",
+  "workerUID": "1f19b1fa-2e8e-42db-a094-17bd4696671f",
+  "workerController": "1d503bc9-4339-4b5e-83ab-2c1f2b8d7c53",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e"
+}

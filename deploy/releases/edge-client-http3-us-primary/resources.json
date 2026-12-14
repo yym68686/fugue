@@ -1,0 +1,357 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "metadata": {
+        "name": "fugue-edge-http3-us-primary",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-client-http3-us-primary",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-591f4447",
+            "fugue.io/edge-group-id": "edge-group-country-us"
+          }
+        },
+        "updateStrategy": {
+          "type": "OnDelete"
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/component": "edge-client-http3-us-primary",
+              "app.kubernetes.io/instance": "fugue",
+              "app.kubernetes.io/name": "fugue",
+              "fugue.io/edge-node": "vps-591f4447",
+              "fugue.io/edge-group-id": "edge-group-country-us"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "enableServiceLinks": false,
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "nodeSelector": {
+              "fugue.io/location-country-code": "us",
+              "fugue.io/role.edge": "true",
+              "fugue.io/schedulable": "true",
+              "kubernetes.io/hostname": "vps-591f4447"
+            },
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "fugue.io/dedicated",
+                "operator": "Equal",
+                "value": "edge"
+              },
+              {
+                "effect": "NoSchedule",
+                "key": "fugue.io/tenant",
+                "operator": "Exists"
+              }
+            ],
+            "terminationGracePeriodSeconds": 600,
+            "containers": [
+              {
+                "name": "http3",
+                "image": "fugue-artifact://edge-client-http3-us-primary",
+                "imagePullPolicy": "IfNotPresent",
+                "args": [
+                  "serve-http3"
+                ],
+                "ports": [
+                  {
+                    "name": "quic",
+                    "containerPort": 8443,
+                    "protocol": "UDP"
+                  },
+                  {
+                    "name": "health",
+                    "containerPort": 7834,
+                    "protocol": "TCP"
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "FUGUE_HTTP3_NODE",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "spec.nodeName"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_HTTP3_NODE_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "status.hostIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_HTTP3_NAME",
+                    "value": "i00.pro"
+                  },
+                  {
+                    "name": "FUGUE_HTTP3_ACTIVATION",
+                    "value": "{\"active_slot\":\"b\",\"authority\":\"edge-control\",\"bundle_generation\":\"edgegroupbundle_e805cba05c02c6077448274f0ae1d041718a5b0c6196f228a7da86c4f191da58.p75266.r185\",\"edge_group_id\":\"edge-group-country-us\",\"generation\":928,\"operation\":\"promote\",\"previous_slot\":\"a\",\"reason\":\"advance node Worker using journal sha256:c9a23b938a459267cdb77fa75b7d0f94f62605dbb43dd255785a242881a60c8f\",\"schema\":\"edge-front-group-activation/v1\",\"updated_at\":\"2026-12-14T08:48:40.510647146Z\",\"worker_image_digest\":\"sha256:3c7076854a9d7613a5b8eff730637ffe6cf28eff23e3475735b8ea1fc58ada5a\",\"worker_source_commit\":\"c1649e6cd55ed9a0f7d5c6b7bfe267d7f3beeb7a\"}"
+                  },
+                  {
+                    "name": "GOMEMLIMIT",
+                    "value": "192MiB"
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "10m",
+                    "memory": "32Mi",
+                    "ephemeral-storage": "16Mi"
+                  },
+                  "limits": {
+                    "memory": "256Mi",
+                    "ephemeral-storage": "128Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "activation",
+                    "mountPath": "/activation",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "tls",
+                    "mountPath": "/tls",
+                    "readOnly": true
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/readyz",
+                    "port": "health"
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 2,
+                  "failureThreshold": 3
+                },
+                "livenessProbe": {
+                  "httpGet": {
+                    "path": "/livez",
+                    "port": "health"
+                  },
+                  "periodSeconds": 15,
+                  "timeoutSeconds": 2,
+                  "failureThreshold": 3
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "activation",
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/front",
+                  "type": "Directory"
+                }
+              },
+              {
+                "name": "tls",
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/fixed-b-caddy/caddy/fugue-loaded-certificates/i00.pro",
+                  "type": "Directory"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "fugue-edge-http3-us-primary",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-client-http3-us-primary",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-591f4447",
+            "fugue.io/edge-group-id": "edge-group-country-us"
+          }
+        },
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ],
+        "ingress": [
+          {
+            "ports": [
+              {
+                "protocol": "UDP",
+                "port": 8443
+              },
+              {
+                "protocol": "TCP",
+                "port": 7834
+              }
+            ]
+          }
+        ],
+        "egress": [
+          {
+            "to": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-worker-us-primary-fixed-b",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/edge-node": "vps-591f4447",
+                    "fugue.io/edge-group-id": "edge-group-country-us",
+                    "fugue.io/edge-slot": "b"
+                  }
+                }
+              },
+              {
+                "ipBlock": {
+                  "cidr": "15.204.94.71/32"
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 28443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "fugue-edge-http3-us-primary-worker",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-worker-us-primary-fixed-b",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-591f4447",
+            "fugue.io/edge-group-id": "edge-group-country-us",
+            "fugue.io/edge-slot": "b"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-client-http3-us-primary",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/edge-node": "vps-591f4447",
+                    "fugue.io/edge-group-id": "edge-group-country-us"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 28443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "fugue-edge-http3-us-primary",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "externalIPs": [
+          "15.204.94.71"
+        ],
+        "externalTrafficPolicy": "Local",
+        "internalTrafficPolicy": "Local",
+        "selector": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        },
+        "ports": [
+          {
+            "name": "quic",
+            "protocol": "UDP",
+            "port": 443,
+            "targetPort": 8443
+          }
+        ]
+      }
+    }
+  ]
+}
