@@ -3477,6 +3477,10 @@ func backfillManagedAppSource(app *model.App, stored model.App) {
 	origin := model.AppOriginSource(stored)
 	if origin == nil {
 		origin = model.AppOriginSource(*app)
+	} else {
+		// ManagedApp carries the rollout inputs, but only the stored origin
+		// owns the latest branch check and suspension decision.
+		app.Status.SourceSync = model.CloneAppSourceSyncStatus(stored.Status.SourceSync)
 	}
 	if origin == nil && build == nil {
 		return

@@ -797,3 +797,45 @@ func TestDeployImageRebuildSourceDistinguishesOriginAndCachedOutput(t *testing.T
 		})
 	}
 }
+
+func TestOnlineRolloutRebuildUsesStoredSyncDecision(t *testing.T) {
+	db := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, db, "image recovery")
+	project := mustCreateProject(t, db, tenant.ID, "apps", "")
+	spec := model.AppSpec{Image: "registry.invalid/service:built", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/service", RepoBranch: "main", CommitSHA: strings.Repeat("1", 40), ResolvedImageRef: spec.Image}
+	app, err := db.CreateImportedApp(tenant.ID, project.ID, "service", "", spec, source, model.AppRoute{})
+	mustNoErr(t, err)
+	snapshot := app
+	snapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
+	managed, err := runtimepkg.ManagedAppObjectFromMap(runtimepkg.BuildManagedAppObject(snapshot, runtimepkg.SchedulingConstraints{}))
+	mustNoErr(t, err)
+	svc := &Service{Store: db}
+	svc.Config.GitHubSyncInterval = time.Minute
+	// The same live rollout can outlast many source observations. Only the
+	// database owns the latest check and the decision to suspend syncing.
+	for _, tc := range []struct {
+		reason, phase, head string
+		wantImports         int
+	}{
+		{"new branch head belongs to source sync", model.AppSourceSyncPhaseOK, strings.Repeat("2", 40), 0},
+		{"suspended source cannot build", model.AppSourceSyncPhaseSuspended, source.CommitSHA, 0},
+		{"current source may rebuild its missing output", model.AppSourceSyncPhaseOK, source.CommitSHA, 1},
+	} {
+		stored, err := db.UpdateAppSourceSyncStatus(app.ID, &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: tc.phase, LastCheckedCommitSHA: tc.head})
+		mustNoErr(t, err)
+		selected, useStored := selectManagedAppDesiredApp(runtimepkg.AppFromManagedApp(managed), stored, false)
+		if useStored || selected.Spec.RolloutIntent != model.AppRolloutIntentOnlineResourceUpdate {
+			t.Fatal("expected the live resource rollout to remain selected")
+		}
+		blocked := svc.handleMissingDeployImage(t.Context(), model.Operation{}, selected, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, spec.Image, "managed image")
+		ops, err := db.ListOperationsByApp(app.TenantID, false, app.ID)
+		mustNoErr(t, err)
+		if len(ops) != tc.wantImports {
+			t.Fatalf("%s: expected %d operations, got %d (reconcile returned %v)", tc.reason, tc.wantImports, len(ops), blocked)
+		}
+		if len(ops) > 0 && (ops[0].Type != model.OperationTypeImport || ops[0].RequestedByID != model.OperationRequestedByImageRebuild) {
+			t.Fatal("expected one missing-image import")
+		}
+	}
+}
