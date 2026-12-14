@@ -74,6 +74,7 @@ def validate(config):
     fields(config, "schema namespace group node nodeUID front guardian candidate expected probe"
            + (" peers" if isinstance(config, dict) and "peers" in config else "")
            + (" probeIngress" if isinstance(config, dict) and "probeIngress" in config else "")
+           + (" drainMode" if isinstance(config, dict) and "drainMode" in config else "")
            + (" verifyDrain" if isinstance(config, dict) and "verifyDrain" in config else "")
            + (" frontDiagnostic" if isinstance(config, dict) and "frontDiagnostic" in config else "")
            + (" fixedRotation" if isinstance(config, dict) and "fixedRotation" in config else "")
@@ -81,6 +82,8 @@ def validate(config):
            + (" retirement" if isinstance(config, dict) and "retirement" in config else "")
            + (" rearm" if isinstance(config, dict) and "rearm" in config else "")
            + (" evidenceProtocol" if isinstance(config, dict) and "evidenceProtocol" in config else ""))
+    require("drainMode" not in config or (config["drainMode"] == "natural" and config.get("evidenceProtocol") == "independent_canary_v1"),
+            "natural drain requires the independent retained-predecessor protocol")
     require("verifyDrain" not in config or (config["verifyDrain"] is True and "probeIngress" in config),
             "drain evidence requires an explicit independent probe ingress")
     require(config["schema"] == "fugue.node-worker-handoff/v1"
@@ -373,6 +376,33 @@ class GuardianCommandError(ValueError):
     """The exec channel returned no successful Guardian reply."""
 
 
+def read_drain_metrics(selected):
+    client = http.client.HTTPConnection(selected["status"]["podIP"], 7831, timeout=5)
+    try:
+        client.request("GET", "/metrics")
+        response = client.getresponse()
+        raw = response.read((1 << 20) + 1)
+        require(response.status == 200 and len(raw) <= 1 << 20, "Front Worker drain metrics unavailable")
+    finally:
+        client.close()
+    values = {}
+    for key, value in re.findall(rb"^fugue_edge_front_worker_drain_([a-z_]+) ([0-9]+)$", raw, re.MULTILINE):
+        name = key.decode("ascii")
+        require(name not in values, "duplicate Front Worker drain metric")
+        values[name] = int(value)
+    return values
+
+
+def require_drain_mode(config, selected, container):
+    declared = config.get("drainMode")
+    modes = [entry.get("value") for entry in container["env"] if entry["name"] == "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]
+    require(modes == ([declared] if declared else []), "selected Front drain mode differs from the handoff")
+    if declared == "natural":
+        metrics = read_drain_metrics(selected)
+        require(metrics.get("capability") == 1 and metrics.get("natural") == 1,
+                "selected Front did not prove natural drain support")
+
+
 class ActiveCluster:
     def __init__(self, config):
         self.config, self.ns = config, config["namespace"]
@@ -578,6 +608,7 @@ class ActiveCluster:
 
             validated, container = require_diagnostic_front(self.profile, selected, cfg["frontDiagnostic"])
         front.require_node_worker_mounts(self.profile, validated, container)
+        require_drain_mode(cfg, selected, container)
         recipient = front.node_worker_recipient(self.profile, selected)
         expected = front.state(self.profile, selected)
         require(expected == cfg["expected"], "in-service Front does not match declared predecessor activation")
@@ -765,20 +796,7 @@ class ClaimedHandoff:
         return json.loads(obj["data"]["grant.json"])
 
     def drain_metrics(self):
-        client = http.client.HTTPConnection(self.selected["status"]["podIP"], 7831, timeout=5)
-        try:
-            client.request("GET", "/metrics")
-            response = client.getresponse()
-            raw = response.read((1 << 20) + 1)
-            require(response.status == 200 and len(raw) <= 1 << 20, "Front Worker drain metrics unavailable")
-        finally:
-            client.close()
-        values = {}
-        for key, value in re.findall(rb"^fugue_edge_front_worker_drain_([a-z_]+) ([0-9]+)$", raw, re.MULTILINE):
-            name = key.decode("ascii")
-            require(name not in values, "duplicate Front Worker drain metric")
-            values[name] = int(value)
-        return values
+        return read_drain_metrics(self.selected)
 
     def forced_connection(self, conn_id, generation, deadline):
         name = self.selected["metadata"]["name"]
@@ -961,10 +979,16 @@ def run_independent(config, evidence_path):
             if status["phase"] == "archived":
                 require(result.get("outcome") == "verified", f"Guardian recorded {result.get('outcome')} for {operation}")
                 require(status.get("front_drain") is not None, f"Guardian has no Front drain receipt for {operation}")
+                if config.get("drainMode") == "natural":
+                    forced = status["front_drain"].get("forced_connections")
+                    require(type(forced) is int and forced == 0, "natural drain lacks proof of zero forced connections")
                 record(observation="verified_and_drained")
                 print(f"Guardian verified and drained {operation}; predecessor retained", flush=True)
                 return
             if time.monotonic() >= end:
+                if config.get("drainMode") == "natural" and result.get("outcome") == "verified" and not status.get("front_drain"):
+                    record(observation="verified_drain_pending")
+                    raise ValueError(f"Guardian verified {operation}, natural drain still unconfirmed; observe the same operation")
                 raise ValueError(f"CI did not observe a terminal Guardian receipt for {operation}; check the existing operation")
             time.sleep(6)
             status = readback()

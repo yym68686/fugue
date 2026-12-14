@@ -116,11 +116,23 @@ the original verified cutover time once, so even a legacy Front receives
 no renewed authority to close streams at the ten-minute deadline. A Front
 configured for natural drain also enforces retention locally.
 
+For an explicit natural-drain guarantee, set
+`FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE=natural` on the idle Front before
+selecting it. Declare `"drainMode": "natural"` and `"verifyDrain": true`
+on the independent handoff. CI checks the exact selected image, the mode
+and the live `fugue_edge_front_worker_drain_natural 1` metric before
+submission. The Front counts old dials as well as connected streams
+until forwarding exits. Only a quiet interval with zero remaining
+connections and an archived receipt with zero forced connections
+satisfies this declaration. Do not use this Front for retirement or
+the legacy deadline witness.
+
 A verified cutover can stay claimed after CI stops waiting. Read back the
 same submission and check the selected generation, remaining connections,
 forced count and final Front receipt. Keep the old listener and its identity
 until the receipt is archived. A timeout does not authorize resubmission or
-retirement.
+retirement. A receipt covers only the selected Front. Confirm the old
+Worker has no sockets from other retained Fronts before recycling it.
 
 ## Replacing a drained fixed listener
 

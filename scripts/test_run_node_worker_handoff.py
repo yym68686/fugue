@@ -487,8 +487,26 @@ class NodeWorkerDriverTests(unittest.TestCase):
             c.exact_actors.assert_not_called()
             self.assertEqual(c.exec_guardian.call_count, 1)
 
+    def test_natural_drain_needs_retention_and_a_live_capability(self):
+        config = dict(independent_declaration(), drainMode="natural")
+        driver.validate(config)
+        with self.assertRaisesRegex(ValueError, "natural drain"):
+            driver.validate(dict(pinned(), drainMode="natural"))
+        with self.assertRaisesRegex(ValueError, "natural drain"):
+            driver.validate(dict(config, drainMode="invalid"))
+        env = {"env": [{"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE", "value": "natural"}]}
+        with self.assertRaisesRegex(ValueError, "drain mode differs"):
+            driver.require_drain_mode(config, {}, {"env": []})
+        with self.assertRaisesRegex(ValueError, "drain mode differs"):
+            driver.require_drain_mode(pinned(), {}, env)
+        with patch.object(driver, "read_drain_metrics", return_value={"capability": 1}) as metrics:
+            with self.assertRaisesRegex(ValueError, "did not prove"):
+                driver.require_drain_mode(config, {}, env)
+            metrics.return_value["natural"] = 1
+            driver.require_drain_mode(config, {}, env)
+
     def test_independent_resume_consumes_only_guardian_outcome(self):
-        config = independent_declaration()
+        config = dict(independent_declaration(), drainMode="natural")
         driver.validate(config)
         with self.assertRaisesRegex(ValueError, "no peer overrides"):
             driver.validate(dict(config, peers=[]))
@@ -512,10 +530,25 @@ class NodeWorkerDriverTests(unittest.TestCase):
             c.exact_actors.assert_not_called()
             c.peer_snapshot.assert_not_called()
             old_handoff.assert_not_called()
+            for forced in (1, None, False):
+                terminal["front_drain"]["forced_connections"] = forced
+                c.exec_guardian.return_value = json.dumps(terminal).encode()
+                with self.assertRaisesRegex(ValueError, "zero forced connections"):
+                    driver.run(config, path)
             terminal.pop("front_drain")
             c.exec_guardian.return_value = json.dumps(terminal).encode()
             with self.assertRaisesRegex(ValueError, "no Front drain receipt"):
                 driver.run(config, path)
+
+            pending = dict(terminal, phase="claimed")
+            c.exec_guardian.return_value = json.dumps(pending).encode()
+            with patch.object(driver.time, "monotonic", side_effect=[0, 18 * 60]):
+                with self.assertRaisesRegex(ValueError, "natural drain still unconfirmed"):
+                    driver.run(config, path)
+            evidence = json.loads(path.read_text())
+            self.assertEqual(evidence["observation"], "verified_drain_pending")
+            self.assertEqual(evidence["guardian"], pending)
+            c.exact_actors.assert_not_called()
 
     def test_independent_lost_claim_reply_only_recovers_the_submitted_journal(self):
         config = independent_declaration()

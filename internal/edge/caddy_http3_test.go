@@ -25,6 +25,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -232,6 +233,9 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 		}
 	}()
 	waitForTCP(frontAddr)
+	t.Run("QUIC path change during response", func(t *testing.T) {
+		exerciseHTTP3PathChange(t, ctx, tlsCfg, quicAddr, logs)
+	})
 	for _, tc := range []struct {
 		addr      string
 		transport http.RoundTripper
@@ -338,6 +342,70 @@ func TestEdgeHTTP3TransportProbeBoundToLocalConsumer(t *testing.T) {
 		cfg.CaddyHTTP3ListenAddr = tc.addr
 		if _, err := CheckLoopbackHTTP3(t.Context(), cfg, tc.host); err == nil || !strings.Contains(err.Error(), "requires loopback") {
 			t.Fatalf("transport scope not rejected before dial: %+v err=%v", tc, err)
+		}
+	}
+}
+
+// Use a single client connection without a redialer. Changing UDP endpoints
+// must not truncate an ongoing response or freeze the original address into
+// all subsequent requests. This exercises the Caddy listener, not a UDP Front.
+func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config, address string, logs *recoveryLog) {
+	t.Helper()
+	session, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	transport := func() *quic.Transport {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		mustNoErr(t, err)
+		tr := &quic.Transport{Conn: c}
+		t.Cleanup(func() { _ = tr.Close(); _ = c.Close() })
+		return tr
+	}
+	first, second := transport(), transport()
+	addr, err := net.ResolveUDPAddr("udp4", address)
+	mustNoErr(t, err)
+	tlsClient := cfg.Clone()
+	tlsClient.NextProtos = []string{"h3"}
+	conn, err := first.Dial(session, addr, tlsClient, nil)
+	mustNoErr(t, err)
+	defer conn.CloseWithError(0, "")
+	var tr http3.Transport
+	defer tr.Close()
+	client := tr.NewClientConn(conn)
+	send := func(path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(session, http.MethodGet, "https://"+cfg.ServerName+path, nil)
+		mustNoErr(t, err)
+		resp, err := client.RoundTrip(req)
+		mustNoErr(t, err)
+		if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 3 {
+			t.Fatalf("unexpected GET: %s %s", resp.Proto, resp.Status)
+		}
+		return resp
+	}
+	slow := send("/slow")
+	defer slow.Body.Close()
+	path, err := conn.AddPath(second)
+	mustNoErr(t, err)
+	mustNoErr(t, path.Probe(session))
+	mustNoErr(t, path.Switch())
+	resp := send("/after-path-switch")
+	body, err := io.ReadAll(resp.Body)
+	mustNoErr(t, err)
+	mustNoErr(t, resp.Body.Close())
+	if string(body) != "ok" {
+		t.Fatal("invalid response after migration")
+	}
+	n, err := io.Copy(io.Discard, slow.Body)
+	mustNoErr(t, err)
+	if n != 32<<20 {
+		t.Fatalf("incomplete download after migration: %d", n)
+	}
+	if conn.LocalAddr().String() != second.Conn.LocalAddr().String() {
+		t.Fatal("path did not switch")
+	}
+	for _, tr := range []*quic.Transport{first, second} {
+		if !strings.Contains(logs.String(), "client_remote_addr="+tr.Conn.LocalAddr().String()+" protocol=HTTP/3.0 method=GET") {
+			t.Fatalf("missing migrated HTTP/3 address %s", tr.Conn.LocalAddr())
 		}
 	}
 }
