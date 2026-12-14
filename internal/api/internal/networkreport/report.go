@@ -30,6 +30,7 @@ type Bucket struct {
 }
 type Protocol struct {
 	Protocol   string     `json:"protocol"`
+	ProbeHost  string     `json:"probe_host,omitempty"`
 	Metrics    Metrics    `json:"metrics"`
 	Requests   *int       `json:"requests,omitempty"`
 	Configured *bool      `json:"configured,omitempty"`

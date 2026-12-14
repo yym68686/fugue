@@ -32695,6 +32695,7 @@ components:
       required: [protocol, metrics]
       properties:
         protocol: {type: string, enum: [h2, h3]}
+        probe_host: {type: string, description: Public TLS server name used for this protocol probe. Both protocols use the selected QUIC listener name when available.}
         metrics: {$ref: '#/components/schemas/ClusterNetworkMetrics'}
         configured: {type: boolean}
         ready: {type: boolean, description: Readiness of the pod selected by the public service}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"fugue/internal/api/internal/networkreport"
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
+	"fugue/internal/tlsissuance"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -45,6 +47,7 @@ func (live liveNetwork) apply(n *networkreport.Node, now time.Time) {
 			test = live.h3
 		}
 		if test != nil {
+			p.ProbeHost = test.host
 			if key == "h2" {
 				p.AltSvc = test.altSvc
 			}
@@ -98,34 +101,42 @@ func (s *Server) liveClusterNetwork(parent context.Context, name string) liveNet
 		return live
 	}
 	defer client.closeIdleConnections()
+
+	var probes sync.WaitGroup
+	var quicHost string
 	if client.shared {
 		services, ok := sharedAPIKubeReadInformer.listNamespaceServices(s.controlPlaneNamespace, labels.Everything())
 		pods, found := sharedAPIKubeReadInformer.listNamespacePodsOnNode(s.controlPlaneNamespace, name, "")
 		if ok && found {
-			live.observeServices(ctx, client, node, services, pods)
+			selected := live.observeServices(node, services, pods)
+			quicHost = listenerProbeHost(pods, selected, node.ID)
+			probes.Go(func() { live.readFlowMetrics(ctx, client, node, pods, selected) })
 		}
 	}
-	var probes sync.WaitGroup
 	if live.configured["h2"] {
-		probes.Go(func() { live.h2 = networkProbe(ctx, node.PublicIPv4, s.apiPublicDomain, "h2", name) })
+		probes.Go(func() {
+			live.h2 = networkProbe(ctx, node.PublicIPv4, firstNonEmpty(quicHost, s.apiPublicDomain), "h2", name)
+		})
 	}
 	if live.configured["h3"] {
-		probes.Go(func() { live.h3 = networkProbe(ctx, node.PublicIPv4, s.apiPublicDomain, "h3", name) })
+		probes.Go(func() { live.h3 = networkProbe(ctx, node.PublicIPv4, quicHost, "h3", name) })
 	}
-	binding, err := s.resolvePublicFrontBinding(ctx, client, node)
+	probes.Go(func() {
+		binding, err := s.resolvePublicFrontBinding(ctx, client, node)
+		if err != nil {
+			return
+		}
+		var connections networkreport.Connections
+		if !readNetworkPod(ctx, client, binding.proxyPath+"/edge/tcp-connections", func(r io.Reader) bool {
+			return json.NewDecoder(r).Decode(&connections) == nil
+		}) {
+			return
+		}
+		if _, err := binding.verifiedBackend(ctx, client, node); err == nil {
+			live.connections = &connections
+		}
+	})
 	probes.Wait()
-	if err != nil {
-		return live
-	}
-	var connections networkreport.Connections
-	if !readNetworkPod(ctx, client, binding.proxyPath+"/edge/tcp-connections", func(r io.Reader) bool {
-		return json.NewDecoder(r).Decode(&connections) == nil
-	}) {
-		return live
-	}
-	if _, err := binding.verifiedBackend(ctx, client, node); err == nil {
-		live.connections = &connections
-	}
 	return live
 }
 
@@ -136,10 +147,10 @@ var http3Readings = map[string]string{
 	"fugue_http3_forward_errors_total": "listener_forward_errors",
 }
 
-func (live *liveNetwork) observeServices(ctx context.Context, client *clusterNodeClient, node model.EdgeNode, services []corev1.Service, pods []corev1.Pod) {
+func (live *liveNetwork) observeServices(node model.EdgeNode, services []corev1.Service, pods []corev1.Pod) map[string]bool {
 	live.configured = map[string]bool{}
 	live.ready = map[string]bool{}
-	live.metrics = map[string]float64{}
+
 	h3Pods := map[string]bool{}
 	for _, svc := range services {
 		if svc.DeletionTimestamp != nil || len(svc.Spec.Selector) == 0 || node.PublicIPv4 == "" || !slices.Contains(svc.Spec.ExternalIPs, node.PublicIPv4) {
@@ -171,8 +182,51 @@ func (live *liveNetwork) observeServices(ctx context.Context, client *clusterNod
 			}
 		}
 	}
+	return h3Pods
+}
+
+// A single-authority listener can reject the API domain even when healthy.
+// Compare both transports with its declared SNI. Never dial a supplied host.
+func listenerProbeHost(pods []corev1.Pod, selected map[string]bool, node string) string {
+	var host string
 	for _, pod := range pods {
-		if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning || pod.Labels["fugue.io/edge-node"] != node.ID {
+		if !selected[pod.Name] || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning || pod.Labels["fugue.io/edge-node"] != node || pod.Spec.NodeName != node {
+			continue
+		}
+		var name string
+		for _, container := range pod.Spec.Containers {
+			if container.Name != "http3" {
+				continue
+			}
+			for _, env := range container.Env {
+				if env.Name == "FUGUE_HTTP3_NAME" {
+					if name != "" || env.ValueFrom != nil {
+						return ""
+					}
+					name = strings.ToLower(env.Value)
+				}
+			}
+		}
+		if !tlsissuance.ValidHostname(name) || (host != "" && host != name) {
+			return ""
+		}
+		if _, err := netip.ParseAddr(name); err == nil {
+			return ""
+		}
+		host = name
+	}
+	return host
+}
+
+func (live *liveNetwork) readFlowMetrics(parent context.Context, client *clusterNodeClient, node model.EdgeNode, pods []corev1.Pod, h3Pods map[string]bool) {
+	ctx, cancel := context.WithTimeout(parent, 2500*time.Millisecond)
+	defer cancel()
+	live.metrics = map[string]float64{}
+	var mu sync.Mutex
+	var reads sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for _, pod := range pods {
+		if pod.Spec.NodeName != node.ID || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning || pod.Labels["fugue.io/edge-node"] != node.ID {
 			continue
 		}
 		for _, c := range pod.Spec.Containers {
@@ -183,36 +237,74 @@ func (live *liveNetwork) observeServices(ctx context.Context, client *clusterNod
 				if p.Name != "health" {
 					continue
 				}
-				path := "/api/v1/namespaces/" + url.PathEscape(pod.Namespace) + "/pods/" + url.PathEscape(pod.Name) + ":" + strconv.Itoa(int(p.ContainerPort)) + "/proxy/metrics"
-				values := map[string]float64{}
-				valid := readNetworkPod(ctx, client, path, func(r io.Reader) bool {
-					scan := bufio.NewScanner(r)
-					for scan.Scan() {
-						f := strings.Fields(scan.Text())
-						if len(f) != 2 {
-							continue
+
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					reads.Wait()
+					return
+				}
+				reads.Go(func() {
+					defer func() { <-slots }()
+					values := map[string]float64{}
+					read := func(r io.Reader) bool { return scanFlowMetrics(r, c.Name == "http3", values) }
+					if c.Name == "http3" {
+						path := "/api/v1/namespaces/" + url.PathEscape(pod.Namespace) + "/pods/" + url.PathEscape(pod.Name) + ":" + strconv.Itoa(int(p.ContainerPort)) + "/proxy/metrics"
+						if !readNetworkPod(ctx, client, path, read) {
+							return
 						}
-						if c.Name == "http3" {
-							if _, ok := http3Readings[f[0]]; !ok {
-								continue
-							}
-						} else if f[0] != "fugue_edge_flow_slow_responses" && f[0] != "fugue_edge_flow_slow_uploads" {
-							continue
-						}
-						if v, err := strconv.ParseFloat(f[1], 64); err == nil {
-							values[f[0]] = v
-						}
+					} else if !readWorkerMetrics(ctx, pod, p.ContainerPort, read) {
+						return
 					}
-					return scan.Err() == nil
-				})
-				if valid {
+					mu.Lock()
+					defer mu.Unlock()
 					for k, v := range values {
 						live.metrics[k] += v
 					}
-				}
+				})
+				break
 			}
 		}
 	}
+	reads.Wait()
+}
+
+func scanFlowMetrics(r io.Reader, quic bool, values map[string]float64) bool {
+	scan := bufio.NewScanner(r)
+	for scan.Scan() {
+		f := strings.Fields(scan.Text())
+		if len(f) != 2 {
+			continue
+		}
+		if quic {
+			if _, ok := http3Readings[f[0]]; !ok {
+				continue
+			}
+		} else if f[0] != "fugue_edge_flow_slow_responses" && f[0] != "fugue_edge_flow_slow_uploads" {
+			continue
+		}
+		if v, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+			values[f[0]] = float64(v)
+		}
+	}
+	return scan.Err() == nil
+}
+
+// Worker ingress admits the API pod, not a Kubernetes proxy. Use the
+// private health port without a proxy, redirects or Kubernetes credentials.
+var workerMetricsTransport http.RoundTripper = &http.Transport{DisableKeepAlives: true}
+
+func readWorkerMetrics(ctx context.Context, pod corev1.Pod, port int32, read func(io.Reader) bool) bool {
+	ip, err := netip.ParseAddr(pod.Status.PodIP)
+	if err != nil || !ip.IsPrivate() || pod.Spec.HostNetwork || port < 1 || port > 65535 {
+		return false
+	}
+	address := netip.AddrPortFrom(ip, uint16(port))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address.String()+"/metrics", nil)
+	if err != nil {
+		return false
+	}
+	return readNetworkResponse(http.Client{Transport: workerMetricsTransport}, req, read)
 }
 
 // These private debug endpoints include addresses. Decode only aggregate
@@ -223,7 +315,10 @@ func readNetworkPod(ctx context.Context, c *clusterNodeClient, path string, read
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+c.bearerToken)
-	client := *c.client
+	return readNetworkResponse(*c.client, req, read)
+}
+
+func readNetworkResponse(client http.Client, req *http.Request, read func(io.Reader) bool) bool {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {

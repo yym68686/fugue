@@ -19,6 +19,7 @@ import (
 // Probe only the selected public Service address using the platform's SNI.
 // No business request, redirects, credentials, DNS lookup or admission write.
 type networkHandshake struct {
+	host    string
 	altSvc  *bool
 	success bool
 	rtt     float64
@@ -31,12 +32,16 @@ func networkProbe(ctx context.Context, ip, host, protocol, node string) *network
 	}
 	target := netip.AddrPortFrom(addr, 443).String()
 	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{protocol}}
-	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, 2500*time.Millisecond)
 	defer cancel()
-	out := &networkHandshake{}
+	out := &networkHandshake{host: host}
 	if protocol == "h3" {
 		conn, err := quic.DialAddr(ctx, target, cfg, &quic.Config{HandshakeIdleTimeout: 2 * time.Second})
 		if err != nil {
+			if parent.Err() != nil {
+				return nil
+			}
 			return out
 		}
 		defer conn.CloseWithError(0, "")
@@ -47,6 +52,9 @@ func networkProbe(ctx context.Context, ip, host, protocol, node string) *network
 	dialer := tls.Dialer{Config: cfg}
 	conn, err := dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
+		if parent.Err() != nil {
+			return nil
+		}
 		return out
 	}
 	defer conn.Close()
