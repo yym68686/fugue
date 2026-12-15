@@ -85,22 +85,21 @@ class BusinessExplorationConfigurationTests(unittest.TestCase):
         for scenario in ["explicit", "missing_dns", "duplicate", "business_allocation", "lingering_exploration", "changed_full"]:
             with self.subTest(scenario=scenario):
                 config, _, ledger = self.retirement_fixture()
-                captures = 0
-                def on_capture(api):
-                    nonlocal captures
-                    captures += 1
-                    if captures == 1:
-                        return
-                    snapshot = api.preview["runtime_snapshot"]
+                predecessor = config["precondition"]["previous_policy"]["artifact_id"]
+                def api(method, path, body=None):
+                    reply = ledger(method, path, body)
+                    if "/routes/project?" not in path or f"producer_policy_artifact_id={predecessor}&" in path:
+                        return reply
+                    snapshot = reply["runtime_snapshot"]
                     if scenario == "explicit": snapshot["facts"]["dynamic_quality_coverage"]["hostnames"]["app.example.test"] = "explicit_quality_policy"
                     elif scenario == "missing_dns": snapshot["dns_selections"].pop()
                     elif scenario == "duplicate": snapshot["dns_selections"].append(copy.deepcopy(snapshot["dns_selections"][0]))
                     elif scenario == "business_allocation": snapshot["dns_selections"][0]["physical_selection"] = {"business_allocation": {"intent_id": "intent-a"}}
                     elif scenario == "lingering_exploration": snapshot["facts"]["business_exploration_coverage"] = [{"hostname": "app.example.test"}]
-                    else: api.authorities[("release_set", "global", "full")]["artifact"]["metadata"]["producer_policy_release_id"] = "foreign-producer-release"
-                ledger.on_capture = on_capture
+                    else: ledger.authorities[("release_set", "global", "full")]["artifact"]["metadata"]["producer_policy_release_id"] = "foreign-producer-release"
+                    return reply
                 with patch.object(business, "now", return_value=datetime(2026, 1, 3, tzinfo=timezone.utc)), patch.object(quality.time, "sleep"), self.assertRaises(ValueError):
-                    quality.publish_once(config, ledger, lambda _: None)
+                    quality.publish_once(config, api, lambda _: None)
                 self.assertEqual(ledger.release_bodies, [])
 
     def test_unified_policy_relaxes_comparison_without_legacy_ceiling(self):

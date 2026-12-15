@@ -189,24 +189,6 @@ def bootstrap_only_delta(old, new):
     return changed and old == restored
 
 
-def fleet_default_only_delta(previous, successor):
-    restored = copy.deepcopy(successor)
-    before = previous.get("dns_query_policy", {}).get("dynamic_quality", {})
-    after = restored.get("dns_query_policy", {}).get("dynamic_quality", {})
-    if not before or not after:
-        return False
-    keys = ("fleet_default", "fleet_default_hosts")
-    if all(before.get(key) == after.get(key) for key in keys):
-        return False
-    for key in keys:
-        if key in before:
-            after[key] = before[key]
-        else:
-            after.pop(key, None)
-    restored["generation"] = previous["generation"]
-    return restored == previous
-
-
 def validate_preview(previous, current):
     if not previous.get("business_snapshot_revision") or not current.get("business_snapshot_revision") or not previous.get("intent") or not current.get("intent"):
         raise ValueError("quality preview changed frozen business or static intent")
@@ -266,12 +248,10 @@ def publish_once(config, api, save):
         raise ValueError("pinned source integrity mismatch")
     business = precondition["operation"] == "business_exploration"
     availability = precondition["operation"] in ["dns_availability", "dns_availability_recovery"]
-    paired_preview = False
     if recovery:
         changed_hostname = dns_availability_recovery.check_delta(source["content"], config["projection_policy"])
     elif availability:
         changed_hostname = check_availability_delta(source["content"], config["projection_policy"])
-        paired_preview = True
     elif business:
         changed_hostname = check_business_delta(source["content"], config["projection_policy"])
         if "business_retirement" in config:
@@ -281,7 +261,6 @@ def publish_once(config, api, save):
         check_business_delta(source["content"], config["projection_policy"])
     else:
         check_delta(source["content"], config["projection_policy"])
-        paired_preview = fleet_default_only_delta(source["content"], config["projection_policy"])
     current = selected(api, SCOPE, "shadow")
     if authority_identity(current) != precondition["previous_policy"] and current.get("artifact", {}).get("generation") != config["producer_generation"]:
         raise ValueError("producer changed")
@@ -293,34 +272,31 @@ def publish_once(config, api, save):
         raise ValueError("successor differs")
     artifact = ensure_input(api, "policy_snapshot", SCOPE, successor)
     preview_path = "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="
-    prior_view = "configuration" if recovery else "runtime_summary"
-    predecessor_preview_path = preview_path + old["id"] + "&view=" + prior_view
-    successor_preview_path = preview_path + artifact["id"] + "&view=runtime_summary"
-    if paired_preview:
-        # Each capture freezes business intent at the beginning of a slow
-        # runtime read. Start the two complete reads together, but still
-        # reject different intent, new issues or an invalid baseline below.
+    predecessor = preview_path + old["id"]
+    successor_path = preview_path + artifact["id"]
+    runtime = "&view=runtime_summary"
+    if recovery:
+        # Recovery cannot depend on a working predecessor runtime. Its two
+        # configuration reads bracket the successor runtime capture.
+        checkpoint("capture_predecessor", artifact_id=artifact["id"])
+        before = api("GET", predecessor + "&view=configuration")
+        checkpoint("capture_successor")
+        preview = api("GET", successor_path + runtime)
+    else:
+        # Each runtime preview freezes business input before collecting slow
+        # observations. Start the reads together for every policy change.
+        # The snapshots must still have identical intent before publication.
         checkpoint("capture_preview_pair", artifact_id=artifact["id"], preview_capture_mode="paired_read_only")
         with ThreadPoolExecutor(max_workers=2) as pool:
-            old_read = pool.submit(api, "GET", predecessor_preview_path)
-            new_read = pool.submit(api, "GET", successor_preview_path)
+            old_read = pool.submit(api, "GET", predecessor + runtime)
+            new_read = pool.submit(api, "GET", successor_path + runtime)
             before = old_read.result()
-            evidence["predecessor_runtime_summary"] = validate_runtime_summary(before)
+            checkpoint("validate_successor", predecessor_runtime_summary=validate_runtime_summary(before))
             preview = new_read.result()
-    else:
-        checkpoint("capture_predecessor", artifact_id=artifact["id"])
-        before = api("GET", predecessor_preview_path)
-        if not recovery:
-            evidence["predecessor_runtime_summary"] = validate_runtime_summary(before)
-        checkpoint("capture_successor")
-        preview = api("GET", successor_preview_path)
     evidence["successor_runtime_summary"] = validate_runtime_summary(preview)
-    checkpoint("validate_preview", preview_comparison=dns_availability_recovery.preview_evidence(before, preview, preview))
-    recovery_preview = None
+    after = api("GET", successor_path + "&view=configuration") if recovery else preview
+    checkpoint("validate_preview", preview_comparison=dns_availability_recovery.preview_evidence(before, after, preview))
     if recovery:
-        after = api("GET", "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + artifact["id"] + "&view=configuration")
-        recovery_preview = dns_availability_recovery.preview_evidence(before, after, preview)
-        checkpoint("validate_preview", preview_comparison=recovery_preview)
         coverage = dns_availability_recovery.validate_preview(before, after, preview, config["projection_policy"], changed_hostname)
     else:
         coverage = validate_preview(before, preview)
@@ -340,8 +316,6 @@ def publish_once(config, api, save):
         config = wait_verified_baseline(config, api)
     precondition = config["precondition"]
     evidence.update(resolved_precondition=precondition, coverage=coverage)
-    if recovery_preview is not None:
-        evidence['preview_comparison'] = recovery_preview
     if config.get("business_anchor_mode") == "latest_verified_same_baseline":
         evidence.update(resolved_policy_digest=digest(config["projection_policy"]), resolved_dns_anchors=next(route["business_exploration"]["initial_dns_publications"] for route in config["projection_policy"]["dns_query_policy"]["physical_routes"] if route["hostname"] == changed_hostname))
     checkpoint("activate_producer")

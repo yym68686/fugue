@@ -61,12 +61,10 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         previous = copy.deepcopy(successor)
         previous["generation"] = "old-generation"
         previous["dns_query_policy"]["dynamic_quality"]["fleet_default_hosts"] = ["pilot.example.test"]
-        self.assertTrue(quality.fleet_default_only_delta(previous, successor))
         quality.validate(config)
         quality.check_delta(previous, successor)
         unrelated_change = copy.deepcopy(successor)
         unrelated_change["dns_query_policy"]["minimum_ttl_seconds"] += 1
-        self.assertFalse(quality.fleet_default_only_delta(previous, unrelated_change))
         with self.assertRaises(ValueError):
             quality.check_delta(previous, unrelated_change)
 
@@ -118,14 +116,13 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
 
     def test_business_drift_retains_only_structural_differences_and_cannot_release(self):
         config, ledger = self.publication_fixture()
-        captures, evidence = 0, []
+        evidence = []
+        predecessor = config["precondition"]["previous_policy"]["artifact_id"]
         def api(method, path, body=None):
-            nonlocal captures
-            if "/routes/project?" in path:
-                captures += 1
-                if captures == 2:
-                    ledger.preview["intent"]["generation"] = "private-new-tenant-value"
-            return ledger(method, path, body)
+            response = ledger(method, path, body)
+            if "/routes/project?" in path and f"producer_policy_artifact_id={predecessor}&" not in path:
+                response["intent"]["generation"] = "private-new-tenant-value"
+            return response
         with self.assertRaises(quality.QualityPreviewChanged):
             quality.publish_once(config, api, evidence.append)
         self.assertEqual(evidence[-1]["phase"], "validate_preview")
@@ -193,6 +190,12 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
             source = copy.deepcopy(config["projection_policy"])
             source["generation"] = "previous"
             query["availability_routes"][0]["policy"].update(version="dns-availability-redundant-v2", max_answers=2)
+        elif change == "paired_latency":
+            dynamic = config["projection_policy"]["dns_query_policy"]["dynamic_quality"]
+            dynamic["policy"].update(version="physical-network-last-valid-v8", required_buckets=3, minimum_records=3)
+            source["dns_query_policy"]["dynamic_quality"] = copy.deepcopy(dynamic)
+            dynamic.update(comparison="paired-latency-v1")
+            dynamic["policy"].update(advantage_ms=30, advantage_ratio=.10)
         elif change == "fleet_default":
             dynamic = config["projection_policy"]["dns_query_policy"]["dynamic_quality"]
             source["dns_query_policy"]["dynamic_quality"] = copy.deepcopy(dynamic)
@@ -207,19 +210,9 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         ledger.preview["runtime_snapshot"]["facts"] = {"dynamic_quality_coverage": {"mode": "all_dynamic", "query_count": 1, "hostnames": {"app.example.test": "learning_current_ready_primary"}}}
         return config, ledger
 
-    def test_fleet_delta_rejects_mixed_changes(self):
-        config, ledger = self.publication_fixture(change="fleet_default")
-        previous = ledger.artifacts["dns-source"]["content"]
-        successor = config["projection_policy"]
-        self.assertTrue(quality.fleet_default_only_delta(previous, successor))
-        mixed = copy.deepcopy(successor)
-        mixed["dns_query_policy"]["dynamic_quality"]["refresh_concurrency"] = 2
-        self.assertFalse(quality.fleet_default_only_delta(previous, mixed))
-        self.assertFalse(quality.fleet_default_only_delta(successor, successor))
-
-    def test_fleet_and_single_host_read_together_without_relaxing_release_checks(self):
+    def test_runtime_summaries_start_together_and_preserve_release_checks(self):
         scenarios = ("matching", "changed_intent", "new_issue", "incomplete_summary", "changed_authority")
-        for change, scenario in product(("fleet_default", "dns_availability"), scenarios):
+        for change, scenario in product(("dynamic_quality", "paired_latency", "fleet_default", "dns_availability"), scenarios):
             config, ledger = self.publication_fixture(change=change)
             checkpoint, captures = [], []
             overlap = Barrier(2, timeout=3)
@@ -237,7 +230,7 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
                 preview = ledger(method, path, body)
                 if is_successor:
                     if scenario == "changed_intent":
-                        preview["intent"]["routes"] = [{"deployment_generation": "different"}]
+                        preview["intent"]["routes"] = [{"deployment_generation": "different", "cache_namespace": "next"}]
                     elif scenario == "new_issue":
                         preview["issues"].append({"code": "new_issue"})
                     elif scenario == "incomplete_summary":
@@ -258,6 +251,32 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
                     self.assertEqual(ledger.release_bodies, [])
                 self.assertCountEqual(captures, [False, True])
                 self.assertEqual(checkpoint[-1]["preview_capture_mode"], "paired_read_only")
+
+    def test_prepared_quality_is_reused_only_after_matching_fresh_previews(self):
+        config, ledger = self.publication_fixture(change="paired_latency")
+        predecessor = config["precondition"]["previous_policy"]["artifact_id"]
+        ledger.preview["intent"]["routes"] = [{"deployment_generation": "first", "cache_namespace": "one"}]
+
+        def deployment_during_capture(method, path, body=None):
+            reply = ledger(method, path, body)
+            if "/routes/project?" in path and f"producer_policy_artifact_id={predecessor}&" not in path:
+                reply["intent"]["routes"][0].update(deployment_generation="second", cache_namespace="two")
+            return reply
+
+        evidence = []
+        with self.assertRaises(quality.QualityPreviewChanged):
+            quality.publish_once(config, deployment_during_capture, evidence.append)
+        self.assertEqual(ledger.release_bodies, [])
+        prepared = evidence[-1]["artifact_id"]
+        self.assertEqual(evidence[-1]["preview_comparison"]["comparisons"]["before_after"]["changed_paths"],
+                         ["/intent/routes/0/cache_namespace", "/intent/routes/0/deployment_generation"])
+        ledger.preview["intent"]["routes"][0].update(deployment_generation="second", cache_namespace="two")
+        ledger.writes.clear()
+        config["generation"] += 1
+        result = quality.publish_once(config, ledger, evidence.append)
+        self.assertEqual(result["artifact_id"], prepared)
+        self.assertTrue(result["preview_comparison"]["comparisons"]["before_after"]["equal"])
+        self.assertEqual([path for path, _ in ledger.writes], [f"/v1/admin/artifacts/{prepared}/release"])
 
     def test_quality_publication_uses_strict_summaries_and_retains_stage_evidence(self):
         config, ledger = self.publication_fixture()
@@ -283,24 +302,21 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         for scenario in ["transport", "missing_summary", "omitted_admission", "legacy_response"]:
             config, ledger = self.publication_fixture()
             evidence = []
-            captures = 0
+            predecessor = config["precondition"]["previous_policy"]["artifact_id"]
             def api(method, path, body=None):
-                nonlocal captures
-                if "/routes/project?" in path:
-                    captures += 1
-                    if captures == 2:
-                        if scenario == "transport":
-                            raise quality.ArtifactTransportError()
-                        preview = ledger(method, path, body)
-                        if scenario == "missing_summary": preview.pop("runtime_summary")
-                        elif scenario == "omitted_admission": preview["omitted_runtime_fields"].append("runtime_snapshot.facts")
-                        else: preview["preview_mode"] = "runtime"
-                        return preview
-                return ledger(method, path, body)
+                if "/routes/project?" not in path or f"producer_policy_artifact_id={predecessor}&" in path:
+                    return ledger(method, path, body)
+                if scenario == "transport":
+                    raise quality.ArtifactTransportError()
+                preview = ledger(method, path, body)
+                if scenario == "missing_summary": preview.pop("runtime_summary")
+                elif scenario == "omitted_admission": preview["omitted_runtime_fields"].append("runtime_snapshot.facts")
+                else: preview["preview_mode"] = "runtime"
+                return preview
             with self.subTest(scenario=scenario), self.assertRaises((quality.ArtifactTransportError, ValueError)):
                 quality.publish_once(config, api, evidence.append)
             self.assertEqual(ledger.release_bodies, [])
-            self.assertEqual(evidence[-1]["phase"], "capture_successor")
+            self.assertEqual(evidence[-1]["phase"], "validate_successor")
             self.assertIn("predecessor_runtime_summary", evidence[-1])
             self.assertFalse(evidence[-1]["producer_activated"])
 
