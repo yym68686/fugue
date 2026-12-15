@@ -38,8 +38,8 @@
     "journalDigest": "sha256:c9a23b938a459267cdb77fa75b7d0f94f62605dbb43dd255785a242881a60c8f",
     "guardian": {
       "deployment": "fugue-release-guardian",
-      "source": "6f6ca56a1501c2bfe1d5a016ae6fd4d96e86ca27",
-      "imageDigest": "sha256:58ca006f7d0bc3303884904fa106b6a9703e27a560180000b08c9583a28ba258"
+      "source": "3e97f10b6dfc627f4e04dafe4972b112ef92588d",
+      "imageDigest": "sha256:d103de0b04b6a869656bff3cd8b7189dd0a48236db8faef04b3d07daecb55045"
     }
   }
 }
