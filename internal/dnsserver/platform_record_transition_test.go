@@ -315,6 +315,10 @@ func TestDNSInitialCanaryTransitionKeepsPerRecordAnswersWithoutPromotingLKG(t *t
 	testDNSDeploymentTransition(t, "start")
 }
 
+func TestDNSPoolExpansionKeepsSharedEndpointUntilFullActivation(t *testing.T) {
+	testDNSDeploymentTransition(t, "pool-expansion")
+}
+
 func TestDNSWireRejectionKeepsHealthyRecordSuccessorProofs(t *testing.T) {
 	testDNSDeploymentTransition(t, "wire-rejection")
 }
@@ -379,7 +383,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			selection := r.RuntimeSnapshot.DNSSelections[0]
 			selection.Hostname = other.Hostname
 			r.RuntimeSnapshot.DNSSelections = append(r.RuntimeSnapshot.DNSSelections, selection)
-			if phase == "wire-rejection" {
+			if phase == "wire-rejection" || (phase == "pool-expansion" && generation == "deploy-after") {
 				// Both hosts have a one-edge quorum. The second host's signed
 				// selector permits only edge-b, which changes publication later.
 				r.RuntimeSnapshot.DNSEdgeEndpoints = append(r.RuntimeSnapshot.DNSEdgeEndpoints, platformconfig.DNSEdgeEndpoint{EdgeID: "edge-b", EdgeGroupID: "edge-group-a", ObservedAt: stamp, A: []string{"9.9.9.9"}})
@@ -388,6 +392,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 				}
 				r.Policy.DNSAnswerRules[0].PhysicalOrder = &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}
 				r.Policy.DNSAnswerRules[1].PhysicalOrder = &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b"}}
+				if phase == "pool-expansion" {
+					r.Policy.DNSAnswerRules[0].PhysicalOrder.OrderedEdgeIDs = []string{"edge-b", "edge-a"}
+				}
 			}
 		}, true)
 	}
@@ -457,6 +464,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	var lateProof atomic.Bool
 	var lateCalls atomic.Int32
 	probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
+		if phase == "pool-expansion" && address == "9.9.9.9" && !complete.Load() {
+			return routeprobe.Proof{}, routeprobe.ErrUnavailable
+		}
 		if next.Load() && (host == "app.example.test" || complete.Load() || phase == "wire-rejection" && address == "8.8.8.8") {
 			if lateProof.Load() && host == "app.example.test" && lateCalls.Add(1) == 1 {
 				return proof(oldPayload, previousParent, previous, oldRoute, host, address)
@@ -607,6 +617,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 			answer, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, address)
 			testkit.Requiref(t, !(err != nil || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "healthy record lost during deployment transition (%s %s): %v %v", network, host, answer, err)
+			if phase == "pool-expansion" && answer.Answer[0].(*dns.A).A.String() != "8.8.8.8" {
+				t.Fatal("uncommitted endpoint escaped", answer)
+			}
 		}
 	}
 	actual := s.platformServing.Load()
@@ -639,5 +652,11 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	offline.Store(false)
 	complete.Store(true)
 	mustNoErr(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener))
+	if phase == "pool-expansion" {
+		answer := s.platformServing.Load().answer(q, "", time.Now())
+		if len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != "9.9.9.9" {
+			t.Fatal("fully verified expansion not activated", answer)
+		}
+	}
 	testkit.Require(t, !(reports.Load() != 1 || !dnsServingReady(s.platformServing.Load(), time.Now()) || !reflect.DeepEqual(s.platformServing.Load().record.Candidate.Assignment, candidate.Assignment)), "complete candidate failed normal positive activation")
 }

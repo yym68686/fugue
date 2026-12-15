@@ -11,7 +11,7 @@ import (
 // complete, exact proof quorum. A newly signed selection within the same physical
 // candidate pool need not wait for unrelated records to converge. This projection
 // is never used to attach successor proofs to the retained selector or checkpoint.
-func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig.DNSQueryView, oldRules, newRules map[string][]platformconfig.DNSAnswerRule) {
+func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig.DNSQueryView, oldRules, newRules map[string][]platformconfig.DNSAnswerRule, expansions map[string]map[string]bool) {
 	for host, previous := range before {
 		next := after[host]
 		if len(previous) != len(next) {
@@ -24,7 +24,20 @@ func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig
 				continue
 			}
 			left, right := dnsForwardPhysicalOrder(*a, oldIndex), dnsForwardPhysicalOrder(*b, newIndex)
-			if left == nil || right == nil || !slices.Equal(left.OrderedEdgeIDs, right.OrderedEdgeIDs) {
+			if left == nil || right == nil {
+				continue
+			}
+			if added := expansions[host]; len(added) > 0 {
+				// Validate both original selectors first. Complete candidate
+				// equality is checked after projection, including exact IDs,
+				// groups, weights and addresses.
+				row := &b.Records[0]
+				if len(row.ScopedCandidates) > 0 || (row.Type != "A" && row.Type != "AAAA") {
+					continue
+				}
+				row.Candidates = slices.DeleteFunc(row.Candidates, func(c model.EdgeDNSAnswerCandidate) bool { return added[c.IP] })
+				row.Values = dnsSharedAddresses(row.Values, added)
+			} else if !slices.Equal(left.OrderedEdgeIDs, right.OrderedEdgeIDs) {
 				continue
 			}
 			for _, pair := range []struct {

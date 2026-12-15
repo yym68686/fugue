@@ -45,14 +45,6 @@ func dnsReleaseCompatibilityForProof(old *dnsServingState, bridge *dnsReleaseBri
 	previous, next := old.payload, bridge.payload
 	oldRules, newRules := dnsBridgeRules(previous.Policy.DNSAnswerRules), dnsBridgeRules(next.Policy.DNSAnswerRules)
 	oldQueries, newQueries := dnsBridgeQueries(previous.Queries), dnsBridgeQueries(next.Queries)
-	if !retainSelection {
-		normalizeDNSForwardPhysicalOrders(oldQueries, newQueries, oldRules, newRules)
-	}
-	normalizeDNSPhysicalOrders(oldQueries, newQueries, oldRules, newRules, !retainSelection)
-	if retainSelection {
-		retainDNSSelectionComparison(oldQueries)
-		retainDNSSelectionComparison(newQueries)
-	}
 	oldTraffic, newTraffic := dnsBridgeTrafficConstraints(previous), dnsBridgeTrafficConstraints(next)
 	oldIntents, newIntents := dnsBridgeRecordIntents(previous.Records), dnsBridgeRecordIntents(next.Records)
 	oldPlan, newPlan := previous.Plan, next.Plan
@@ -74,6 +66,15 @@ func dnsReleaseCompatibilityForProof(old *dnsServingState, bridge *dnsReleaseBri
 	nextRecords := make(map[string]platformconfig.DNSReadinessRecord, len(newPlan.Records))
 	for _, record := range newPlan.Records {
 		nextRecords[record.Hostname] = record
+	}
+	if !retainSelection {
+		expansions := projectDNSExpansions(old.payload, nextRecords, newIntents)
+		normalizeDNSForwardPhysicalOrders(oldQueries, newQueries, oldRules, newRules, expansions)
+	}
+	normalizeDNSPhysicalOrders(oldQueries, newQueries, oldRules, newRules, !retainSelection)
+	if retainSelection {
+		retainDNSSelectionComparison(oldQueries)
+		retainDNSSelectionComparison(newQueries)
 	}
 	allowed := make(map[string]bool, len(oldPlan.Probes))
 	for _, probe := range oldPlan.Probes {

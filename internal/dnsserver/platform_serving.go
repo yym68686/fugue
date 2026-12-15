@@ -583,7 +583,7 @@ func (s *Service) syncPlatformDNSServingOnce(ctx context.Context, probe dnsReadi
 			}
 			st.record.Positive = false
 			st.record.AppliedAt = old.record.AppliedAt
-			retained.transition = &dnsRecordTransition{state: st, hosts: hosts}
+			retained.transition = newDNSRecordTransition(retained, st, hosts)
 			s.platformServing.publish(retained, dnsServingWriterRecordTransition)
 		}
 		if snapshotErr != nil {
@@ -750,7 +750,7 @@ func (s *Service) refreshedDNSServingFacts(ctx context.Context, old *dnsServingS
 				pending := old.transition.state
 				if supplemented, changed := dnsSupplementBoundedTransitionFacts(pending, st, now, s.servingDNSProbes.shareHistory(s.probeHistoryStore())); changed {
 					if next, buildErr := buildDNSServingState(pending.record, pending.payload, pending.routeID, s.Config.DNSNodeID, s.Config.EdgeGroupID, supplemented, now); buildErr == nil {
-						st.transition = &dnsRecordTransition{state: next, hosts: old.transition.hosts}
+						st.transition = newDNSRecordTransition(st, next, old.transition.hosts)
 					}
 				}
 			}
