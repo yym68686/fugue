@@ -111,3 +111,40 @@ func TestFleetCannotTargetOtherComponentOrOtherWriter(t *testing.T) {
 		t.Fatal("accepted a non-Edge component")
 	}
 }
+
+func TestFleetLaneSeesOnlyGlobalInputsAndTheExecutingJob(t *testing.T) {
+	base := "env: {T: shared}\njobs:\n  edge_fleet: {runs-on: runner}\n  auxiliary: {runs-on: second}\n"
+	expected, err := fleetLaneDigest([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"shared", "runner", "second", "edge_fleet"} {
+		next, err := fleetLaneDigest([]byte(strings.Replace(base, change, "other", 1)))
+		if change == "edge_fleet" {
+			if err == nil {
+				t.Fatal("accepted missing fleet job")
+			}
+			continue
+		}
+		if err != nil || (next == expected) != (change == "second") {
+			t.Errorf("scope for %q differed from the executing job: %v", change, err)
+		}
+	}
+}
+
+func TestFleetCannotChangeStandbyAccount(t *testing.T) {
+	const before = `{"apiVersion":"release.fugue.dev/v2","kind":"ComponentResourceSet","items":[{"apiVersion":"v1","kind":"ServiceAccount","metadata":{"name":"front-standby","namespace":"system","annotations":{"fugue.pro/front-workload-uid":"u","fugue.pro/production-config-sha":"prior"}},"automountServiceAccountToken":false}]}`
+	path := t.TempDir() + "/resources.json"
+	for _, key := range []string{"prior", "front-standby", "false"} {
+		to := "changed"
+		if key == "false" {
+			to = "true"
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(before, key, to, 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := unchangedFrontAccount(path, []byte(before)); (err == nil) != (key == "prior") {
+			t.Fatalf("Front account validation for %v: %v", key, err)
+		}
+	}
+}

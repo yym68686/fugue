@@ -40,7 +40,8 @@ def validate(c):
                    + (" overlapPredecessor" if isinstance(c, dict) and "overlapPredecessor" in c else ""))
     require("overlapPredecessor" not in c or (c["overlapPredecessor"] is True and (retired or unprepared)),
             "overlap preparation requires a retired or never activated slot")
-    handoff.fields(c["old"], "controller controllerUID generation templateDigest podUID")
+    vacant = retired and c["retirement"].get("vacant") is True
+    handoff.fields(c["old"], "controller controllerUID generation templateDigest" + ("" if vacant else " podUID"))
     handoff.fields(c["active"], "podUID source imageDigest generation")
     handoff.fields(c["front"], "service uid generation address source imageDigest podUID")
     handoff.fields(c["probeIngress"], "service uid generation port")
@@ -75,6 +76,16 @@ def validate(c):
         if isolated:
             handoff.fields(proof["installation"], "component declarationDigest source imageDigest releasePlanDigest")
             validate_installation(c, proof["installation"])
+    elif vacant:
+        proof = c["retirement"]
+        handoff.fields(proof, "declarationDigest journalDigest archiveUID drainUID resultUID drainedOverlap vacant")
+        handoff.fields(proof["drainedOverlap"], "podUID")
+        validate_history(proof)
+        require("slot" in c and not c.get("overlapPredecessor") and not c["peers"] and
+                handoff.matches(handoff.DIGEST, proof["declarationDigest"]) and
+                handoff.matches(handoff.UID, proof["drainedOverlap"]["podUID"]) and
+                proof["drainedOverlap"]["podUID"] != c["active"]["podUID"],
+                "only an empty group slot with a distinct, retained overlap may be bootstrapped")
     elif retired and "declarationDigest" in c["retirement"]:
         proof = c["retirement"]
         has_overlap = "drainedOverlap" in proof
@@ -110,7 +121,8 @@ def validate(c):
         require(not retired and isinstance(prior, list) and prior and all(handoff.matches(handoff.NAME, node) for node in prior)
                 and len(set(prior)) == len(prior) and c["node"] not in prior and not set(prior).intersection(c["peers"]),
                 "prior Worker exclusions must be distinct from all live members")
-    for uid in (c["nodeUID"], c["old"]["controllerUID"], c["old"]["podUID"], c["active"]["podUID"],
+    for uid in (c["nodeUID"], c["old"]["controllerUID"], c["active"]["podUID"],
+                *([] if vacant else [c["old"]["podUID"]]),
                 c["front"]["uid"], c["front"]["podUID"], c["probeIngress"]["uid"], *c["peers"].values()):
         require(handoff.matches(handoff.UID, uid), "exact object UID required")
     return c
@@ -209,6 +221,11 @@ def require_handoff_history(c, ds, cluster, proof, *, overlap=None):
         # The fixed listener was retired before the overlap was installed.
         # Its release is not the process the Front just drained.
         history = proof["drainedOverlap"]
+        if proof.get("vacant"):
+            require(drain.get("forced_connections") == 0 and type(drain["forced_connections"]) is int,
+                    "new fixed slot requires natural drain of the overlap")
+            require_prior_worker(c, journal, history["podUID"], overlap)
+            return journal, activation
         previous, retired = handoff_records(c, cluster, history["retiredJournalDigest"],
                                             history["retiredArchiveUID"], history["retiredResultUID"])
         require_prior_worker(c, previous, c["old"]["podUID"], ds["spec"]["template"])
@@ -236,11 +253,36 @@ def verify_retained_overlap(c, ds, cluster, pod, active_process):
     handoff.pin_image(pod, "edge", prior["worker_source_commit"], prior["worker_image_digest"])
 
 
+def verify_static_pair(c, cluster, journal):
+    pods = cluster.list("pods", "-n", cluster.ns, "--field-selector", "spec.nodeName=" + c["node"])
+    pod = handoff.one([p for p in pods if handoff.obj_uid(p) == c["front"]["podUID"]], "pinned Front")
+    server = handoff.one([item for item in pod["spec"]["containers"] if item["name"] == "edge-front"], "pinned Front")
+    env = {e["name"]: e.get("value") for e in server["env"]}
+    prior, candidate = journal["expected"], journal["candidate"]
+    pins = [{"slot": prior["active_slot"], "source": prior["worker_source_commit"], "image": prior["worker_image_digest"]},
+            {"slot": candidate["Slot"], "source": candidate["WorkerSourceCommit"], "image": candidate["WorkerImageDigest"]}]
+    expected = {"schema": "fugue.worker-transport-fixed/v1", "node": c["node"], "group": c["group"],
+                "retained": sorted(pins, key=lambda pin: pin["slot"])}
+    require(handoff.obj_uid(pod) == c["front"]["podUID"] and
+            json.loads(env["FUGUE_EDGE_FRONT_WORKER_TRANSPORT"]) == expected, "static Worker pins changed")
+    for slot in ("a", "b"):
+        prefix = "FUGUE_EDGE_FRONT_SLOT_" + slot.upper()
+        require(tuple(int(env[prefix + suffix]) for suffix in ("_HTTP_PORT", "_HTTPS_PORT")) == slot_ports(slot)
+                and not any(env.get(prefix + suffix) for suffix in ("_HTTP_ADDR", "_HTTPS_ADDR")),
+                "fixed Worker ports changed")
+
+
 def verify_drained_handoff(c, ds, cluster, pod, active_process):
     # A completed handoff proves a past drain, never current idleness. Both
     # processes must still match it, then the live socket checks must pass.
     journal, activation = require_handoff_history(c, ds, cluster, c["drainedHandoff"])
-    require(journal.get("fixed_transport") is True and journal.get("fixed_rotation") is True
+    # A static fixed Front already binds both physical ports. It may
+    # release the prior process after a natural drain only when the exact
+    # original single-node installation is still independently proven.
+    pinned = "installation" in c["drainedHandoff"] and not journal.get("fixed_rotation")
+    if pinned:
+        verify_static_pair(c, cluster, journal)
+    require(journal.get("fixed_transport") is True and (journal.get("fixed_rotation") is True or pinned)
             and not journal.get("overlap_predecessor") and journal["recipient"]["pod_uid"] == c["front"]["podUID"]
             and activation["active_slot"] == ("b" if c["slot"] == "a" else "a")
             and journal["candidate_process"] == active_process, "serving process changed since the fixed handoff")
@@ -272,9 +314,14 @@ def require_parked_workload(c, ds, declaration):
             all(status.get(k) == 0 for k in ("desiredNumberScheduled", "currentNumberScheduled", "numberReady", "numberMisscheduled")) and
             spec["updateStrategy"] == {"type": "OnDelete"} and kube.digest(template) == old["templateDigest"] and
             owns_fixed_ports(pod, slot) and
-            labels.get("fugue.io/edge-group-id") == c["group"] and labels.get("fugue.io/edge-slot") == slot and
-            labels.get("fugue.io/edge-node") == node and pod.get("affinity") == parking.node_affinity(node, "In"),
-            "retired workload is not the exact empty node-local controller")
+            labels.get("fugue.io/edge-group-id") == c["group"] and labels.get("fugue.io/edge-slot") == slot,
+            "retired workload is not the exact empty controller")
+    if c["retirement"].get("vacant"):
+        require("fugue.io/edge-node" not in labels and not pod.get("affinity") and not c["peers"],
+                "vacant workload must be a retired shared controller")
+    else:
+        require(labels.get("fugue.io/edge-node") == node and pod.get("affinity") == parking.node_affinity(node, "In"),
+                "retired workload is not the exact node-local controller")
 
 
 def require_retired(c, ds, receipt):
@@ -327,9 +374,9 @@ def previous_installation(c, proof):
     previous = json.loads(path.read_text())
     # Only an archived, verified handoff may have changed activation since
     # this installation. The v1 declaration omitted the original A slot.
-    pinned = ["namespace", "node", "group", "nodeUID", "overlapPredecessor"]
+    pinned = ["namespace", "node", "group", "nodeUID"]
     if "drainedHandoff" not in c:
-        pinned.extend(["active", "front", "probeIngress", "slot"])
+        pinned.extend(["active", "front", "probeIngress", "slot", "overlapPredecessor"])
     require(kube.digest(previous) == proof["declarationDigest"] and
             previous["next"] == {"component": proof["component"], "controller": c["old"]["controller"]} and
             previous.get("slot", "a") == c["slot"] and all(previous.get(k) == c.get(k) for k in pinned),
@@ -346,7 +393,7 @@ def worker_component(c, registry):
     proof = isolated_predecessor(c)
     if proof is not None:
         previous_installation(c, proof)
-    elif "retirement" not in c:
+    elif "retirement" not in c or c["retirement"].get("vacant"):
         key = "workerAName" if c.get("slot", "a") == "a" else "workerBName"
         require(transition[key] == c["old"]["controller"], "old controller differs from the group slot declaration")
     return worker["id"]
@@ -663,6 +710,8 @@ def release(c, execution, run, record, tool):
         require(set(selector) == {"matchLabels"} and selector["matchLabels"], "old Worker selector changed")
         pods = [p for p in live.pods(selector["matchLabels"]) if parking.owner(p, old["controller"], old["controllerUID"])]
         target = [p for p in pods if p["spec"]["nodeName"] == c["node"]]
+        if retired and retired.get("vacant"):
+            require(not pods, "vacant fixed slot controller unexpectedly owns a Pod")
         require(len(target) <= 1 and (not patch or len(target) == 1) and
                 all(p["metadata"]["uid"] == old["podUID"] for p in target), "old Worker pod changed")
         peers = {p["spec"]["nodeName"]: (p["metadata"]["uid"], handoff.worker_process(p))
@@ -758,7 +807,8 @@ def release(c, execution, run, record, tool):
                 port_holders = [p for p in live.pods(node=c["node"])
                                 if p["status"]["phase"] not in ("Succeeded", "Failed") and
                                 set(hostports(p["spec"])).intersection(slot_ports(slot))]
-                require(not port_holders and not endpoint_targets_worker(k.list("endpointslices", "-A"), old["podUID"], None),
+                prior_uid = old.get("podUID") or retired["drainedOverlap"]["podUID"]
+                require(not port_holders and not endpoint_targets_worker(k.list("endpointslices", "-A"), prior_uid, None),
                         "retired Worker still owns an endpoint or the fixed slot ports")
                 require(connection.fact(live.profile, current_front, held) == fact, "serving connection changed before release")
                 require(not inventory(process)[2], "parked controller regained a Pod")
@@ -792,6 +842,14 @@ def main():
         cluster = parking.Cluster(dict(c, legacy=c["old"]["controller"]))
         live = handoff.ActiveCluster(c)
         _, _, process = check_ingress(c, cluster, live)
+        if c.get("retirement", {}).get("vacant"):
+            ds = cluster.get("daemonset", c["old"]["controller"])
+            declaration = json.loads(Path("deploy/environments/production/edge-workload-retire/config.json").read_text())
+            require_parked_workload(c, ds, declaration)
+            pods = live.pods(node=c["node"])
+            require(not any(set(hostports(p["spec"])).intersection(slot_ports(c["slot"])) for p in pods
+                            if p["status"]["phase"] not in ("Succeeded", "Failed")), "fixed ports are occupied")
+            verify_retained_overlap(c, ds, cluster, live.worker_at(pods, 38443), process)
         if "drainedHandoff" in c:
             ds = cluster.get("daemonset", c["old"]["controller"])
             patch = parked_patch(c, ds)

@@ -59,6 +59,7 @@ type Config struct {
 	WorkerDrainMode        string
 	workerTargets          map[workerImagePin]SlotTargets
 	fixedWorkerRotation    bool
+	fixedBootstrap         *ActivationState
 	stagedOverlapTarget    SlotTargets
 	isolatedOverlapBinding bool
 	ProcNetSNMPPath        string

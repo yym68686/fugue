@@ -96,6 +96,11 @@ class PinnedTransportTests(unittest.TestCase):
         guard.validate(cfg)
         with self.assertRaises(ValueError):
             guard.validate({k: v for k, v in cfg.items() if k != "unready"})
+        fixed = {k: v for k, v in cfg.items() if k != "unready"}
+        fixed["workerListeners"] = {s: {"caddyImage": "proxy@sha256:" + s * 64, "isolated": True} for s in "ab"}
+        guard.validate(fixed)
+        with self.assertRaises(ValueError):
+            guard.validate(dict(fixed, maxSessions=1))
         recipient = dict(group=cfg["group"], node=cfg["node"], pod_uid=cfg["frontUID"], incarnation="current")
         activation = {"generation": 9}
         journal = dict(digest=digest, fixed_transport=True, recipient=recipient,

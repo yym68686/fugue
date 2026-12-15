@@ -145,6 +145,19 @@ class IdleSlotPreparationTests(unittest.TestCase):
                  old=dict(controller='old', controllerUID='owner', generation=4, templateDigest=idle.kube.digest(template)),
                  retirement=dict(declarationDigest=idle.retirement_policy.digest(policy)))
         idle.require_parked_workload(c, ds, policy)
+        # A permanently excluded group controller has no local Pod or
+        # affinity. A node-owned controller must still prove its own identity.
+        group_controller = copy.deepcopy(ds)
+        shared = group_controller["spec"]["template"]
+        shared["metadata"]["labels"].pop("fugue.io/edge-node")
+        shared["spec"].pop("affinity")
+        vacant = dict(c, retirement=dict(c["retirement"], vacant=True), peers={},
+                      old=dict(c["old"], templateDigest=idle.kube.digest(shared)))
+        idle.require_parked_workload(vacant, group_controller, policy)
+        with self.assertRaises(ValueError):
+            idle.require_parked_workload(dict(vacant, peers={"peer": "id"}), group_controller, policy)
+        with self.assertRaises(ValueError):
+            idle.require_parked_workload(dict(vacant, retirement=c["retirement"]), group_controller, policy)
         for field, attr, value in [('status', 'currentNumberScheduled', 1), ('metadata', 'uid', 'other'),
                                    ('status', 'observedGeneration', 3), ('metadata', 'deletionTimestamp', 'now')]:
             drift = copy.deepcopy(ds)
@@ -241,6 +254,13 @@ class IdleSlotPreparationTests(unittest.TestCase):
                 patch.object(driver, "worker_process", return_value="old-process"), patch.object(driver, "pin_image") as pin:
             idle.verify_retained_overlap(c, ds, None, pod, "running")
             pin.assert_called_once_with(pod, "edge", "overlap", "second")
+            vacant = dict(c, retirement=dict(proof, vacant=True, drainedOverlap={"podUID": pod["metadata"]["uid"]}))
+            with self.assertRaises(ValueError):
+                idle.verify_retained_overlap(vacant, ds, None, pod, "running")
+            with patch.dict(drain, forced_connections=0):
+                idle.verify_retained_overlap(vacant, ds, None, pod, "running")
+            with patch.dict(drain, forced_connections=1), self.assertRaises(ValueError):
+                idle.verify_retained_overlap(vacant, ds, None, pod, "running")
             for obj, key, value in [(earlier, "predecessor_worker_uid", "different"), (earlier, "fixed_rotation", False),
                                     (parked, "generation", 10), (journal, "overlap_predecessor", False),
                                     (journal, "predecessor_worker_uid", "retired"), (journal, "candidate_process", "restarted"),

@@ -78,13 +78,20 @@ func (cfg Config) readFixedWorkerBindings() ([]NodeWorkerJournal, error) {
 	if err != nil || !bytes.Equal(raw, wire) {
 		return nil, errors.Join(bad, err)
 	}
+	// A pinned Front can have crossed a different transport mode since
+	// the last rotation. Validate even superseded journals, but never let
+	// their old slot mapping override the explicit activation baseline.
+	last := bindings.Journals[len(bindings.Journals)-1]
+	bootstrap := cfg.fixedBootstrap
+	superseded := bootstrap != nil && last.Expected.Generation < bootstrap.Generation-1 &&
+		last.CreatedAt.Before(bootstrap.UpdatedAt) && last.Progress(*bootstrap) == NodeWorkerConflict
 	for i, j := range bindings.Journals {
 		sealed, err := j.Seal()
 		stagedOverlap := cfg.stagedOverlapTarget != (SlotTargets{})
 		modeMatches := cfg.fixedWorkerRotation && j.FixedRotation ||
 			stagedOverlap && !j.FixedTransport && j.ProbeServiceUID != "" && len(bindings.Journals) == 1 &&
 				cfg.workerTargets[workerPin(j.Expected)] != (SlotTargets{}) && cfg.validStagedCandidate(j.Candidate.WorkerImageDigest)
-		if err != nil || j.Digest != sealed.Digest || !modeMatches ||
+		if err != nil || j.Digest != sealed.Digest || (!modeMatches && !superseded) ||
 			j.Recipient.Group != cfg.EdgeGroupID || j.Recipient.Node != cfg.EdgeID {
 			return nil, errors.Join(bad, err)
 		}
@@ -95,6 +102,9 @@ func (cfg Config) readFixedWorkerBindings() ([]NodeWorkerJournal, error) {
 				return nil, bad
 			}
 		}
+	}
+	if superseded {
+		return nil, nil
 	}
 	return bindings.Journals, nil
 }
@@ -127,6 +137,10 @@ func (cfg Config) activationWorkerTargets(a ActivationState) (SlotTargets, NodeW
 		}
 		if len(journals) != 0 && journals[0].Progress(a) != NodeWorkerPending {
 			return SlotTargets{}, NodeWorkerJournal{}, false
+		}
+		if cfg.fixedBootstrap != nil {
+			target, pinned := cfg.workerTargets[workerPin(a)]
+			return target, NodeWorkerJournal{}, pinned && sameRepairActivation(a, *cfg.fixedBootstrap)
 		}
 		if strings.HasPrefix(a.Reason, fixedWorkerAdvanceReason) || strings.HasPrefix(a.Reason, fixedWorkerRestoreReason) {
 			return SlotTargets{}, NodeWorkerJournal{}, false

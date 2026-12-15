@@ -10,11 +10,57 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
 	"fugue/internal/declarativerelease"
+
+	"gopkg.in/yaml.v3"
 )
+
+// The production workflow is shared with other independently deployed
+// components. Only the global defaults and this job execute in the fleet
+// runner. Changes to other jobs must not supersede an already tested policy.
+func fleetLaneDigest(raw []byte) (string, error) {
+	var workflow map[string]any
+	if err := yaml.Unmarshal(raw, &workflow); err != nil {
+		return "", err
+	}
+	jobs, ok := workflow["jobs"].(map[string]any)
+	if !ok || jobs["edge_fleet"] == nil {
+		return "", errors.New("missing Edge fleet job")
+	}
+	workflow["jobs"] = map[string]any{"edge_fleet": jobs["edge_fleet"]}
+	data, err := declarativerelease.CanonicalJSON(workflow)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data)), nil
+}
+
+func runFleetLane(args []string, output io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: fugue-declarative-release fleet-lane")
+	}
+	var pinned string
+	for _, ref := range []string{"HEAD", "origin/main"} {
+		raw, err := exec.Command("git", "show", ref+":.github/workflows/ci.yml").Output()
+		if err != nil {
+			return err
+		}
+		digest, err := fleetLaneDigest(raw)
+		if err != nil {
+			return err
+		}
+		if pinned != "" && pinned != digest {
+			return errors.New("Edge fleet workflow superseded")
+		}
+		pinned = digest
+	}
+	_, err := fmt.Fprintln(output, pinned)
+	return err
+}
 
 // The fleet reuses one published image across independent node releases.
 // The plan retains the original image revision. The main policy commit,
@@ -45,11 +91,7 @@ func checkFleetFiles(release declarativerelease.PlanRelease) error {
 		hash.Write(raw)
 		hash.Write([]byte{0})
 	}
-	if release.Workload.Container == "edge" || release.Workload.Container == "edge-front" {
-		name := "idle-slot.json"
-		if release.Workload.Container == "edge-front" {
-			name = "unselected-front.json"
-		}
+	if name := map[string]string{"edge": "idle-slot.json", "edge-front": "unselected-front.json", "http3": "ingress.json"}[release.Workload.Container]; name != "" {
 		copy, err := os.ReadFile(filepath.Join(dir, name))
 		guard, guardErr := os.ReadFile(filepath.Join(dir, "guard.json"))
 		if err != nil || guardErr != nil || !bytes.Equal(copy, guard) {
@@ -79,6 +121,11 @@ func fleetPredecessor(r declarativerelease.PlanRelease) (monitorBundle, error) {
 	if err := matchFleetPredecessor(r, snap); err != nil {
 		return monitorBundle{}, err
 	}
+	if r.Workload.Container == "edge-front" {
+		if err := unchangedFrontAccount(r.ManifestPath, snap.Bundle.Forward); err != nil {
+			return monitorBundle{}, err
+		}
+	}
 	return snap.Bundle, nil
 }
 
@@ -96,6 +143,52 @@ func matchFleetPredecessor(r declarativerelease.PlanRelease, snap monitorSnapsho
 		b.Artifact.Repository != r.Artifact.Repository || b.Artifact.TopDigest != r.ExpectedPreviousImageDigest ||
 		b.Record.ConfigSHA != r.ExpectedPreviousConfigSHA || previous.IntentGeneration+1 != r.IntentGeneration {
 		return errors.New("fleet predecessor differs from the verified component monitor")
+	}
+	return nil
+}
+
+// Diagnostics enroll an existing Front by its controller UID. The release
+// writer may update its provenance annotations, never the account itself.
+func unchangedFrontAccount(path string, previous []byte) error {
+	next, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	account := func(raw []byte) ([]map[string]any, error) {
+		set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		var accounts []map[string]any
+		for _, obj := range set.Items {
+			if obj["kind"] != "ServiceAccount" {
+				continue
+			}
+			if obj["automountServiceAccountToken"] != false {
+				return nil, errors.New("Front token automount is not allowed")
+			}
+			meta := mapField(obj, "metadata")
+			ann := mapField(meta, "annotations")
+			for _, key := range []string{"fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/artifact-receipt-digest"} {
+				delete(ann, key)
+			}
+			if len(ann) == 0 {
+				delete(meta, "annotations")
+			}
+			accounts = append(accounts, obj)
+		}
+		return accounts, nil
+	}
+	before, err := account(previous)
+	if err != nil {
+		return err
+	}
+	after, err := account(next)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(before, after) {
+		return errors.New("fleet cannot change the Front service account")
 	}
 	return nil
 }
@@ -182,7 +275,7 @@ func runFleetPlan(args []string, output io.Writer) error {
 	}
 	prev := map[string]declarativerelease.Intent{}
 	if intent.ExpectedPreviousPresent {
-		b, err := fleetPredecessor(declarativerelease.PlanRelease{ComponentID: c.ID, Workload: c.Workload, Artifact: c.Artifact,
+		b, err := fleetPredecessor(declarativerelease.PlanRelease{ComponentID: c.ID, Workload: c.Workload, Artifact: c.Artifact, ManifestPath: c.ManifestPath,
 			ExpectedPreviousConfigSHA: intent.ExpectedPreviousConfigSHA, ExpectedPreviousImageDigest: intent.ExpectedPreviousImageDigest,
 			IntentGeneration: intent.Generation})
 		if err != nil {
@@ -299,6 +392,10 @@ func verifyFleetAuthorization(revision string, r declarativerelease.PlanRelease,
 		case "Service":
 			if r.Workload.Container != "http3" || meta["name"] != r.Workload.Name && meta["name"] != r.Workload.Name+"-health" {
 				return errors.New("unexpected fleet Service")
+			}
+		case "ServiceAccount":
+			if r.Workload.Container != "edge-front" || meta["name"] != r.Workload.Name || obj["automountServiceAccountToken"] != false {
+				return errors.New("unexpected fleet service account")
 			}
 		case "NetworkPolicy":
 			if !strings.HasPrefix(stringValue(meta["name"]), r.Workload.Name) {

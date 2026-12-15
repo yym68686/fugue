@@ -51,6 +51,8 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 	switch args[0] {
+	case "fleet-lane":
+		return runFleetLane(args, output)
 	case "fleet-plan":
 		return runFleetPlan(args, output)
 	case "plan":

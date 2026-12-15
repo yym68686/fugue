@@ -31,6 +31,7 @@ type workerTransportDeclaration struct {
 	Candidate workerImagePin   `json:"candidate,omitzero"`
 	HTTP      uint16           `json:"candidate_http_port,omitempty"`
 	HTTPS     uint16           `json:"candidate_https_port,omitempty"`
+	Bootstrap *ActivationState `json:"bootstrap,omitempty"`
 }
 
 func (p workerImagePin) valid() bool {
@@ -46,6 +47,7 @@ func (cfg *Config) prepareWorkerTransport() error {
 func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 	cfg.workerTargets = nil
 	cfg.fixedWorkerRotation = false
+	cfg.fixedBootstrap = nil
 	cfg.stagedOverlapTarget = SlotTargets{}
 	cfg.isolatedOverlapBinding = false
 	if cfg.WorkerTransport == "" {
@@ -126,6 +128,13 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 		} else {
 			lookup[v.Candidate] = target
 		}
+	}
+	if a := v.Bootstrap; a != nil {
+		if v.Schema != fixedWorkerRotationSchema || validateActivationState(*a) != nil ||
+			a.GroupID != v.Group || lookup[workerPin(*a)] == (SlotTargets{}) {
+			return fail
+		}
+		cfg.fixedBootstrap = a
 	}
 	cfg.workerTargets = lookup
 	cfg.fixedWorkerRotation = v.Schema == fixedWorkerRotationSchema

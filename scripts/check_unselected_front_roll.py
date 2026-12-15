@@ -40,12 +40,12 @@ def validate(config):
         handoff.fields(drain, "journalDigest guardian")
         actor = drain["guardian"]
         handoff.fields(actor, "deployment source imageDigest")
-        require("unready" in fields and "workerListeners" not in config
+        require(("unready" in fields or "workerListeners" in config) and "retired" not in config
                 and handoff.matches(handoff.DIGEST, drain["journalDigest"])
                 and handoff.matches(handoff.NAME, actor["deployment"])
                 and handoff.matches(handoff.SHA, actor["source"])
                 and handoff.matches(handoff.DIGEST, actor["imageDigest"]),
-                "only an unselected failed standby may bind an exact retained drain")
+                "only an isolated standby with pinned listeners or failed readiness may bind a retained drain")
         fields.add("retainedDrain")
     if pinned and "retired" in config:
         require(config["retired"] is True and config.get("verifyImagesBeforeRoll") is True
@@ -415,12 +415,26 @@ def main():
     try:
         cluster = transport.Cluster(config)
         replacement = None
+        bootstrap = None
         if config["schema"] == PINNED_TRANSPORT:
             manifest = json.loads(args.declaration.with_name("resources.json").read_text())
             replacement = replacement_labels(config, manifest)
+            if "workerListeners" in config:
+                ds = handoff.one([o for o in manifest["items"] if o["kind"] == "DaemonSet"], "standby")
+                server = handoff.one([c for c in ds["spec"]["template"]["spec"]["containers"]
+                                      if c["name"] == "edge-front"], "standby Front")
+                raw = handoff.one([e["value"] for e in server["env"] if e["name"] == "FUGUE_EDGE_FRONT_WORKER_TRANSPORT"],
+                                  "fixed binding")
+                bootstrap = json.loads(raw).get("bootstrap")
             if config.get("unready") or "workerListeners" in config or worker_policies(config, manifest):
                 check_worker_ingress(config, manifest, cluster)
-        print(json.dumps(observe(config, cluster, replacement), sort_keys=True))
+        result = observe(config, cluster, replacement)
+        if bootstrap is not None:
+            _, current = snapshot(config, cluster, replacement)
+            profile = {"namespace": config["namespace"], "group": config["group"], "activationPath": handoff.STATE}
+            transport.require(transport.front.state(profile, current) == bootstrap,
+                              "selected activation differs from the pinned rotation bootstrap")
+        print(json.dumps(result, sort_keys=True))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"unselected Front rollout refused: {exc}\n")
 

@@ -15,7 +15,7 @@ from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mi
 STATE = "fugue-edge-fleet"
 LABELS = {"app.kubernetes.io/managed-by": STATE}
 SCHEMA = "fugue.edge-fleet-status/v1"
-INPUTS = [str(POLICY), ".github/workflows/ci.yml", "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
+INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
           "scripts/check_unselected_front_roll.py", "scripts/run_node_worker_handoff.py", "scripts/retire_front_hostport.py",
@@ -198,7 +198,7 @@ def store(ns, state, old):
     return saved
 
 
-def ensure_current():
+def ensure_current(tool):
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_EVENT_NAME"] in ("push", "schedule"), "production main lane required")
     commit = os.environ["GITHUB_SHA"]
@@ -207,7 +207,9 @@ def ensure_current():
     release.command(["git", "fetch", "--no-tags", "origin", "main"])
     release.command(["git", "merge-base", "--is-ancestor", commit, "origin/main"])
     release.command(["git", "diff", "--quiet", "HEAD", "origin/main", "--", *INPUTS])
-    return release.digest(release.command(["git", "ls-files", "-s", "--", *INPUTS]).encode())
+    lane = release.command([tool, "fleet-lane"])
+    files = release.command(["git", "ls-files", "-s", "--", *INPUTS])
+    return release.digest((lane + "\n" + files).encode())
 
 
 def write(path, doc):
@@ -345,7 +347,7 @@ def main():
     args = parser.parse_args()
     if args.phase == "plan":
         args.work.mkdir(mode=0o700)
-    engine = ensure_current()
+    engine = ensure_current(args.tool)
     policy = validate(json.loads(POLICY.read_text()))
     cm = release.read_config(policy["namespace"], STATE)
     state = load_state(policy, cm, os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], engine)

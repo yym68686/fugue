@@ -220,3 +220,50 @@ func TestPinnedFrontAfterOverlapPreservesFixedHistory(t *testing.T) {
 	after := testkit.Must(os.ReadFile(fixed.fixedWorkerBindingsPath()))(t)
 	testkit.Require(t, bytes.Equal(original, after), "static cutover changed the earlier rotation journal")
 }
+
+func TestRotationBootstrapRequiresExactServingHistory(t *testing.T) {
+	for _, mode := range []string{"fixed", "overlap"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, next := fixedRotationFixture(t)
+			previous := next
+			previous.Expected.Generation -= 5
+			previous.Expected.UpdatedAt = next.Expected.UpdatedAt.Add(-time.Hour)
+			previous.CreatedAt = previous.Expected.UpdatedAt.Add(time.Minute)
+			if mode == "overlap" {
+				previous.FixedTransport, previous.FixedRotation = false, false
+			}
+			previous = testkit.Must(previous.Seal())(t)
+			testkit.NoErr(t, cfg.stageFixedWorkerBinding(NodeWorkerJournal{}, previous, nil))
+			if _, err := ObserveFixedWorkerRotation(cfg, next.Recipient); err == nil {
+				t.Fatal("an older history alone authorized the new activation")
+			}
+			var declaration workerTransportDeclaration
+			testkit.NoErr(t, json.Unmarshal([]byte(cfg.WorkerTransport), &declaration))
+			baseline := next.Expected
+			declaration.Bootstrap = &baseline
+			cfg.WorkerTransport = string(testkit.Must(json.Marshal(declaration))(t))
+			testkit.Equal(t, selectedRotation(t, cfg, baseline.ActiveSlot), baseline)
+			baseline.Generation++
+			altered := cfg
+			altered.WorkerTransport = string(testkit.Must(json.Marshal(declaration))(t))
+			if _, err := ObserveFixedWorkerRotation(altered, next.Recipient); err == nil {
+				t.Fatal("reused an image pin for a different generation")
+			}
+			before := testkit.Must(os.ReadFile(cfg.fixedWorkerBindingsPath()))(t)
+			testkit.NoErr(t, os.WriteFile(cfg.fixedWorkerBindingsPath(), []byte("{}"), 0600))
+			if _, err := ObserveFixedWorkerRotation(cfg, next.Recipient); err == nil {
+				t.Fatal("bootstrap bypassed a malformed binding")
+			}
+			testkit.NoErr(t, os.WriteFile(cfg.fixedWorkerBindingsPath(), before, 0600))
+			for i, op := range []string{"prepare", "commit", "rollback"} {
+				_, err := testNodeWorkerWrite(t, cfg, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second))
+				testkit.NoErr(t, err)
+				slot := next.Expected.ActiveSlot
+				if op == "commit" {
+					slot = next.Candidate.Slot
+				}
+				selectedRotation(t, cfg, slot)
+			}
+		})
+	}
+}

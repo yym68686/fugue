@@ -1,13 +1,13 @@
 {
   "schema": "fugue.unselected-front-roll/v2",
   "namespace": "fugue-system",
-  "group": "edge-group-country-us",
   "node": "vps-591f4447",
+  "group": "edge-group-country-us",
   "address": "15.204.94.71",
   "daemonSet": "fugue-edge-front-public-b-primary-quality",
   "daemonSetUID": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
-  "daemonSetGeneration": 9,
-  "oldUID": "d81f3a5c-6580-4fae-983f-cbacc5880e13",
+  "daemonSetGeneration": 10,
+  "oldUID": "0a061620-62a2-4e13-a34d-96b71d7e478a",
   "frontUID": "d5a56a72-ec62-464c-a30f-8573a24c13ef",
   "maxSessions": 0,
   "serving": {
@@ -22,15 +22,24 @@
     "generation": 10,
     "digest": "sha256:6dede17bb2dc92917eefbdd7042363ae55f049bfa3b8e6b9035860f93b57db4a"
   },
-  "unready": true,
-  "verifyImagesBeforeRoll": true,
   "probeFollowsServing": true,
+  "verifyImagesBeforeRoll": true,
+  "workerListeners": {
+    "a": {
+      "caddyImage": "ghcr.io/yym68686/fugue-edge@sha256:6ade17ef3a2169a8e87f7c7f5ba5ffab93bb3bc6524ed7fd60fbbdb57a60a15e",
+      "isolated": true
+    },
+    "b": {
+      "caddyImage": "ghcr.io/yym68686/fugue-edge@sha256:3c7076854a9d7613a5b8eff730637ffe6cf28eff23e3475735b8ea1fc58ada5a",
+      "isolated": true
+    }
+  },
   "retainedDrain": {
     "journalDigest": "sha256:c9a23b938a459267cdb77fa75b7d0f94f62605dbb43dd255785a242881a60c8f",
     "guardian": {
       "deployment": "fugue-release-guardian",
-      "source": "404851a9d6c0fe902d601a02275c9e7484fb3e2c",
-      "imageDigest": "sha256:6dd0f7dfc7109bbfa4defba4baf36c9300703dff1afe9c82a45e8c5a7f13c359"
+      "source": "6f6ca56a1501c2bfe1d5a016ae6fd4d96e86ca27",
+      "imageDigest": "sha256:58ca006f7d0bc3303884904fa106b6a9703e27a560180000b08c9583a28ba258"
     }
   }
 }
