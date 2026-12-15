@@ -63,8 +63,11 @@ jobs:
         if: steps.selected.outputs.run == 'true'
         env: {FUGUE_TEST_NODE_WORKER_REAL_FRONT: '1'}
         run: |
-          go test ./internal/edgegroupfront -count=1 -v -run '^Test(IsolatedOverlapSharesActivationWithoutOwningFixedHistory|NodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream|FrontActivationPreservesEstablishedWorkerStreams|NodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback)$'
-          go test ./cmd/fugue-release-guardian -count=1 -v -run '^Test(NodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate|IndependentNodeWorkerWitnessSurvivesRunnerTermination)$'
+          go test ./internal/edgegroupfront -count=1 -v -run '^Test(IsolatedOverlapSharesActivationWithoutOwningFixedHistory|NodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream|FrontActivationPreservesEstablishedWorkerStreams|NodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback|NodeWorkerRejectsWrongJournalRecipientDeadlineOrPin)$'
+          # Exercise expiry on disk above. Isolate the disposable activation
+          # file from build I/O for the real-time TLS witness. The child still
+          # runs from executable storage and the five-second guard stays live.
+          GOTMPDIR="$RUNNER_TEMP" TMPDIR=/dev/shm go test ./cmd/fugue-release-guardian -count=1 -v -run '^Test(NodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate|IndependentNodeWorkerWitnessSurvivesRunnerTermination)$'
           go test ./internal/releaseguardian -count=1 -v -run '^TestFixedNodeWorkerIsolatedDaemonSetScope$'
       - name: Exercise the exact retirement gate
         if: steps.selected.outputs.run == 'true'
