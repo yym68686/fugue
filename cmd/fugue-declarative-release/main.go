@@ -63,6 +63,8 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return runReceipt(args, output)
 	case "prepare":
 		return runPrepare(args, output)
+	case "verify-idle-installation":
+		return verifyIdleInstallation(os.Stdin)
 	case "verify-retired-worker":
 		return verifyRetiredWorker(args, os.Stdin, time.Now().UTC())
 	case "execute", "resume-worker-drain":

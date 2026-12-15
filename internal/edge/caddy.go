@@ -269,7 +269,21 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	tlsMode := s.normalizedCaddyTLSMode()
 
 	hosts := s.uniqueBundleHosts(bundle)
-	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers(), s.localHTTP3AdvertisePort())
+	responseHandlers := rejectedRouteProofResponseHandlers()
+	if s.Config.CaddyHTTP3ExternalIngress {
+		// Caddy matches handle_response before removing hop headers (including
+		// Alt-Svc). Restore only the exact announcement authorized by the Worker
+		// after copying the response. Ordinary application errors can match too.
+		discovery := map[string]any{
+			"match": map[string]any{"headers": map[string][]string{"Alt-Svc": {externalHTTP3Announcement}}},
+			"routes": []any{map[string]any{"handle": []any{
+				caddyAltSvcHeader(externalHTTP3Announcement),
+				map[string]any{"handler": "copy_response"},
+			}}},
+		}
+		responseHandlers = append([]any{discovery}, responseHandlers...)
+	}
+	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, responseHandlers, s.localHTTP3AdvertisePort())
 	server := map[string]any{
 		"listen":    []string{listenAddr},
 		"protocols": caddyHTTPProtocols(),
@@ -420,6 +434,12 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	return data, len(hosts), nil
 }
 
+func caddyAltSvcHeader(value string) map[string]any {
+	return map[string]any{"handler": "headers", "response": map[string]any{
+		"set": map[string][]string{"Alt-Svc": {value}}, "deferred": true,
+	}}
+}
+
 func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any, advertisePort string) []any {
 	// The pinned Caddy uses a case-sensitive fast path above 100 names.
 	// Batch consecutive exact hosts below that threshold, leaving wildcard
@@ -446,9 +466,7 @@ func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any, 
 	if len(hosts) > 0 {
 		handlers := make([]any, 0, 2)
 		if advertisePort != "" {
-			handlers = append(handlers, map[string]any{"handler": "headers", "response": map[string]any{
-				"set": map[string][]string{"Alt-Svc": {`h3=":` + advertisePort + `"; ma=60`}}, "deferred": true,
-			}})
+			handlers = append(handlers, caddyAltSvcHeader(`h3=":`+advertisePort+`"; ma=60`))
 		}
 		handlers = append(handlers, map[string]any{
 			"handler": "reverse_proxy",

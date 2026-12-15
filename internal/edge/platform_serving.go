@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -647,7 +646,7 @@ func (s *Service) observePlatformServingRoutesObserved(ctx context.Context, bund
 }
 
 func (s *Service) platformServingRouteProofState(route model.EdgeRouteBinding) string {
-	if slices.Contains(route.ExcludedEdgeIDs, s.Config.EdgeID) || slices.Contains(route.ExcludedEdgeGroupIDs, s.Config.EdgeGroupID) {
+	if s.routeExcluded(route) {
 		return routeproof.StateExcluded
 	}
 	if route.Status != model.EdgeRouteStatusActive {

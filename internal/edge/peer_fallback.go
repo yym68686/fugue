@@ -145,6 +145,9 @@ func (s *Service) proxyPeerFallback(w http.ResponseWriter, r *http.Request, host
 	peer.initializeOriginTrace()
 	writer := newEdgeProxyObservationResponseWriter(w, observed.ReceivedAt, peer)
 	writer.flow = flow
+	if s.Config.CaddyHTTP3ExternalIngress {
+		writer.http3Discovery = s
+	}
 	observed.PeerFallback = true
 	observed.FallbackHit = true
 	observed.PeerAddress = ip.String()

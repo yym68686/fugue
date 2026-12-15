@@ -10,8 +10,14 @@ import (
 )
 
 func TestExternalHTTP3DiscoveryDoesNotOutliveReadinessOrEnterCache(t *testing.T) {
-	s := &Service{}
-	s.Config.CaddyHTTP3ExternalIngress = true
+	cfg := recoveryConfig(t)
+	cfg.CaddyHTTP3ExternalIngress = true
+	cfg.EdgeID, cfg.EdgeGroupID = "local-edge", "edge-group-default"
+	s, _ := recoveryService(t, cfg, "http://127.0.0.1:8888")
+	b, _ := s.Bundle()
+	b.ValidUntil = time.Now().Add(time.Hour)
+	s.recordSyncSuccess(b, "fresh", time.Now(), false)
+	obs := edgeProxyObservation{Host: b.Routes[0].Hostname, Route: b.Routes[0], BundleVersion: b.Version}
 	for _, test := range []struct {
 		proto    string
 		lifetime time.Duration
@@ -24,12 +30,65 @@ func TestExternalHTTP3DiscoveryDoesNotOutliveReadinessOrEnterCache(t *testing.T)
 	} {
 		s.http3ReadyUntil.Store(time.Now().Add(test.lifetime).UnixNano())
 		rec := httptest.NewRecorder()
-		w := newEdgeProxyObservationResponseWriter(rec, time.Now(), &edgeProxyObservation{Protocol: test.proto})
+		obs.Protocol = test.proto
+		w := newEdgeProxyObservationResponseWriter(rec, time.Now(), &obs)
 		w.http3Discovery = s
 		w.Header().Add("Alt-Svc", "stale")
 		w.WriteHeader(200)
 		if got := rec.Header().Get("Alt-Svc"); got != test.want || w.headerSnapshot.Get("Alt-Svc") != "" {
 			t.Fatalf("%s readiness %s: got %q, want %q, cache %q", test.proto, test.lifetime, got, test.want, w.headerSnapshot.Get("Alt-Svc"))
+		}
+	}
+	s.http3ReadyUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	obs.Protocol = "HTTP/2.0"
+	for _, tc := range []struct {
+		name   string
+		change func(*edgeProxyObservation)
+	}{
+		{"peer", func(o *edgeProxyObservation) { o.PeerFallback = true }},
+		{"fallback", func(o *edgeProxyObservation) { o.FallbackHit = true }},
+		{"excluded node", func(o *edgeProxyObservation) { o.Route.ExcludedEdgeIDs = []string{cfg.EdgeID} }},
+		{"excluded group", func(o *edgeProxyObservation) { o.Route.ExcludedEdgeGroupIDs = []string{cfg.EdgeGroupID} }},
+		{"old bundle", func(o *edgeProxyObservation) { o.BundleVersion = "previous" }},
+		{"missing root", func(o *edgeProxyObservation) { o.Host = "unknown.example.test" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := obs
+			tc.change(&o)
+			rec := httptest.NewRecorder()
+			w := newEdgeProxyObservationResponseWriter(rec, time.Now(), &o)
+			w.http3Discovery = s
+			w.Header().Set("Alt-Svc", externalHTTP3Announcement)
+			w.WriteHeader(200)
+			if rec.Header().Get("Alt-Svc") != "" || w.headerSnapshot.Get("Alt-Svc") != "" {
+				t.Fatal("ineligible response announced HTTP/3")
+			}
+		})
+	}
+}
+
+func TestExternalHTTP3DiscoveryRequiresWorkerAdmission(t *testing.T) {
+	s := &Service{}
+	s.Config.CaddyHTTP3ExternalIngress = true
+	now := time.Now()
+	s.http3ReadyUntil.Store(now.Add(time.Minute).UnixNano())
+	resources := edgeFlowResources{memoryLimit: 128 << 20, memoryUsed: 16 << 20, nodeTotal: 1 << 30, nodeAvailable: 32 << 20}
+	s.flows.sample = func() edgeFlowResources { return resources }
+	for _, tc := range []struct {
+		available int64
+		want      string
+	}{
+		{32 << 20, ""}, {128 << 20, externalHTTP3Announcement}, {32 << 20, ""},
+	} {
+		resources.nodeAvailable = tc.available
+		s.flows.nextSample = time.Time{}
+		rec := httptest.NewRecorder()
+		s.advertiseHTTP3(rec.Header(), now)
+		if got := rec.Header().Get("Alt-Svc"); got != tc.want {
+			t.Fatalf("node available=%d: expected Alt-Svc %q, got %q", tc.available, tc.want, got)
+		}
+		if s.flows.admitted != 0 || s.flows.rejected != 0 || s.flows.queued != 0 {
+			t.Fatal("discovery consumed request admission")
 		}
 	}
 }

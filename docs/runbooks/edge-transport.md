@@ -310,10 +310,32 @@ release and image. A fresh route proof keeps the UDP endpoint ready for establis
 The listener reports `authorities: false` for a single-host listener or
 when the global budget has no space for new requests. Compare capacity to
 active plus queued requests and inspect memory and descriptor gauges.
-The admission check shares the request sampler and takes no permits.
+The selected Worker also checks its own admission budget at response time.
+Both checks share their process's request sampler and take no permits.
+A successful route proof establishes route identity even when new business
+requests would fail admission. Verify both paths before enabling discovery.
 Per-tenant checks still apply to each request. The gate closes on a failed check or at proof expiry,
 with a maximum local lifetime of ten seconds. Active routes advertise
 `h3=":443"; ma=60` on TCP responses, including cache hits. The header is
-excluded from cached objects and removed on the public HTTP/3 hop. Check
+excluded from cached objects and removed on the public HTTP/3 hop.
+Caddy strips upstream Alt-Svc by default. The TCP response handler matches
+the exact announcement authorized by the Worker before Caddy strips it,
+then sets it once on the final response. Test with real TLS through the
+Front, including an unready listener and an origin sending that same value. Check
 new TCP connections after handoff. Clients may cache a previous announcement
 for up to one minute.
+
+
+### Replacing an unselected fixed Worker
+
+An idle listener can inherit an expired preparation file written before its
+Pod existed. Use `unselectedInstallation` only when the previous installation
+already recorded the exact expired Guardian journal and no-cutover result.
+The release verifies that older record against the file, verifies the new
+Pod's own immutable release record, controller, declaration, both images and
+processes, and rejects any reference to the Pod in the fixed binding history.
+Both socket inventories must be idle while the original serving connection
+and selection remain unchanged under the group leases. A new preparation,
+release hold or changed process stops the replacement. Configure physical
+image identity and listener preparation on the successor to avoid reopening
+cached listeners before Guardian prepares the slot.

@@ -1667,6 +1667,9 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 	}
 	writer := newEdgeProxyObservationResponseWriter(newEdgeCacheRevalidationResponseWriter(), time.Now(), &observed)
 	writer.flow = flow
+	if s.Config.CaddyHTTP3ExternalIngress {
+		writer.http3Discovery = s
+	}
 	cacheDecision := decision
 	cacheDecision.Status = edgeCacheStatusMiss
 	cacheDecision.Cacheable = true
@@ -5539,8 +5542,8 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 		w.Header().Del("Alt-Svc")
 	}
 	w.headerSnapshot = cloneHTTPHeader(w.ResponseWriter.Header())
-	if w.http3Discovery != nil && !w.observation.FallbackHit && w.observation.Protocol != "HTTP/3.0" {
-		w.http3Discovery.advertiseHTTP3(w.Header(), writeStarted)
+	if w.http3Discovery != nil {
+		w.http3Discovery.advertiseHTTP3Response(w.Header(), w.observation, writeStarted)
 	}
 	if w.observation != nil && w.observation.TTFB == 0 && !w.startedAt.IsZero() {
 		w.observation.TTFB = time.Since(w.startedAt)

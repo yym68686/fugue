@@ -4074,7 +4074,15 @@ func parseReadyPods(raw []byte, release declarativerelease.PlanRelease, desired 
 		readyCount++
 		evidence = append(evidence, stringValue(metadata["name"])+":"+stringValue(metadata["uid"])+":"+imageID+":"+strconv.FormatInt(restartCount, 10))
 	}
-	if readyCount != desired || desired < 1 || imageID == "" {
+	if desired < 1 {
+		field := "replicas"
+		if release.Workload.Kind == "DaemonSet" {
+			field = "desiredNumberScheduled"
+		}
+		preserved := release.Workload.PreservedUnavailable
+		return "", "", fmt.Errorf("%w: no positive ready target for %s %s: %s=%d preservedUnavailable=%d ready=%d", declarativerelease.ErrDegradedPredecessorHealth, release.Workload.Kind, release.Workload.Name, field, int64(desired)+int64(preserved), preserved, readyCount)
+	}
+	if readyCount != desired || imageID == "" {
 		return "", "", fmt.Errorf("%w: ready workload pod count mismatch: got=%d want=%d", declarativerelease.ErrDegradedPredecessorHealth, readyCount, desired)
 	}
 	sort.Strings(evidence)

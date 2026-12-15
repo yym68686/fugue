@@ -50,6 +50,44 @@ class IdleSlotPreparationTests(unittest.TestCase):
                 with self.subTest(key=key), patch.dict(target, {key: value}), self.assertRaises(ValueError):
                     idle.require_expired(c, pod, state, prep, bindings, None)
 
+    def test_unselected_installation_cannot_borrow_an_older_pods_outcome(self):
+        proof = dict(component="edge-worker-spare", source="b"*40, imageDigest="sha256:"+"c"*64,
+                     caddyDigest="sha256:"+"d"*64, recordDigest="sha256:"+"e"*64, recordUID="record",
+                     releaseDigest="release", releasePlanDigest="plan", process="process")
+        config = dict(namespace="system", active=dict(generation=5, podUID="selected"), slot="b",
+                      old=dict(podUID="idle", controllerUID="controller"), front=dict(podUID="front"),
+                      unselectedInstallation=proof)
+        previous = dict(old=dict(podUID="earlier"), expiredInstallation={})
+        state = dict(generation=5, updated_at="2025-06-01T00:00:00Z")
+        prep = dict(expires_at="2025-06-01T10:00:00Z", worker_source_commit="old", worker_image_digest="old")
+        pod = dict(metadata=dict(uid="idle", creationTimestamp="2025-06-02T00:00:00Z"))
+        binding = dict(candidate_worker_uid="selected", predecessor_worker_uid="retired",
+                       expected=dict(generation=4), recipient=dict(pod_uid="front"))
+        bindings = dict(schema="fugue.worker-fixed-bindings/v1", journals=[binding])
+        record = dict(metadata=dict(uid="record", namespace="system"), immutable=True, data={})
+        cluster = unittest.mock.Mock()
+        cluster.get.return_value = record
+        def verify():
+            idle.require_unselected(config, pod, state, prep, bindings, cluster, "release")
+        with patch.object(idle, "previous_installation", return_value=previous), \
+             patch.object(idle, "expired_journal") as archive, patch.object(driver, "pin_image"), \
+             patch.object(driver, "worker_process", return_value="process"), patch.object(Path, "read_bytes", return_value=b"guard"), \
+             patch.object(idle.subprocess, "run") as check:
+            verify()
+            archive.assert_called_once_with(previous, state, prep, cluster)
+            self.assertEqual(check.call_args.args[0], ["release", "verify-idle-installation"])
+            self.assertTrue(check.call_args.kwargs["check"])
+            self.assertEqual(json.loads(check.call_args.kwargs["input"])["controllerUID"], "controller")
+            for obj, key, value in (
+                (previous["old"], "podUID", "idle"), (prep, "expires_at", pod["metadata"]["creationTimestamp"]),
+                (prep, "worker_source_commit", proof["source"]), (prep, "worker_image_digest", proof["imageDigest"]),
+                (binding, "candidate_worker_uid", "idle"), (binding, "predecessor_worker_uid", "idle"),
+                (record, "immutable", False), (record["metadata"], "uid", "different"), (proof, "process", "restarted"),
+            ):
+                with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
+                    verify()
+            self.assertEqual(check.call_count, 1)
+
     def test_ingress_check_rejects_moved_predecessor_before_any_write(self):
         c = dict(node='target', nodeUID='original', group='pool', front=dict(podUID='front', source='source', imageDigest='digest'),
                  active=dict(podUID='worker', generation=4, source='release', imageDigest='digest'), probeIngress={})
@@ -57,12 +95,16 @@ class IdleSlotPreparationTests(unittest.TestCase):
         k.get.return_value = {'immutable': True}
         live.service_front.return_value = ({'metadata': {'uid':'front'}}, None)
         live.worker_at.return_value = {'metadata': {'uid':'worker'}}
-        physical = {'metadata': {'uid':'original', 'labels':{'kubernetes.io/hostname':'target'}}}
+        physical = {'metadata': {'uid':'original', 'name':'target', 'labels':{'kubernetes.io/hostname':'target',
+                     'fugue.io/edge-group-id':'pool', 'fugue.io/role.edge':'true'}},
+                    'status': {'conditions':[{'type':'Ready','status':'True'}]}}
         activation = dict(active_slot='b', generation=4, worker_source_commit='release', worker_image_digest='digest')
         with patch.object(idle.front, 'read', return_value=physical), patch.object(idle.front, 'state', return_value=activation), \
              patch.object(idle.handoff, 'pin_image'), patch.object(idle.handoff, 'worker_process', return_value='process'):
             self.assertEqual(idle.check_ingress(c, k, live)[2], 'process')
             live.require_probe_ingress.assert_called_once()
+            with patch.dict(physical["metadata"], annotations={participation.ANNOTATION: "held"}), self.assertRaisesRegex(ValueError, "release hold"):
+                idle.check_ingress(c, k, live)
             activation['generation'] += 1
             with self.assertRaisesRegex(ValueError, 'inactive slot'):
                 idle.check_ingress(c, k, live)

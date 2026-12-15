@@ -1,0 +1,54 @@
+{
+  "schema": "fugue.idle-fixed-worker-replacement/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "old": {
+    "controller": "fugue-edge-worker-us-managed-fixed-b",
+    "controllerUID": "cb8f05f4-b256-4611-9916-4d91afd8bfc0",
+    "generation": 1,
+    "templateDigest": "sha256:478fb1b42412c48dc186ccb1163a2b44401389272d5a7a67ad3608ade9310a43",
+    "podUID": "a28e8c92-2100-4f28-8c8c-c4cc44a90e1e"
+  },
+  "peers": {},
+  "active": {
+    "podUID": "80f8f256-495b-4d56-b03e-ea12153a8a32",
+    "source": "031887bcd74d79072562d9ba176168cde4aa76d7",
+    "imageDigest": "sha256:b14e0defe0f4e90cbaaf76f3e995830f382d6783ef3bb5ad01dba115ac51c3d4",
+    "generation": 915
+  },
+  "front": {
+    "service": "fugue-front-serving-us-managed",
+    "uid": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+    "generation": 10,
+    "address": "154.51.41.196",
+    "source": "8080840af8060bb9bd9484955638af0096c56ba2",
+    "imageDigest": "sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606",
+    "podUID": "75952120-3064-4e45-b983-27512db4ef1c"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-us-managed",
+    "uid": "b8295bd2-60c3-435a-93ef-d7e0485c1995",
+    "generation": 6,
+    "port": 15443
+  },
+  "next": {
+    "component": "edge-worker-us-managed-ready-b",
+    "controller": "fugue-edge-worker-us-managed-ready-b"
+  },
+  "host": "api.fugue.pro",
+  "slot": "b",
+  "unselectedInstallation": {
+    "component": "edge-worker-us-managed-fixed-b",
+    "declarationDigest": "sha256:7c58514b5fdb2c1273f4c8d8943349b7f3e5bbf85486e47c6daa097a7b717fab",
+    "source": "91a50361f00c2434351cba13b28e18b305bd2376",
+    "imageDigest": "sha256:ffe7afc6f62f921f532ea436cd419f9d3bc595b34bb0a72922cd4e9bc963c1b1",
+    "releasePlanDigest": "sha256:ca4c030ecc14b2b14a910f2eeb2967b3c4cae66618982f4aeba17050b8662b24",
+    "releaseDigest": "sha256:ce1670af6b60d79387e76814a6b49e39d7e57f0cdea57f259fa780d447e41d91",
+    "caddyDigest": "sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+    "recordDigest": "sha256:524a6e63479d5bdb02bd4028c293f46875dcf22741993115f9e36ecbeb27d625",
+    "recordUID": "83a49ab1-d99e-415e-bfd4-b85b0e66cabe",
+    "process": "sha256:654fd26fd3642c32bfc1af38f42a442a5e40f6a28511bb9f25ddfc3b64ceefd1"
+  }
+}

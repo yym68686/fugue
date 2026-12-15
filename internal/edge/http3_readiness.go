@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
 )
+
+const externalHTTP3Announcement = `h3=":443"; ma=60`
 
 var kubernetesDNSLabel = regexp.MustCompile("^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
 
@@ -63,9 +66,39 @@ func (s *Service) monitorHTTP3Readiness(ctx context.Context) {
 	}
 }
 
+// The UDP ingress authenticates each SNI with an ordinary HEAD / proof.
+// A path-specific success alone cannot authorize discovery for the host.
+func (s *Service) advertiseHTTP3Response(h http.Header, obs *edgeProxyObservation, now time.Time) {
+	if obs == nil || obs.FallbackHit || obs.PeerFallback || obs.Protocol == "HTTP/3.0" ||
+		s.routeExcluded(obs.Route) || now.UnixNano() >= s.http3ReadyUntil.Load() {
+		return
+	}
+	index := s.currentRouteIndex()
+	if index == nil || index.publication.Candidate || !index.validUntil.After(now) ||
+		index.bundleVersion == "" || index.bundleVersion != obs.BundleVersion {
+		return
+	}
+	if _, hosted := index.hosted[obs.Host]; hosted {
+		return
+	}
+	route, found, fallback, _, _ := index.routeForRequest(obs.Host, "/")
+	if !found || fallback || route.Status != model.EdgeRouteStatusActive || s.routeExcluded(route) {
+		return
+	}
+	until, err := s.originDialProofUntil(route, now, index.validUntil)
+	if err == nil && until.After(now) {
+		s.advertiseHTTP3(h, now)
+	}
+}
+
 func (s *Service) advertiseHTTP3(h http.Header, now time.Time) {
-	if s.Config.CaddyHTTP3ExternalIngress && now.UnixNano() < s.http3ReadyUntil.Load() {
-		h.Set("Alt-Svc", `h3=":443"; ma=60`)
+	if !s.Config.CaddyHTTP3ExternalIngress || now.UnixNano() >= s.http3ReadyUntil.Load() {
+		return
+	}
+	// The listener and the selected Worker have separate admission budgets.
+	// A healthy UDP endpoint alone cannot accept an end-to-end request.
+	if s.flows.hasAdmissionCapacity() {
+		h.Set("Alt-Svc", externalHTTP3Announcement)
 	}
 }
 

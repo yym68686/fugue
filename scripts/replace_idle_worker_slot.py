@@ -29,11 +29,13 @@ def validate(c):
     drained = isinstance(c, dict) and "drainedHandoff" in c
     unprepared = isinstance(c, dict) and "unpreparedInstallation" in c
     expired = isinstance(c, dict) and "expiredInstallation" in c
+    unselected = isinstance(c, dict) and "unselectedInstallation" in c
     handoff.fields(c, "schema namespace group node nodeUID old peers active front probeIngress next host"
                    + (" retirement" if retired else "") + (" slot" if isinstance(c, dict) and "slot" in c else "")
                    + (" drainedHandoff" if drained else "")
                    + (" unpreparedInstallation" if unprepared else "")
                    + (" expiredInstallation" if expired else "")
+                   + (" unselectedInstallation" if unselected else "")
                    + (" priorExclusions" if isinstance(c, dict) and "priorExclusions" in c else "")
                    + (" overlapPredecessor" if isinstance(c, dict) and "overlapPredecessor" in c else ""))
     require("overlapPredecessor" not in c or (c["overlapPredecessor"] is True and (retired or unprepared)),
@@ -49,11 +51,15 @@ def validate(c):
             handoff.matches(handoff.NAME, c["next"]["component"]) and c["next"]["component"].startswith("edge-worker-") and
             c["next"]["controller"] == "fugue-" + c["next"]["component"] and c["next"]["controller"] != c["old"]["controller"],
             "exact, distinct fixed Worker controllers required")
-    if unprepared or expired:
-        require(not (unprepared and expired), "an expired preparation is distinct from an unprepared installation")
+    if unprepared or expired or unselected:
+        require(sum((unprepared, expired, unselected)) == 1, "conflicting installation history")
         proof = installation(c)
         handoff.fields(proof, "component declarationDigest source imageDigest releasePlanDigest" +
-                       (" journalDigest archiveUID resultUID releaseDigest caddyDigest" if expired else ""))
+                       (" journalDigest archiveUID resultUID releaseDigest caddyDigest" if expired else "") +
+                       (" process recordDigest recordUID releaseDigest caddyDigest" if unselected else ""))
+        if unselected:
+            require(all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("process", "recordDigest", "releaseDigest", "caddyDigest"))
+                    and handoff.matches(handoff.UID, proof["recordUID"]), "unselected installation requires exact release and process")
         if expired:
             require(all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("journalDigest", "releaseDigest", "caddyDigest"))
                     and all(handoff.matches(handoff.UID, proof[k]) for k in ("archiveUID", "resultUID")),
@@ -93,7 +99,7 @@ def validate(c):
         require(isinstance(controller_peers, dict) and set(controller_peers) <= set(c["peers"]) and
                 all(handoff.matches(handoff.UID, uid) for uid in controller_peers.values()),
                 "shared retired controller must pin every retained peer")
-    require(c.get("slot", "a") in ("a", "b") and ("slot" not in c or retired or drained or unprepared or expired),
+    require(c.get("slot", "a") in ("a", "b") and ("slot" not in c or retired or drained or installation(c) is not None),
             "an explicit slot requires retirement or verified drain evidence")
     require(c["probeIngress"]["port"] == 15443 and isinstance(c["peers"], dict)
             and all(handoff.matches(handoff.NAME, node) for node in c["peers"]) and c["node"] not in c["peers"],
@@ -110,7 +116,7 @@ def validate(c):
 
 
 def installation(c):
-    return c.get("unpreparedInstallation", c.get("expiredInstallation"))
+    return c.get("unpreparedInstallation", c.get("expiredInstallation", c.get("unselectedInstallation")))
 
 
 def slot_ports(slot):
@@ -293,6 +299,18 @@ def require_retired(c, ds, receipt):
             "retired controller no longer matches its exact single-node exclusion")
 
 
+def previous_installation(c, proof):
+    path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
+    require(path.is_file() and not path.is_symlink(), "original installation declaration missing")
+    previous = json.loads(path.read_text())
+    require(kube.digest(previous) == proof["declarationDigest"] and
+            previous["next"] == {"component": proof["component"], "controller": c["old"]["controller"]} and
+            all(previous.get(k) == c.get(k) for k in ("namespace", "node", "group", "nodeUID", "active", "front",
+                                                     "probeIngress", "slot", "overlapPredecessor")),
+            "installed predecessor was not admitted against this exact serving identity")
+    return previous
+
+
 def worker_component(c, registry):
     worker = handoff.one([entry["worker"] for entry in registry["groups"] if entry["groupId"] == c["group"]], "Worker group")
     transition = worker["transition"]["edgeGroupAB"]
@@ -301,14 +319,7 @@ def worker_component(c, registry):
             "Worker group release lease differs from the declared target")
     proof = installation(c)
     if proof is not None:
-        path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
-        require(path.is_file() and not path.is_symlink(), "original installation declaration missing")
-        previous = json.loads(path.read_text())
-        require(kube.digest(previous) == proof["declarationDigest"] and
-                previous["next"] == {"component": proof["component"], "controller": c["old"]["controller"]} and
-                all(previous.get(k) == c.get(k) for k in ("namespace", "node", "group", "nodeUID", "active", "front",
-                                                         "probeIngress", "slot", "overlapPredecessor")),
-                "installed predecessor was not admitted against this exact serving identity")
+        previous_installation(c, proof)
     elif "retirement" not in c:
         key = "workerAName" if c.get("slot", "a") == "a" else "workerBName"
         require(transition[key] == c["old"]["controller"], "old controller differs from the group slot declaration")
@@ -425,8 +436,7 @@ def require_unprepared(c, pod, state, preparation, bindings):
         handoff.pin_image(pod, name, proof["source"], proof["imageDigest"])
 
 
-def require_expired(c, pod, state, preparation, bindings, cluster):
-    # The candidate opened both listeners but never received a traffic binding.
+def expired_journal(c, state, preparation, cluster):
     # Expiry alone cannot prove that cutover did not happen.
     proof = c["expiredInstallation"]
     journal, result = guardian_outcome(c, cluster, proof["journalDigest"], proof["archiveUID"], proof["resultUID"])
@@ -436,24 +446,61 @@ def require_expired(c, pod, state, preparation, bindings, cluster):
             and journal["predecessor_worker_uid"] == c["active"]["podUID"]
             and journal["fixed_transport"] is True and journal["fixed_rotation"] is True,
             "Guardian did not archive a no-cutover result for this serving selection")
-    uid = pod["metadata"]["uid"]
-    require(journal["candidate_worker_uid"] == uid == c["old"]["podUID"]
-            and journal["candidate_process"] == handoff.worker_process(pod)
+    require(journal["candidate_worker_uid"] == c["old"]["podUID"]
             and journal["candidate_component"] == proof["component"]
             and journal["release_digest"] == proof["releaseDigest"]
             and journal["candidate"] == handoff.candidate_wire(dict(proof, slot=c["slot"],
-                                                                   bundleGeneration=preparation["bundle_generation"])),
-            "expired candidate or process changed")
-    handoff.pin_image(pod, "edge", proof["source"], proof["imageDigest"])
-    handoff.pin_image(pod, "caddy", proof["source"], proof["caddyDigest"])
-    installed = front.timestamp(pod["metadata"]["creationTimestamp"])
+                                                                    bundleGeneration=preparation["bundle_generation"])),
+            "expired candidate changed")
     require(preparation["schema"] == "edge-worker-publication-preparation/v1"
             and preparation["previous"] == state and preparation["target_slot"] == c["slot"]
             and preparation["worker_source_commit"] == proof["source"]
             and preparation["worker_image_digest"] == proof["imageDigest"]
-            and front.timestamp(state["updated_at"]) < installed <= front.timestamp(journal["created_at"])
-            <= front.timestamp(preparation["created_at"]) < front.timestamp(preparation["expires_at"])
-            < datetime.datetime.now(datetime.timezone.utc), "preparation is still live or differs from the archive")
+            and front.timestamp(journal["created_at"]) <= front.timestamp(preparation["created_at"])
+            < front.timestamp(preparation["expires_at"]) < front.now(), "preparation is still live or differs from the archive")
+    return journal
+
+
+def require_expired(c, pod, state, preparation, bindings, cluster):
+    proof = c["expiredInstallation"]
+    journal = expired_journal(c, state, preparation, cluster)
+    installed = front.timestamp(pod["metadata"]["creationTimestamp"])
+    require(front.timestamp(state["updated_at"]) < installed <= front.timestamp(journal["created_at"]),
+            "expired preparation predates this installation")
+    require_unbound(c, pod, state, bindings, proof, journal["candidate_process"])
+
+
+def require_unselected(c, pod, state, preparation, bindings, cluster, tool):
+    # A following installation can inherit an expired preparation file from
+    # the previous Pod. That record accounts only for the old file. Bind the
+    # new process to its own verified release and check it never took traffic.
+    proof = c["unselectedInstallation"]
+    previous = previous_installation(c, proof)
+    require("expiredInstallation" in previous and previous["old"]["podUID"] != c["old"]["podUID"],
+            "missing independent previous preparation evidence")
+    expired_journal(previous, state, preparation, cluster)
+    installed = front.timestamp(pod["metadata"]["creationTimestamp"])
+    require(front.timestamp(preparation["expires_at"]) < installed and
+            front.timestamp(state["updated_at"]) < installed and
+            proof["source"] != preparation["worker_source_commit"] and proof["imageDigest"] != preparation["worker_image_digest"],
+            "preparation could belong to the installed Worker")
+    require_unbound(c, pod, state, bindings, proof, proof["process"])
+    record = cluster.get("configmap", "fugue-release-record-" + proof["component"] + "-" + proof["recordDigest"][7:23])
+    meta = record["metadata"]
+    require(meta["uid"] == proof["recordUID"] and meta["namespace"] == c["namespace"] and
+            not meta.get("deletionTimestamp") and record.get("immutable") is True and not record.get("binaryData"),
+            "installed Worker release record changed")
+    path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
+    witness = {key: proof[key] for key in ("component", "source", "imageDigest", "releasePlanDigest", "releaseDigest", "recordDigest")}
+    witness.update(controllerUID=c["old"]["controllerUID"], idleSlotDigest=handoff.sha(path.read_bytes()), data=record["data"])
+    subprocess.run([str(tool), "verify-idle-installation"], input=front.canonical(witness), text=True, check=True, timeout=12)
+
+
+def require_unbound(c, pod, state, bindings, proof, process):
+    uid = pod["metadata"]["uid"]
+    require(uid == c["old"]["podUID"] and handoff.worker_process(pod) == process, "idle Worker process changed")
+    handoff.pin_image(pod, "edge", proof["source"], proof["imageDigest"])
+    handoff.pin_image(pod, "caddy", proof["source"], proof["caddyDigest"])
     require(bindings["schema"] == "fugue.worker-fixed-bindings/v1" and isinstance(bindings["journals"], list)
             and any(j["candidate_worker_uid"] == c["active"]["podUID"] and
                     j["expected"]["generation"] + 1 == state["generation"] and
@@ -475,11 +522,13 @@ def verify_idle(c, pod, tool, state=None, cluster=None):
         preparation, bindings = observation(".prepared"), observation(".worker-bindings")
         if unprepared:
             require_unprepared(c, pod, state, preparation, bindings)
+        elif "unselectedInstallation" in c:
+            require_unselected(c, pod, state, preparation, bindings, cluster, tool)
         else:
             require_expired(c, pod, state, preparation, bindings, cluster)
     proxy = handoff.one([status for status in pod["status"]["containerStatuses"] if status["name"] == "caddy"], "idle proxy")
     if "terminated" in proxy["state"]:
-        require("drainedHandoff" not in c and "expiredInstallation" not in c, "idle process is no longer running")
+        require("drainedHandoff" not in c and "expiredInstallation" not in c and "unselectedInstallation" not in c, "idle process is no longer running")
         subprocess.run([str(tool), "verify-retired-worker", c["namespace"], c["node"], meta["uid"], meta["resourceVersion"]],
                        input=front.canonical(pod), text=True, check=True, timeout=12)
         return
@@ -529,6 +578,7 @@ def check_ingress(c, k, live):
     node = front.read("get", "node", c["node"], "-o", "json")
     require(node["metadata"]["uid"] == c["nodeUID"] and node["metadata"]["labels"]["kubernetes.io/hostname"] == c["node"],
             "replacement node changed")
+    handoff.require_worker_release_node(c, node)
     mode = k.get("configmap", "fugue-authority-node-mode-" + c["group"])
     require(mode.get("immutable") is True, "the legacy group writer is not fenced")
     k.no_worker_transaction()

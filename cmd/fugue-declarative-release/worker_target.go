@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -142,4 +143,39 @@ func nodeWorkerTarget(r declarativerelease.PlanRelease, manifest []byte) (*decla
 	t.NodeUID = stringValue(guard["nodeUID"])
 	t.IdleSlotDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 	return t, nil
+}
+
+// Verify the installed Pod's own receipt, independently of any older
+// preparation journal that shares its slot. Use the monitor's full decoder
+// so an individual terminal result cannot stand in for a verified release.
+func verifyIdleInstallation(in io.Reader) error {
+	var pin struct {
+		Component, Source, ImageDigest, ReleasePlanDigest, ReleaseDigest, RecordDigest string
+		ControllerUID, IdleSlotDigest                                                  string
+		Data                                                                           map[string]string
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, 2<<20))
+	if err != nil || len(raw) >= 2<<20 || decodeStrictJSON(raw, &pin) != nil {
+		return errors.New("invalid idle installation witness")
+	}
+	b, err := decodeStoredMonitorBundle(pin.Data)
+	if err != nil {
+		return fmt.Errorf("verify installed Worker release: %w", err)
+	}
+	r, final := b.Record, b.Terminal.Final
+	if r.Component != pin.Component || r.ConfigSHA != pin.Source || r.ArtifactDigest != pin.ReleaseDigest ||
+		r.ReleasePlanDigest != pin.ReleasePlanDigest || r.RecordDigest != pin.RecordDigest ||
+		b.Artifact.TopDigest != pin.ImageDigest || final.ImageID != pin.ImageDigest ||
+		final.UID != pin.ControllerUID || final.Generation != 1 || final.Desired != 1 ||
+		b.Prepared.Prewrite.Present || b.Terminal.ForwardApplyCount != 1 || b.Terminal.LKGApplyCount != 0 {
+		return errors.New("idle Worker differs from its first verified installation")
+	}
+	for _, release := range b.Plan.Releases {
+		if release.ComponentID == pin.Component && release.Workload.Kind == "DaemonSet" &&
+			release.Workload.Name == "fugue-"+pin.Component && release.WorkerTarget != nil &&
+			release.WorkerTarget.Scope == "node" && release.WorkerTarget.IdleSlotDigest == pin.IdleSlotDigest {
+			return nil
+		}
+	}
+	return errors.New("installed Worker declaration is not bound to the verified release")
 }

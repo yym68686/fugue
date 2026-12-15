@@ -946,6 +946,32 @@ func TestParseObservationRequiresOneStableImmutableCohort(t *testing.T) {
 	}
 }
 
+func TestObservationRejectsEmptyDaemonSetTargetWithoutReportingEqualCountsAsMismatch(t *testing.T) {
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Kind: "DaemonSet", Name: "listener", Container: "proxy"}}
+	workload := map[string]any{
+		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{
+			map[string]any{"name": "proxy", "image": "registry.example.test/proxy@sha256:" + strings.Repeat("a", 64)},
+		}}}},
+		"status": map[string]any{"desiredNumberScheduled": 0, "numberReady": 0},
+	}
+	pods := mustJSON(t, map[string]any{"items": []any{}})
+	for _, tc := range []struct {
+		desired, preserved int
+		want               string
+	}{
+		{0, 0, "desiredNumberScheduled=0"},
+		{1, 1, "preservedUnavailable=1"},
+		{1, 0, "ready workload pod count mismatch: got=0 want=1"},
+	} {
+		workload["status"].(map[string]any)["desiredNumberScheduled"] = tc.desired
+		release.Workload.PreservedUnavailable = tc.preserved
+		_, err := parseObservation(mustJSON(t, workload), pods, release)
+		if !errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("desired=%d preserved=%d: want degraded cohort with %q, got %v", tc.desired, tc.preserved, tc.want, err)
+		}
+	}
+}
+
 func TestTypedHealthShortCircuitIsRestrictedToTheExactPrewritePredecessor(t *testing.T) {
 	revision := strings.Repeat("1", 40)
 	digest := "sha256:" + strings.Repeat("a", 64)

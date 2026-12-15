@@ -13,6 +13,10 @@ import (
 	"fugue/internal/trafficbinding"
 )
 
+func (s *Service) routeExcluded(route model.EdgeRouteBinding) bool {
+	return slices.Contains(route.ExcludedEdgeIDs, s.Config.EdgeID) || slices.Contains(route.ExcludedEdgeGroupIDs, s.Config.EdgeGroupID)
+}
+
 // A proof uses exactly one published index. Retained observations require an
 // explicit mode and cannot become candidate/application rollout evidence.
 func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +64,7 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	excluded := slices.Contains(route.ExcludedEdgeIDs, s.Config.EdgeID) || slices.Contains(route.ExcludedEdgeGroupIDs, s.Config.EdgeGroupID)
+	excluded := s.routeExcluded(route)
 	stateMatches := !fallback && route.Status == model.EdgeRouteStatusActive && !excluded
 	if expectedState == routeproof.StateExcluded {
 		// This proves the loaded exclusion only, never serving eligibility.
@@ -110,7 +114,7 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	if !retained && expectedState == "" {
+	if !retained && expectedState == "" && !selected && r.URL.Path == "/" {
 		s.advertiseHTTP3(w.Header(), now)
 	}
 	w.Header().Set(routeproof.DigestHeader, digest)

@@ -87,13 +87,14 @@ func TestEdgeHTTP3ExplicitTransport(t *testing.T) {
 	s.RouteBundleSource.ActivationStateFile = "/activation/activation.json"
 	data, _, err = s.buildCaddyConfig(b)
 	mustNoErr(t, err)
-	if bytes.Contains(data, []byte("Alt-Svc")) {
-		t.Fatal("advertisement before external readiness")
+	if !bytes.Contains(data, []byte(`"match":{"headers":{"Alt-Svc":["h3=\":443\"; ma=60"]}}`)) {
+		t.Fatal("external advertisement must require the exact Worker response")
 	}
+	beforeReady := data
 	s.http3ReadyUntil.Store(time.Now().Add(time.Minute).UnixNano())
 	data, _, err = s.buildCaddyConfig(b)
 	mustNoErr(t, err)
-	if bytes.Contains(data, []byte("Alt-Svc")) || bytes.Contains(data, []byte(`"fugue_http3"`)) {
+	if !bytes.Equal(beforeReady, data) || bytes.Contains(data, []byte(`"fugue_http3"`)) {
 		t.Fatal("external discovery must never be baked into a static Caddy configuration")
 	}
 	for _, bad := range []struct {
@@ -375,6 +376,70 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 		b.ValidUntil = time.Now().Add(time.Hour)
 		s.recordSyncSuccess(b, "verified", time.Now(), false)
 		exerciseIngress(t, ctx, g, logs, payload)
+	})
+	t.Run("external discovery through the TCP proxy", func(t *testing.T) {
+		// Even an origin that returns the exact public value cannot announce
+		// on behalf of an unready listener.
+		const announcement = `h3=":443"; ma=60`
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Alt-Svc", announcement)
+			if r.URL.Path == "/missing" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			_, _ = io.WriteString(w, "body")
+		}))
+		defer upstream.Close()
+		next := cfg
+		next.CaddyHTTP3ExternalIngress = true
+		next.CaddyHTTP3AdvertisePort = "443"
+		next.CaddyHTTP3ReadyURL = "http://edge-health.system.svc:7834/readyz"
+		next.EdgeID, next.EdgeGroupID, next.EdgeSlot = "edge-one", "edge-group-default", "b"
+		next.EdgeReleaseEpoch = strings.Repeat("b", 40)
+		worker, _ := recoveryService(t, next, upstream.URL)
+		worker.RouteBundleSource.ActivationStateFile = filepath.Join(dir, "activation.json")
+		backend := httptest.NewServer(worker.ProxyHandler())
+		defer backend.Close()
+		worker.Config.CaddyProxyListenAddr = backend.Listener.Addr().String()
+		bundle, _ := worker.Bundle()
+		bundle.ValidUntil = time.Now().Add(time.Hour)
+		worker.recordSyncSuccess(bundle, "fresh", time.Now(), false)
+		_, err := worker.applyCaddyConfigOnly(ctx, bundle)
+		mustNoErr(t, err)
+		for _, h2 := range []bool{true, false} {
+			tr := &http.Transport{TLSClientConfig: &tls.Config{ServerName: host, RootCAs: roots}, ForceAttemptHTTP2: h2}
+			defer tr.CloseIdleConnections()
+			for _, test := range []struct {
+				ready  bool
+				path   string
+				status int
+				want   string
+			}{
+				{false, "/", 200, ""},
+				{true, "/", 200, announcement},
+				{true, "/missing", 404, announcement},
+				{false, "/missing", 404, ""},
+			} {
+				worker.http3ReadyUntil.Store(0)
+				if test.ready {
+					worker.http3ReadyUntil.Store(time.Now().Add(time.Second * 10).UnixNano())
+				}
+				req, err := http.NewRequestWithContext(ctx, "GET", "https://"+frontAddr+test.path, nil)
+				mustNoErr(t, err)
+				req.Host = host
+				resp, err := tr.RoundTrip(req)
+				if err != nil {
+					t.Fatalf("h2=%v test=%+v: %v", h2, test, err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				mustNoErr(t, err)
+				got := resp.Header.Values("Alt-Svc")
+				if (resp.ProtoMajor == 2) != h2 || resp.StatusCode != test.status || string(body) != "body" ||
+					strings.Join(got, ",") != test.want || (test.want == "" && len(got) != 0) {
+					t.Fatalf("ready=%t %s %s status=%d body=%q Alt-Svc=%q, want %+v", test.ready, resp.Proto, test.path, resp.StatusCode, body, got, test)
+				}
+			}
+		}
 	})
 	if hits.Load() != 3 {
 		t.Fatalf("three requests generated %d origin calls", hits.Load())
