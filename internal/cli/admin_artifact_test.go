@@ -75,3 +75,34 @@ func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 	}
 	testkit.Requiref(t, requests.Load() == 0, "invalid break-glass commands sent %d HTTP requests", requests.Load())
 }
+
+func TestArtifactInventoryRequestsOnlyDisplayedFields(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		flags       []string
+		view        string
+		wantContent bool
+	}{
+		{"table", nil, "metadata", false},
+		{"json", []string{"--json"}, "", true},
+		{"explicit metadata", []string{"--metadata-only", "--json"}, "metadata", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if r.Method != "GET" || r.URL.Path != "/v1/admin/artifacts" || q.Get("view") != tc.view || q.Get("kind") != "dns_answer_bundle" || q.Get("limit") != "7" {
+					t.Errorf("unexpected list request %s %s", r.Method, r.URL)
+				}
+				// An older API may ignore the view. Keep the metadata output contract.
+				writeJSONResponse(t, w, model.PlatformArtifactListResponse{Artifacts: []model.PlatformArtifact{{ID: "a-1", Generation: "generation-1", Content: map[string]any{"body_fixture": "hidden"}}}})
+			}))
+			defer s.Close()
+			args := []string{"--base-url", s.URL, "--token", "token", "admin", "artifact", "ls", "--kind", "dns_answer_bundle", "--limit", "7"}
+			var out, stderr bytes.Buffer
+			mustNoErr(t, runWithStreams(append(args, tc.flags...), &out, &stderr))
+			if !strings.Contains(out.String(), "generation-1") || strings.Contains(out.String(), "body_fixture") != tc.wantContent {
+				t.Fatalf("wrong artifact projection: %s", out.String())
+			}
+		})
+	}
+}

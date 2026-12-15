@@ -3474,6 +3474,14 @@ paths:
           schema:
             type: string
         - in: query
+          name: view
+          required: false
+          description: The metadata view omits the artifact content while preserving filters, order, hashes and provenance. Use the full view for executable content.
+          schema:
+            type: string
+            enum: [full, metadata]
+            default: full
+        - in: query
           name: limit
           required: false
           schema:

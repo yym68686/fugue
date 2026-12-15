@@ -142,10 +142,20 @@ func (c *Client) RunRobustnessRepair(id, subject string, request model.Robustnes
 	return doOpenAPIQuery[model.RobustnessRepairPlan](c, opRunRobustnessRepair, queryValues("subject", subject), request, id)
 }
 
-func (c *Client) ListPlatformArtifacts(kind, scope, status string, limit int) ([]model.PlatformArtifact, error) {
+func (c *Client) ListPlatformArtifacts(kind, scope, status string, limit int, metadataOnly bool) ([]model.PlatformArtifact, error) {
 	q := queryValues("kind", kind, "scope", scope, "status", status)
 	setPositiveIntQuery(q, "limit", limit)
-	return doOpenAPIQueryField[[]model.PlatformArtifact](c, opListPlatformArtifacts, q, nil, "artifacts")
+	if metadataOnly {
+		q.Set("view", "metadata")
+	}
+	artifacts, err := doOpenAPIQueryField[[]model.PlatformArtifact](c, opListPlatformArtifacts, q, nil, "artifacts")
+	if metadataOnly {
+		// Older API servers ignore the view parameter.
+		for i := range artifacts {
+			artifacts[i].Content = nil
+		}
+	}
+	return artifacts, err
 }
 
 func (c *Client) CreatePlatformArtifact(req model.PlatformArtifactCreateRequest) (model.PlatformArtifact, error) {

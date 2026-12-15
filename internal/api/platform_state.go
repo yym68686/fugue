@@ -33,14 +33,24 @@ func (s *Server) handleListPlatformArtifacts(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, http.StatusForbidden, "artifact.read scope required")
 		return
 	}
-	filter := model.PlatformArtifactFilter{
-		ArtifactKind: r.URL.Query().Get("kind"),
-		ScopeKey:     r.URL.Query().Get("scope"),
-		Generation:   r.URL.Query().Get("generation"),
-		Status:       r.URL.Query().Get("status"),
-		Limit:        queryIntDefault(r, "limit", 100),
+	q := r.URL.Query()
+	list := s.store.ListPlatformArtifacts
+	if views, ok := q["view"]; ok {
+		if len(views) != 1 || (views[0] != "full" && views[0] != "metadata") {
+			httpx.WriteError(w, http.StatusBadRequest, "expected a single full or metadata artifact view")
+			return
+		}
+		if views[0] == "metadata" {
+			list = s.store.ListPlatformArtifactMetadata
+		}
 	}
-	artifacts, err := s.store.ListPlatformArtifacts(filter)
+	artifacts, err := list(model.PlatformArtifactFilter{
+		ArtifactKind: q.Get("kind"),
+		ScopeKey:     q.Get("scope"),
+		Generation:   q.Get("generation"),
+		Status:       q.Get("status"),
+		Limit:        queryIntDefault(r, "limit", 100),
+	})
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

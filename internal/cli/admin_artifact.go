@@ -80,17 +80,18 @@ func (c *CLI) newAdminArtifactCreateCommand() *cobra.Command {
 
 func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 	opts := struct {
-		Kind   string
-		Scope  string
-		Status string
-		Limit  int
+		Kind         string
+		Scope        string
+		Status       string
+		Limit        int
+		MetadataOnly bool
 	}{Limit: 100}
 	cmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List platform artifacts",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			artifacts, err := client.ListPlatformArtifacts(opts.Kind, opts.Scope, opts.Status, opts.Limit)
+			artifacts, err := client.ListPlatformArtifacts(opts.Kind, opts.Scope, opts.Status, opts.Limit, opts.MetadataOnly || !c.wantsJSON())
 			if err != nil {
 				return err
 			}
@@ -101,6 +102,7 @@ func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Scope, "scope", "", "Scope key")
 	cmd.Flags().StringVar(&opts.Status, "status", "", "Artifact status")
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum artifacts")
+	cmd.Flags().BoolVar(&opts.MetadataOnly, "metadata-only", false, "Omit artifact bodies from JSON (automatic for table output)")
 	return cmd
 }
 

@@ -8,10 +8,15 @@ quality regression.
 ## Read-Only Diagnosis
 
 ```bash
-fugue admin artifact ls --json
+fugue admin artifact ls --metadata-only --json
 fugue admin release guard status --json
 fugue admin robustness status --json
 ```
+
+The table and the explicit metadata view skip loading artifact bodies. Keep
+the default JSON view when a consumer needs the original content. Fetch a
+specific artifact with `fugue admin artifact show ID --json` before reviewing
+its content. Metadata alone cannot verify an executable release.
 
 Find the current artifact id, current generation, previous validated
 generation, release channel, and affected scope.
