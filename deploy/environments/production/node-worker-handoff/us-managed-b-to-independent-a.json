@@ -21,32 +21,31 @@
   "guardian": {
     "deployment": "fugue-release-guardian",
     "proberDeployment": "fugue-release-canary-prober",
-    "source": "78acea73576b78abcca17b45436ff7c57fbec0d1",
-    "imageDigest": "sha256:d2ef3e893f062dfe88ba06d44acf8c87dd534579cb77fb071984d4f6036ef0b4"
+    "source": "6f6ca56a1501c2bfe1d5a016ae6fd4d96e86ca27",
+    "imageDigest": "sha256:58ca006f7d0bc3303884904fa106b6a9703e27a560180000b08c9583a28ba258"
   },
   "expected": {
     "active_slot": "b",
     "authority": "edge-control",
-    "bundle_generation": "edgegroupbundle_8682fceb651a8718c9f21c6dd9a82df7999e206d61262d0a192eb3ac6129733f.p66625.r185",
+    "bundle_generation": "edgegroupbundle_2fe6dc9e0631fe0b71fac65c1b3677a31c90c202035968aac334aff8a8c1c430.p75722.r185",
     "edge_group_id": "edge-group-country-us",
-    "generation": 914,
-    "operation": "rollback",
+    "generation": 916,
+    "operation": "promote",
     "previous_slot": "a",
-    "reason": "restore fixed Worker using journal sha256:06757511f7dfd59b456ac16c20deb9eef288ea8551a235ee73da2d5a18ccdc8d",
-    "rollback_of_generation": 913,
+    "reason": "advance fixed Worker using journal sha256:d11721f67ac5a7a4e7d5e36ab27cbae404572101ece0918488520d27cf5cbf7b",
     "schema": "edge-front-group-activation/v1",
-    "updated_at": "2026-12-13T21:01:33.493345004Z",
-    "worker_image_digest": "sha256:194360677aaed0db67a3b72e812e9d590b511bdac1e2f636fa078b467be88ea1",
-    "worker_source_commit": "664f552db3470a8cf37016d2424e6b4dce3b1b8c"
+    "updated_at": "2026-12-15T15:28:28.312844125Z",
+    "worker_image_digest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec",
+    "worker_source_commit": "25a6daac431a28989b9a2c3354d1155c01c57bac"
   },
   "candidate": {
-    "daemonSet": "fugue-edge-worker-us-managed-a",
-    "component": "edge-worker-us-managed-a",
-    "source": "031887bcd74d79072562d9ba176168cde4aa76d7",
-    "imageDigest": "sha256:b14e0defe0f4e90cbaaf76f3e995830f382d6783ef3bb5ad01dba115ac51c3d4",
+    "daemonSet": "fugue-edge-worker-us-managed-ready-a",
+    "component": "edge-worker-us-managed-ready-a",
+    "source": "3c258c637e1b43a98207366d754a77a3399ca7cb",
+    "imageDigest": "sha256:cd379720c78e26b01546e92f15c356dfc848cc12c603a37ba83af216a3158b57",
     "slot": "a",
-    "bundleGeneration": "edgegroupbundle_95b6d5273d77e9000f19ecc934d898b447694d6d85c48d4c38d9df39339be746.p75146.r185",
-    "releaseDigest": "sha256:65311635be08d4a7212b762396b13ac7120e16781912f1e435a557e5b64ecb87"
+    "bundleGeneration": "edgegroupbundle_ac165ebc9c1b91d15d0b6f2919cfb7b46c0caf1e3330c1ca9eb993c41a137dc3.p75810.r185",
+    "releaseDigest": "sha256:997b118eee759d942be77db7d9b6e72ffb16c635713b358c766d5e3af84320f6"
   },
   "probe": {
     "host": "edge-observe-canary-0731-1333.fugue.pro",
