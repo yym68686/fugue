@@ -31,6 +31,8 @@ func IsNetworkPolicy(version string) bool {
 }
 
 type NetworkComparison struct {
+	PairedWindows           []PairedWindow    `json:"paired_windows,omitempty"`
+	PairedGuard             string            `json:"paired_guard,omitempty"`
 	IncumbentMetrics        map[string]Metric `json:"incumbent_metrics,omitempty"`
 	ChallengerMetrics       map[string]Metric `json:"challenger_metrics,omitempty"`
 	ExcludedMetricCosts     []string          `json:"excluded_metric_costs,omitempty"`
@@ -41,6 +43,7 @@ type NetworkComparison struct {
 	IncumbentLower          float64           `json:"incumbent_lower"`
 	ChallengerUpper         float64           `json:"challenger_upper"`
 	SustainedBuckets        int               `json:"sustained_buckets"`
+	OriginWinningBuckets    int               `json:"origin_winning_buckets,omitempty"`
 	Ready                   bool              `json:"ready"`
 	Advantageous            bool              `json:"advantageous"`
 }
@@ -124,8 +127,9 @@ func evaluateNetwork(snapshot Snapshot) Result {
 		}
 		observations[observation.EdgeID] = append(observations[observation.EdgeID], observation)
 	}
+	readiness := networkReadinessPolicy(snapshot)
 	for _, candidate := range snapshot.Candidates {
-		result.Candidates = append(result.Candidates, assessNetwork(candidate, observations[candidate.EdgeID], snapshot.Policy, snapshot.CapturedAt, ""))
+		result.Candidates = append(result.Candidates, assessNetwork(candidate, observations[candidate.EdgeID], readiness, snapshot.CapturedAt, ""))
 	}
 	sort.Slice(result.Candidates, func(left, right int) bool {
 		if result.Candidates[left].Score != result.Candidates[right].Score {
@@ -181,6 +185,10 @@ func evaluateNetwork(snapshot Snapshot) Result {
 
 func selectNetworkChallenger(snapshot Snapshot, nodes map[string]Candidate, observations map[string][]Observation, result *Result) {
 	current := nodes[snapshot.CurrentEdgeID]
+	readiness := networkReadinessPolicy(snapshot)
+	bestGain := -1.0
+	winner := ""
+	wins := 0
 	for _, candidate := range result.Candidates {
 		if !candidate.Ready || candidate.EdgeID == current.EdgeID {
 			continue
@@ -195,11 +203,13 @@ func selectNetworkChallenger(snapshot Snapshot, nodes map[string]Candidate, obse
 		}
 		qualified := true
 		qualifiedCohorts := 0
+		originWinningBuckets := 0
+		gain := math.Inf(1)
 		minimumBuckets := snapshot.Policy.RequiredBuckets
 		for _, cohort := range cohorts {
 			comparable := pairedComparisonObservations(snapshot.Policy, observations, current.EdgeID, candidate.EdgeID, cohort)
-			incumbent := assessNetwork(current, comparable[current.EdgeID], snapshot.Policy, snapshot.CapturedAt, cohort)
-			challenger := assessNetwork(nodes[candidate.EdgeID], comparable[candidate.EdgeID], snapshot.Policy, snapshot.CapturedAt, cohort)
+			incumbent := assessNetwork(current, comparable[current.EdgeID], readiness, snapshot.CapturedAt, cohort)
+			challenger := assessNetwork(nodes[candidate.EdgeID], comparable[candidate.EdgeID], readiness, snapshot.CapturedAt, cohort)
 			if model.IsFailureAwarePhysicalNetworkPolicy(snapshot.Policy.Version) && len(cohorts) > 1 {
 				challenger.Upper += snapshot.Policy.UnknownCostMS
 			}
@@ -214,8 +224,12 @@ func selectNetworkChallenger(snapshot Snapshot, nodes map[string]Candidate, obse
 				comparison.ExcludedMetricCosts = []string{"client_retransmission_rate"}
 				comparison.ComparisonUncertaintyMS = snapshot.Policy.UnknownCostMS
 			}
-			comparison.Advantageous = comparison.Ready && networkAdvantageous(challenger, incumbent, snapshot.Policy)
-			comparison.SustainedBuckets = networkSustained(snapshot, current, nodes[candidate.EdgeID], comparable, cohort)
+			if snapshot.LatencyComparison != nil {
+				comparePairedLatency(snapshot, current, nodes[candidate.EdgeID], comparable, &comparison)
+			} else {
+				comparison.Advantageous = comparison.Ready && networkAdvantageous(challenger, incumbent, snapshot.Policy)
+				comparison.SustainedBuckets = networkSustained(snapshot, current, nodes[candidate.EdgeID], comparable, cohort)
+			}
 			if len(result.Comparisons) >= 1024 {
 				result.Blockers = append(result.Blockers, "cohort_comparison_limit_reached")
 				return
@@ -225,8 +239,18 @@ func selectNetworkChallenger(snapshot Snapshot, nodes map[string]Candidate, obse
 				continue
 			}
 			qualifiedCohorts++
-			qualified = qualified && comparison.Advantageous && comparison.SustainedBuckets >= snapshot.Policy.RequiredBuckets
+			originWinningBuckets = comparison.OriginWinningBuckets
+			qualified = qualified && comparison.Advantageous
+			if snapshot.LatencyComparison == nil {
+				qualified = qualified && comparison.SustainedBuckets >= snapshot.Policy.RequiredBuckets
+			} else {
+				gain = math.Min(gain, sustainedGain(comparison.PairedWindows))
+			}
 			minimumBuckets = min(minimumBuckets, comparison.SustainedBuckets)
+		}
+		if snapshot.LatencyComparison != nil && snapshot.Scope == "global" && qualifiedCohorts == 1 && qualified && originWinningBuckets < requiredPairedWins(snapshot.Policy) {
+			result.Blockers = append(result.Blockers, "global_switch_origin_gain_required")
+			continue
 		}
 		if !qualified || qualifiedCohorts == 0 {
 			continue
@@ -239,7 +263,16 @@ func selectNetworkChallenger(snapshot Snapshot, nodes map[string]Candidate, obse
 			result.Blockers = append(result.Blockers, "switch_cooldown")
 			return
 		}
-		result.Hypothesis, result.ProposedEdgeID, result.SustainedBuckets = "switch", candidate.EdgeID, minimumBuckets
+		if snapshot.LatencyComparison == nil {
+			winner, wins = candidate.EdgeID, minimumBuckets
+			break
+		}
+		if gain > bestGain || gain == bestGain && candidate.EdgeID < winner {
+			winner, wins, bestGain = candidate.EdgeID, minimumBuckets, gain
+		}
+	}
+	if winner != "" {
+		result.Hypothesis, result.ProposedEdgeID, result.SustainedBuckets = "switch", winner, wins
 		return
 	}
 	if model.IsBoundedPhysicalNetworkPolicy(snapshot.Policy.Version) {

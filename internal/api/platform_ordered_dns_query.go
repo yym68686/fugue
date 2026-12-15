@@ -153,7 +153,8 @@ func projectOrderedDNSQueries(result *platformIntentProjectionResponse, strategy
 	})
 	if strategy.DynamicQuality != nil {
 		dynamic := *strategy.DynamicQuality
-		dynamic.FleetDefault, dynamic.FleetDefaultHosts = "", nil
+		result.qualityComparison = dynamic.Comparison
+		dynamic.Comparison, dynamic.FleetDefault, dynamic.FleetDefaultHosts = "", "", nil
 		strategy.DynamicQuality = &dynamic
 	}
 	policy.DNSQueryPolicy = &strategy

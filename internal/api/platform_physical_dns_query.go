@@ -67,7 +67,7 @@ func (s *Server) capturePhysicalDNSQueriesStrict(ctx context.Context, projection
 				cancel()
 				return fmt.Errorf("physical DNS actual answer capture: %w", err)
 			}
-			receipt, err := s.capturePhysicalQualityPathForDNS(captureContext, route.Hostname, route.PathPrefix, route.Hostname, route.TrafficClass, edgeQualityRankScope{}, fact.NodeID, route.Policy, &answer)
+			receipt, err := s.capturePhysicalQualityPathForDNS(captureContext, route.Hostname, route.PathPrefix, route.Hostname, route.TrafficClass, edgeQualityRankScope{}, fact.NodeID, route.Policy, &answer, nil)
 			cancel()
 			if err != nil {
 				return fmt.Errorf("physical DNS evidence capture: %w", err)
@@ -169,7 +169,7 @@ func applyPhysicalDNSSelections(projection *platformIntentProjectionResponse, po
 }
 
 func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) error {
-	return applyPhysicalDNSSelectionsWithOptions(projection, policy, selections, now, readRoutes, false)
+	return applyPhysicalDNSSelectionsWithOptions(projection, policy, selections, now, readRoutes, "", false)
 }
 
 func finalizeProjectionPolicySnapshot(projection *platformIntentProjectionResponse) error {
@@ -187,7 +187,7 @@ func finalizeProjectionPolicySnapshot(projection *platformIntentProjectionRespon
 	return nil
 }
 
-func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error), deferFinalize bool) error {
+func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error), comparison string, deferFinalize bool) error {
 	if err := platformconfig.ValidateDNSQueryPolicy(&policy); err != nil {
 		return err
 	}
@@ -195,6 +195,7 @@ func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionR
 	evidenceHosts := map[string]string{}
 	ownerSets := map[string]map[string]bool{}
 	serviceSets := map[string]map[string]bool{}
+	latency := map[string]map[string]edgequality.LatencyComparison{}
 	if readRoutes == nil {
 		readRoutes = newPlacementRecordRouteReader(*projection)
 	}
@@ -202,7 +203,7 @@ func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionR
 		requested[route.Hostname] = route
 		ownerSets[route.Hostname] = map[string]bool{}
 		serviceSets[route.Hostname] = map[string]bool{}
-		owned := false
+		services := map[string]dynamicquality.Service{}
 		for _, record := range projection.Intent.DNS {
 			if record.Hostname != route.Hostname {
 				continue
@@ -224,11 +225,19 @@ func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionR
 				}
 				evidenceHosts[route.Hostname] = owner.Hostname
 				ownerSets[route.Hostname][owner.Hostname] = true
-				serviceSets[route.Hostname][dynamicquality.ServiceForRoute(owner).Key()] = true
-				owned = true
+				dynamicquality.AddService(services, owner, comparison)
 			}
 		}
-		if !owned {
+		for key, service := range services {
+			serviceSets[route.Hostname][key] = true
+			if service.Latency != nil {
+				if latency[route.Hostname] == nil {
+					latency[route.Hostname] = map[string]edgequality.LatencyComparison{}
+				}
+				latency[route.Hostname][key] = *service.Latency
+			}
+		}
+		if len(services) == 0 {
 			return fmt.Errorf("physical route has no dynamic owner")
 		}
 	}
@@ -293,6 +302,9 @@ func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionR
 			verifiedEntry, err := verifiedPhysicalSelectionFromEvidence(compiled.Evidence, now)
 			if err != nil {
 				return fmt.Errorf("physical alias evidence revalidation failed: %w", err)
+			}
+			if !reflect.DeepEqual(verifiedEntry.latency, latency[fact.Hostname]) || verifiedEntry.latency != nil && verifiedEntry.policy != route.Policy {
+				return fmt.Errorf("paired comparison differs from signed policy or frozen service transport")
 			}
 			if verifiedEntry.dnsHostname != fact.Hostname {
 				return fmt.Errorf("physical alias evidence differs from frozen service ownership")

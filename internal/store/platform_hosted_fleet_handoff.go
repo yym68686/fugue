@@ -92,7 +92,7 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 	case "dns_availability":
 		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateDNSAvailabilityUpdate)
 	case "dynamic_quality":
-		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateFleetDefaultOnlyUpdate)
+		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateHostedQualityUpdate)
 	}
 	return validateProducerDNSInputChange(inputs, b, a, keys, func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
 		held, err := platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, prior, nil)

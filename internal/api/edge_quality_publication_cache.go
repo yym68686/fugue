@@ -14,6 +14,8 @@ import (
 const verifiedPhysicalSelectionCacheLimit = 2048
 
 type verifiedPhysicalSelectionEntry struct {
+	policy      edgequality.Policy
+	latency     map[string]edgequality.LatencyComparison
 	dnsHostname string
 	captured    []string
 	pathBound   bool
@@ -29,11 +31,22 @@ var verifiedPhysicalSelectionCache struct {
 }
 
 func buildVerifiedPhysicalSelectionEntry(receipt edgequality.Receipt, selection *model.DNSPhysicalSelection, validUntil time.Time) verifiedPhysicalSelectionEntry {
+	var latency map[string]edgequality.LatencyComparison
+	remember := func(s edgequality.Snapshot) {
+		if s.LatencyComparison != nil {
+			if latency == nil {
+				latency = map[string]edgequality.LatencyComparison{}
+			}
+			latency[edgequality.ServiceEvidenceKey(s)] = *s.LatencyComparison
+		}
+	}
+	remember(receipt.Snapshot)
 	captured := []string{edgequality.ServiceEvidenceKey(receipt.Snapshot)}
 	pathBound := receipt.Snapshot.PathPrefix != ""
 	if len(receipt.Snapshot.ServiceReceipts) > 0 {
 		captured = make([]string, 0, len(receipt.Snapshot.ServiceReceipts))
 		for _, service := range receipt.Snapshot.ServiceReceipts {
+			remember(service.Snapshot)
 			captured = append(captured, edgequality.ServiceEvidenceKey(service.Snapshot))
 			pathBound = pathBound || service.Snapshot.PathPrefix != ""
 		}
@@ -60,6 +73,7 @@ func buildVerifiedPhysicalSelectionEntry(receipt edgequality.Receipt, selection 
 		}
 	}
 	return verifiedPhysicalSelectionEntry{
+		latency: latency, policy: receipt.Snapshot.Policy,
 		dnsHostname: edgequality.DNSHostname(receipt.Snapshot),
 		captured:    captured,
 		pathBound:   pathBound,

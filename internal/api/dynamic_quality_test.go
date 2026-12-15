@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fugue/internal/api/internal/dynamicquality"
+	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -87,7 +89,11 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	projection, nodes, policy, now := directQueryFixture()
 	policy.ECSEnabled, policy.ExplorationPercent = false, 0
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
-	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
+	quality := edgequality.DefaultLastValidPolicy()
+	quality.AdvantageMS, quality.AdvantageRatio = 30, 0.10
+	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Comparison: model.PairedLatencyV1, Mode: "all_dynamic", Policy: quality, RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
+	projection.Intent.Routes[0].UpstreamKind = model.EdgeRouteUpstreamKindKubernetesService
+	projection.Intent.Routes[0].UpstreamScope = model.EdgeRouteUpstreamScopeLocalService
 	streaming, dynamic := true, false
 	projection.Intent.Routes[0].Streaming = &dynamic
 	other := projection.Intent.Routes[0]
@@ -97,6 +103,22 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	jobs, _, err := dynamicQualityRoutes(projection, policy)
 	testkit.Require(t, !(err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2), "multi-path owner was skipped", jobs, err)
 	testkit.Require(t, !(jobs[0].EvidenceServices[0].PathPrefix != "/" || jobs[0].EvidenceServices[0].TrafficClass != "dynamic_api" || jobs[0].EvidenceServices[1].PathPrefix != "/stream" || jobs[0].EvidenceServices[1].TrafficClass != "streaming"), "service paths or classes were mixed", jobs[0])
+	for _, service := range jobs[0].EvidenceServices {
+		if service.Latency == nil || service.Latency.OriginRoundTrips != 2 {
+			t.Fatalf("source-only comparison lost the AppService dial cost: %+v", service)
+		}
+	}
+	if projection.qualityComparison != model.PairedLatencyV1 || projection.Policy.DNSQueryPolicy.DynamicQuality.Comparison != "" {
+		t.Fatal("source-only strategy escaped into the signed runtime policy")
+	}
+}
+
+func TestDynamicQualityRequiresAServiceOwner(t *testing.T) {
+	var server Server
+	_, err := server.captureDynamicQualityEvidence(context.Background(), dynamicQualityJob{}, dnsserver.DNSDecisionReceipt{})
+	if err == nil {
+		t.Fatalf("ownerless evidence did not fail closed: %v", err)
+	}
 }
 
 func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.T) {

@@ -46,18 +46,14 @@ func ClientProbeObservations(snapshot Snapshot) ([]Observation, error) {
 			if outcome.Attestation != nil {
 				observation.ClientNetworkMS = outcome.Attestation.ClientNetwork.RTTMS
 			}
-			switch outcome.Failure {
-			case "":
+			if outcome.Failure == "" {
 				rate, failed := float64(outcome.BytesReceived)/outcome.BodySeconds, 0.0
 				observation.DownloadBPS, observation.ClientFailureRate = &rate, &failed
-			case "connect":
+			} else if snapshot.LatencyComparison != nil || outcome.Failure == "connect" || outcome.Failure == "body" && outcome.Attestation != nil {
+				// Preserve historical receipts. New comparisons include every
+				// failed attempt from an authenticated, network-bound round.
 				failed := 1.0
 				observation.ClientFailureRate = &failed
-			case "body":
-				if outcome.Attestation != nil {
-					failed := 1.0
-					observation.ClientFailureRate = &failed
-				}
 			}
 			if observation.ClientNetworkMS != nil || observation.ClientFailureRate != nil {
 				observations = append(observations, observation)

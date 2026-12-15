@@ -70,7 +70,7 @@ def validate(config):
     query = policy.get("dns_query_policy", {})
     dynamic = query.get("dynamic_quality", {})
     required_dynamic = {"mode", "policy", "refresh_queries_per_cycle", "refresh_concurrency"}
-    if query.get("ranking_mode") != "active" or not query.get("ordered_projection") or not isinstance(dynamic, dict) or not required_dynamic.issubset(dynamic) or set(dynamic) - required_dynamic - {"fleet_default", "fleet_default_hosts"} or dynamic["mode"] != "all_dynamic":
+    if query.get("ranking_mode") != "active" or not query.get("ordered_projection") or not isinstance(dynamic, dict) or not required_dynamic.issubset(dynamic) or set(dynamic) - required_dynamic - {"fleet_default", "fleet_default_hosts", "comparison"} or dynamic["mode"] != "all_dynamic":
         raise ValueError("generic dynamic coverage and safe baseline required")
     if dynamic.get("fleet_default", "shadow") not in ("shadow", "active"):
         raise ValueError("invalid fleet default mode")
@@ -83,6 +83,8 @@ def validate(config):
     network = dynamic["policy"]
     if set(network) != network_policy_fields(network) or network.get("version") not in ["physical-network-delivery-v4", "physical-network-failure-aware-v5", "physical-network-comparable-delivery-v6", "physical-network-paired-continuity-v7", "physical-network-last-valid-v8"] or any(network[key] is None for key in POLICY_FIELDS):
         raise ValueError("complete explicit delivery policy required")
+    if "comparison" in dynamic and (dynamic["comparison"] != "paired-latency-v1" or network["version"] != "physical-network-last-valid-v8" or network["required_buckets"] != 3 or network["minimum_records"] < 3):
+        raise ValueError("paired latency requires three windows of last-valid service evidence")
     validate_availability_routes(query.get("availability_routes", []))
     if precondition["operation"] == "business_exploration":
         validate_business_routes(query.get("physical_routes", []))

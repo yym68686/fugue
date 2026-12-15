@@ -2,6 +2,8 @@ package dynamicquality
 
 import (
 	"fmt"
+	"fugue/internal/edgequality"
+	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"testing"
@@ -38,4 +40,26 @@ func BenchmarkJobsForRoutes(b *testing.B) {
 
 func routeOwner(record platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, error) {
 	return []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: record.Hostname, Enabled: true}}}, nil
+}
+
+func TestPairedOriginCostConservativelyCoversSharedRouteOwners(t *testing.T) {
+	owners := []platformconfig.CompiledRoute{
+		{RouteIntent: platformconfig.RouteIntent{Hostname: "app.example.test", Kind: model.EdgeRouteKindPlatformRoute, AppID: "app-a", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, Enabled: true}},
+		{RouteIntent: platformconfig.RouteIntent{Hostname: "app.example.test", Kind: model.EdgeRouteKindControlPlaneAPI, AppID: "app-b", UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh, Enabled: true}},
+	}
+	for _, routes := range [][]platformconfig.CompiledRoute{owners, {owners[1], owners[0]}} {
+		policy := platformconfig.DNSQueryPolicy{DynamicQuality: &platformconfig.DynamicQualityPolicy{
+			Comparison: model.PairedLatencyV1, Policy: edgequality.DefaultLastValidPolicy(),
+		}}
+		jobs, _, err := JobsForRoutes(
+			[]platformconfig.DNSIntent{{Hostname: "app.example.test", Application: &platformconfig.DNSApplicationIntent{}}},
+			[]platformconfig.DNSSelectionObservation{{Hostname: "app.example.test", NodeID: "dns-a", Type: "A"}},
+			platformconfig.PolicySnapshot{}, policy,
+			func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, error) { return routes, nil },
+		)
+		testkit.NoErr(t, err)
+		if len(jobs) != 1 || len(jobs[0].EvidenceServices) != 1 || jobs[0].EvidenceServices[0].Latency == nil || jobs[0].EvidenceServices[0].Latency.OriginRoundTrips != 1 {
+			t.Fatalf("mixed service declarations overestimated the origin cost: %+v", jobs)
+		}
+	}
 }

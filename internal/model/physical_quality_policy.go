@@ -5,6 +5,13 @@ import (
 	"math"
 )
 
+const PairedLatencyV1 = "paired-latency-v1"
+
+// Comparison is an opt-in producer decision, separate from wire order and retention.
+func (policy PhysicalEdgeQualityPolicy) SupportsPairedLatency() bool {
+	return policy.Version == PhysicalLastValidPolicyVersion && policy.RequiredBuckets == 3 && policy.MinimumRecords >= 3
+}
+
 const PhysicalNetworkPolicyVersion = "physical-network-cohort-v2"
 const PhysicalBoundedNetworkPolicyVersion = "physical-network-bounded-v3"
 const PhysicalDeliveryNetworkPolicyVersion = "physical-network-delivery-v4"

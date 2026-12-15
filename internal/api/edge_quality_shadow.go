@@ -55,7 +55,7 @@ func (s *Server) handleGetEdgeQualityShadow(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := context.WithTimeout(requestContext, 5*time.Second)
 	defer cancel()
-	receipt, err := s.capturePhysicalQualityPathForDNS(ctx, hostname, pathPrefix, hostname, trafficClass, scope, dnsNodeID, edgequality.DefaultPairedContinuityPolicy(), nil)
+	receipt, err := s.capturePhysicalQualityPathForDNS(ctx, hostname, pathPrefix, hostname, trafficClass, scope, dnsNodeID, edgequality.DefaultPairedContinuityPolicy(), nil, nil)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -73,7 +73,7 @@ func (s *Server) capturePhysicalQualityWithAnswer(ctx context.Context, hostname,
 }
 
 func (s *Server) capturePhysicalQualityForDNS(ctx context.Context, hostname, dnsHostname, trafficClass string, scope edgeQualityRankScope, dnsNodeID string, networkPolicy edgequality.Policy, answer *dnsserver.DNSDecisionReceipt) (edgequality.Receipt, error) {
-	return s.capturePhysicalQualityPathForDNS(ctx, hostname, "", dnsHostname, trafficClass, scope, dnsNodeID, networkPolicy, answer)
+	return s.capturePhysicalQualityPathForDNS(ctx, hostname, "", dnsHostname, trafficClass, scope, dnsNodeID, networkPolicy, answer, nil)
 }
 
 type physicalQualityBatchSnapshotKey struct{}
@@ -298,9 +298,9 @@ func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needConti
 	return context.WithValue(ctx, physicalQualityBatchSnapshotKey{}, snap)
 }
 
-func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname, pathPrefix, dnsHostname, trafficClass string, scope edgeQualityRankScope, dnsNodeID string, networkPolicy edgequality.Policy, answer *dnsserver.DNSDecisionReceipt) (edgequality.Receipt, error) {
+func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname, pathPrefix, dnsHostname, trafficClass string, scope edgeQualityRankScope, dnsNodeID string, networkPolicy edgequality.Policy, answer *dnsserver.DNSDecisionReceipt, latency *edgequality.LatencyComparison) (edgequality.Receipt, error) {
 	now := time.Now().UTC()
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: hostname, PathPrefix: pathPrefix, TrafficClass: trafficClass,
+	snapshot := edgequality.Snapshot{LatencyComparison: latency, Schema: edgequality.Schema, CapturedAt: now, Hostname: hostname, PathPrefix: pathPrefix, TrafficClass: trafficClass,
 		Scope: scope.key(), Policy: networkPolicy, Candidates: []edgequality.Candidate{}, Observations: []edgequality.Observation{},
 		Blockers: []string{"actual_dns_receipt_not_bound"}, Limitations: []string{"dns_resolver_scope_is_not_terminal_path", "common_tcp_cohorts_do_not_cover_every_terminal", "node_capacity_is_not_link_or_application_capacity", "uncertainty_budget_is_not_statistical_confidence"}}
 	if dnsHostname != hostname {

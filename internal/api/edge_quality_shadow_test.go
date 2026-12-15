@@ -205,10 +205,10 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	// Add a second active edge AFTER capturing the batch snapshots.
 	testkit.NoErr(t, testkit.Err2(state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady})))
 	// Capture using batch context reuses the captured snapshot (only edge-a).
-	batchReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
+	batchReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil, nil))(t)
 	testkit.Requiref(t, !(len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a"), "expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
 	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
-	liveReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
+	liveReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil, nil))(t)
 	testkit.Requiref(t, len(liveReceipt.Snapshot.Candidates) == 2, "expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
 }
 

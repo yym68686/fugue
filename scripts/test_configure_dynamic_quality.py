@@ -25,6 +25,21 @@ def fixture():
 
 
 class DynamicQualityConfigurationTests(unittest.TestCase):
+    def test_paired_latency_is_opt_in_and_requires_three_last_valid_windows(self):
+        config, _ = fixture()
+        dynamic = config["projection_policy"]["dns_query_policy"]["dynamic_quality"]
+        dynamic["comparison"] = "paired-latency-v1"
+        dynamic["policy"].update(version="physical-network-last-valid-v8", required_buckets=3, minimum_records=3, advantage_ms=30, advantage_ratio=.10)
+        quality.validate(config)
+        for update in ({"required_buckets": 2}, {"minimum_records": 2}, {"version": "physical-network-delivery-v4"}):
+            invalid = copy.deepcopy(config)
+            invalid["projection_policy"]["dns_query_policy"]["dynamic_quality"]["policy"].update(update)
+            with self.assertRaises(ValueError):
+                quality.validate(invalid)
+        dynamic["comparison"] = "unsupported"
+        with self.assertRaises(ValueError):
+            quality.validate(config)
+
     def test_fleet_rollout_changes_only_dynamic_quality(self):
         config, _ = fixture()
         previous = copy.deepcopy(config["projection_policy"])

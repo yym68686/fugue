@@ -3,6 +3,7 @@ package dynamicquality
 import (
 	"sort"
 
+	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 )
@@ -47,7 +48,7 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 		if err != nil {
 			return nil, nil, err
 		}
-		pinned, streaming := false, true
+		pinned := false
 		evidenceHostname := ""
 		shared := false
 		hostSet := map[string]bool{}
@@ -57,9 +58,7 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 			shared = shared || evidenceHostname != "" && evidenceHostname != owner.Hostname
 			evidenceHostname = owner.Hostname
 			hostSet[owner.Hostname] = true
-			streaming = streaming && owner.Streaming != nil && *owner.Streaming
-			service := ServiceForRoute(owner)
-			serviceSet[service.Key()] = service
+			AddService(serviceSet, owner, policy.DynamicQuality.Comparison)
 		}
 		if pinned {
 			states[record.Hostname] = "pinned_constraint"
@@ -76,7 +75,7 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 			continue
 		}
 		states[record.Hostname] = "learning_no_eligible_query"
-		if len(serviceSet) > 8 || evidenceHostname == "" {
+		if len(serviceSet) == 0 || len(serviceSet) > 8 || evidenceHostname == "" {
 			states[record.Hostname] = "learning_shared_owner_evidence_required"
 			continue
 		}
@@ -88,18 +87,12 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 			sort.Strings(evidenceHostnames)
 			evidenceHostname = record.Hostname
 		}
-		class := "dynamic_api"
-		if streaming {
-			class = "streaming"
-		}
 		services := make([]Service, 0, len(serviceSet))
 		for _, service := range serviceSet {
 			services = append(services, service)
 		}
 		sort.Slice(services, func(left, right int) bool { return services[left].Key() < services[right].Key() })
-		if len(services) > 0 {
-			class = services[0].TrafficClass
-		}
+		class := services[0].TrafficClass
 		for _, index := range factsByHost[record.Hostname] {
 			fact := &facts[index]
 			if fact.Type != "A" {
@@ -114,4 +107,47 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 	}
 	sort.Slice(jobs, func(left, right int) bool { return jobs[left].Key < jobs[right].Key })
 	return jobs, states, nil
+}
+
+// AddService uses the same frozen transport at capture and publication.
+// Count a fresh dial only if every declaration for this service requires it.
+func AddService(services map[string]Service, route platformconfig.CompiledRoute, comparison string) {
+	service := ServiceForRoute(route)
+	key := service.Key()
+	if comparison == model.PairedLatencyV1 {
+		service.Latency = latencyForRoute(route)
+		if prior := services[key].Latency; prior != nil && prior.OriginRoundTrips < service.Latency.OriginRoundTrips {
+			service.Latency = prior
+		}
+	}
+	services[key] = service
+}
+
+// Count the extra dial only when all eligible upstreams require one.
+func latencyForRoute(route platformconfig.CompiledRoute) *edgequality.LatencyComparison {
+	c := &edgequality.LatencyComparison{Version: model.PairedLatencyV1, OriginRoundTrips: 1}
+	if len(route.Upstreams) == 0 {
+		if model.FreshAppServiceOrigin(route.Kind, route.UpstreamKind, route.UpstreamScope, route.AppID) {
+			c.OriginRoundTrips = 2
+		}
+		return c
+	}
+	for _, upstream := range route.Upstreams {
+		if upstream.Weight <= 0 {
+			continue
+		}
+		kind, scope := upstream.UpstreamKind, upstream.UpstreamScope
+		if kind == "" {
+			kind = route.UpstreamKind
+		}
+		if scope == "" {
+			scope = route.UpstreamScope
+		}
+		if !model.FreshAppServiceOrigin(route.Kind, kind, scope, route.AppID) {
+			c.OriginRoundTrips = 1
+			return c
+		}
+		c.OriginRoundTrips = 2
+	}
+	return c
 }

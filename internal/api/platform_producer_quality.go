@@ -21,7 +21,11 @@ func (s *Server) rememberProducerQualityPlan(policy platformproducer.Policy, pro
 	if projection.Intent.Scope != policy.TargetScope || projection.Policy.Scope != policy.TargetScope || query == nil || query.DynamicQuality == nil || projection.RuntimeSnapshot.CapturedAt == nil {
 		return
 	}
-	jobs, _, err := dynamicQualityRoutes(projection, *query)
+	source := *query
+	dynamic := *query.DynamicQuality
+	dynamic.Comparison = projection.qualityComparison
+	source.DynamicQuality = &dynamic
+	jobs, _, err := dynamicQualityRoutes(projection, source)
 	if err != nil {
 		return
 	}

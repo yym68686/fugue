@@ -78,22 +78,31 @@ func newDynamicQualityContextReaderWithRouteReader(projection platformIntentProj
 			}
 			record, owners = route.record, route.owners
 		}
+		// The owners already bind legacy service identity. Only add the
+		// producer's transport assumptions when the source opts into them.
+		var paired []dynamicQualityService
+		for _, service := range job.EvidenceServices {
+			if service.Latency != nil {
+				paired = append(paired, service)
+			}
+		}
 		return platformconfig.Digest(struct {
 			Record     platformconfig.DNSIntent
 			Owners     []platformconfig.CompiledRoute
 			Policy     model.PhysicalEdgeQualityPolicy
+			Paired     []dynamicQualityService `json:",omitempty"`
 			Candidates []platformconfig.DNSSelectionCandidate
-		}{record, owners, job.Route.Policy, candidates[queryKey{job.NodeID, job.Route.Hostname}]})
+		}{record, owners, job.Route.Policy, paired, candidates[queryKey{job.NodeID, job.Route.Hostname}]})
 	}
 }
 
 func (s *Server) captureDynamicQualityEvidence(ctx context.Context, job dynamicQualityJob, answer dnsserver.DNSDecisionReceipt) (edgequality.Receipt, error) {
 	if len(job.EvidenceServices) == 0 {
-		return s.capturePhysicalQualityForDNS(ctx, job.EvidenceHostname, job.Route.Hostname, job.Route.TrafficClass, edgeQualityRankScope{}, job.NodeID, job.Route.Policy, &answer)
+		return edgequality.Receipt{}, fmt.Errorf("dynamic quality evidence requires a frozen service owner")
 	}
 	if len(job.EvidenceServices) == 1 {
 		service := job.EvidenceServices[0]
-		return s.capturePhysicalQualityPathForDNS(ctx, service.Hostname, service.PathPrefix, job.Route.Hostname, service.TrafficClass, edgeQualityRankScope{}, job.NodeID, job.Route.Policy, &answer)
+		return s.capturePhysicalQualityPathForDNS(ctx, service.Hostname, service.PathPrefix, job.Route.Hostname, service.TrafficClass, edgeQualityRankScope{}, job.NodeID, job.Route.Policy, &answer, service.Latency)
 	}
 	receipts := make([]edgequality.Receipt, len(job.EvidenceServices))
 	errors := make([]error, len(receipts))
@@ -102,7 +111,7 @@ func (s *Server) captureDynamicQualityEvidence(ctx context.Context, job dynamicQ
 		workers.Add(1)
 		go func(index int, service dynamicQualityService) {
 			defer workers.Done()
-			receipts[index], errors[index] = s.capturePhysicalQualityPathForDNS(ctx, service.Hostname, service.PathPrefix, job.Route.Hostname, service.TrafficClass, edgeQualityRankScope{}, job.NodeID, job.Route.Policy, &answer)
+			receipts[index], errors[index] = s.capturePhysicalQualityPathForDNS(ctx, service.Hostname, service.PathPrefix, job.Route.Hostname, service.TrafficClass, edgeQualityRankScope{}, job.NodeID, job.Route.Policy, &answer, service.Latency)
 		}(index, service)
 	}
 	workers.Wait()
@@ -240,7 +249,11 @@ func applyDynamicQualityHostWithOptions(projection *platformIntentProjectionResp
 	if len(selections) == len(jobs) {
 		individual := policy
 		individual.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{jobs[0].Route}
-		qualityErr = applyPhysicalDNSSelectionsWithOptions(projection, individual, selections, now, readRoutes, deferFinalize)
+		comparison := ""
+		if policy.DynamicQuality != nil {
+			comparison = policy.DynamicQuality.Comparison
+		}
+		qualityErr = applyPhysicalDNSSelectionsWithOptions(projection, individual, selections, now, readRoutes, comparison, deferFinalize)
 		if qualityErr == nil {
 			state = "measured"
 			for _, compiled := range selections {

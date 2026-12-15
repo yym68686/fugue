@@ -34,6 +34,9 @@ type platformProjectionIssue struct {
 }
 
 type platformIntentProjectionResponse struct {
+	// The pending observer needs the same source policy as the initial capture.
+	// This producer-only strategy is never a DNS consumer field.
+	qualityComparison string
 	// Internal output of the actual inventory/recovery selection, never an
 	// externally supplied preview field or a grant to publish.
 	hostedAddressHolds       []platformconfig.HostedAddressHold

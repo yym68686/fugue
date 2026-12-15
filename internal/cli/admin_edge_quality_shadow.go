@@ -96,7 +96,7 @@ func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {
 			}
 			return c.writeJSON(output)
 		}}
-	replay.Flags().BoolVar(&buckets, "buckets", false, "Show the verified winning streak and first failed window for one network route")
+	replay.Flags().BoolVar(&buckets, "buckets", false, "Show the verified window votes or legacy streak for one network route")
 	command.AddCommand(capture, replay)
 	return command
 }
@@ -121,6 +121,8 @@ func qualityBuckets(at time.Time, p edgequality.Policy, comparisons []edgequalit
 		for i := 0; i < p.RequiredBuckets; i++ {
 			state := "not_evaluated"
 			switch {
+			case i < len(c.PairedWindows):
+				state = c.PairedWindows[i].State
 			case i < c.SustainedBuckets:
 				state = "passed"
 			case i == c.SustainedBuckets:

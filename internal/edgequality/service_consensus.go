@@ -35,6 +35,10 @@ func ServiceConsensusSnapshot(hostname string, receipts []Receipt) (Snapshot, er
 	for _, receipt := range ordered {
 		snapshot := receipt.Snapshot
 		key := ServiceEvidenceKey(snapshot)
+		pairedComparison := first.LatencyComparison != nil
+		if pairedComparison != (snapshot.LatencyComparison != nil) {
+			return Snapshot{}, errors.New("shared-service receipts do not share the declared latency comparison")
+		}
 		if len(snapshot.ServiceReceipts) > 0 || seen[key] || snapshot.Hostname == hostname && snapshot.PathPrefix == "" || DNSHostname(snapshot) != hostname || snapshot.Schema != Schema || snapshot.TrafficClass != first.TrafficClass && (snapshot.PathPrefix == "" || first.PathPrefix == "") || snapshot.Scope != first.Scope ||
 			snapshot.CurrentEdgeID != first.CurrentEdgeID || !reflect.DeepEqual(snapshot.LastSwitchAt, first.LastSwitchAt) || !reflect.DeepEqual(snapshot.Policy, first.Policy) || !bytes.Equal(snapshot.ActualDNSReceipt, first.ActualDNSReceipt) {
 			return Snapshot{}, errors.New("shared-service receipts have different owners, policy or actual DNS authority")
@@ -179,7 +183,11 @@ func evaluateServiceConsensus(snapshot Snapshot) (result Result, err error) {
 			unanimous = unanimous && receipt.Result.Hypothesis == "switch" && receipt.Result.ProposedEdgeID == candidate.EdgeID
 			buckets = min(buckets, receipt.Result.SustainedBuckets)
 		}
-		if unanimous && buckets >= snapshot.Policy.RequiredBuckets && snapshot.LastSwitchAt != nil && snapshot.CapturedAt.Sub(*snapshot.LastSwitchAt) >= time.Duration(snapshot.Policy.CooldownSeconds)*time.Second {
+		requiredBuckets := snapshot.Policy.RequiredBuckets
+		if snapshot.ServiceReceipts[0].Snapshot.LatencyComparison != nil {
+			requiredBuckets = requiredPairedWins(snapshot.Policy)
+		}
+		if unanimous && buckets >= requiredBuckets && snapshot.LastSwitchAt != nil && snapshot.CapturedAt.Sub(*snapshot.LastSwitchAt) >= time.Duration(snapshot.Policy.CooldownSeconds)*time.Second {
 			result.Hypothesis, result.ProposedEdgeID, result.SustainedBuckets = "switch", candidate.EdgeID, buckets
 			return result, nil
 		}

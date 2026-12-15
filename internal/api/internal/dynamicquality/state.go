@@ -27,6 +27,7 @@ type Job struct {
 }
 
 type Service struct {
+	Latency                            *edgequality.LatencyComparison `json:",omitempty"`
 	Hostname, PathPrefix, TrafficClass string
 }
 

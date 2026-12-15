@@ -66,6 +66,7 @@ type Observation struct {
 }
 
 type Snapshot struct {
+	LatencyComparison   *LatencyComparison            `json:"latency_comparison,omitempty"`
 	HistoricalOrder     *PublishedOrderEvidence       `json:"historical_order,omitempty"`
 	HistoricalEvidence  *HistoricalEvidence           `json:"historical_evidence,omitempty"`
 	PreviousSelection   *model.DNSPhysicalSelection   `json:"previous_selection,omitempty"`
@@ -437,6 +438,11 @@ func sustained(snapshot Snapshot, challenger, current Candidate, observations ma
 }
 
 func validate(snapshot Snapshot) error {
+	if c := snapshot.LatencyComparison; c != nil {
+		if !snapshot.Policy.SupportsPairedLatency() || c.Version != model.PairedLatencyV1 || (c.OriginRoundTrips != 1 && c.OriginRoundTrips != 2) || snapshot.PathPrefix == "" {
+			return errors.New("invalid paired latency comparison or service binding")
+		}
+	}
 	if snapshot.PathPrefix != "" && (!IsDeliveryNetworkPolicy(snapshot.Policy.Version) || !strings.HasPrefix(snapshot.PathPrefix, "/") || len(snapshot.PathPrefix) > 2048 || strings.ContainsAny(snapshot.PathPrefix, "?#\r\n\x00")) {
 		return errors.New("invalid exact service path binding")
 	}

@@ -92,3 +92,45 @@ func TestSharedServiceConsensusKeepsDistinctPathsAndTrafficClasses(t *testing.T)
 	testkit.NoErr(t, testkit.Err(Replay(receipt)))
 	testkit.Require(t, len(receipt.Result.Candidates[0].Metrics) == len(receipts[0].Result.Candidates[0].Metrics)+len(receipts[1].Result.Candidates[0].Metrics), "same-host path metrics overwrote each other")
 }
+
+func pairedConsensusFixture(t *testing.T, secondServiceLoses bool) Snapshot {
+	t.Helper()
+	receipts := []Receipt{}
+	for index, hostname := range []string{"first.example.test", "second.example.test"} {
+		snapshot := latencyFixture()
+		snapshot.Hostname, snapshot.DNSHostname = hostname, "alias.example.test"
+		snapshot.ActualDNSReceipt = json.RawMessage(`{"decision_id":"paired-test"}`)
+		for i := range snapshot.Observations {
+			snapshot.Observations[i].Hostname = hostname
+			if secondServiceLoses && index == 1 && snapshot.Observations[i].EdgeID == "edge-b" {
+				snapshot.Observations[i].ClientNetworkMS = number(260)
+			}
+		}
+		probeReportsForSnapshot(t, &snapshot, "", "")
+		receipt := testkit.Must(Capture(snapshot))(t)
+		receipts = append(receipts, receipt)
+	}
+	return testkit.Must(ServiceConsensusSnapshot("alias.example.test", receipts))(t)
+}
+
+func TestSharedServicePairedConsensusUsesMajorityAcrossEveryOwner(t *testing.T) {
+	snapshot := pairedConsensusFixture(t, false)
+	receipt := testkit.Must(Capture(snapshot))(t)
+	if receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b" || receipt.Result.SustainedBuckets != 2 {
+		t.Fatalf("two-window wins did not survive shared-owner consensus: %+v", receipt.Result)
+	}
+	testkit.NoErr(t, testkit.Err(Replay(receipt)))
+
+	snapshot = pairedConsensusFixture(t, true)
+	if result := testkit.Must(Capture(snapshot))(t).Result; result.Hypothesis != "hold" {
+		t.Fatalf("one disagreeing service owner was ignored: %+v", result)
+	}
+
+	snapshot = pairedConsensusFixture(t, false)
+	child := snapshot.ServiceReceipts[0].Snapshot
+	child.LatencyComparison = nil
+	snapshot.ServiceReceipts[0] = testkit.Must(Capture(child))(t)
+	if _, err := ServiceConsensusSnapshot(snapshot.Hostname, snapshot.ServiceReceipts); err == nil {
+		t.Fatal("mixed legacy and paired service receipts were accepted")
+	}
+}

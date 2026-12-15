@@ -104,6 +104,25 @@ func TestQualityContextReaderPreservesDigestAndRejections(t *testing.T) {
 	}
 }
 
+func TestQualityContextReaderBindsPairedTransportOnlyWhenDeclared(t *testing.T) {
+	projection, jobs := qualityContextFixture()
+	job := jobs[0]
+	job.Route.Policy = edgequality.DefaultLastValidPolicy()
+	job.EvidenceServices = []dynamicQualityService{{Hostname: job.Route.Hostname, PathPrefix: "/", TrafficClass: "dynamic_api"}}
+	read := newDynamicQualityContextReader(projection, jobs)
+	legacy := testkit.Must(uncachedQualityContext(projection, job))(t)
+	if got := testkit.Must(read(job))(t); got != legacy {
+		t.Fatal("an unconfigured comparison changed the previous context")
+	}
+	job.EvidenceServices[0].Latency = &edgequality.LatencyComparison{Version: model.PairedLatencyV1, OriginRoundTrips: 1}
+	reuse := testkit.Must(read(job))(t)
+	job.EvidenceServices[0].Latency.OriginRoundTrips = 2
+	fresh := testkit.Must(read(job))(t)
+	if legacy == reuse || legacy == fresh || reuse == fresh {
+		t.Fatal("different comparison or transport reused the same context")
+	}
+}
+
 func TestQualityContextReaderRebuildsAtProjectionBoundary(t *testing.T) {
 	projection, jobs := qualityContextFixture()
 	first, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])

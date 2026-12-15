@@ -16,9 +16,10 @@ func ValidateDynamicQualityUpdate(previous, next Policy, static, oldDNS, newDNS 
 	return validatePhysicalDNSUpdate(previous, next, static, oldDNS, newDNS, "dynamic_quality")
 }
 
-// ValidateFleetDefaultOnlyUpdate is narrower than dynamic_quality admission:
-// it cannot change an eligibility, policy, topology or configured order.
-func ValidateFleetDefaultOnlyUpdate(previous, next Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
+// ValidateHostedQualityUpdate allows one ranking decision at a time. A
+// service comparison change cannot also change the fallback population,
+// membership, capture budgets, safety constraints or any configured order.
+func ValidateHostedQualityUpdate(previous, next Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
 	if err := ValidateDynamicQualityUpdate(previous, next, static, oldDNS, newDNS); err != nil {
 		return err
 	}
@@ -35,13 +36,24 @@ func ValidateFleetDefaultOnlyUpdate(previous, next Policy, static, oldDNS, newDN
 		return err
 	}
 	b, a := before.DNSQueryPolicy.DynamicQuality, after.DNSQueryPolicy.DynamicQuality
-	if b == nil || a == nil || b.FleetDefault == a.FleetDefault && reflect.DeepEqual(b.FleetDefaultHosts, a.FleetDefaultHosts) {
-		return fmt.Errorf("expected an explicit fleet default change")
+	if b == nil || a == nil {
+		return fmt.Errorf("hosted quality handoff requires existing dynamic coverage")
 	}
-	a.FleetDefault, a.FleetDefaultHosts = b.FleetDefault, b.FleetDefaultHosts
+	paired := b.Comparison == model.PairedLatencyV1 || a.Comparison == model.PairedLatencyV1
+	marginsChanged := b.Policy.AdvantageMS != a.Policy.AdvantageMS || b.Policy.AdvantageRatio != a.Policy.AdvantageRatio
+	switch {
+	case b.Comparison != a.Comparison || paired && marginsChanged:
+		a.Comparison = b.Comparison
+		a.Policy.AdvantageMS = b.Policy.AdvantageMS
+		a.Policy.AdvantageRatio = b.Policy.AdvantageRatio
+	case b.FleetDefault != a.FleetDefault || !reflect.DeepEqual(b.FleetDefaultHosts, a.FleetDefaultHosts):
+		a.FleetDefault, a.FleetDefaultHosts = b.FleetDefault, b.FleetDefaultHosts
+	default:
+		return fmt.Errorf("expected an explicit ranking change")
+	}
 	after.Generation = before.Generation
 	if !reflect.DeepEqual(before, after) {
-		return fmt.Errorf("fleet default handoff cannot change any other DNS input")
+		return fmt.Errorf("hosted quality handoff cannot change any other DNS input")
 	}
 	return nil
 }

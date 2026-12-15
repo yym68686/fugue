@@ -2813,9 +2813,7 @@ func (s *Service) edgeProxyBaseForObservation(observation *edgeProxyObservation)
 }
 
 func edgeOriginIsAppService(route model.EdgeRouteBinding) bool {
-	return !strings.EqualFold(strings.TrimSpace(route.RouteKind), model.EdgeRouteKindControlPlaneAPI) &&
-		strings.TrimSpace(route.UpstreamKind) == model.EdgeRouteUpstreamKindKubernetesService &&
-		(strings.TrimSpace(route.UpstreamScope) == model.EdgeRouteUpstreamScopeLocalService || strings.TrimSpace(route.AppID) != "")
+	return model.FreshAppServiceOrigin(route.RouteKind, route.UpstreamKind, route.UpstreamScope, route.AppID)
 }
 
 func edgeOriginTransportKey(observation *edgeProxyObservation) string {
