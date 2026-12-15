@@ -36,6 +36,14 @@ func TestPairedLatencyRequiresLastValidThreeWindowEvidence(t *testing.T) {
 	policy.DynamicQuality = &DynamicQualityPolicy{Comparison: model.PairedLatencyV1, Mode: "all_dynamic", Policy: quality, RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
 	testkit.NoErr(t, ValidateDNSQueryPolicy(&policy))
 
+	policy.DynamicQuality.Comparison = model.PairedLatencyV2
+	raw := testkit.Must(json.Marshal(policy))(t)
+	var decoded DNSQueryPolicy
+	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
+	testkit.NoErr(t, ValidateDNSQueryPolicy(&decoded))
+	if decoded.DynamicQuality.Comparison != model.PairedLatencyV2 {
+		t.Fatal("lost the paired comparison version")
+	}
 	policy.DynamicQuality.Policy.RequiredBuckets = 2
 	testkit.Require(t, ValidateDNSQueryPolicy(&policy) != nil, "paired comparison accepted fewer than three completed windows")
 	policy.DynamicQuality.Policy = quality

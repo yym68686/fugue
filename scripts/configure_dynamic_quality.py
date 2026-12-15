@@ -83,7 +83,7 @@ def validate(config):
     network = dynamic["policy"]
     if set(network) != network_policy_fields(network) or network.get("version") not in ["physical-network-delivery-v4", "physical-network-failure-aware-v5", "physical-network-comparable-delivery-v6", "physical-network-paired-continuity-v7", "physical-network-last-valid-v8"] or any(network[key] is None for key in POLICY_FIELDS):
         raise ValueError("complete explicit delivery policy required")
-    if "comparison" in dynamic and (dynamic["comparison"] != "paired-latency-v1" or network["version"] != "physical-network-last-valid-v8" or network["required_buckets"] != 3 or network["minimum_records"] < 3):
+    if "comparison" in dynamic and (dynamic["comparison"] not in ("paired-latency-v1", "paired-latency-v2") or network["version"] != "physical-network-last-valid-v8" or network["required_buckets"] != 3 or network["minimum_records"] < 3):
         raise ValueError("paired latency requires three windows of last-valid service evidence")
     validate_availability_routes(query.get("availability_routes", []))
     if precondition["operation"] == "business_exploration":

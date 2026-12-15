@@ -2,6 +2,7 @@ package edgequality
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
 )
@@ -128,6 +129,11 @@ func TestSharedServicePairedConsensusUsesMajorityAcrossEveryOwner(t *testing.T) 
 
 	snapshot = pairedConsensusFixture(t, false)
 	child := snapshot.ServiceReceipts[0].Snapshot
+	child.LatencyComparison.Version = model.PairedLatencyV2
+	snapshot.ServiceReceipts[0] = testkit.Must(Capture(child))(t)
+	if _, err := ServiceConsensusSnapshot(snapshot.Hostname, snapshot.ServiceReceipts); err == nil {
+		t.Fatal("different comparison versions were accepted across owners")
+	}
 	child.LatencyComparison = nil
 	snapshot.ServiceReceipts[0] = testkit.Must(Capture(child))(t)
 	if _, err := ServiceConsensusSnapshot(snapshot.Hostname, snapshot.ServiceReceipts); err == nil {

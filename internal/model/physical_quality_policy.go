@@ -5,7 +5,14 @@ import (
 	"math"
 )
 
-const PairedLatencyV1 = "paired-latency-v1"
+const (
+	PairedLatencyV1 = "paired-latency-v1"
+	PairedLatencyV2 = "paired-latency-v2"
+)
+
+func IsPairedLatency(version string) bool {
+	return version == PairedLatencyV1 || version == PairedLatencyV2
+}
 
 // Comparison is an opt-in producer decision, separate from wire order and retention.
 func (policy PhysicalEdgeQualityPolicy) SupportsPairedLatency() bool {

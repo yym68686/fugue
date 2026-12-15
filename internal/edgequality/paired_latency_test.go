@@ -16,7 +16,7 @@ func latencyFixture() Snapshot {
 	s.Policy = DefaultLastValidPolicy()
 	s.Policy.AdvantageMS, s.Policy.AdvantageRatio = 30, .10
 	s.PathPrefix, s.Scope = "/", "global"
-	s.LatencyComparison = &LatencyComparison{Version: "paired-latency-v1", OriginRoundTrips: 2}
+	s.LatencyComparison = &LatencyComparison{Version: model.PairedLatencyV1, OriginRoundTrips: 2}
 	for i := range s.Observations {
 		o := &s.Observations[i]
 		o.Scope = s.Scope
@@ -52,6 +52,122 @@ func TestPairedLatencyMajorityAndOrigin(t *testing.T) {
 	s.LatencyComparison = nil
 	if evaluateNetwork(s).Hypothesis != "hold" {
 		t.Fatal("legacy v8 must still require interval separation")
+	}
+}
+
+func TestPairedLatencyConflictingWindows(t *testing.T) {
+	// With two windows in favor, a missing, equal or mildly slower third
+	// window is inconclusive. A clear opposite result is a different signal.
+	for _, tt := range []struct {
+		name         string
+		losingWindow int
+		clientMS     float64
+		want         string
+	}{
+		{"slight_loss", 1, 210, "switch"},
+		{"below_margin", 1, 229, "switch"},
+		{"at_reverse_margin", 1, 230, "hold"},
+		{"latest_reversal", 0, 310, "hold"},
+		{"alternating", 1, 310, "hold"},
+		{"oldest_reversal", 2, 310, "hold"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := latencyFixture()
+			for i := range s.Observations {
+				o := &s.Observations[i]
+				if o.EdgeID != "edge-b" {
+					continue
+				}
+				o.ClientNetworkMS = number(160)
+				if int(s.CapturedAt.Sub(o.ObservedAt)/(5*time.Minute)) == tt.losingWindow {
+					o.ClientNetworkMS = number(tt.clientMS)
+				}
+			}
+			if result := evaluateNetwork(s); result.Hypothesis != "switch" {
+				t.Fatal("v1 replay changed")
+			}
+			s.LatencyComparison.Version = model.PairedLatencyV2
+			result := evaluateNetwork(s)
+			if result.Hypothesis != tt.want {
+				t.Fatalf("wanted %s, got %s", tt.want, result.Hypothesis)
+			}
+			c := result.Comparisons[0]
+			if c.SustainedBuckets != 2 || c.OriginWinningBuckets != 2 {
+				t.Fatal("unexpected window counts", c.PairedWindows)
+			}
+			if tt.want == "hold" && (c.PairedGuard != "conflicting_windows" || c.PairedWindows[tt.losingWindow].State != "opposed") {
+				t.Fatal("no explanation for reversal", c.PairedGuard, c.PairedWindows)
+			}
+		})
+	}
+}
+
+func TestPairedLatencyV2DoesNotConvertMissingEvidenceToOpposition(t *testing.T) {
+	s := latencyFixture()
+	s.LatencyComparison.Version = model.PairedLatencyV2
+	s.Observations = slices.DeleteFunc(s.Observations, func(o Observation) bool {
+		return int(s.CapturedAt.Sub(o.ObservedAt)/(5*time.Minute)) == 1
+	})
+	result := evaluateNetwork(s)
+	if result.Hypothesis != "switch" || result.Comparisons[0].PairedWindows[1].State != "missing" {
+		t.Fatal("a missing measurement vetoed two valid wins")
+	}
+}
+
+func TestPairedLatencyAlternatingOriginNeverFlaps(t *testing.T) {
+	// Every five minutes, the lower-latency path trades places with its peer.
+	// Even after cooling down, the majority must not follow the sampling phase.
+	for _, current := range []string{"edge-a", "edge-b"} {
+		s := latencyFixture()
+		s.CurrentEdgeID = current
+		s.LatencyComparison.Version = model.PairedLatencyV2
+		for i := range s.Observations {
+			o := &s.Observations[i]
+			o.ClientNetworkMS = number(150)
+			o.ServiceNetworkMS = number(160)
+			middle := int(s.CapturedAt.Sub(o.ObservedAt)/(5*time.Minute)) == 1
+			if middle == (o.EdgeID == current) {
+				o.ServiceNetworkMS = number(1)
+			}
+		}
+		if result := evaluateNetwork(s); result.Hypothesis != "hold" || result.ProposedEdgeID != current {
+			t.Fatal("alternating windows changed the incumbent", current, result.ProposedEdgeID)
+		}
+	}
+}
+
+func TestOppositionUsesTheReverseBaselineAndSameQuantile(t *testing.T) {
+	p := latencyFixture().Policy
+	if incumbentWins(p, []float64{-90, -90, 40, 40}, []float64{300, 300, 300, 300}) {
+		t.Fatal("even split counted as decisive")
+	}
+	if incumbentWins(p, []float64{-98, -98, -98, 40}, []float64{1000, 1000, 1000, 1000}) {
+		t.Fatal("reverse win failed the relative margin on the challenger's own cost")
+	}
+	if !incumbentWins(p, []float64{-100, -100, -100, 40}, []float64{1000, 1000, 1000, 1000}) {
+		t.Fatal("three of four pairs clear the relative and absolute margins")
+	}
+}
+
+func TestPairedLatencyVersionBindsReplay(t *testing.T) {
+	s := latencyFixture()
+	for i := range s.Observations {
+		o := &s.Observations[i]
+		if o.EdgeID == "edge-b" && int(s.CapturedAt.Sub(o.ObservedAt)/(5*time.Minute)) == 1 {
+			o.ClientNetworkMS = number(300)
+		}
+	}
+	probeReportsForSnapshot(t, &s, "", "")
+	for _, tc := range []struct{ version, want string }{{model.PairedLatencyV1, "switch"}, {model.PairedLatencyV2, "hold"}} {
+		s.LatencyComparison.Version = tc.version
+		receipt, err := Capture(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := Replay(receipt)
+		if err != nil || result.Hypothesis != tc.want {
+			t.Fatalf("%s decision %s, replay error %v", tc.version, result.Hypothesis, err)
+		}
 	}
 }
 

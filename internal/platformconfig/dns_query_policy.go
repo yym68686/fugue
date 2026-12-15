@@ -60,7 +60,7 @@ func (value *DynamicQualityPolicy) UnmarshalJSON(raw []byte) error {
 	if err := decoder.Decode(&decoded); err != nil {
 		return err
 	}
-	if fields["comparison"] != nil && decoded.Comparison != model.PairedLatencyV1 {
+	if fields["comparison"] != nil && !model.IsPairedLatency(decoded.Comparison) {
 		return fmt.Errorf("unsupported dynamic quality comparison")
 	}
 	if fields["fleet_default"] != nil && decoded.FleetDefault == "" || fields["fleet_default_hosts"] != nil && len(decoded.FleetDefaultHosts) == 0 {
@@ -245,7 +245,7 @@ func ValidateDNSQueryPolicy(p *DNSQueryPolicy) error {
 		availabilityHosts[route.Hostname] = true
 	}
 	if dynamic := p.DynamicQuality; dynamic != nil {
-		if dynamic.Comparison != "" && (dynamic.Comparison != model.PairedLatencyV1 || !dynamic.Policy.SupportsPairedLatency()) {
+		if dynamic.Comparison != "" && (!model.IsPairedLatency(dynamic.Comparison) || !dynamic.Policy.SupportsPairedLatency()) {
 			return fmt.Errorf("paired latency requires three windows of last-valid service evidence")
 		}
 		if dynamic.FleetDefault != "" && dynamic.FleetDefault != "shadow" && dynamic.FleetDefault != "active" || len(dynamic.FleetDefaultHosts) > 64 {

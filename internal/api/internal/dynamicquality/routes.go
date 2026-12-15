@@ -114,8 +114,8 @@ func JobsForRoutes(records []platformconfig.DNSIntent, facts []platformconfig.DN
 func AddService(services map[string]Service, route platformconfig.CompiledRoute, comparison string) {
 	service := ServiceForRoute(route)
 	key := service.Key()
-	if comparison == model.PairedLatencyV1 {
-		service.Latency = latencyForRoute(route)
+	if model.IsPairedLatency(comparison) {
+		service.Latency = latencyForRoute(route, comparison)
 		if prior := services[key].Latency; prior != nil && prior.OriginRoundTrips < service.Latency.OriginRoundTrips {
 			service.Latency = prior
 		}
@@ -124,8 +124,8 @@ func AddService(services map[string]Service, route platformconfig.CompiledRoute,
 }
 
 // Count the extra dial only when all eligible upstreams require one.
-func latencyForRoute(route platformconfig.CompiledRoute) *edgequality.LatencyComparison {
-	c := &edgequality.LatencyComparison{Version: model.PairedLatencyV1, OriginRoundTrips: 1}
+func latencyForRoute(route platformconfig.CompiledRoute, comparison string) *edgequality.LatencyComparison {
+	c := &edgequality.LatencyComparison{Version: comparison, OriginRoundTrips: 1}
 	if len(route.Upstreams) == 0 {
 		if model.FreshAppServiceOrigin(route.Kind, route.UpstreamKind, route.UpstreamScope, route.AppID) {
 			c.OriginRoundTrips = 2

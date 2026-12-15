@@ -439,7 +439,7 @@ func sustained(snapshot Snapshot, challenger, current Candidate, observations ma
 
 func validate(snapshot Snapshot) error {
 	if c := snapshot.LatencyComparison; c != nil {
-		if !snapshot.Policy.SupportsPairedLatency() || c.Version != model.PairedLatencyV1 || (c.OriginRoundTrips != 1 && c.OriginRoundTrips != 2) || snapshot.PathPrefix == "" {
+		if !snapshot.Policy.SupportsPairedLatency() || !model.IsPairedLatency(c.Version) || (c.OriginRoundTrips != 1 && c.OriginRoundTrips != 2) || snapshot.PathPrefix == "" {
 			return errors.New("invalid paired latency comparison or service binding")
 		}
 	}

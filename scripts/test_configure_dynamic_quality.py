@@ -31,6 +31,8 @@ class DynamicQualityConfigurationTests(unittest.TestCase):
         dynamic["comparison"] = "paired-latency-v1"
         dynamic["policy"].update(version="physical-network-last-valid-v8", required_buckets=3, minimum_records=3, advantage_ms=30, advantage_ratio=.10)
         quality.validate(config)
+        dynamic["comparison"] = "paired-latency-v2"
+        quality.validate(config)
         for update in ({"required_buckets": 2}, {"minimum_records": 2}, {"version": "physical-network-delivery-v4"}):
             invalid = copy.deepcopy(config)
             invalid["projection_policy"]["dns_query_policy"]["dynamic_quality"]["policy"].update(update)

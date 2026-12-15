@@ -2,7 +2,10 @@ package edgequality
 
 import (
 	"math"
+	"sort"
 	"time"
+
+	"fugue/internal/model"
 )
 
 // Receipts record the exact transport assumption. The publishing API derives
@@ -10,6 +13,13 @@ import (
 type LatencyComparison struct {
 	Version          string `json:"version"`
 	OriginRoundTrips int    `json:"origin_round_trips"`
+}
+
+func (c *LatencyComparison) version() string {
+	if c == nil {
+		return ""
+	}
+	return c.Version
 }
 
 type PairedWindow struct {
@@ -71,12 +81,14 @@ func comparePairedLatency(s Snapshot, current, next Candidate, obs map[string][]
 	width := time.Duration(policy.BucketSeconds) * time.Second
 	end := time.Unix(s.CapturedAt.Unix()/int64(policy.BucketSeconds)*int64(policy.BucketSeconds), 0).UTC()
 	var all deliverySamples
+	opposed := false
 	for _, w := range windows {
 		at := end.Add(-time.Nanosecond)
 		a := assessNetworkAt(current, w.current, policy, s.CapturedAt, at, c.Cohort)
 		b := assessNetworkAt(next, w.next, policy, s.CapturedAt, at, c.Cohort)
 		vote := pairedVote(s, w.pairs, a, b, &all)
 		c.PairedWindows = append(c.PairedWindows, vote)
+		opposed = opposed || vote.State == "opposed"
 		if vote.State == "passed" {
 			c.SustainedBuckets++
 			if vote.MedianOriginGainMS >= s.Policy.AdvantageMS {
@@ -92,6 +104,8 @@ func comparePairedLatency(s Snapshot, current, next Candidate, obs map[string][]
 		c.PairedGuard = "reliability"
 	case all.regressed():
 		c.PairedGuard = "delivery"
+	case opposed && c.SustainedBuckets > 0:
+		c.PairedGuard = "conflicting_windows"
 	}
 	c.Advantageous = c.PairedGuard == "" && c.SustainedBuckets >= requiredPairedWins(s.Policy)
 }
@@ -150,7 +164,7 @@ func (d deliverySamples) regressed() bool {
 
 func pairedVote(s Snapshot, pairs []latencyPair, a, b Assessment, all *deliverySamples) PairedWindow {
 	v := PairedWindow{State: "missing"}
-	var gains, baseline []float64
+	var gains, baseline, alternative []float64
 	var samples deliverySamples
 	origin := func(x Assessment) float64 {
 		return x.Metrics["service_network_ms"].Value*float64(s.LatencyComparison.OriginRoundTrips) + x.Metrics["capacity_utilization"].Value*s.Policy.CapacityCostMS
@@ -184,6 +198,7 @@ func pairedVote(s Snapshot, pairs []latencyPair, a, b Assessment, all *deliveryS
 		}
 		gains = append(gains, before-after)
 		baseline = append(baseline, before)
+		alternative = append(alternative, after)
 	}
 	all.current = append(all.current, samples.current...)
 	all.next = append(all.next, samples.next...)
@@ -193,8 +208,10 @@ func pairedVote(s Snapshot, pairs []latencyPair, a, b Assessment, all *deliveryS
 	if !a.Ready || !b.Ready || v.Pairs < s.Policy.MinimumRecords {
 		return v
 	}
-	v.MedianGainMS = networkQuantile(sortedNetworkValues(gains), .5)
-	v.MedianBaselineMS = networkQuantile(sortedNetworkValues(baseline), .5)
+	sort.Float64s(gains)
+	sort.Float64s(baseline)
+	v.MedianGainMS = networkQuantile(gains, .5)
+	v.MedianBaselineMS = networkQuantile(baseline, .5)
 	switch {
 	case v.ChallengerFailures > v.IncumbentFailures || serviceReliabilityRegressed(a.Metrics, b.Metrics):
 		v.State = "reliability"
@@ -205,10 +222,24 @@ func pairedVote(s Snapshot, pairs []latencyPair, a, b Assessment, all *deliveryS
 		v.State = "passed"
 	case v.SuccessPairs < s.Policy.MinimumRecords:
 		v.State = "missing"
-	case v.MedianGainMS < math.Max(s.Policy.AdvantageMS, v.MedianBaselineMS*s.Policy.AdvantageRatio):
-		v.State = "insufficient_gain"
-	default:
+	case v.MedianGainMS >= pairedMargin(s.Policy, v.MedianBaselineMS):
 		v.State = "passed"
+	case s.LatencyComparison.Version == model.PairedLatencyV2 && incumbentWins(s.Policy, gains, alternative):
+		v.State = "opposed"
+	default:
+		v.State = "insufficient_gain"
 	}
 	return v
+}
+
+// Use the same test with the challenger as baseline. For an even number
+// of sorted gains, the lower median in reverse uses the upper middle value.
+func incumbentWins(p Policy, sortedGains, challengerCosts []float64) bool {
+	sort.Float64s(challengerCosts)
+	reverseGain := -sortedGains[len(sortedGains)/2]
+	return reverseGain >= pairedMargin(p, networkQuantile(challengerCosts, .5))
+}
+
+func pairedMargin(p Policy, baseline float64) float64 {
+	return math.Max(p.AdvantageMS, baseline*p.AdvantageRatio)
 }

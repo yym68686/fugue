@@ -91,7 +91,7 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	quality := edgequality.DefaultLastValidPolicy()
 	quality.AdvantageMS, quality.AdvantageRatio = 30, 0.10
-	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Comparison: model.PairedLatencyV1, Mode: "all_dynamic", Policy: quality, RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
+	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Comparison: model.PairedLatencyV2, Mode: "all_dynamic", Policy: quality, RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
 	projection.Intent.Routes[0].UpstreamKind = model.EdgeRouteUpstreamKindKubernetesService
 	projection.Intent.Routes[0].UpstreamScope = model.EdgeRouteUpstreamScopeLocalService
 	streaming, dynamic := true, false
@@ -104,11 +104,11 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	testkit.Require(t, !(err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2), "multi-path owner was skipped", jobs, err)
 	testkit.Require(t, !(jobs[0].EvidenceServices[0].PathPrefix != "/" || jobs[0].EvidenceServices[0].TrafficClass != "dynamic_api" || jobs[0].EvidenceServices[1].PathPrefix != "/stream" || jobs[0].EvidenceServices[1].TrafficClass != "streaming"), "service paths or classes were mixed", jobs[0])
 	for _, service := range jobs[0].EvidenceServices {
-		if service.Latency == nil || service.Latency.OriginRoundTrips != 2 {
+		if service.Latency == nil || service.Latency.Version != model.PairedLatencyV2 || service.Latency.OriginRoundTrips != 2 {
 			t.Fatalf("source-only comparison lost the AppService dial cost: %+v", service)
 		}
 	}
-	if projection.qualityComparison != model.PairedLatencyV1 || projection.Policy.DNSQueryPolicy.DynamicQuality.Comparison != "" {
+	if projection.qualityComparison != model.PairedLatencyV2 || projection.Policy.DNSQueryPolicy.DynamicQuality.Comparison != "" {
 		t.Fatal("source-only strategy escaped into the signed runtime policy")
 	}
 }

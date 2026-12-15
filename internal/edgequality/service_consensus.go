@@ -35,8 +35,7 @@ func ServiceConsensusSnapshot(hostname string, receipts []Receipt) (Snapshot, er
 	for _, receipt := range ordered {
 		snapshot := receipt.Snapshot
 		key := ServiceEvidenceKey(snapshot)
-		pairedComparison := first.LatencyComparison != nil
-		if pairedComparison != (snapshot.LatencyComparison != nil) {
+		if first.LatencyComparison.version() != snapshot.LatencyComparison.version() {
 			return Snapshot{}, errors.New("shared-service receipts do not share the declared latency comparison")
 		}
 		if len(snapshot.ServiceReceipts) > 0 || seen[key] || snapshot.Hostname == hostname && snapshot.PathPrefix == "" || DNSHostname(snapshot) != hostname || snapshot.Schema != Schema || snapshot.TrafficClass != first.TrafficClass && (snapshot.PathPrefix == "" || first.PathPrefix == "") || snapshot.Scope != first.Scope ||

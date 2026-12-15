@@ -39,7 +39,7 @@ func ValidateHostedQualityUpdate(previous, next Policy, static, oldDNS, newDNS m
 	if b == nil || a == nil {
 		return fmt.Errorf("hosted quality handoff requires existing dynamic coverage")
 	}
-	paired := b.Comparison == model.PairedLatencyV1 || a.Comparison == model.PairedLatencyV1
+	paired := model.IsPairedLatency(b.Comparison) || model.IsPairedLatency(a.Comparison)
 	marginsChanged := b.Policy.AdvantageMS != a.Policy.AdvantageMS || b.Policy.AdvantageRatio != a.Policy.AdvantageRatio
 	switch {
 	case b.Comparison != a.Comparison || paired && marginsChanged:

@@ -66,7 +66,7 @@ func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {
 }
 
 func TestHostedPairedQualityHandoff(t *testing.T) {
-	for _, scenario := range []string{"enable", "rollback", "threshold", "cooldown", "capture", "fleet", "capacity"} {
+	for _, scenario := range []string{"enable", "rollback", "threshold", "upgrade", "downgrade", "cooldown", "capture", "fleet", "capacity"} {
 		t.Run(scenario, func(t *testing.T) {
 			q := platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", FleetDefault: "active", Policy: edgequality.DefaultLastValidPolicy(), RefreshQueriesPerCycle: 16, RefreshConcurrency: 4}
 			paired := q
@@ -74,6 +74,13 @@ func TestHostedPairedQualityHandoff(t *testing.T) {
 			paired.Policy.AdvantageMS, paired.Policy.AdvantageRatio = 30, .10
 			if scenario == "rollback" {
 				q, paired = paired, q
+			}
+			if scenario == "upgrade" || scenario == "downgrade" {
+				q = paired
+				paired.Comparison = model.PairedLatencyV2
+				if scenario == "downgrade" {
+					q, paired = paired, q
+				}
 			}
 			if scenario == "threshold" {
 				q = paired
@@ -104,7 +111,7 @@ func TestHostedPairedQualityHandoff(t *testing.T) {
 			after := before
 			after.Generation, after.DNSPolicyArtifactID, after.DNSPolicyDigest = "paired-producer", source.ID, source.ContentHash
 			err := platformproducer.ValidateHostedQualityUpdate(before, after, static, old, source)
-			if scenario != "enable" && scenario != "rollback" && scenario != "threshold" {
+			if scenario == "cooldown" || scenario == "capture" || scenario == "fleet" || scenario == "capacity" {
 				testkit.WantErr(t, err, "unrelated change accepted during comparison handoff")
 				return
 			}

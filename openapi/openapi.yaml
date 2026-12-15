@@ -22779,14 +22779,14 @@ components:
       required: [version, origin_round_trips]
       description: Signed service-specific comparison inputs. A fresh AppService dial adds an origin RTT. Unknown or mixed transports count one. Bound again to the frozen service at publication.
       properties:
-        version: {type: string, enum: [paired-latency-v1]}
+        version: {type: string, enum: [paired-latency-v1, paired-latency-v2]}
         origin_round_trips: {type: integer, enum: [1, 2]}
     PhysicalPairedWindow:
       type: object
       additionalProperties: false
       required: [state, pairs, success_pairs, incumbent_failures, challenger_failures, median_gain_ms, median_baseline_ms, median_origin_gain_ms]
       properties:
-        state: {type: string, enum: [missing, insufficient_gain, reliability, delivery, passed]}
+        state: {type: string, enum: [missing, insufficient_gain, opposed, reliability, delivery, passed]}
         pairs: {type: integer}
         success_pairs: {type: integer}
         incumbent_failures: {type: integer}
@@ -22967,11 +22967,11 @@ components:
           type: array
           minItems: 3
           maxItems: 3
-          description: Only for paired-latency-v1. Three most recent UTC windows, newest first. Count a signed round once, after both attempts complete. At least two windows must pass. A single measured network may change a global answer only if two winning windows independently clear the absolute margin on the origin leg. All sufficiently measured networks must agree. Bands are diagnostic. Missing samples are not successes. Gains are paired estimates, not browser timings.
+          description: For paired latency comparisons. Three most recent completed UTC windows, newest first. Count a signed round once, after both attempts complete. At least two windows must pass. In v2 a window that clears the same margins in the opposite direction is marked opposed and blocks a switch. Missing or inconclusive data casts no vote. A single measured network may change a global answer only if two winning windows independently clear the absolute margin on the origin leg. All sufficiently measured networks must agree. Bands are diagnostic. Missing samples are not successes. Gains are paired estimates, not browser timings.
           items: {$ref: '#/components/schemas/PhysicalPairedWindow'}
         paired_guard:
           type: string
-          enum: [reliability, delivery, insufficient_evidence]
+          enum: [reliability, delivery, insufficient_evidence, conflicting_windows]
           description: Whole comparison guard independent of the window votes.
         origin_winning_buckets:
           type: integer
@@ -40396,8 +40396,8 @@ components:
       properties:
         comparison:
           type: string
-          enum: [paired-latency-v1]
-          description: Source-only dynamic service comparison. Requires last-valid-v8 and evaluates the three most recent UTC windows, with two winning windows required. Compares signed rounds in each peer network using median paired request cost improvement and both configured margins. A single eligible peer network additionally requires the absolute margin on origin latency in two winning windows. Protects failure rates and delivery separately. Does not replace admission, cooldown, historical replay, owner consensus or the existing signed DNS wire order. Omit to keep the original interval and streak evaluator.
+          enum: [paired-latency-v1, paired-latency-v2]
+          description: Source-only dynamic service comparison. Requires last-valid-v8 and evaluates the three most recent UTC windows, with two winning windows required. Compares signed rounds in each peer network using median paired request cost improvement and both configured margins. A single eligible peer network additionally requires the absolute margin on origin latency in two winning windows. Protects failure rates and delivery separately. Version 2 also requires that no complete window favors the current path by both margins. Does not replace admission, cooldown, historical replay, owner consensus or the existing signed DNS wire order. Omit to keep the original interval and streak evaluator.
         mode: {type: string, enum: [all_dynamic]}
         fleet_default: {type: string, enum: [shadow, active], description: "Platform fleet ranking for the default answer when exact service evidence cannot rank the eligible nodes. Omission is shadow. Active mode may change only an automatic single-address order, not membership, readiness, or an explicit pin."}
         fleet_default_hosts:

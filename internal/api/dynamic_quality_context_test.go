@@ -118,6 +118,10 @@ func TestQualityContextReaderBindsPairedTransportOnlyWhenDeclared(t *testing.T) 
 	reuse := testkit.Must(read(job))(t)
 	job.EvidenceServices[0].Latency.OriginRoundTrips = 2
 	fresh := testkit.Must(read(job))(t)
+	job.EvidenceServices[0].Latency.Version = model.PairedLatencyV2
+	if testkit.Must(read(job))(t) == fresh {
+		t.Fatal("a v1 receipt was reused for v2")
+	}
 	if legacy == reuse || legacy == fresh || reuse == fresh {
 		t.Fatal("different comparison or transport reused the same context")
 	}
