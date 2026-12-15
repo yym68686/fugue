@@ -39,6 +39,7 @@ DECLARATIONS = {
     'expansion': ROOT + '/postgres-volume-expansion/recovery.json',
     'protection': ROOT + '/control-plane-postgres/protection.json',
     'capacity_access': ROOT + '/postgres-capacity-observation/rbac.json',
+    'k3s_agent_memory': ROOT + '/agent-memory/intent.json',
 }
 SSH = ROOT + '/managed-ssh/'
 FIXED_NODE_RETENTION = ROOT + '/fixed-node-retention/'

@@ -20,6 +20,9 @@ var updaterShell string
 //go:embed join.sh
 var joinShell string
 
+//go:embed agent_memory.py
+var agentMemoryPython string
+
 //go:embed node_dns_probe.py
 var nodeDNSProbePython string
 
@@ -34,6 +37,7 @@ func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	dnsProbe, _ := json.Marshal(nodeDNSProbePython)
 	return strings.NewReplacer(
 		"__FUGUE_API_BASE__", apiBase,
+		"__FUGUE_AGENT_MEMORY_PYTHON__", agentMemoryPython,
 		"__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython,
 		"__FUGUE_NODE_UPDATER_SCRIPT_VERSION__", Version,
 		"__FUGUE_LOCALPV_EXPAND_PYTHON__", localPVExpandPython,

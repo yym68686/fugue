@@ -4,7 +4,7 @@ set -euo pipefail
 FUGUE_API_BASE="${FUGUE_API_BASE:-__FUGUE_API_BASE__}"
 FUGUE_NODE_UPDATER_SCRIPT_VERSION="__FUGUE_NODE_UPDATER_SCRIPT_VERSION__"
 FUGUE_NODE_UPDATER_VERSION="${FUGUE_NODE_UPDATER_SCRIPT_VERSION}"
-FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
+FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
 export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES
 FUGUE_NODE_UPDATER_WORK_DIR="${FUGUE_NODE_UPDATER_WORK_DIR:-/var/lib/fugue-node-updater}"
 FUGUE_NODE_UPDATER_LAST_ERROR_FILE="${FUGUE_NODE_UPDATER_LAST_ERROR_FILE:-${FUGUE_NODE_UPDATER_WORK_DIR}/last-error}"
@@ -4330,6 +4330,49 @@ FUGUE_LOCALPV_EXPAND_PY
   FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="LocalPV pool expansion verified and inventory refreshed"
 }
 
+agent_memory_operation() {
+  python3 - "${FUGUE_NODE_UPDATE_TASK_POLICY_JSON:-}" "$@" <<'PY_AGENT_MEMORY'
+__FUGUE_AGENT_MEMORY_PYTHON__
+PY_AGENT_MEMORY
+}
+
+reconcile_k3s_agent_memory() {
+  local result="" node="" state="" dry="${FUGUE_NODE_UPDATE_TASK_DRY_RUN:-}"
+  local restart="${FUGUE_NODE_UPDATE_TASK_ALLOW_RESTART:-}"
+  node="$(node_deep_health_cluster_node_name)" || return 1
+  if [ "$dry" = false ] && [ "$restart" = true ]; then
+    mkdir -p "${FUGUE_NODE_UPDATER_WORK_DIR}" || return 1
+    exec 9>"${FUGUE_NODE_UPDATER_WORK_DIR}/k3s-upgrade.lock" || return 1
+    flock -n 9 || {
+      FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="K3s maintenance lock unavailable"
+      return 1
+    }
+    if ! result="$(agent_memory_operation "$node" true false)"; then
+      FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="${result:-agent budget preflight failed}"
+      return 1
+    fi
+    state="$(python3 -c 'import json,sys
+r=json.load(sys.stdin)
+print("unchanged" if r["previous"] == r["target"] and r["runtime_matches"] else "change")' <<<"$result")" || return 1
+    if [ "$state" = change ]; then
+      repair_guard "k3s_agent_guarded_restart" 900 1 || return 1
+      record_node_guardian_wal "before_probe" "L4_guarded_node_repair" "k3s-agent" "before agent budget change" || return 1
+    fi
+  fi
+  if ! result="$(agent_memory_operation "$node" "$dry" "$restart")"; then
+    FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="${result:-agent budget execution failed}"
+    if [ "$state" = change ]; then
+      repair_record_failure "k3s_agent_guarded_restart" "L4_guarded_node_repair" "k3s-agent" "$FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE"
+    fi
+    return 1
+  fi
+  FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="$result"
+  if [ "$state" = change ]; then
+    record_node_guardian_wal "after_probe" "L4_guarded_node_repair" "k3s-agent" "agent budget verified"
+    repair_record_success "k3s_agent_guarded_restart" "L4_guarded_node_repair" "k3s-agent"
+  fi
+}
+
 __FUGUE_POD_CAPACITY_LIBRARY__
 
 run_task() {
@@ -4345,6 +4388,9 @@ run_task() {
         return 0
       fi
       return 1
+      ;;
+    reconcile-k3s-agent-memory)
+      reconcile_k3s_agent_memory
       ;;
     restart-k3s-agent)
       guarded_restart_k3s_agent_task

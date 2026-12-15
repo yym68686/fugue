@@ -474,7 +474,7 @@ func nodeUpdateTaskIsRepair(taskType string) bool {
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask:
 		return true
 	default:
 		return false
@@ -482,6 +482,14 @@ func nodeUpdateTaskIsRepair(taskType string) bool {
 }
 
 func refuseUnsafeNodeRepairTaskClaim(task model.NodeUpdateTask) string {
+	if task.Type == noderesourcepolicy.AgentMemoryTask {
+		if task.CreatedAt.IsZero() || time.Since(task.CreatedAt) < 0 || time.Since(task.CreatedAt) > 15*time.Minute {
+			return "agent memory maintenance task outside its execution window"
+		}
+		if _, err := noderesourcepolicy.AgentMemoryPayload(task.Payload, task.ClusterNodeName); err != nil {
+			return err.Error()
+		}
+	}
 	if !task.CreatedAt.IsZero() && time.Since(task.CreatedAt) > nodeRepairTaskMaxAge {
 		return fmt.Sprintf("refuse node repair task before execution: task age %s exceeds %s; recompute a fresh repair plan", time.Since(task.CreatedAt).Round(time.Second), nodeRepairTaskMaxAge)
 	}
@@ -803,6 +811,8 @@ func (s *Server) appendNodeUpdateTaskMaintenanceAudit(principal model.Principal,
 		} else if task.Status == model.NodeUpdateTaskStatusFailed {
 			action = "localpv_decommission_refused"
 		}
+	case noderesourcepolicy.AgentMemoryTask:
+		action = "k3s_agent_memory_" + task.Status
 	case noderesourcepolicy.TaskType:
 		action = "host_inotify_policy_" + task.Status
 	case model.NodeUpdateTaskTypeReconcileHostJournaldPolicy:

@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
+	"fugue/internal/noderesourcepolicy"
 )
 
 // These tasks fetch DiscoveryBundle (whose platform routes read the global
@@ -17,7 +18,7 @@ func compilerInputTaskUsesConfiguration(taskType string, payload any) bool {
 	switch taskType {
 	case model.NodeUpdateTaskTypeRefreshJoinConfig, model.NodeUpdateTaskTypeRefreshDesiredState,
 		model.NodeUpdateTaskTypeReloadLKGBundle, model.NodeUpdateTaskTypeRestartK3SAgent,
-		model.NodeUpdateTaskTypeUpgradeK3SAgent:
+		model.NodeUpdateTaskTypeUpgradeK3SAgent, noderesourcepolicy.AgentMemoryTask:
 		return true
 	case model.NodeUpdateTaskTypeRestartStatelessNodeService:
 		var service string

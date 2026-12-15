@@ -32566,6 +32566,23 @@ components:
         instances_per_container, base_instances, headroom_percent, min_watches,
         max_watches, watches_per_container, and warning_percent. Values are
         bounded and unknown fields rejected. No service restart is required.
+        reconcile-k3s-agent-memory requires platform-admin, a task claimed
+        within 15 minutes, and an updater advertising this capability. Supply
+        only node_updater_id as selector and payload.policy_json with schema
+        fugue.k3s-agent-memory/v1 and the exact node. A read-only observation
+        supplies observe=true, memory_mib, and gogc, then returns the live
+        boot_id, invocation_id (also returned as before), previous and target
+        digests, runtime_matches, process_rss_mib and available_mib in the result
+        message. runtime_matches confirms that the running process has loaded the
+        managed budget. An authorized change binds those facts using boot_id (UUID),
+        invocation_id (32 lowercase hex), and previous (absent or
+        sha256 digest of the managed drop-in), and either memory_mib (integer
+        128 to 16384) and gogc (integer 25 to 100), or restore=true to
+        remove the managed settings. The agent verifies the live predecessor.
+        Set payload.dry_run and payload.allow_restart to the strings true and
+        false for inspection or false and true for an authorized change.
+        A change restarts only the agent unit with process-only termination.
+        A failed activation restores the previous settings and reports failure.
       additionalProperties: false
       required: [type]
       properties:

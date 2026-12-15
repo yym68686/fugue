@@ -284,7 +284,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"front_observation", "front_probe_transport", "front_public_recovery", "front_public_verification",
 		"front_replacement", "front_replacement_external", "front_replacement_plan", "front_replacement_recovery",
 		"front_restricted_egress_observation", "front_serving_handoff", "front_serving_stage", "guardian_route_preview_database",
-		"hosted_dns_writer_handoff", "idle_front_standby_release", "k3s_transport_integration", "longhorn_cleanup_executor_release",
+		"hosted_dns_writer_handoff", "idle_front_standby_release", "k3s_agent_memory_maintenance", "k3s_transport_integration", "longhorn_cleanup_executor_release",
 		"longhorn_cleanup_observer_release", "longhorn_gc_build", "longhorn_gc_install", "managed_postgres_cpu_policy",
 		"managed_postgres_cpu_policy_plan", "managed_ssh_artifact", "managed_ssh_front_artifact", "managed_ssh_front_stage",
 		"managed_ssh_handoff_observation", "managed_ssh_identity_maintenance", "managed_ssh_keyrings", "managed_ssh_runtime",
@@ -568,6 +568,20 @@ func checkCapacityAndControllerQueues(t *testing.T, jobs *yaml.Node) {
 	testkit.Requiref(t, !(strings.Contains(localNodePolicyWhen, "'schedule'") || !strings.Contains(localNodePolicyWhen, "needs.production_maintenance_plan.outputs.local_node_resources == 'true'")), "the control-plane host timer must reconcile independently of Actions: %s", localNodePolicyWhen)
 	remoteNodePolicyWhen := yamlMappingValue(t, yamlMappingValue(t, jobs, "node_resource_policy_tasks"), "if").Value
 	testkit.Require(t, strings.Contains(remoteNodePolicyWhen, "github.event_name == 'schedule'"), "preserve remote policy recovery until updater rehydration is verified")
+	memoryMaintenance := yamlMappingValue(t, jobs, "k3s_agent_memory_maintenance")
+	memoryWhen := yamlMappingValue(t, memoryMaintenance, "if").Value
+	memoryConcurrency := yamlMappingValue(t, memoryMaintenance, "concurrency")
+	memoryRun := testkit.Must(yaml.Marshal(memoryMaintenance))(t)
+	memoryNeeds := yamlMappingValue(t, memoryMaintenance, "needs")
+	testkit.Require(t, memoryNeeds.Kind == yaml.SequenceNode && len(memoryNeeds.Content) == 2 &&
+		memoryNeeds.Content[0].Value == "prepush" && memoryNeeds.Content[1].Value == "production_maintenance_plan" &&
+		strings.Contains(memoryWhen, "needs.prepush.result == 'success'") &&
+		strings.Contains(memoryWhen, "needs.production_maintenance_plan.outputs.k3s_agent_memory == 'true'") &&
+		yamlMappingValue(t, memoryMaintenance, "environment").Value == "production" &&
+		yamlMappingValue(t, memoryConcurrency, "group").Value == "fugue-k3s-agent-memory-maintenance" &&
+		yamlMappingValue(t, memoryConcurrency, "cancel-in-progress").Value == "false",
+		"K3s agent memory maintenance must require its explicit production declaration and serialize")
+	testkit.ContainsAll(t, string(memoryRun), "scripts/publish_k3s_agent_memory.py", "FUGUE_API_KEY", "--wait-seconds 840")
 	cpuPolicy := yamlMappingValue(t, jobs, "managed_postgres_cpu_policy")
 	// Both lanes mutate the controller but are independent release intents.
 	// GitHub's default single pending slot lets a no-op configuration job

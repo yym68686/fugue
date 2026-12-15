@@ -70,6 +70,7 @@ jobs:
       expansion: ${{ steps.selected.outputs.expansion }}
       protection: ${{ steps.selected.outputs.protection }}
       capacity_access: ${{ steps.selected.outputs.capacity_access }}
+      k3s_agent_memory: ${{ steps.selected.outputs.k3s_agent_memory }}
       snapshot_request: ${{ steps.selected.outputs.snapshot_request }}
       cleanup_observer: ${{ steps.selected.outputs.cleanup_observer }}
       cleanup_executor: ${{ steps.selected.outputs.cleanup_executor }}
@@ -4134,6 +4135,33 @@ jobs:
           fi
           python3 -m unittest scripts.test_publish_node_resource_policy scripts.test_install_local_node_resource_policy
           python3 scripts/publish_node_resource_policy.py deploy/environments/production/node-resource-policy/targets.json --apply --upgrade-updaters --wait-seconds 3000
+
+  k3s_agent_memory_maintenance:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.production_maintenance_plan.outputs.k3s_agent_memory == 'true' }}
+    needs: [prepush, production_maintenance_plan]
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: {group: fugue-k3s-agent-memory-maintenance, cancel-in-progress: false, queue: max}
+    timeout-minutes: 20
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0}
+      - name: Observe the node and verify the bounded memory maintenance
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
+        run: |
+          set -euo pipefail
+          paths=(deploy/environments/production/agent-memory/intent.json scripts/publish_k3s_agent_memory.py scripts/test_publish_k3s_agent_memory.py scripts/select_production_maintenance.py)
+          if git diff --quiet "$BASE_SHA" HEAD -- "${paths[@]}"; then exit 0; fi
+          git fetch origin main
+          if ! git diff --quiet HEAD origin/main -- "${paths[@]}" .github/workflows/ci.yml; then
+            echo "A newer node memory intent supersedes this run."
+            exit 0
+          fi
+          python3 -m unittest scripts.test_publish_k3s_agent_memory scripts.test_select_production_maintenance
+          python3 scripts/publish_k3s_agent_memory.py deploy/environments/production/agent-memory/intent.json --apply --wait-seconds 840
 
   tls_issuance_policy:
     # Certificate intent is recoverable independently of executable releases.

@@ -1188,3 +1188,52 @@ func parseEnvResponse(body string) map[string]string {
 	}
 	return values
 }
+
+func TestAgentMemoryTaskAdmissionAndDelivery(t *testing.T) {
+	const kind = "reconcile-k3s-agent-memory"
+	s := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, s, "maintenance")
+	_, key := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
+	updater, token := testkit.Must2(s.EnrollNodeUpdater(key, "edge-one", "https://edge-one.example.test", nil, "agent-one", "fingerprint", "v55", "join", []string{"heartbeat", "tasks", kind}))(t)
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
+	_, admin := mustCreateAPIKey(t, s, tenant.ID, "platform-admin", []string{"platform.admin"})
+	payload := map[string]string{"dry_run": "true", "allow_restart": "false", "policy_json": `{"schema":"fugue.k3s-agent-memory/v1","node":"edge-one","boot_id":"00000000-1111-2222-3333-444444444444","invocation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","previous":"absent","memory_mib":160,"gogc":40}`}
+	principal := model.Principal{TenantID: tenant.ID, ActorID: "ordinary"}
+	if _, err := s.CreateNodeUpdateTask(principal, updater.ID, "", "", kind, payload); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("non-admin accepted: %v", err)
+	}
+	body := map[string]any{"type": kind, "node_updater_id": updater.ID, "payload": payload}
+	for _, selector := range []string{"runtime_id", "cluster_node_name"} {
+		body[selector] = "another-target"
+		mustStatus(t, performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", admin, body), http.StatusBadRequest)
+		delete(body, selector)
+	}
+	wrongNode := map[string]any{"type": kind, "node_updater_id": updater.ID, "payload": map[string]string{
+		"dry_run": "true", "allow_restart": "false", "policy_json": strings.Replace(payload["policy_json"], `"edge-one"`, `"edge-two"`, 1),
+	}}
+	mustStatus(t, performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", admin, wrongNode), http.StatusBadRequest)
+	var created struct {
+		Task model.NodeUpdateTask `json:"task"`
+	}
+	for i := 0; i < 2; i++ {
+		response := mustJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", admin, body, http.StatusCreated)
+		prior := created.Task.ID
+		mustDecodeJSON(t, response, &created)
+		if created.Task.ID == "" || i > 0 && created.Task.ID != prior {
+			t.Fatal("duplicate maintenance dispatched")
+		}
+	}
+	old := created.Task
+	old.CreatedAt = time.Now().Add(-time.Hour)
+	if refuseUnsafeNodeRepairTaskClaim(old) == "" {
+		t.Fatal("stale maintenance accepted")
+	}
+	poll := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", token, nil)
+	mustStatus(t, poll, http.StatusOK)
+	env := parseEnvResponse(poll.Body.String())
+	if env["FUGUE_NODE_UPDATE_TASK_TYPE"] != kind || env["FUGUE_NODE_UPDATE_TASK_POLICY_JSON"] != payload["policy_json"] || env["FUGUE_NODE_UPDATE_TASK_ALLOW_RESTART"] != "false" {
+		t.Fatalf("unexpected delivery: %s", poll.Body)
+	}
+	claim := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/claim", token, nil)
+	mustStatus(t, claim, http.StatusOK)
+}

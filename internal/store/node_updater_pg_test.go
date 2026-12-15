@@ -23,13 +23,14 @@ FROM (VALUES
  ('prune','prune-image-cache','{}','11 minutes'),
  ('upgrade','upgrade-node-updater','{}','1 second'),
  ('deploy','replicate-app-image','{"priority":"deploy_blocking"}','1 second'),
+ ('memory','reconcile-k3s-agent-memory','{}','3 seconds'),
  ('capacity','refresh-join-config','{"pod_capacity_mode":"resources","dry_run":"true"}','2 seconds'),
  ('refresh','refresh-join-config','{}','1 second'),
  ('policy','reconcile-host-inotify-policy','{}','11 minutes'),
  ('journald','reconcile-host-journald-policy','{}','11 minutes'),
  ('fresh-policy','reconcile-host-inotify-policy','{}','1 minute')) AS f(id,kind,payload,age)`)))
-	want := []string{"upgrade", "overdue", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
-	for _, limit := range []int{1, 5, 11} {
+	want := []string{"upgrade", "overdue", "memory", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
+	for _, limit := range []int{1, 6, len(want)} {
 		tasks := testkit.Must(s.ListPendingNodeUpdateTasks("updater", limit))(t)
 		got := make([]string, 0, len(tasks))
 		for _, task := range tasks {
@@ -39,8 +40,8 @@ FROM (VALUES
 	}
 	// Poll with another fresh inventory task as each waiting policy and prune
 	// completes. New periodic inventory must not starve either recovery class.
-	for i, expected := range want[5:8] {
-		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_node_update_tasks SET status='completed' WHERE id=ANY($1)`, want[:5+i])))
+	for i, expected := range want[6:9] {
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_node_update_tasks SET status='completed' WHERE id=ANY($1)`, want[:6+i])))
 		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `INSERT INTO fugue_node_update_tasks
 (id,node_updater_id,task_type,status,created_at,updated_at)
 VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "inventory-"+expected)))
@@ -61,6 +62,7 @@ WHERE node_updater_id = $1 AND status = $2
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
+	WHEN task_type = 'reconcile-k3s-agent-memory' THEN 1
 	WHEN task_type = 'expand-lvm-localpv' THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
