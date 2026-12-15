@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,16 +79,7 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	if status >= 100 && status <= 599 {
 		result.StatusCode = int(status)
 	}
-	for key, target := range map[string]*int64{
-		"request_content_length": &result.RequestBodyBytes, "request_body_read_bytes": &result.RequestBodyReadBytes,
-		"body_read_block_ms": &result.BodyReadBlockMS, "avg_bps": &result.UploadEffectiveBPS,
-		"min_window_bps": &result.MinWindowBPS, "max_read_gap_ms": &result.MaxReadGapMS,
-		"origin_dns_ms": &result.OriginDNSMS, "origin_connect_ms": &result.OriginConnectMS,
-		"origin_request_write_ms": &result.OriginRequestWriteMS, "origin_response_wait_ms": &result.OriginResponseWaitMS,
-		"origin_ttfb_ms": &result.OriginTTFBMS, "origin_total_ms": &result.OriginTotalMS,
-	} {
-		*target, _ = appObservabilitySummaryMilliseconds(summary, key)
-	}
+	result.TimingAnalysis = explainRequestTimings(summary, &result)
 	// An omitted measurement is not a measured zero or proof of an incomplete body.
 	if complete, ok := summary["request_body_complete"].(bool); ok {
 		result.Evidence["request_body_read_complete"] = fmt.Sprint(complete)
@@ -146,9 +138,9 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	}
 	result.Attribution = requestAttributionFromSample(model.EdgePerformanceSample{
 		BodyReadErrorCount: result.BodyReadErrorCount, BodyIncompleteCount: result.BodyIncompleteCount,
-		UploadEffectiveBPS: result.UploadEffectiveBPS, MaxReadGapMS: result.MaxReadGapMS,
-		OriginDNSMS: result.OriginDNSMS, OriginConnectMS: result.OriginConnectMS,
-		OriginTTFBMS: result.OriginTTFBMS, OriginResponseWaitMS: result.OriginResponseWaitMS,
+		UploadEffectiveBPS: observedAmount(result.UploadEffectiveBPS), MaxReadGapMS: observedAmount(result.MaxReadGapMS),
+		OriginDNSMS: observedAmount(result.OriginDNSMS), OriginConnectMS: observedAmount(result.OriginConnectMS),
+		OriginTTFBMS: observedAmount(result.OriginTTFBMS), OriginResponseWaitMS: observedAmount(result.OriginResponseWaitMS),
 	})
 	result.FailureContracts = requestFailureContractsFromAttribution(result.Attribution)
 	if bufferFailure {
@@ -156,6 +148,83 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 		result.FailureContracts = []string{"edge_worker"}
 	}
 	return result
+}
+
+// An absent wait contributes no positive attribution signal. The response
+// retains its absence separately from a measured zero.
+func observedAmount(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+// Timings can overlap. Totals, nested maxima and timestamps from the start of
+// the request provide context only and must never compete with direct waits.
+func explainRequestTimings(summary map[string]any, r *model.RequestExplainResponse) *model.RequestTimingAnalysis {
+	measurement := func(key string) *int64 {
+		value, ok := appObservabilitySummaryMilliseconds(summary, key)
+		if !ok {
+			return nil
+		}
+		return &value
+	}
+	r.RequestBodyBytes = measurement("request_content_length")
+	r.RequestBodyReadBytes = measurement("request_body_read_bytes")
+	r.UploadEffectiveBPS = measurement("avg_bps")
+	r.MinWindowBPS = measurement("min_window_bps")
+	r.MaxReadGapMS = measurement("max_read_gap_ms")
+	r.FirstBodyByteMS = measurement("first_body_byte_ms")
+	r.LastBodyByteMS = measurement("last_body_byte_ms")
+	r.BeforeOriginMS = measurement("before_origin_ms")
+	r.OriginAcquireMS = measurement("origin_acquire_ms")
+	r.OriginTTFBMS = measurement("origin_ttfb_ms")
+	r.OriginTotalMS = measurement("origin_total_ms")
+	r.MaxResponseWriteMS = measurement("max_response_write_ms")
+	r.DispatchWaitMS = measurement("dispatch_wait_ms")
+	r.BodyReadBlockMS = measurement("body_read_block_ms")
+	r.FileWriteMS = measurement("file_write_ms")
+	r.OriginDNSMS = measurement("origin_dns_ms")
+	r.OriginConnectMS = measurement("origin_connect_ms")
+	r.OriginRequestWriteMS = measurement("origin_request_write_ms")
+	r.OriginResponseWaitMS = measurement("origin_response_wait_ms")
+	r.ResponseWriteMS = measurement("response_write_ms")
+	stages := []struct {
+		name     string
+		ms       *int64
+		followup string
+	}{
+		{"dispatch_wait", r.DispatchWaitMS, "edge_admission"},
+		{"body_read_block", r.BodyReadBlockMS, "client_and_proxy_transfer"},
+		{"file_write", r.FileWriteMS, "edge_storage"},
+		{"origin_dns", r.OriginDNSMS, "origin_trace"},
+		{"origin_connect", r.OriginConnectMS, "origin_trace"},
+		{"origin_request_write", r.OriginRequestWriteMS, "origin_trace"},
+		{"origin_response_wait", r.OriginResponseWaitMS, "origin_trace"},
+		{"response_write", r.ResponseWriteMS, "response_delivery"},
+	}
+	a := &model.RequestTimingAnalysis{LongestObserved: []string{}, ShorterObserved: []string{}, Missing: []string{}, NextEvidence: []string{}}
+	var longest int64
+	for _, stage := range stages {
+		longest = max(longest, observedAmount(stage.ms))
+	}
+	for _, stage := range stages {
+		switch {
+		case stage.ms == nil:
+			a.Missing = append(a.Missing, stage.name)
+		case *stage.ms < longest:
+			a.ShorterObserved = append(a.ShorterObserved, stage.name)
+		case longest > 0:
+			a.LongestObserved = append(a.LongestObserved, stage.name)
+			if !slices.Contains(a.NextEvidence, stage.followup) {
+				a.NextEvidence = append(a.NextEvidence, stage.followup)
+			}
+		}
+	}
+	if longest == 0 {
+		a.NextEvidence = append(a.NextEvidence, "request_stage_observations")
+	}
+	return a
 }
 
 func requestEvidenceToken(value string) string {

@@ -63,9 +63,27 @@ func TestDNSRouteDispatchRequiresSafeOverlap(t *testing.T) {
 				row.AnswerPolicy.Availability.OrderedEdgeIDs = []string{"right", "left"}
 				next.QueryViews = append(next.QueryViews, DNSQueryView{Records: []model.EdgeDNSRecord{row}})
 			}
-			got := ""
-			if DeploymentOnlyRouteChange(a, b) {
-				got = DNSRouteHold(owner, old, next)
+			change := EvaluateTransition(a, b)
+			decision := change.WithDNS(owner, "full", old, next)
+			got := decision.HeldEdgeID
+			wire, err := decision.Directive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want == "" && wire != "direct" {
+				t.Fatalf("policy change or infeasible overlap retained a reader: %+v", decision)
+			}
+			if want != "" {
+				if _, err := change.Directive(); err == nil {
+					t.Fatal("unexamined DNS allowed traffic")
+				}
+				if wire != "wait left full" || decision.Reason != DNSAdoptionPending || decision.ObserveDNS(false) != decision {
+					t.Fatalf("missing hold: %+v", decision)
+				}
+				adopted := decision.ObserveDNS(true)
+				if wire, err := adopted.Directive(); err != nil || wire != "direct" || adopted.Reason != DNSAdoptionVerified {
+					t.Fatalf("stalled after verified DNS: %+v", adopted)
+				}
 			}
 			if got != want {
 				t.Fatalf("held %q, want %q", got, want)

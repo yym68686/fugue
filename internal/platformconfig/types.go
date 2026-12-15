@@ -246,6 +246,7 @@ type RuntimeSnapshot struct {
 // traffic policy. Release identity and weights stay in PolicySnapshot;
 // readiness and concrete upstream addresses stay here.
 type ReleaseObservation struct {
+	StatusCode           ReleaseStatusCode               `json:"status_code,omitempty"`
 	OriginBinding        *model.EdgeOriginServiceBinding `json:"origin_binding,omitempty"`
 	ObservedAt           time.Time                       `json:"observed_at"`
 	TenantID             string                          `json:"tenant_id"`
@@ -372,15 +373,7 @@ func compileWithHostedAddressSource(req CompileRequest, hostedSource *HostedAddr
 	if err != nil {
 		return CompileResult{}, err
 	}
-	compiledRoutes, err := ResolveRouteOrigins(intent.Routes, runtimeSnapshot, policy)
-	if err != nil {
-		return CompileResult{}, err
-	}
-	compiledRoutes, err = ApplyRoutePolicyConstraints(compiledRoutes, policy, runtimeSnapshot.CapturedAt)
-	if err != nil {
-		return CompileResult{}, err
-	}
-	compiledRoutes, err = ApplyTrafficPolicyConstraints(compiledRoutes, policy, runtimeSnapshot)
+	compiledRoutes, err := ResolveTrafficRoutes(intent.Routes, policy, runtimeSnapshot)
 	if err != nil {
 		return CompileResult{}, err
 	}
@@ -558,6 +551,9 @@ func compileWithHostedAddressSource(req CompileRequest, hostedSource *HostedAddr
 	intentArtifact := buildArtifact(model.PlatformArtifactKindPlatformIntent, intent.Scope, intent.Generation, intent, map[string]string{"intent_digest": intentDigest}, now)
 	policyArtifact := buildArtifact(model.PlatformArtifactKindPolicySnapshot, policy.Scope, policy.Generation, policy, map[string]string{"policy_digest": policyDigest}, now)
 	routeArtifact := buildArtifact(model.PlatformArtifactKindEdgeRouteBundle, intent.Scope, "route-"+configurationGeneration, routePayload, maps.Clone(metadata), now)
+	if err := recordRouteBlocks(&routeArtifact, compiledRoutes); err != nil {
+		return CompileResult{}, err
+	}
 	if len(runtimeSnapshot.RetainedTrafficPartitions) > 0 {
 		// Metadata is covered by the artifact signature. Keep the established
 		// route/policy payload readable by existing strict consumer decoders.

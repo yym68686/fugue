@@ -15,7 +15,7 @@ import (
 // Only a durable, nonfailed managed deployment operation can explain the exact
 // old-stable/current-image transition. Neither an arbitrary runtime failure nor
 // the presence of a caller-provided fact is permission to preserve a route.
-func managedHandoffOperation(b store.RouteBusinessSnapshot, h platformconfig.ManagedServingHandoff, reason string) (app model.App, completed bool, ok bool) {
+func managedHandoffOperation(b store.RouteBusinessSnapshot, h platformconfig.ManagedServingHandoff, reason platformconfig.ReleaseStatusCode) (app model.App, completed bool, ok bool) {
 	managed := map[string]bool{model.DefaultManagedRuntimeID: true}
 	for _, r := range b.Runtimes {
 		if r.Type == model.RuntimeTypeManagedShared || r.Type == model.RuntimeTypeManagedOwned {
@@ -37,10 +37,10 @@ func managedHandoffOperation(b store.RouteBusinessSnapshot, h platformconfig.Man
 				if op.ID != h.OperationID || op.AppID != app.ID || op.TenantID != app.TenantID {
 					continue
 				}
-				if reason == platformconfig.ManagedHandoffReleaseReason && op.ActiveDeploy() {
+				if reason == platformconfig.DeploymentPending && op.ActiveDeploy() {
 					return app, false, true
 				}
-				if platformconfig.IsManagedHandoffPendingReason(reason) {
+				if reason.Pending() {
 					for _, r := range b.Releases {
 						if r.ID == h.ReleaseID && r.RuntimeID == app.Spec.RuntimeID && op.SyncedStableRelease(p, r) {
 							return app, true, true
@@ -252,7 +252,7 @@ func (s *Server) captureManagedHandoffPartitionsWithSource(ctx context.Context, 
 	}
 	var candidates []candidate
 	for _, r := range p.RuntimeSnapshot.Releases {
-		if r.Status != model.EdgeRouteStatusUnavailable || !platformconfig.IsManagedHandoffPendingReason(r.StatusReason) {
+		if r.Status != model.EdgeRouteStatusUnavailable || !r.HandoffReason().Pending() {
 			continue
 		}
 		for _, a := range b.Apps {
@@ -260,7 +260,7 @@ func (s *Server) captureManagedHandoffPartitionsWithSource(ctx context.Context, 
 				continue
 			}
 			h := platformconfig.ManagedServingHandoff{TenantID: r.TenantID, AppID: r.AppID, ReleaseID: r.ID, OperationID: a.Status.LastOperationID}
-			if app, completed, ok := managedHandoffOperation(b, h, r.StatusReason); ok {
+			if app, completed, ok := managedHandoffOperation(b, h, r.HandoffReason()); ok {
 				candidates = append(candidates, candidate{h, app.Spec.RuntimeID, completed})
 			}
 		}
@@ -341,7 +341,7 @@ func managedHandoffOriginEligible(p platformIntentProjectionResponse, h platform
 		}
 		origin, ok := origins[r.OriginRef]
 		if !ok || !(allowActive && origin.Status == model.EdgeRouteStatusActive ||
-			origin.Status == model.EdgeRouteStatusUnavailable && origin.StatusReason == platformconfig.ManagedHandoffOriginReason) {
+			origin.HandoffReason() == model.OriginImageMismatch) {
 			return false
 		}
 		found = true
@@ -369,10 +369,10 @@ func (s *Server) validateManagedHandoffCompilation(ctx context.Context, compiled
 	if e1 != nil || e2 != nil || json.Unmarshal(iraw, &intent) != nil || json.Unmarshal(praw, &policy) != nil {
 		return nil, fmt.Errorf("managed handoff immutable inputs invalid")
 	}
-	reasons := make(map[string]string, len(compiled.InputSnapshot.Releases))
+	reasons := make(map[string]platformconfig.ReleaseStatusCode, len(compiled.InputSnapshot.Releases))
 	for _, r := range compiled.InputSnapshot.Releases {
 		if r.Status == model.EdgeRouteStatusUnavailable {
-			reasons[r.TenantID+"\x00"+r.AppID+"\x00"+r.ID] = r.StatusReason
+			reasons[r.TenantID+"\x00"+r.AppID+"\x00"+r.ID] = r.HandoffReason()
 		}
 	}
 	for _, h := range facts {

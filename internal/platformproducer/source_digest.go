@@ -14,15 +14,7 @@ import (
 // never sufficient authority for publication.
 func SourceDigest(intent platformconfig.PlatformIntent, policySnapshot platformconfig.PolicySnapshot, snapshot platformconfig.RuntimeSnapshot, authority string) (string, error) {
 	policy := platformconfig.NormalizePolicySnapshot(policySnapshot)
-	routes, err := platformconfig.ResolveRouteOrigins(intent.Routes, snapshot, policy)
-	if err != nil {
-		return "", err
-	}
-	routes, err = platformconfig.ApplyRoutePolicyConstraints(routes, policy, snapshot.CapturedAt)
-	if err != nil {
-		return "", err
-	}
-	routes, err = platformconfig.ApplyTrafficPolicyConstraints(routes, policy, snapshot)
+	routes, err := platformconfig.ResolveTrafficRoutes(intent.Routes, policy, snapshot)
 	if err != nil {
 		return "", err
 	}

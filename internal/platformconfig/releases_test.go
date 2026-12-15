@@ -128,3 +128,61 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 		testkit.Require(t, len(compiledReleaseRoutes(t, compiled)[0].Upstreams) == 0, "release revived disabled or unavailable route")
 	}
 }
+
+func TestTrafficDecisionsSurviveWireCompatibilityAndMessageChanges(t *testing.T) {
+	for _, tc := range []struct {
+		code    RouteBlock
+		release int
+		legacy  string
+	}{
+		{StableReleaseNotReady, 0, legacyStableBlock}, {CandidateUnavailable, 1, legacyCandidateBlock},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			request := releaseCompileFixture()
+			request.Policy.TrafficConstraints[0].UnavailableCandidate = ""
+			request.RuntimeSnapshot.IsolateTrafficAvailability = true
+			request.RuntimeSnapshot.Releases[tc.release].Status = model.EdgeRouteStatusUnavailable
+			result := testkit.Must(Compile(request))(t)
+			artifact := result.RouteArtifact
+			before := testkit.Must(json.Marshal(artifact))(t)
+			read := testkit.Must(TrafficDecisionRoutes(artifact))(t)
+			if read[0].BlockCode != tc.code || read[0].StatusReason != tc.legacy || len(read[0].Upstreams) > 0 {
+				t.Fatalf("incorrect decision: %+v", read)
+			}
+			after := testkit.Must(json.Marshal(artifact))(t)
+			if string(before) != string(after) {
+				t.Fatal("decoding changed signed content")
+			}
+			// v1 consumers see the strict original route rows.
+			if _, err := ProjectRouteArtifact(artifact); err != nil {
+				t.Fatal(err)
+			}
+			row := artifact.Content["routes"].([]any)[0].(map[string]any)
+			if _, added := row["block_code"]; added {
+				t.Fatal("v1 decoder cannot read a new field")
+			}
+			row["status_reason"] = "暂时不可用"
+			if testkit.Must(TrafficDecisionRoutes(artifact))(t)[0].BlockCode != tc.code {
+				t.Fatal("wording changed the decision")
+			}
+			metadata := artifact.Metadata[routeBlocksMetadata]
+			delete(artifact.Metadata, routeBlocksMetadata)
+			if testkit.Must(TrafficDecisionRoutes(artifact))(t)[0].BlockCode != "" {
+				t.Fatal("unknown historical text became authority")
+			}
+			row["status_reason"] = tc.legacy
+			if testkit.Must(TrafficDecisionRoutes(artifact))(t)[0].BlockCode != tc.code {
+				t.Fatal("missing legacy decision")
+			}
+			artifact.Metadata[routeBlocksMetadata] = "{}"
+			if testkit.Must(TrafficDecisionRoutes(artifact))(t)[0].BlockCode != "" {
+				t.Fatal("typed metadata was overridden by old text")
+			}
+			artifact.Metadata[routeBlocksMetadata] = metadata
+			row["tenant_id"] = "changed-owner"
+			if _, err := TrafficDecisionRoutes(artifact); err == nil {
+				t.Fatal("reason replayed against a new owner")
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ type RouteUpstreamFact struct {
 }
 
 type RouteBindingInput struct {
+	OriginCode                  model.OriginStatusCode
 	Hostname                    string
 	PathPrefix                  string
 	RouteKind                   string
@@ -75,6 +76,7 @@ func CompileRouteBinding(input RouteBindingInput) model.EdgeRouteBinding {
 		Streaming:            true,
 		Status:               status,
 		StatusReason:         statusReason,
+		OriginCode:           input.OriginCode,
 		CreatedAt:            input.CreatedAt,
 		UpdatedAt:            input.UpdatedAt,
 	}
@@ -82,6 +84,7 @@ func CompileRouteBinding(input RouteBindingInput) model.EdgeRouteBinding {
 	if err != nil {
 		binding.Status = model.EdgeRouteStatusUnavailable
 		binding.StatusReason = "invalid app edge request body policy"
+		binding.OriginCode = model.OriginUnavailable
 	} else {
 		binding.RequestBodyPolicies = requestBodyPolicies
 	}

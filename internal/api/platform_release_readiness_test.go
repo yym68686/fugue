@@ -246,7 +246,13 @@ func TestReleaseRuntimeReadinessDistinguishesOwnedPreviousEndpoint(t *testing.T)
 			}
 			fact, proof := (&Server{}).observeReleaseRuntimeReadiness(app, r, true, snap, time.Now().UTC())
 			testkit.Require(t, !(proof.Ready || fact.Status != model.EdgeRouteStatusUnavailable), "previous endpoint incorrectly counted toward new release", proof)
-			testkit.Equal(t, strings.HasPrefix(fact.StatusReason, platformconfig.ManagedHandoffPreviousCohortPrefix), (name == "owned previous"))
+			testkit.Equal(t, fact.StatusCode == platformconfig.PreviousCohort, name == "owned previous")
+			if fact.StatusCode == "" {
+				t.Fatal("new unavailable observation had no status code")
+			}
+			old := fact
+			old.StatusCode = ""
+			testkit.Equal(t, old.HandoffReason(), fact.StatusCode)
 		})
 	}
 }

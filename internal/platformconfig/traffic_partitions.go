@@ -112,6 +112,15 @@ func trafficRouteKey(r RouteIntent) string {
 	return r.TenantID + "\x00" + r.AppID + "\x00" + r.Hostname + "\x00" + model.NormalizeAppRoutePathPrefix(r.PathPrefix)
 }
 
+// ValidateRetainedPartition applies the compiler's membership and freshness
+// checks to one proposed partition after resolving all routes once. The full
+// compilation still checks uniqueness, input digest and every retained owner.
+func ValidateRetainedPartition(part RetainedTrafficPartition, routes []CompiledRoute, policy PolicySnapshot, snapshot RuntimeSnapshot) error {
+	snapshot.RetainedTrafficPartitions = []RetainedTrafficPartition{part}
+	_, err := retainedTrafficRoutes(routes, policy, snapshot)
+	return err
+}
+
 func retainedTrafficRoutes(routes []CompiledRoute, policy PolicySnapshot, snapshot RuntimeSnapshot) (map[string]CompiledRoute, error) {
 	out := map[string]CompiledRoute{}
 	if len(snapshot.RetainedTrafficPartitions) > 4096 {

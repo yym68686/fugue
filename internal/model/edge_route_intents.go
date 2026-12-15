@@ -23,6 +23,7 @@ type EdgeRouteIntentSnapshot struct {
 }
 
 type EdgeRouteIntent struct {
+	OriginCode           OriginStatusCode        `json:"-"`
 	Generation           string                  `json:"generation"`
 	Hostname             string                  `json:"hostname"`
 	PathPrefix           string                  `json:"path_prefix,omitempty"`

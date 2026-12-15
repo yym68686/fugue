@@ -28,12 +28,47 @@ type ManagedServingHandoff struct {
 
 func (h ManagedServingHandoff) MatchesPendingRelease(r ReleaseObservation) bool {
 	return r.ID == h.ReleaseID && r.AppID == h.AppID && r.TenantID == h.TenantID &&
-		r.Status == model.EdgeRouteStatusUnavailable && IsManagedHandoffPendingReason(r.StatusReason)
+		r.Status == model.EdgeRouteStatusUnavailable && r.HandoffReason().Pending()
 }
 
-func IsManagedHandoffPendingReason(reason string) bool {
-	return reason == ManagedHandoffReleaseReason || reason == ManagedHandoffEndpointsReason ||
-		strings.HasPrefix(reason, ManagedHandoffPreviousCohortPrefix)
+type ReleaseStatusCode string
+
+const (
+	DeploymentPending  ReleaseStatusCode = "deployment_pending"
+	EndpointsPending   ReleaseStatusCode = "endpoints_pending"
+	PreviousCohort     ReleaseStatusCode = "previous_cohort"
+	ReleaseUnavailable ReleaseStatusCode = "release_unavailable"
+)
+
+func (code ReleaseStatusCode) Pending() bool {
+	switch code {
+	case DeploymentPending, EndpointsPending, PreviousCohort:
+		return true
+	}
+	return false
+}
+
+// HandoffReason decodes snapshots captured before status_code. New facts
+// always carry a code for unavailable releases. A future code never grants
+// a hold through its presentation text.
+func (r ReleaseObservation) HandoffReason() ReleaseStatusCode {
+	if r.Status != model.EdgeRouteStatusUnavailable {
+		return ""
+	}
+	if r.StatusCode != "" {
+		return r.StatusCode
+	}
+	switch r.StatusReason {
+	case ManagedHandoffReleaseReason:
+		return DeploymentPending
+	case ManagedHandoffEndpointsReason:
+		return EndpointsPending
+	}
+	const oldCohort = ManagedHandoffPreviousCohortPrefix + "release endpoint identity differs: field=pod_release_key"
+	if r.StatusReason == oldCohort || strings.HasPrefix(r.StatusReason, oldCohort+" expected=") {
+		return PreviousCohort
+	}
+	return ReleaseUnavailable
 }
 
 func ManagedServingHandoffs(snapshot RuntimeSnapshot) ([]ManagedServingHandoff, error) {
@@ -83,7 +118,7 @@ func ManagedServingHandoffs(snapshot RuntimeSnapshot) ([]ManagedServingHandoff, 
 }
 
 func managedHandoffRetainsOrigin(route CompiledRoute, policy PolicySnapshot, snapshot RuntimeSnapshot) bool {
-	if route.Status != model.EdgeRouteStatusUnavailable || route.StatusReason != ManagedHandoffOriginReason {
+	if route.Status != model.EdgeRouteStatusUnavailable || route.OriginCode != model.OriginImageMismatch {
 		return false
 	}
 	handoffs, err := ManagedServingHandoffs(snapshot)

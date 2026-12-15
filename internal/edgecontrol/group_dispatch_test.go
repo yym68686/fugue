@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
 )
@@ -55,7 +56,10 @@ func TestGroupDispatchFencesFullToGrayReader(t *testing.T) {
 			t.Fatal("malformed directive accepted", value)
 		}
 	}
-	mustNoErr(t, observe("wait edge-us-1 full-id"))
+	pending := platformconfig.RouteTransition{Reason: platformconfig.DNSAdoptionPending, HeldEdgeID: "edge-us-1", PreviousReleaseID: b.ReleaseID}
+	wait := testkit.Must(pending.Directive())(t)
+	testkit.Equal(t, wait, "wait edge-us-1 full-id")
+	mustNoErr(t, observe(wait))
 	next := publish(gray)
 	newETag := strconv.Quote(next.Digest)
 	dir := privateFixtureDir(t)
@@ -97,7 +101,9 @@ func TestGroupDispatchFencesFullToGrayReader(t *testing.T) {
 	if _, err := NewGroupDispatch(state).selectReader(next, "edge-us-1", oldETag, now); err == nil {
 		t.Fatal("restart assumed DNS confirmation")
 	}
-	mustNoErr(t, observe("direct"))
+	direct := testkit.Must(pending.ObserveDNS(true).Directive())(t)
+	testkit.Equal(t, direct, "direct")
+	mustNoErr(t, observe(direct))
 	read(oldETag, 200, newETag)
 	read(newETag, 304, newETag)
 	// A repeated wait after an observed handoff must never send the old body.

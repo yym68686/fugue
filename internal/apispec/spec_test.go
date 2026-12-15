@@ -22,7 +22,8 @@ func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 		name := strings.Split(responseType.Field(i).Tag.Get("json"), ",")[0]
 		testkit.Checkf(t, !(name != "" && name != "-" && schema.Properties[name] == nil), "request explain response field %s is not declared in its strict schema", name)
 	}
-	response := model.RequestExplainResponse{RequestID: "edge_abcd_1234", FailurePlane: "control_plane_observability", OriginEndpointConnectMS: 12, SecretSafe: true, GeneratedAt: time.Now().UTC()}
+	connect, queue := int64(12), int64(0)
+	response := model.RequestExplainResponse{RequestID: "edge_abcd_1234", FailurePlane: "control_plane_observability", OriginEndpointConnectMS: &connect, DispatchWaitMS: &queue, TimingAnalysis: &model.RequestTimingAnalysis{LongestObserved: []string{}, ShorterObserved: []string{}, Missing: []string{"body_read_block"}, NextEvidence: []string{"request_stage_observations"}}, SecretSafe: true, GeneratedAt: time.Now().UTC()}
 	encoded := testkit.Must(json.Marshal(response))(t)
 	var value any
 	testkit.NoErr(t, json.Unmarshal(encoded, &value))

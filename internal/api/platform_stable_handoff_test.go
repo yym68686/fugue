@@ -105,7 +105,7 @@ func TestInPlaceDeployPreservesPositiveArtifactBeforeStableSync(t *testing.T) {
 	now := time.Now().UTC()
 	request.RuntimeSnapshot.CapturedAt = &now
 	request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
-	request.RuntimeSnapshot.Releases[0].StatusReason = inPlaceDeployReadinessReason
+	request.RuntimeSnapshot.Releases[0].StatusReason = platformconfig.ManagedHandoffReleaseReason
 	projection := platformIntentProjectionResponse{Intent: request.Intent, Policy: request.Policy, RuntimeSnapshot: request.RuntimeSnapshot, CapturedAt: now}
 	business := store.RouteBusinessSnapshot{Apps: []model.App{{ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", LastOperationID: "deploy-next"}}}, Operations: []store.RouteBusinessOperation{{ID: "deploy-next", TenantID: "tenant-a", AppID: "app-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}, TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100, UpdatedByType: "user"}}}
 	before, _ := json.Marshal(projection)

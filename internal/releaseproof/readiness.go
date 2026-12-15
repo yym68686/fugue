@@ -4,6 +4,7 @@
 package releaseproof
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -192,8 +193,10 @@ type Readiness struct {
 	Reason               string                `json:"reason,omitempty"`
 }
 
+var errPreviousCohort = errors.New(platformconfig.ManagedHandoffPreviousCohortPrefix)
+
 func Observe(app model.App, release model.AppRelease, stable bool, snapshot Snapshot, observedAt time.Time, equivalent func(model.App, string, string) bool) (platformconfig.ReleaseObservation, Readiness) {
-	fact := platformconfig.ReleaseObservation{ID: release.ID, AppID: release.AppID, TenantID: release.TenantID, RuntimeID: release.RuntimeID, UpstreamURL: release.UpstreamURL, DeploymentGeneration: firstNonEmpty(release.ResolvedImageRef, release.SourceRef), ObservedAt: observedAt, Status: model.EdgeRouteStatusUnavailable}
+	fact := platformconfig.ReleaseObservation{ID: release.ID, AppID: release.AppID, TenantID: release.TenantID, RuntimeID: release.RuntimeID, UpstreamURL: release.UpstreamURL, DeploymentGeneration: firstNonEmpty(release.ResolvedImageRef, release.SourceRef), ObservedAt: observedAt, Status: model.EdgeRouteStatusUnavailable, StatusCode: platformconfig.ReleaseUnavailable}
 	proof := Readiness{ReleaseID: release.ID, Namespace: runtime.NamespaceForTenant(release.TenantID)}
 	fail := func(reason string) (platformconfig.ReleaseObservation, Readiness) {
 		fact.StatusReason = reason
@@ -244,6 +247,7 @@ func Observe(app model.App, release model.AppRelease, stable bool, snapshot Snap
 		return fail("release deployment ownership differs")
 	}
 	if !DeploymentCurrentCohortComplete(deployment) || deployment.Spec.Replicas == nil || !equivalent(app, release.ResolvedImageRef, firstDeploymentContainerImage(deployment)) {
+		fact.StatusCode = platformconfig.DeploymentPending
 		return fail(platformconfig.ManagedHandoffReleaseReason)
 	}
 	serviceKey := NamespacedKey(proof.Namespace, release.ServiceName)
@@ -285,15 +289,20 @@ func Observe(app model.App, release model.AppRelease, stable bool, snapshot Snap
 	}
 	endpointPods, err := observeReleaseEndpointPods(app, release, deployment, service, snapshot, owner, equivalent, canonical)
 	if err != nil {
+		if errors.Is(err, errPreviousCohort) {
+			fact.StatusCode = platformconfig.PreviousCohort
+		}
 		return fail(err.Error())
 	}
 	proof.ReadyEndpoints = len(endpointPods)
 	proof.EndpointPods = endpointPods
 	if proof.ReadyEndpoints < proof.DesiredReplicas {
+		fact.StatusCode = platformconfig.EndpointsPending
 		return fail(platformconfig.ManagedHandoffEndpointsReason)
 	}
 	fact.Status = model.EdgeRouteStatusActive
 	fact.StatusReason = ""
+	fact.StatusCode = ""
 	proof.Ready = true
 	proof.ServicePort = port
 	return fact, proof
@@ -466,7 +475,7 @@ func observeReleaseEndpointPods(app model.App, release model.AppRelease, deploym
 		}
 	}
 	if previousCohort != nil {
-		return nil, fmt.Errorf("%s%w", platformconfig.ManagedHandoffPreviousCohortPrefix, previousCohort)
+		return nil, fmt.Errorf("%w%w", errPreviousCohort, previousCohort)
 	}
 	result := make([]EndpointPodIdentity, 0, len(ready))
 	for uid, pod := range ready {

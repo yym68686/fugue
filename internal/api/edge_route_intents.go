@@ -59,10 +59,17 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusServiceUnavailable, "traffic release recovery state is unavailable; retain the current serving bundle")
 		return
 	} else if found {
+		directive, err := dispatch.Directive()
+		if err != nil {
+			s.logRouteIntentFailure(group, routeSourceError{reason: "dispatch", cause: err})
+			httpx.WriteError(w, http.StatusServiceUnavailable, "route transition unconfirmed")
+			return
+		}
 		w.Header().Set("ETag", edgeRouteBundleETag(snapshot.Generation))
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Fugue-Route-Intent-Source", "traffic-release")
-		w.Header().Set("X-Fugue-Route-Dispatch", dispatch)
+		w.Header().Set("X-Fugue-Route-Dispatch", directive)
+		w.Header().Set("X-Fugue-Route-Dispatch-Reason", string(dispatch.Reason))
 		w.Header().Set("X-Fugue-Route-Intent-Generation", snapshot.Generation)
 		// A promotion can change the release binding without changing the route generation.
 		httpx.WriteJSON(w, http.StatusOK, snapshot)
@@ -351,7 +358,7 @@ func edgeRouteIntentFromBinding(binding model.EdgeRouteBinding, policy model.Edg
 		Upstreams: append([]model.EdgeRouteUpstream(nil), binding.Upstreams...), ServicePort: binding.ServicePort, TLSPolicy: binding.TLSPolicy,
 		CachePolicyID: binding.CachePolicyID, CacheNamespace: binding.CacheNamespace, DeploymentGeneration: binding.DeploymentGeneration,
 		RequestBodyPolicies: model.CloneEdgeRequestBodyPolicies(binding.RequestBodyPolicies), Streaming: binding.Streaming,
-		OriginStatus: binding.Status, OriginStatusReason: binding.StatusReason,
+		OriginStatus: binding.Status, OriginStatusReason: binding.StatusReason, OriginCode: binding.OriginCode,
 	}
 	if policyMatches {
 		intent.ExcludedEdgeIDs = normalizeEdgeRouteExclusionIDs(policy.ExcludedEdgeIDs)

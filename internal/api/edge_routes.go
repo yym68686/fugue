@@ -87,7 +87,7 @@ func (s *Server) edgeRouteBindingInputWithCaptureAt(ctx context.Context, app mod
 	runtimeID := appproxy.RuntimeID(app)
 	runtimeObj, runtimeFound := runtimeByID[runtimeID]
 	edgeGroupID := derivedEdgeGroupIDForRuntime(runtimeObj, runtimeFound, runtimeNodeLabelsByID[runtimeID])
-	status, reason := edgeRouteStatusAt(app, runtimeID, runtimeFound, now)
+	status, reason, code := edgeOriginStatus(app, runtimeID, runtimeFound, now)
 	if servicePort <= 0 {
 		servicePort = edgeServicePortForApp(app)
 	}
@@ -102,6 +102,7 @@ func (s *Server) edgeRouteBindingInputWithCaptureAt(ctx context.Context, app mod
 		RuntimeEdgeGroupID:          edgeGroupID,
 		Status:                      status,
 		StatusReason:                reason,
+		OriginCode:                  code,
 		Upstream:                    trafficepoch.RouteUpstreamFact(upstream),
 		ServicePort:                 servicePort,
 		TLSPolicy:                   tlsPolicy,
@@ -196,15 +197,28 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 }
 
 func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now time.Time) (string, string) {
+	status, reason, _ := edgeOriginStatus(app, runtimeID, runtimeFound, now)
+	return status, reason
+}
+
+func originInvariantViolation(violations []string) (string, string, model.OriginStatusCode) {
+	code := model.OriginUnavailable
+	if len(violations) == 1 && violations[0] == "current_image_mismatch" {
+		code = model.OriginImageMismatch
+	}
+	return model.EdgeRouteStatusUnavailable, "runtime invariant violation: " + strings.Join(violations, ", "), code
+}
+
+func edgeOriginStatus(app model.App, runtimeID string, runtimeFound bool, now time.Time) (string, string, model.OriginStatusCode) {
 	now = now.UTC()
 	if observed := app.ObservedStatus; observed != nil {
 		switch {
 		case observed.Reason == runtime.AppObservationReasonRuntimeControlUnknown:
-			return model.EdgeRouteStatusUnavailable, observed.Message
+			return model.EdgeRouteStatusUnavailable, observed.Message, ""
 		case observed.Phase == "pausing" || observed.Phase == "paused_for_billing" ||
 			observed.Phase == "pausing_for_access" || observed.Phase == "paused_for_access" ||
 			observed.Phase == "stopping" || observed.Phase == "stop_blocked":
-			return model.EdgeRouteStatusDisabled, observed.Message
+			return model.EdgeRouteStatusDisabled, observed.Message, ""
 		}
 	}
 	// An authoritative runtime absence belongs to observed state and must win
@@ -215,69 +229,69 @@ func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now t
 		// Ready message. Exact handoff classification consumes this reason while
 		// the origin itself remains unavailable.
 		if len(observed.InvariantViolations) > 0 {
-			return model.EdgeRouteStatusUnavailable, "runtime invariant violation: " + strings.Join(observed.InvariantViolations, ", ")
+			return originInvariantViolation(observed.InvariantViolations)
 		}
-		return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
+		return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app)), ""
 	}
 	switch {
 	case app.Spec.Replicas == 0:
-		return model.EdgeRouteStatusDisabled, "desired replicas is 0"
+		return model.EdgeRouteStatusDisabled, "desired replicas is 0", ""
 	case strings.TrimSpace(runtimeID) == "":
-		return model.EdgeRouteStatusRuntimeMissing, "app has no runtime id"
+		return model.EdgeRouteStatusRuntimeMissing, "app has no runtime id", ""
 	case !runtimeFound:
-		return model.EdgeRouteStatusRuntimeMissing, "runtime not found"
+		return model.EdgeRouteStatusRuntimeMissing, "runtime not found", ""
 	case appUsesKnownNonHTTPRouteProtocol(app):
-		return model.EdgeRouteStatusUnavailable, "app source exposes a non-HTTP service protocol"
+		return model.EdgeRouteStatusUnavailable, "app source exposes a non-HTTP service protocol", ""
 	default:
 		if observed := app.ObservedStatus; observed != nil {
 			if edgeRouteServingDuringRollout(app, now) {
-				return model.EdgeRouteStatusActive, "deployment progressing; verified serving endpoints remain available"
+				return model.EdgeRouteStatusActive, "deployment progressing; verified serving endpoints remain available", ""
 			}
 			if observed.Phase != "unknown" && !appobservation.StatusFresh(observed, now) {
-				return model.EdgeRouteStatusUnavailable, "runtime observation is stale"
+				return model.EdgeRouteStatusUnavailable, "runtime observation is stale", ""
 			}
 			// A stale envelope must never be advertised as a healthy deployed
 			// route. The only availability-preserving exception is the explicit
 			// unknown/LKG branch below, which is guarded by the durable failed-op
 			// check and does not claim a fresh deployment.
 			if observed.Phase == "deployed" && (!observed.Fresh || strings.TrimSpace(observed.ClusterID) == "" || observed.Generation <= 0 || observed.ObservedGeneration < observed.Generation) {
-				return model.EdgeRouteStatusUnavailable, "deployed status lacks fresh cluster/generation evidence"
+				return model.EdgeRouteStatusUnavailable, "deployed status lacks fresh cluster/generation evidence", ""
 			}
 			if len(observed.InvariantViolations) > 0 {
-				return model.EdgeRouteStatusUnavailable, "runtime invariant violation: " + strings.Join(observed.InvariantViolations, ", ")
+				return originInvariantViolation(observed.InvariantViolations)
 			}
 			if observed.RuntimeObjectPresent != nil && !*observed.RuntimeObjectPresent {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "managed app runtime object not found")
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "managed app runtime object not found"), ""
 			}
 			if observed.NamespacePresent != nil && !*observed.NamespacePresent {
-				return model.EdgeRouteStatusUnavailable, "app namespace is unavailable"
+				return model.EdgeRouteStatusUnavailable, "app namespace is unavailable", ""
 			}
 			if observed.ServicePresent != nil && !*observed.ServicePresent {
-				return model.EdgeRouteStatusUnavailable, "app service is unavailable"
+				return model.EdgeRouteStatusUnavailable, "app service is unavailable", ""
 			}
 			if observed.EndpointPresent != nil && !*observed.EndpointPresent {
-				return model.EdgeRouteStatusUnavailable, "app endpoint is unavailable"
+				return model.EdgeRouteStatusUnavailable, "app endpoint is unavailable", ""
 			}
 			if observed.EndpointReady != nil && !*observed.EndpointReady {
-				return model.EdgeRouteStatusUnavailable, "app endpoint has no ready addresses"
+				return model.EdgeRouteStatusUnavailable, "app endpoint has no ready addresses", ""
 			}
 			if observed.PhysicalReplicas != nil && *observed.PhysicalReplicas == 0 {
-				return model.EdgeRouteStatusUnavailable, "app has no physical ready replicas"
+				return model.EdgeRouteStatusUnavailable, "app has no physical ready replicas", ""
 			}
 			if observed.ImagePresent != nil && !*observed.ImagePresent {
-				return model.EdgeRouteStatusUnavailable, "current app image is unavailable"
+				return model.EdgeRouteStatusUnavailable, "current app image is unavailable", ""
 			}
 			if observed.Phase == "deployed" && strings.TrimSpace(app.Spec.Image) != "" && observed.ImagePresent == nil {
-				return model.EdgeRouteStatusUnavailable, "current image evidence is unavailable"
+				return model.EdgeRouteStatusUnavailable, "current image evidence is unavailable", ""
 			}
 			if observed.Phase == "deployed" &&
 				(app.Route != nil || model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec)) &&
 				(observed.EndpointPresent == nil || observed.EndpointReady == nil) {
-				return model.EdgeRouteStatusUnavailable, "endpoint evidence is unavailable"
+				return model.EdgeRouteStatusUnavailable, "endpoint evidence is unavailable", ""
 			}
 			switch observed.Phase {
 			case "unavailable":
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app)), ""
 			case "unknown":
 				// A failed operation invalidates the durable replica count.  In
 				// that case the edge must remain unavailable until the shared
@@ -286,26 +300,26 @@ func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now t
 				// serving behavior during a temporary observer outage; Console and
 				// the CLI still remain non-green because they require fresh proof.
 				if app.StoredStatus != nil && app.StoredStatus.CurrentReplicas > 0 && !model.AppHasCurrentFailedOperation(app.Status) {
-					return model.EdgeRouteStatusActive, "live runtime observation unknown; serving last-known-good"
+					return model.EdgeRouteStatusActive, "live runtime observation unknown; serving last-known-good", ""
 				}
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "live runtime observation is unknown")
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "live runtime observation is unknown"), ""
 			}
 			if observed.ReadyReplicas != nil && *observed.ReadyReplicas < app.Spec.Replicas {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app)), ""
 			}
 			if observed.Phase == "deployed" && !appobservation.ReadyForServing(app, now) {
-				return model.EdgeRouteStatusUnavailable, "deployed status lacks complete serving evidence"
+				return model.EdgeRouteStatusUnavailable, "deployed status lacks complete serving evidence", ""
 			}
-			return model.EdgeRouteStatusActive, ""
+			return model.EdgeRouteStatusActive, "", ""
 		}
 		// A temporary observer outage may use an existing last-known-good route,
 		// but never after a failed operation.  The frontend/CLI green gate still
 		// requires a fresh observed-status envelope, so this is availability
 		// preservation rather than a deployed claim.
 		if !model.AppHasCurrentFailedOperation(app.Status) && app.Status.CurrentReplicas > 0 {
-			return model.EdgeRouteStatusActive, "live runtime observation unavailable; serving last-known-good"
+			return model.EdgeRouteStatusActive, "live runtime observation unavailable; serving last-known-good", ""
 		}
-		return model.EdgeRouteStatusUnavailable, "live runtime observation is unavailable"
+		return model.EdgeRouteStatusUnavailable, "live runtime observation is unavailable", ""
 	}
 }
 

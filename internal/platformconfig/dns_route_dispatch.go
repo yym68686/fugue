@@ -1,25 +1,72 @@
 package platformconfig
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 
 	"fugue/internal/model"
 )
 
-// DNSRouteHold returns a single reader to keep on its own verified full
-// publication. Only ordinary deployment and service handoffs qualify. Never
-// hold a withdrawal, ownership change, route policy change or reallocation.
-// This decides order only. Actual DNS convergence still requires live proofs.
-func DNSRouteHold(group string, old, next DNSArtifactPayload) string {
+// RouteTransition governs delivery order only. It grants no new serving
+// authority and never renews an old publication. The reason is diagnostic.
+// Only a deployment with a feasible, independent quorum may hold a reader.
+type RouteTransition struct {
+	Reason            DispatchReason
+	HeldEdgeID        string
+	PreviousReleaseID string
+}
+
+type DispatchReason string
+
+const (
+	OutsideStagedRollout         DispatchReason = "outside_staged_rollout"
+	NoDistinctPredecessor        DispatchReason = "no_distinct_predecessor"
+	BoundedPublication           DispatchReason = "bounded_publication"
+	UnchangedRoutes              DispatchReason = "unchanged_routes"
+	AuthorityOrPolicyChanged     DispatchReason = "authority_or_policy_changed"
+	DeploymentReplacement        DispatchReason = "deployment_replacement"
+	DNSPlanIneligible            DispatchReason = "dns_plan_ineligible"
+	DNSPoolChanged               DispatchReason = "dns_pool_changed"
+	NoCommonReader               DispatchReason = "no_common_reader"
+	PredecessorQuorumUnavailable DispatchReason = "predecessor_quorum_unavailable"
+	SuccessorQuorumUnavailable   DispatchReason = "successor_quorum_unavailable"
+	DNSAdoptionPending           DispatchReason = "dns_adoption_pending"
+	DNSAdoptionVerified          DispatchReason = "dns_adoption_verified"
+)
+
+// Directive is the existing v1 wire contract. Intermediate or unknown
+// decisions must not degrade into an instruction to advance every reader.
+func (t RouteTransition) Directive() (string, error) {
+	switch t.Reason {
+	case DNSAdoptionPending:
+		if t.HeldEdgeID != "" && t.PreviousReleaseID != "" {
+			return "wait " + t.HeldEdgeID + " " + t.PreviousReleaseID, nil
+		}
+	case OutsideStagedRollout, NoDistinctPredecessor, BoundedPublication, UnchangedRoutes,
+		AuthorityOrPolicyChanged, DNSPlanIneligible, DNSPoolChanged, NoCommonReader,
+		PredecessorQuorumUnavailable, SuccessorQuorumUnavailable, DNSAdoptionVerified:
+		if t.HeldEdgeID == "" && t.PreviousReleaseID == "" {
+			return "direct", nil
+		}
+	}
+	return "", errors.New("incomplete route transition")
+}
+
+// WithDNS checks the already verified publications. Keep the cheap route
+// comparison separate so renewals do not need DNS payloads or live probes.
+func (t RouteTransition) WithDNS(group, prior string, old, next DNSArtifactPayload) RouteTransition {
+	if t.Reason != DeploymentReplacement {
+		return t
+	}
 	if old.ReadinessPlan == nil || next.ReadinessPlan == nil ||
 		old.Policy.PublicationRole != "" || next.Policy.PublicationRole != "" || old.CellDNSSource != nil || next.CellDNSSource != nil {
-		return ""
+		return RouteTransition{Reason: DNSPlanIneligible}
 	}
 	// Pool changes have their own transition semantics. In particular a
 	// removed address must never be kept serving by the deployment path.
 	if !reflect.DeepEqual(old.Policy.DNSQueryPolicy, next.Policy.DNSQueryPolicy) || len(old.ReadinessPlan.Records) != len(next.ReadinessPlan.Records) {
-		return ""
+		return RouteTransition{Reason: DNSPoolChanged}
 	}
 	previous := make(map[string]DNSReadinessRecord, len(old.ReadinessPlan.Records))
 	for _, r := range old.ReadinessPlan.Records {
@@ -29,13 +76,13 @@ func DNSRouteHold(group string, old, next DNSArtifactPayload) string {
 	for _, r := range next.ReadinessPlan.Records {
 		prior, ok := previous[r.Hostname]
 		if !ok || len(prior.Targets) != len(r.Targets) {
-			return ""
+			return RouteTransition{Reason: DNSPoolChanged}
 		}
 		for i, target := range r.Targets {
 			oldTarget := prior.Targets[i]
 			oldTarget.ProbeIDs = target.ProbeIDs
 			if !reflect.DeepEqual(oldTarget, target) {
-				return ""
+				return RouteTransition{Reason: DNSPoolChanged}
 			}
 		}
 		if !reflect.DeepEqual(prior.Targets, r.Targets) {
@@ -59,7 +106,7 @@ func DNSRouteHold(group string, old, next DNSArtifactPayload) string {
 						continue
 					}
 					if c.EdgeGroupID != group {
-						return ""
+						return RouteTransition{Reason: NoCommonReader}
 					}
 					id = edge
 					break
@@ -69,26 +116,26 @@ func DNSRouteHold(group string, old, next DNSArtifactPayload) string {
 				}
 			}
 			if id == "" {
-				return ""
+				return RouteTransition{Reason: NoCommonReader}
 			}
 			if held != "" && held != id {
-				return ""
+				return RouteTransition{Reason: NoCommonReader}
 			}
 			if !DNSReadinessQuorum(previous[row.Name], func(t DNSReadinessTarget) bool { return t.EdgeID == id }) {
-				return ""
+				return RouteTransition{Reason: PredecessorQuorumUnavailable}
 			}
 			held = id
 		}
 	}
 	if held == "" {
-		return ""
+		return RouteTransition{Reason: NoCommonReader}
 	}
 	// The immutable expected set includes every worker. Waiting on all of it
 	// before letting the held worker advance would deadlock. Check that even
 	// unrelated DNS records can converge without that reader.
 	for _, r := range next.ReadinessPlan.Records {
 		if !DNSReadinessQuorum(r, func(t DNSReadinessTarget) bool { return t.EdgeID != held }) {
-			return ""
+			return RouteTransition{Reason: SuccessorQuorumUnavailable}
 		}
 	}
 	for _, view := range next.QueryViews {
@@ -99,11 +146,20 @@ func DNSRouteHold(group string, old, next DNSArtifactPayload) string {
 			if !slices.ContainsFunc(row.Candidates, func(c model.EdgeDNSAnswerCandidate) bool {
 				return c.EdgeID != held && dispatchCandidate(row.AnswerPolicy, c)
 			}) {
-				return ""
+				return RouteTransition{Reason: SuccessorQuorumUnavailable}
 			}
 		}
 	}
-	return held
+	return RouteTransition{Reason: DNSAdoptionPending, HeldEdgeID: held, PreviousReleaseID: prior}
+}
+
+// ObserveDNS only releases the hold on positive evidence from the exact
+// required DNS set. Waiting for every Worker would include the held reader.
+func (t RouteTransition) ObserveDNS(converged bool) RouteTransition {
+	if t.Reason == DNSAdoptionPending && converged {
+		return RouteTransition{Reason: DNSAdoptionVerified}
+	}
+	return t
 }
 
 // A signed availability fallback can serve outside the current quality
@@ -131,11 +187,11 @@ func dnsTargetAddress(c model.EdgeDNSAnswerCandidate, family string, record DNSR
 	})
 }
 
-// DeploymentOnlyRouteChange restricts staged delivery to active, stable
+// EvaluateTransition restricts staged delivery to active, stable
 // application replacements with unchanged ownership and traffic policy.
-func DeploymentOnlyRouteChange(before, after model.EdgeRouteIntentSnapshot) bool {
+func EvaluateTransition(before, after model.EdgeRouteIntentSnapshot) RouteTransition {
 	if len(before.Routes) != len(after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
-		return false
+		return RouteTransition{Reason: AuthorityOrPolicyChanged}
 	}
 	changed := false
 	for i, a := range before.Routes {
@@ -143,22 +199,25 @@ func DeploymentOnlyRouteChange(before, after model.EdgeRouteIntentSnapshot) bool
 		a.Generation, a.DeploymentGeneration, a.CacheNamespace = b.Generation, b.DeploymentGeneration, b.CacheNamespace
 		if !reflect.DeepEqual(a.Upstreams, b.Upstreams) {
 			if a.TenantID == "" || a.AppID == "" || !model.EdgeRoutePolicyAllowsTraffic(a.RoutePolicy) || a.OriginStatus != model.EdgeRouteStatusActive || len(a.Upstreams) != 1 || len(b.Upstreams) != 1 {
-				return false
+				return RouteTransition{Reason: AuthorityOrPolicyChanged}
 			}
 			old, next := a.Upstreams[0], b.Upstreams[0]
 			if old.Status != model.EdgeRouteStatusActive || old.Role != model.AppReleaseRoleStable || old.ReleaseID == "" || next.ReleaseID == "" || old.UpstreamURL == "" || next.UpstreamURL == "" {
-				return false
+				return RouteTransition{Reason: AuthorityOrPolicyChanged}
 			}
 			old.ReleaseID, old.DeploymentGeneration, old.UpstreamURL = next.ReleaseID, next.DeploymentGeneration, next.UpstreamURL
 			if !reflect.DeepEqual(old, next) {
-				return false
+				return RouteTransition{Reason: AuthorityOrPolicyChanged}
 			}
 			a.Upstreams = b.Upstreams
 			changed = true
 		}
 		if !reflect.DeepEqual(a, b) {
-			return false
+			return RouteTransition{Reason: AuthorityOrPolicyChanged}
 		}
 	}
-	return changed
+	if changed {
+		return RouteTransition{Reason: DeploymentReplacement}
+	}
+	return RouteTransition{Reason: UnchangedRoutes}
 }

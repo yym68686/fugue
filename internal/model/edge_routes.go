@@ -240,7 +240,16 @@ type EdgeRouteBundle struct {
 	CachePolicies      []CachePolicy           `json:"cache_policies,omitempty"`
 }
 
+type OriginStatusCode string
+
+const (
+	OriginImageMismatch OriginStatusCode = "current_image_mismatch"
+	OriginUnavailable   OriginStatusCode = "origin_unavailable"
+)
+
 type EdgeRouteBinding struct {
+	// Capture-only evidence. Published v1 bindings retain their wire format.
+	OriginCode           OriginStatusCode        `json:"-"`
 	Hostname             string                  `json:"hostname"`
 	PathPrefix           string                  `json:"path_prefix,omitempty"`
 	RouteKind            string                  `json:"route_kind"`

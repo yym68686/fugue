@@ -95,7 +95,7 @@ func (s *Server) captureReleaseRuntimeReadinessWithIssuer(ctx context.Context, p
 				return fmt.Errorf("reserve managed origin service lease: %w", err)
 			}
 		}
-		if isStable && !proof.Ready && platformconfig.IsManagedHandoffPendingReason(proof.Reason) {
+		if isStable && !proof.Ready && fact.HandoffReason().Pending() {
 			handoffs = append(handoffs, routeServingIdentity(app, release.ID))
 		}
 		facts[i] = fact
@@ -185,15 +185,7 @@ func projectReadyReleaseOrigins(projection *platformIntentProjectionResponse, pr
 	for _, proof := range proofs {
 		ready[proof.ReleaseID] = proof.Ready
 	}
-	routes := make([]platformconfig.CompiledRoute, 0, len(projection.Intent.Routes))
-	for _, route := range projection.Intent.Routes {
-		routes = append(routes, platformconfig.CompiledRoute{RouteIntent: route})
-	}
-	routes, err := platformconfig.ApplyRoutePolicyConstraints(routes, projection.Policy, projection.RuntimeSnapshot.CapturedAt)
-	if err != nil {
-		return err
-	}
-	routes, err = platformconfig.ApplyTrafficPolicyConstraints(routes, projection.Policy, projection.RuntimeSnapshot)
+	routes, err := platformconfig.ResolveReleaseTargets(projection.Intent.Routes, projection.Policy, projection.RuntimeSnapshot)
 	if err != nil {
 		return err
 	}
@@ -223,6 +215,7 @@ func projectReadyReleaseOrigins(projection *platformIntentProjectionResponse, pr
 			origin.ObservedAt = at
 			origin.Status = model.EdgeRouteStatusActive
 			origin.StatusReason = ""
+			origin.StatusCode = ""
 		}
 	}
 	return nil

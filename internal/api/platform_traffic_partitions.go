@@ -167,24 +167,23 @@ func (s *Server) captureRetainedTrafficPartitionsWithSource(ctx context.Context,
 			unavailable[key] = append(unavailable[key], r)
 		}
 	}
-	routes := make([]platformconfig.CompiledRoute, 0, len(p.Intent.Routes))
-	for _, r := range p.Intent.Routes {
-		routes = append(routes, platformconfig.CompiledRoute{RouteIntent: r})
-	}
-	routes, err := platformconfig.ApplyRoutePolicyConstraints(routes, p.Policy, p.RuntimeSnapshot.CapturedAt)
-	if err != nil {
-		return // The strict readiness projection reports malformed authority.
-	}
-	routes, err = platformconfig.ApplyTrafficPolicyConstraints(routes, p.Policy, p.RuntimeSnapshot)
-	if err != nil {
+	if len(unavailable) == 0 {
 		return
 	}
+	routes, err := platformconfig.ResolveTrafficRoutes(p.Intent.Routes, p.Policy, p.RuntimeSnapshot)
+	if err != nil {
+		return
+	} // Strict compilation reports malformed evidence.
+	byOwner := map[string][]platformconfig.CompiledRoute{}
 	for _, r := range routes {
-		if strings.HasPrefix(r.StatusReason, "application traffic partition pending:") {
-			key := r.TenantID + "\x00" + r.AppID
-			if fact, ok := unavailable[key]; ok {
-				bad[key] = fact
-			}
+		key := r.TenantID + "\x00" + r.AppID
+		facts, ok := unavailable[key]
+		if !ok {
+			continue
+		}
+		byOwner[key] = append(byOwner[key], r)
+		if r.BlockCode != "" {
+			bad[key] = facts
 		}
 	}
 	if len(bad) == 0 {
@@ -216,16 +215,7 @@ func (s *Server) captureRetainedTrafficPartitionsWithSource(ctx context.Context,
 			expires := source.expiry(r.TenantID, r.AppID)
 			if err == nil && currentErr == nil && before == after && expires.After(minimumExpiry) {
 				part := platformconfig.RetainedTrafficPartition{AppID: r.AppID, TenantID: r.TenantID, InputDigest: after, Source: model.PlatformPublicationPrecondition{ArtifactID: source.parent.ID, ContentHash: source.parent.ContentHash, ReleaseID: source.release.ID, FencingToken: source.release.FencingToken}, RouteArtifactID: source.route.ID, RouteArtifactDigest: source.route.ContentHash, ObservedAt: p.CapturedAt, ExpiresAt: expires, Routes: platformconfig.NormalizeTrafficPartitionRoutes(source.routes[key])}
-				trial := p.RuntimeSnapshot
-				trial.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{part}
-				routes, err := platformconfig.ResolveRouteOrigins(p.Intent.Routes, trial, p.Policy)
-				if err == nil {
-					routes, err = platformconfig.ApplyRoutePolicyConstraints(routes, p.Policy, trial.CapturedAt)
-				}
-				if err == nil {
-					_, err = platformconfig.ApplyTrafficPolicyConstraints(routes, p.Policy, trial)
-				}
-				if err == nil {
+				if platformconfig.ValidateRetainedPartition(part, byOwner[key], p.Policy, p.RuntimeSnapshot) == nil {
 					p.RuntimeSnapshot.RetainedTrafficPartitions = append(p.RuntimeSnapshot.RetainedTrafficPartitions, part)
 					issue.Code = "traffic_partition_retained"
 				}

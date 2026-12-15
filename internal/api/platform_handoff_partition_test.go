@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"reflect"
@@ -28,7 +29,7 @@ func handoffPartitionFixture(t *testing.T) (*Server, platformIntentProjectionRes
 	r.RuntimeSnapshot.CapturedAt = &now
 	r.Intent.Generation, r.Policy.Generation = "intent-new", "policy-new"
 	r.Intent.Routes[0].DeploymentGeneration, r.Intent.Routes[0].CacheNamespace = "deploy-next", "app-a_deploy-next"
-	r.RuntimeSnapshot.Releases[0].Status, r.RuntimeSnapshot.Releases[0].StatusReason = model.EdgeRouteStatusUnavailable, inPlaceDeployReadinessReason
+	r.RuntimeSnapshot.Releases[0].Status, r.RuntimeSnapshot.Releases[0].StatusReason = model.EdgeRouteStatusUnavailable, platformconfig.ManagedHandoffReleaseReason
 	// The runtime observer can publish deployed/Ready presentation state before
 	// the operation commits its image/stable release. Route projection must keep
 	// the independent invariant instead of that reassuring controller message.
@@ -108,6 +109,12 @@ VALUES ($1,$2,$3,$4,$5,'managed','system','handoff-fixture',now(),now(),$6)`, op
 func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *testing.T) {
 	s, p, b, _ := handoffPartitionFixture(t)
 	ctx := context.Background()
+	// The typed producer may translate its diagnostics. Older captures in
+	// the boundary tests below lack status_code and still have to replay.
+	p.RuntimeSnapshot.Releases[0].StatusCode = platformconfig.DeploymentPending
+	p.RuntimeSnapshot.Releases[0].StatusReason = "waiting for the replacement generation"
+	p.RuntimeSnapshot.Origins[0].StatusCode = model.OriginImageMismatch
+	p.RuntimeSnapshot.Origins[0].StatusReason = "different image"
 	before, _ := json.Marshal(p)
 	mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
 	s.captureManagedHandoffPartitions(ctx, &p, b)
@@ -166,6 +173,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	next.RuntimeSnapshot.Releases[0].ID = "release-next"
 	next.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusActive
 	next.RuntimeSnapshot.Releases[0].StatusReason = ""
+	next.RuntimeSnapshot.Releases[0].StatusCode = ""
 	next.Policy.TrafficConstraints[0].StableReleaseID = "release-next"
 	testkit.NoErr(t, projectReadyReleaseOrigins(&next, []releaseRuntimeReadiness{{ReleaseID: "release-next", Ready: true}}))
 	ready := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: next.Intent, Policy: next.Policy, RuntimeSnapshot: next.RuntimeSnapshot}))(t)
@@ -179,7 +187,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 	s, base, b, _ := handoffPartitionFixture(t)
 	raw, _ := json.Marshal(base)
-	for _, scenario := range []string{"disabled", "maintenance", "upstream", "cache policy", "custom cache namespace", "wrong operation epoch", "runtime", "tenant", "tls", "weights", "stable selection", "no operation", "missing lifecycle", "wrong operation app", "wrong operation tenant", "not deployment", "finished", "canceled", "operation failed", "failed", "unmanaged", "expired", "insufficient budget", "other origin failure", "other release failure", "ready"} {
+	for _, scenario := range []string{"disabled", "maintenance", "upstream", "cache policy", "custom cache namespace", "wrong operation epoch", "runtime", "tenant", "tls", "weights", "stable selection", "no operation", "missing lifecycle", "wrong operation app", "wrong operation tenant", "not deployment", "finished", "canceled", "operation failed", "failed", "unmanaged", "expired", "insufficient budget", "other origin failure", "other release failure", "unknown release code", "unknown origin code", "ready"} {
 		t.Run(scenario, func(t *testing.T) {
 			var p platformIntentProjectionResponse
 			_ = json.Unmarshal(raw, &p)
@@ -235,6 +243,10 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 				p.CapturedAt = p.CapturedAt.Add(2 * time.Hour)
 			case "insufficient budget":
 				budget = 2 * time.Hour
+			case "unknown release code":
+				p.RuntimeSnapshot.Releases[0].StatusCode = "future_failure"
+			case "unknown origin code":
+				p.RuntimeSnapshot.Origins[0].StatusCode = "future_failure"
 			case "other release failure":
 				p.RuntimeSnapshot.Releases[0].StatusReason = "release service ownership differs"
 			case "ready":
@@ -243,7 +255,7 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 				p.RuntimeSnapshot.Origins[0].StatusReason = "origin independently unavailable"
 			}
 			s.captureManagedHandoffPartitions(context.Background(), &p, business, budget)
-			if scenario == "other origin failure" {
+			if scenario == "other origin failure" || scenario == "unknown origin code" {
 				compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 				var routes []platformconfig.CompiledRoute
 				data, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
@@ -303,6 +315,28 @@ func TestManagedHandoffAdmissionRechecksDurableOperationAndExactSource(t *testin
 			if e := s.validateRetainedTrafficCompilation(context.Background(), copy); e == nil {
 				t.Fatal("untrusted handoff admitted", scenario)
 			}
+		})
+	}
+}
+
+func TestOriginInvariantDecisionUsesObservedViolationOnly(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name       string
+		violations []string
+		reason     string
+		want       model.OriginStatusCode
+	}{
+		{"image mismatch", []string{"current_image_mismatch"}, "", model.OriginImageMismatch},
+		{"independent failure", []string{"current_image_mismatch", "missing_service"}, "", model.OriginUnavailable},
+		{"same text in a message", nil, "", ""},
+		{"runtime control unknown", []string{"current_image_mismatch"}, runtime.AppObservationReasonRuntimeControlUnknown, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := model.App{ObservedStatus: &model.AppObservedStatus{Phase: "unavailable", Reason: tc.reason, InvariantViolations: tc.violations, Message: platformconfig.ManagedHandoffOriginReason}}
+			status, _, code := edgeOriginStatus(app, model.DefaultManagedRuntimeID, true, now)
+			testkit.Equal(t, status, model.EdgeRouteStatusUnavailable)
+			testkit.Equal(t, code, tc.want)
 		})
 	}
 }

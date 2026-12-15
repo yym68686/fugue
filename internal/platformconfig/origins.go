@@ -10,14 +10,30 @@ import (
 
 // OriginObservation is a fixed runtime fact, never a serving configuration.
 type OriginObservation struct {
-	Ref                string    `json:"ref"`
-	ObservedAt         time.Time `json:"observed_at"`
-	Status             string    `json:"status"`
-	StatusReason       string    `json:"status_reason,omitempty"`
-	RuntimeID          string    `json:"runtime_id,omitempty"`
-	RuntimeType        string    `json:"runtime_type,omitempty"`
-	RuntimeEdgeGroupID string    `json:"runtime_edge_group_id,omitempty"`
-	RuntimeClusterNode string    `json:"runtime_cluster_node,omitempty"`
+	StatusCode         model.OriginStatusCode `json:"status_code,omitempty"`
+	Ref                string                 `json:"ref"`
+	ObservedAt         time.Time              `json:"observed_at"`
+	Status             string                 `json:"status"`
+	StatusReason       string                 `json:"status_reason,omitempty"`
+	RuntimeID          string                 `json:"runtime_id,omitempty"`
+	RuntimeType        string                 `json:"runtime_type,omitempty"`
+	RuntimeEdgeGroupID string                 `json:"runtime_edge_group_id,omitempty"`
+	RuntimeClusterNode string                 `json:"runtime_cluster_node,omitempty"`
+}
+
+// HandoffReason supports observations signed before status_code was added.
+// An unavailable origin with multiple failed invariants cannot be retained.
+func (o OriginObservation) HandoffReason() model.OriginStatusCode {
+	if o.Status != model.EdgeRouteStatusUnavailable {
+		return ""
+	}
+	if o.StatusCode != "" {
+		return o.StatusCode
+	}
+	if o.StatusReason == ManagedHandoffOriginReason {
+		return model.OriginImageMismatch
+	}
+	return model.OriginUnavailable
 }
 
 // OriginObservationRef is the existing deterministic lookup key. The
@@ -34,7 +50,9 @@ func OriginObservationRef(host, path, app, runtime string) (string, error) {
 // only inside the immutable artifact; its observed status is not persisted
 // back into PlatformIntent.
 type CompiledRoute struct {
+	OriginCode model.OriginStatusCode `json:"-"`
 	RouteIntent
+	BlockCode               RouteBlock `json:"-"`
 	RuntimeType             string     `json:"runtime_type,omitempty"`
 	RuntimeEdgeGroupID      string     `json:"runtime_edge_group_id,omitempty"`
 	RuntimeClusterNode      string     `json:"runtime_cluster_node,omitempty"`
@@ -92,6 +110,7 @@ func ResolveRouteOrigins(routes []RouteIntent, snapshot RuntimeSnapshot, policy 
 			if (route.Status == "" || route.Status == model.EdgeRouteStatusActive) && origin.Status != model.EdgeRouteStatusActive {
 				compiled.Status = origin.Status
 				compiled.StatusReason = origin.StatusReason
+				compiled.OriginCode = origin.HandoffReason()
 			}
 		}
 		out = append(out, compiled)

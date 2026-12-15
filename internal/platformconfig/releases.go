@@ -1,7 +1,6 @@
 package platformconfig
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -9,9 +8,34 @@ import (
 	"fugue/internal/originbinding"
 )
 
-const partitionPendingPrefix = "application traffic partition pending: "
-const stableNotReadyReason = "stable release is not ready for traffic"
-const StableNotReadyRouteReason = partitionPendingPrefix + stableNotReadyReason
+// ResolveTrafficRoutes fixes the order shared by compilation, source change
+// detection, continuity capture and DNS placement. A policy cannot overwrite
+// an independently negative origin with a proposed deployment.
+func ResolveTrafficRoutes(intent []RouteIntent, policy PolicySnapshot, snapshot RuntimeSnapshot) ([]CompiledRoute, error) {
+	routes, err := ResolveRouteOrigins(intent, snapshot, policy)
+	if err != nil {
+		return nil, err
+	}
+	return resolveRoutePolicies(routes, policy, snapshot)
+}
+
+// ResolveReleaseTargets is for collecting origin evidence only. It cannot
+// authorize serving because the origins are still being observed.
+func ResolveReleaseTargets(intent []RouteIntent, policy PolicySnapshot, snapshot RuntimeSnapshot) ([]CompiledRoute, error) {
+	routes := make([]CompiledRoute, len(intent))
+	for i, r := range intent {
+		routes[i].RouteIntent = r
+	}
+	return resolveRoutePolicies(routes, policy, snapshot)
+}
+
+func resolveRoutePolicies(routes []CompiledRoute, policy PolicySnapshot, snapshot RuntimeSnapshot) ([]CompiledRoute, error) {
+	routes, err := ApplyRoutePolicyConstraints(routes, policy, snapshot.CapturedAt)
+	if err != nil {
+		return nil, err
+	}
+	return ApplyTrafficPolicyConstraints(routes, policy, snapshot)
+}
 
 // ApplyTrafficPolicyConstraints resolves only fixed input facts. Unavailable
 // candidates may fall back only when policy explicitly permits it and the
@@ -59,7 +83,7 @@ func ApplyTrafficPolicyConstraints(routes []CompiledRoute, policy PolicySnapshot
 	if err != nil {
 		return nil, err
 	}
-	isolate := func(route *CompiledRoute, cause error) error {
+	isolate := func(route *CompiledRoute, cause RouteBlock) error {
 		if !snapshot.IsolateTrafficAvailability {
 			return cause
 		}
@@ -75,7 +99,8 @@ func ApplyTrafficPolicyConstraints(routes []CompiledRoute, policy PolicySnapshot
 			*route = previous
 		} else {
 			route.Status = model.EdgeRouteStatusUnavailable
-			route.StatusReason = partitionPendingPrefix + cause.Error()
+			route.BlockCode = cause
+			route.StatusReason = cause.wireReason()
 			route.Upstreams = nil
 		}
 		return nil
@@ -125,7 +150,7 @@ func ApplyTrafficPolicyConstraints(routes []CompiledRoute, policy PolicySnapshot
 			}
 			if candidate.Status != model.EdgeRouteStatusActive || candidate.UpstreamURL == "" {
 				if rule.UnavailableCandidate != "stable" {
-					if err := isolate(route, fmt.Errorf("candidate unavailable and stable fallback is not authorized")); err != nil {
+					if err := isolate(route, CandidateUnavailable); err != nil {
 						return nil, err
 					}
 					continue
@@ -141,7 +166,7 @@ func ApplyTrafficPolicyConstraints(routes []CompiledRoute, policy PolicySnapshot
 				return nil, err
 			}
 			if stable.Status != model.EdgeRouteStatusActive || stable.UpstreamURL == "" {
-				if err := isolate(route, errors.New(stableNotReadyReason)); err != nil {
+				if err := isolate(route, StableReleaseNotReady); err != nil {
 					return nil, err
 				}
 				continue

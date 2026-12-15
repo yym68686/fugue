@@ -8,6 +8,7 @@ import (
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func TestRequestExplainQueriesRealIDsAcrossRequestFactsAndPlatformEvents(t *test
 			var result model.RequestExplainResponseEnvelope
 			mustDecodeJSON(t, recorder, &result)
 			e := result.Explain
-			testkit.Requiref(t, !(!e.Found || e.StatusCode != 408 || e.Hostname != "api.example.test" || e.RequestBodyReadBytes != 30000 || e.ErrorClass != "edge.body_incomplete" || e.Evidence["source"] != source || e.PathPrefix != "/v1"), "wrong request attribution: %+v", e)
+			testkit.Requiref(t, !(!e.Found || e.StatusCode != 408 || e.Hostname != "api.example.test" || e.RequestBodyReadBytes == nil || *e.RequestBodyReadBytes != 30000 || e.ErrorClass != "edge.body_incomplete" || e.Evidence["source"] != source || e.PathPrefix != "/v1"), "wrong request attribution: %+v", e)
 			testkit.Requiref(t, !(e.OriginFailureClass != "" || e.RuntimeNode != ""), "inferred cause or current topology: %+v", e)
 			testkit.Require(t, !strings.Contains(recorder.Body.String(), "private"), "raw request material leaked")
 		})
@@ -141,5 +142,49 @@ func TestRequestExplainTraceAndApplicationIDsDoNotInventMissingMeasurements(t *t
 				t.Fatal("missing read-byte measurement was treated as zero")
 			}
 		})
+	}
+}
+
+func TestRequestExplainComparesDirectStagesWithoutSummingOrAssumingCausation(t *testing.T) {
+	_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
+	at := time.Now().UTC().Add(-time.Minute)
+	const id = "edge_stage_fixture"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		summary := `{"request_body_read_bytes":2640000,"request_body_complete":true,"dispatch_wait_ms":0,"file_write_ms":18,"body_read_block_ms":103170,"first_body_byte_ms":812,"last_body_byte_ms":103250,"before_origin_ms":103299,"origin_acquire_ms":10,"origin_response_wait_ms":5170,"origin_total_ms":110000,"origin_connect_ms":-1,"origin_dns_ms":"invalid","response_write_ms":0.4,"max_response_write_ms":8,"client_ip":"private"}`
+		_ = json.NewEncoder(w).Encode(map[string]any{"ts": at.Format(time.RFC3339Nano), "evidence_source": "request_facts", "request_id": id, "status_code": 200, "summary_json": summary})
+	}))
+	defer backend.Close()
+	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()
+	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/requests/"+id+"/explain?since=1h", adminKey, nil)
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body.String())
+	}
+	var result model.RequestExplainResponseEnvelope
+	mustDecodeJSON(t, response, &result)
+	e := result.Explain
+	a := e.TimingAnalysis
+	if a == nil || !slices.Equal(a.LongestObserved, []string{"body_read_block"}) || !slices.Equal(a.NextEvidence, []string{"client_and_proxy_transfer"}) {
+		t.Fatalf("incorrect largest recorded stage: %+v", a)
+	}
+	if !slices.Equal(a.ShorterObserved, []string{"dispatch_wait", "file_write", "origin_response_wait"}) || !slices.Contains(a.Missing, "origin_connect") {
+		t.Fatalf("wrong counterevidence: %+v", a)
+	}
+	if e.DispatchWaitMS == nil || *e.DispatchWaitMS != 0 || e.OriginConnectMS != nil || e.OriginDNSMS != nil || e.ResponseWriteMS != nil || e.OriginFailureClass != "" {
+		t.Fatalf("wrong presence or invented cause: %+v", e)
+	}
+	if e.ErrorClass != "none" || strings.Contains(response.Body.String(), "private") {
+		t.Fatal("successful request was attributed an error or disclosed raw evidence")
+	}
+}
+
+func TestRequestTimingTiesAndUnknowns(t *testing.T) {
+	var r model.RequestExplainResponse
+	a := explainRequestTimings(map[string]any{"origin_dns_ms": float64(5), "origin_connect_ms": float64(5)}, &r)
+	if !slices.Equal(a.LongestObserved, []string{"origin_dns", "origin_connect"}) || !slices.Equal(a.NextEvidence, []string{"origin_trace"}) {
+		t.Fatalf("tie or follow-up lost: %+v", a)
+	}
+	a = explainRequestTimings(map[string]any{"dispatch_wait_ms": float64(0), "origin_total_ms": float64(9000)}, &r)
+	if len(a.LongestObserved) != 0 || len(a.Missing) != 7 || len(a.ShorterObserved) > 0 {
+		t.Fatalf("invented dominant stage: %+v", a)
 	}
 }

@@ -1053,6 +1053,14 @@ paths:
             X-Fugue-Route-Intent-Generation:
               schema:
                 type: string
+            X-Fugue-Route-Dispatch-Reason:
+              description: >-
+                Diagnostic reason for the current delivery order. Consumers must still validate
+                the dispatch directive, publication identity, scope, freshness and reader binding.
+                Absence on earlier servers conveys no evidence about DNS convergence.
+              schema:
+                type: string
+                enum: [outside_staged_rollout, no_distinct_predecessor, bounded_publication, unchanged_routes, authority_or_policy_changed, dns_plan_ineligible, dns_pool_changed, no_common_reader, predecessor_quorum_unavailable, successor_quorum_unavailable, dns_adoption_pending, dns_adoption_verified]
             X-Fugue-Route-Dispatch:
               description: >-
                 Dispatch order for this authenticated response and requested group.
@@ -37583,6 +37591,47 @@ components:
       properties:
         state:
           $ref: "#/components/schemas/ServiceTrafficSafetyState"
+    RequestTimingStage:
+      type: string
+      enum: [dispatch_wait, body_read_block, file_write, origin_dns, origin_connect, origin_request_write, origin_response_wait, response_write]
+    RequestTimingAnalysis:
+      type: object
+      additionalProperties: false
+      description: >-
+        Compares only directly measured waits on one request. Durations may overlap.
+        Totals, milestones and nested maxima are context only. A shorter wait cannot
+        explain the largest measured interval by itself. Missing measurements do
+        not exclude other delays. External causes require independent evidence.
+      required: [longest_observed, shorter_observed, missing, next_evidence]
+      properties:
+        longest_observed:
+          type: array
+          description: All stages tied for the longest positive observed duration. Empty when no positive duration is recorded.
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RequestTimingStage'
+        shorter_observed:
+          type: array
+          description: Measured stages strictly shorter than the longest observed duration, including measured zeros.
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RequestTimingStage'
+        missing:
+          type: array
+          description: Measurements missing or invalid on this record, including stages that may not have run.
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RequestTimingStage'
+        next_evidence:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            type: string
+            enum: [request_stage_observations, client_and_proxy_transfer, edge_admission, edge_storage, origin_trace, response_delivery]
     RequestExplainResponse:
       type: object
       additionalProperties: false
@@ -37615,6 +37664,40 @@ components:
         status_code:
           type: integer
           format: int32
+        timing_analysis:
+          $ref: '#/components/schemas/RequestTimingAnalysis'
+        dispatch_wait_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        file_write_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        before_origin_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        origin_acquire_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        first_body_byte_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        last_body_byte_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        response_write_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        max_response_write_ms:
+          type: integer
+          format: int64
+          minimum: 0
         body_read_block_ms:
           type: integer
           format: int64
@@ -41512,6 +41595,10 @@ components:
         status:
           type: string
           enum: [active, disabled, unavailable]
+        status_code:
+          type: string
+          description: Classification of a negative origin observation. No authorization to continue serving is implied.
+          enum: [current_image_mismatch, origin_unavailable]
         status_reason:
           type: string
         runtime_id:
@@ -41596,6 +41683,10 @@ components:
         tenant_id: {type: string}
         observed_at: {type: string, format: date-time}
         status: {type: string, enum: [active, unavailable, disabled]}
+        status_code:
+          type: string
+          description: Managed release observation category, independent of status_reason. Older snapshots may omit it.
+          enum: [deployment_pending, endpoints_pending, previous_cohort, release_unavailable]
         status_reason: {type: string}
         upstream_url: {type: string}
         runtime_id: {type: string}

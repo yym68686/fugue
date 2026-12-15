@@ -57,31 +57,31 @@ func (s *Server) logRouteIntentFailure(group string, err error) {
 // proof, then repeats the original authority/topology observation using a new
 // immutable-body cache. Metadata-only assignment selection stays independent:
 // an unrelated cold candidate is not authority to reject a serving request.
-func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scope string) (model.EdgeRouteIntentSnapshot, string, bool, error) {
+func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scope string) (model.EdgeRouteIntentSnapshot, platformconfig.RouteTransition, bool, error) {
 	var reads []store.PlatformInputReadSelection
 	beforeSession := newConsumerArtifactReader(s.store.NewPlatformArtifactReadOnlySessionContext(ctx))
 	before, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, beforeSession, nil, func(r []store.PlatformInputReadSelection) { reads = r })
 	if err != nil || !found {
-		return before, "", found, err
+		return before, platformconfig.RouteTransition{}, found, err
 	}
 	if failure, err := s.store.CheckPlatformInputReadObserved(ctx, reads); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, "", true, routeSourceError{reason: "input_admission", input: failure, cause: err}
+		return model.EdgeRouteIntentSnapshot{}, platformconfig.RouteTransition{}, true, routeSourceError{reason: "input_admission", input: failure, cause: err}
 	}
 	dispatch, err := s.routeDispatch(ctx, group, before, reads, beforeSession)
 	if err != nil {
-		return model.EdgeRouteIntentSnapshot{}, "", true, routeSourceError{reason: "dispatch", cause: err}
+		return model.EdgeRouteIntentSnapshot{}, platformconfig.RouteTransition{}, true, routeSourceError{reason: "dispatch", cause: err}
 	}
 	var freshReads []store.PlatformInputReadSelection
 	afterSession := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	after, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(afterSession), nil, func(r []store.PlatformInputReadSelection) { freshReads = r })
 	if err != nil {
-		return model.EdgeRouteIntentSnapshot{}, "", true, err
+		return model.EdgeRouteIntentSnapshot{}, platformconfig.RouteTransition{}, true, err
 	}
 	if !found || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(reads, freshReads) {
-		return model.EdgeRouteIntentSnapshot{}, "", true, errTrafficSourceChanged
+		return model.EdgeRouteIntentSnapshot{}, platformconfig.RouteTransition{}, true, errTrafficSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, "", true, err
+		return model.EdgeRouteIntentSnapshot{}, platformconfig.RouteTransition{}, true, err
 	}
 	return after, dispatch, true, nil
 }

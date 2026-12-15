@@ -379,15 +379,7 @@ func placementHostnameRoutesFromSnapshot(result platformIntentProjectionResponse
 }
 
 func compilePlacementHostnameRoutes(routes []platformconfig.RouteIntent, snapshot platformconfig.RuntimeSnapshot, filteredPolicy platformconfig.PolicySnapshot, host string, project func([]platformconfig.CompiledRoute) (model.EdgeRouteIntentSnapshot, error)) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error) {
-	compiled, err := platformconfig.ResolveRouteOrigins(routes, snapshot, filteredPolicy)
-	if err != nil {
-		return nil, nil, err
-	}
-	compiled, err = platformconfig.ApplyRoutePolicyConstraints(compiled, filteredPolicy, snapshot.CapturedAt)
-	if err != nil {
-		return nil, nil, err
-	}
-	compiled, err = platformconfig.ApplyTrafficPolicyConstraints(compiled, filteredPolicy, snapshot)
+	compiled, err := platformconfig.ResolveTrafficRoutes(routes, filteredPolicy, snapshot)
 	if err != nil {
 		missing := []string{}
 		for _, release := range snapshot.Releases {

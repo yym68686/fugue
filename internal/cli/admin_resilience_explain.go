@@ -118,17 +118,67 @@ func writeTrafficSafetyState(w io.Writer, state model.ServiceTrafficSafetyState)
 	})
 }
 
-func writeRequestExplain(w io.Writer, explain model.RequestExplainResponse) error {
+func writeRequestExplain(w io.Writer, r model.RequestExplainResponse) error {
 	return writeOut(w, func(out *errWriter) {
-		pairs := []string{"request_id", explain.RequestID, "found", fmt.Sprintf("%t", explain.Found), "error_class", firstNonEmpty(explain.ErrorClass, "-"), "failure_plane", firstNonEmpty(explain.FailurePlane, "-"), "secret_safe", fmt.Sprintf("%t", explain.SecretSafe), "generated_at", formatTime(explain.GeneratedAt)}
-		if explain.Found {
-			pairs = append(pairs, "edge", firstNonEmpty(explain.EdgeID, "-"), "edge_group", firstNonEmpty(explain.EdgeGroupID, "-"), "hostname", firstNonEmpty(explain.Hostname, "-"), "method", firstNonEmpty(explain.Method, "-"), "path_prefix", firstNonEmpty(explain.PathPrefix, "-"), "traffic_class", firstNonEmpty(explain.TrafficClass, "-"), "route_generation", firstNonEmpty(explain.RouteGeneration, "-"), "status_code", fmt.Sprintf("%d", explain.StatusCode), "body_read_block_ms", fmt.Sprintf("%d", explain.BodyReadBlockMS), "upload_effective", formatBytes(explain.UploadEffectiveBPS)+"/s", "min_window", formatBytes(explain.MinWindowBPS)+"/s", "max_read_gap_ms", fmt.Sprintf("%d", explain.MaxReadGapMS), "body_read_bytes", fmt.Sprintf("%d/%d", explain.RequestBodyReadBytes, explain.RequestBodyBytes), "origin_dns_ms", fmt.Sprintf("%d", explain.OriginDNSMS), "origin_connect_ms", fmt.Sprintf("%d", explain.OriginConnectMS), "origin_endpoint_connect_ms", fmt.Sprintf("%d", explain.OriginEndpointConnectMS), "origin_write_ms", fmt.Sprintf("%d", explain.OriginRequestWriteMS), "origin_wait_ms", fmt.Sprintf("%d", explain.OriginResponseWaitMS), "origin_ttfb_ms", fmt.Sprintf("%d", explain.OriginTTFBMS), "origin_total_ms", fmt.Sprintf("%d", explain.OriginTotalMS), "client_tcp_rtt_ms", fmt.Sprintf("%.2f", explain.ClientTCPRTTMS), "client_tcp_retrans_rate", fmt.Sprintf("%.4f", explain.ClientTCPRetransRate), "client_tcp_rto_rate", fmt.Sprintf("%.4f", explain.ClientTCPRTORate), "client_tcp_delivery", formatBytes(explain.ClientTCPDeliveryBPS)+"/s", "attribution", stringsJoin(explain.Attribution), "sampled_at", formatTime(explain.SampledAt))
+		out.KVs("request_id", r.RequestID, "found", fmt.Sprint(r.Found), "error_class", firstNonEmpty(r.ErrorClass, "-"),
+			"failure_plane", firstNonEmpty(r.FailurePlane, "-"), "secret_safe", fmt.Sprint(r.SecretSafe), "generated_at", formatTime(r.GeneratedAt))
+		if r.Found {
+			out.KVNonEmpty("edge", r.EdgeID)
+			out.KVNonEmpty("edge_group", r.EdgeGroupID)
+			out.KVNonEmpty("hostname", r.Hostname)
+			out.KVNonEmpty("method", r.Method)
+			out.KVNonEmpty("path_prefix", r.PathPrefix)
+			out.KVNonEmpty("traffic_class", r.TrafficClass)
+			out.KVNonEmpty("route_generation", r.RouteGeneration)
+			out.KVIf(r.StatusCode != 0, "status_code", fmt.Sprint(r.StatusCode))
+			out.KVIf(!r.SampledAt.IsZero(), "sampled_at", formatTime(r.SampledAt))
+			if a := r.TimingAnalysis; a != nil {
+				out.KV("longest_observed", stringsJoin(a.LongestObserved))
+				out.KVIf(len(a.ShorterObserved) > 0, "shorter_observed", stringsJoin(a.ShorterObserved))
+				out.KVIf(len(a.Missing) > 0, "missing", stringsJoin(a.Missing))
+				out.KV("next_evidence", stringsJoin(a.NextEvidence))
+				out.KV("interpretation", "intervals may overlap, external cause unconfirmed")
+			}
+			for _, m := range []struct {
+				name  string
+				value *int64
+			}{
+				{"request_body_read_bytes", r.RequestBodyReadBytes}, {"request_body_bytes", r.RequestBodyBytes},
+				{"dispatch_wait_ms", r.DispatchWaitMS}, {"body_read_block_ms", r.BodyReadBlockMS}, {"file_write_ms", r.FileWriteMS},
+				{"first_body_byte_ms", r.FirstBodyByteMS}, {"last_body_byte_ms", r.LastBodyByteMS}, {"max_read_gap_ms", r.MaxReadGapMS},
+				{"before_origin_ms", r.BeforeOriginMS}, {"origin_acquire_ms", r.OriginAcquireMS},
+				{"origin_dns_ms", r.OriginDNSMS}, {"origin_connect_ms", r.OriginConnectMS},
+				{"origin_endpoint_connect_ms", r.OriginEndpointConnectMS}, {"origin_request_write_ms", r.OriginRequestWriteMS},
+				{"origin_response_wait_ms", r.OriginResponseWaitMS}, {"origin_ttfb_ms", r.OriginTTFBMS}, {"origin_total_ms", r.OriginTotalMS},
+				{"response_write_ms", r.ResponseWriteMS}, {"max_response_write_ms", r.MaxResponseWriteMS},
+			} {
+				if m.value != nil {
+					out.KV(m.name, fmt.Sprint(*m.value))
+				}
+			}
+			if r.UploadEffectiveBPS != nil {
+				out.KV("upload_effective", formatBytes(*r.UploadEffectiveBPS)+"/s")
+			}
+			if r.MinWindowBPS != nil {
+				out.KV("min_window", formatBytes(*r.MinWindowBPS)+"/s")
+			}
+			if r.ClientTCPRTTMS != nil {
+				out.KV("client_tcp_rtt_ms", fmt.Sprintf("%.2f", *r.ClientTCPRTTMS))
+			}
+			if r.ClientTCPRetransRate != nil {
+				out.KV("client_tcp_retrans_rate", fmt.Sprintf("%.4f", *r.ClientTCPRetransRate))
+			}
+			if r.ClientTCPRTORate != nil {
+				out.KV("client_tcp_rto_rate", fmt.Sprintf("%.4f", *r.ClientTCPRTORate))
+			}
+			if r.ClientTCPDeliveryBPS != nil {
+				out.KV("client_tcp_delivery", formatBytes(*r.ClientTCPDeliveryBPS)+"/s")
+			}
+			out.KV("attribution", stringsJoin(r.Attribution))
 		}
-		out.KVs(pairs...)
-		if len(explain.Evidence) == 0 {
-			return
+		if len(r.Evidence) > 0 {
+			out.Println()
+			out.Do(writeStringMap(out, r.Evidence))
 		}
-		out.Println()
-		out.Do(writeStringMap(out, explain.Evidence))
 	})
 }

@@ -11,8 +11,6 @@ import (
 	"fugue/internal/store"
 )
 
-const inPlaceDeployReadinessReason = platformconfig.ManagedHandoffReleaseReason
-
 // An automatic code-release handoff is not an instruction to withdraw serving
 // configuration. If the new target has not passed the independent runtime gate,
 // refuse this capture rather than publish an unavailable replacement for a
@@ -73,7 +71,7 @@ func (s *Server) guardPendingStableHandoffsWithSource(ctx context.Context, p pla
 		key := release.TenantID + "\x00" + release.AppID
 		policy := policies[key]
 		stablePolicy := policy.Mode == model.AppTrafficModeSingle && policy.StableWeight == 100 && policy.CandidateWeight == 0 && policy.CandidateReleaseID == ""
-		preSyncTransition := inFlightManagedDeploy[key] && release.StatusReason == inPlaceDeployReadinessReason
+		preSyncTransition := inFlightManagedDeploy[key] && release.HandoffReason() == platformconfig.DeploymentPending
 		if stablePolicy && (automatic[key] || preSyncTransition) && enabled[key] && release.ID == policy.StableReleaseID && release.Status != model.EdgeRouteStatusActive {
 			pending = append(pending, release)
 		}
@@ -110,7 +108,7 @@ func (s *Server) guardPendingStableHandoffsWithSource(ctx context.Context, p pla
 		}
 		key := release.TenantID + "\x00" + release.AppID
 		if oldRule.StableReleaseID == nextRule.StableReleaseID {
-			if !inFlightManagedDeploy[key] || release.StatusReason != inPlaceDeployReadinessReason {
+			if !inFlightManagedDeploy[key] || release.HandoffReason() != platformconfig.DeploymentPending {
 				continue
 			}
 		} else if !automatic[key] {

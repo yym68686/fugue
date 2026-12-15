@@ -25,12 +25,8 @@ type withdrawalPath struct{ tenant, app, host, path string }
 var errObsoleteWithdrawal = errors.New("recapture obsolete traffic withdrawal")
 
 func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawalPath]platformconfig.CompiledRoute, error) {
-	raw, err := json.Marshal(child.Content["routes"])
+	routes, err := platformconfig.TrafficDecisionRoutes(child)
 	if err != nil {
-		return nil, err
-	}
-	var routes []platformconfig.CompiledRoute
-	if err = json.Unmarshal(raw, &routes); err != nil {
 		return nil, err
 	}
 	out := map[withdrawalPath]platformconfig.CompiledRoute{}
@@ -39,7 +35,7 @@ func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawa
 			continue
 		}
 		if negative {
-			if r.Status != model.EdgeRouteStatusUnavailable || r.StatusReason != platformconfig.StableNotReadyRouteReason || len(r.Upstreams) != 0 {
+			if r.BlockCode != platformconfig.StableReleaseNotReady {
 				continue
 			}
 		} else if (r.Status != "" && r.Status != model.EdgeRouteStatusActive) || len(r.Upstreams) == 0 {
@@ -178,7 +174,7 @@ func (s *Server) recheckWithdrawalApps(ctx context.Context, next model.PlatformA
 		if ready {
 			return fmt.Errorf("%w: app=%s release=%s is now ready", errObsoleteWithdrawal, app.ID, r.ID)
 		}
-		if reason == platformconfig.ManagedHandoffReleaseReason && withdrawal.removesStable(r) &&
+		if reason == platformconfig.DeploymentPending && withdrawal.removesStable(r) &&
 			p.Mode == model.AppTrafficModeSingle && p.StableWeight == 100 && p.CandidateWeight == 0 && p.CandidateReleaseID == "" &&
 			app.Spec.RuntimeID == r.RuntimeID && activeRouteDeployOperation(b, app) {
 			return fmt.Errorf("%w: app=%s release=%s has an active managed deployment handoff", errObsoleteWithdrawal, app.ID, r.ID)
@@ -214,7 +210,7 @@ func (a trafficWithdrawalApp) removesStable(r model.AppRelease) bool {
 	return false
 }
 
-func (s *Server) recheckManagedStable(ctx context.Context, app model.App, r model.AppRelease) (bool, string, error) {
+func (s *Server) recheckManagedStable(ctx context.Context, app model.App, r model.AppRelease) (bool, platformconfig.ReleaseStatusCode, error) {
 	client, err := s.managedAppStatusClient()
 	if err != nil {
 		return false, "", err
@@ -236,12 +232,12 @@ func (s *Server) recheckManagedStable(ctx context.Context, app model.App, r mode
 	}
 	if err != nil {
 		if errors.Is(err, errWithdrawalWorkloadAbsent) {
-			return false, "referenced workload resource absent", nil
+			return false, platformconfig.ReleaseUnavailable, nil
 		}
 		return false, "", err
 	}
-	_, proof := releaseproof.Observe(app, r, true, snap, time.Now().UTC(), s.observedRuntimeImageRefsEquivalent)
-	return proof.Ready, proof.Reason, nil
+	fact, proof := releaseproof.Observe(app, r, true, snap, time.Now().UTC(), s.observedRuntimeImageRefsEquivalent)
+	return proof.Ready, fact.HandoffReason(), nil
 }
 
 var errWithdrawalWorkloadAbsent = errors.New("target Deployment or Service absent")

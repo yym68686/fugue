@@ -95,7 +95,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		}
 	}
 	prepare(gray, "edge-group-test-a", true)
-	assertSource := func(release model.PlatformArtifactRelease) {
+	assertSource := func(release model.PlatformArtifactRelease, wantReason platformconfig.DispatchReason) {
 		t.Helper()
 		reads := map[string]int{}
 		reader := newConsumerArtifactReader(func(id string) (model.PlatformArtifact, error) {
@@ -116,6 +116,9 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		if got := r.Header().Values("X-Fugue-Route-Dispatch"); len(got) != 1 || got[0] != "direct" {
 			t.Fatal("non-deployment route must advance directly", got)
 		}
+		if got := r.Header().Get("X-Fugue-Route-Dispatch-Reason"); got != string(wantReason) {
+			t.Fatalf("dispatch reason = %q, want %q", got, wantReason)
+		}
 		testkit.Require(t, equalJSONProjection(t, observed, snapshot), "request-scoped artifact reads changed route projection")
 		testkit.Require(t, !(r.Header().Get("X-Fugue-Route-Intent-Source") != "traffic-release" || snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ReleaseID != release.ID || snapshot.Generation != compiled.RouteArtifact.Generation), "wrong release selected")
 		ledger := edgecontrol.NewMemoryGroupShadowLedger()
@@ -134,12 +137,12 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 			t.Fatal("DNS and Group Authority selected different releases", response.Code, response.Body.String())
 		}
 	}
-	assertSource(gray)
+	assertSource(gray, platformconfig.NoDistinctPredecessor)
 	shadow := compile("shadow", "shadow.example.test")
 	if _, _, _, _, err = state.ReleasePlatformArtifact(shadow.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal); err != nil {
 		t.Fatal(err)
 	}
-	assertSource(gray)
+	assertSource(gray, platformconfig.NoDistinctPredecessor)
 	// A latest topology removing this group cannot resurrect an older set.
 	prepare(gray, "edge-group-test-b", false)
 	if _, found, err := server.edgeRouteIntentSnapshotFromTrafficRelease("edge-group-test-a"); !found || err == nil {
@@ -166,7 +169,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		return state.GetPlatformArtifact(id)
 	})
 	testkit.Require(t, !(err != nil || !found || observed.TrafficRelease == nil || observed.TrafficRelease.ReleaseID != full.ID || readsDuringPromotion < 6), "publication change returned stale source or did not revalidate", err, observed, readsDuringPromotion)
-	assertSource(full)
+	assertSource(full, platformconfig.OutsideStagedRollout)
 	// A gray->full promotion shares snapshot.Generation; If-None-Match matching
 	// that generation must not return 304 and hide the updated TrafficRelease.
 	condReq := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test-a", nil)
@@ -182,7 +185,8 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	_, newGray, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: "new-canary"}, principal)
 	mustNoErr(t, err)
 	prepare(newGray, "edge-group-test-a", false)
-	assertSource(newGray)
+	// Promotion did not verify the full predecessor. It cannot authorize a hold.
+	assertSource(newGray, platformconfig.NoDistinctPredecessor)
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, compiled.RouteArtifact.Provenance.KeyID)
 	result := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test-a", token, nil)
 	if result.Code != 503 {

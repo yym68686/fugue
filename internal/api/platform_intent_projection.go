@@ -533,7 +533,11 @@ func projectBusinessRouteDraftWithPolicy(snapshot model.EdgeRouteIntentSnapshot,
 				reason = "release lifecycle does not permit traffic"
 			}
 		}
-		facts.Releases = append(facts.Releases, platformconfig.ReleaseObservation{ID: release.ID, AppID: release.AppID, TenantID: release.TenantID, ObservedAt: observedAt, Status: status, StatusReason: reason, UpstreamURL: release.UpstreamURL, RuntimeID: release.RuntimeID, DeploymentGeneration: firstNonEmpty(release.ResolvedImageRef, release.SourceRef)})
+		var code platformconfig.ReleaseStatusCode
+		if status == model.EdgeRouteStatusUnavailable {
+			code = platformconfig.ReleaseUnavailable
+		}
+		facts.Releases = append(facts.Releases, platformconfig.ReleaseObservation{StatusCode: code, ID: release.ID, AppID: release.AppID, TenantID: release.TenantID, ObservedAt: observedAt, Status: status, StatusReason: reason, UpstreamURL: release.UpstreamURL, RuntimeID: release.RuntimeID, DeploymentGeneration: firstNonEmpty(release.ResolvedImageRef, release.SourceRef)})
 	}
 	sort.Slice(facts.Releases, func(i, j int) bool { return facts.Releases[i].ID < facts.Releases[j].ID })
 	for _, source := range snapshot.Routes {
@@ -585,6 +589,12 @@ func projectBusinessRouteDraftWithPolicy(snapshot model.EdgeRouteIntentSnapshot,
 			}
 			if observation.Status == model.EdgeRouteStatusRuntimeMissing {
 				observation.Status = model.EdgeRouteStatusUnavailable
+			}
+			if observation.Status == model.EdgeRouteStatusUnavailable {
+				observation.StatusCode = model.OriginUnavailable
+				if source.OriginCode == model.OriginImageMismatch {
+					observation.StatusCode = source.OriginCode
+				}
 			}
 			if route.RuntimeID == "" || route.RuntimeID != observation.RuntimeID {
 				addIssue("desired_runtime_not_resolved", source)
