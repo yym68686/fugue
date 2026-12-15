@@ -1965,6 +1965,7 @@ PY_NODE_DEEP_HEALTH_EDGE_ROLE
 node_deep_health_heartbeat_json() {
   local current_k3s="$1"
   local inotify_mode="${2:-observe}"
+  FUGUE_HEARTBEAT_MODE="${inotify_mode}" \
   FUGUE_HEARTBEAT_K3S_VERSION="${current_k3s}" \
   FUGUE_HEARTBEAT_K3S_SERVER="$(current_k3s_server)" \
   FUGUE_HEARTBEAT_K3S_FALLBACK_SERVERS="$(current_k3s_fallback_servers)" \
@@ -2002,6 +2003,22 @@ import urllib.parse
 
 now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
+def diagnostic_headroom():
+    # A cold K3s multicall client can fault in over 100 MiB on its own.
+    # Reserve a client working set in addition to the node emergency margin.
+    # Explicit diagnostics and task acknowledgements are independent of the
+    # timer. Never persist a skipped observation as a healthy result.
+    if os.environ.get("FUGUE_HEARTBEAT_MODE") != "reconcile-observe":
+        return True
+    try:
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            mem = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in fh)
+                   if k in ("MemTotal", "MemAvailable")}
+        total, available = mem["MemTotal"], mem["MemAvailable"]
+        return 0 < total and 128 * 1024 + min(total // 16, 128 * 1024) <= available <= total
+    except (KeyError, OSError, ValueError, IndexError):
+        return False
+
 def command_env():
     env = dict(os.environ)
     env.setdefault("HOME", "/root")
@@ -2032,6 +2049,11 @@ def check(name, category, status, observed="", expected="", hard=False, message=
         "evidence": evidence or {},
         "checked_at": now,
     }
+
+def optional_probe_skipped(name, category, observed, expected, evidence=None):
+    details = dict(evidence or {})
+    details["observation_state"] = "not_observed"
+    checks.append(check(name, category, "warning", "probe not observed: " + (observed or "target unavailable"), expected, False, evidence=details))
 
 checks = []
 
@@ -2215,9 +2237,13 @@ else:
     checks.append(check("remotedialer_control_plane_endpoint", "kubernetes", "warning", "control-plane endpoint unavailable", "k3s server endpoint"))
 
 node_name = os.environ.get("FUGUE_HEARTBEAT_CLUSTER_NODE_NAME", "").strip() or os.uname().nodename
-kubectl_base = kubectl_base_command()
+deferred = "insufficient headroom for periodic cluster clients"
+cluster_diagnostics = diagnostic_headroom()
+kubectl_base = kubectl_base_command() if cluster_diagnostics else None
 kubectl_server = kubectl_query_server(kubectl_base)
-if kubectl_server:
+if not cluster_diagnostics:
+    optional_probe_skipped("kubernetes_apiserver_query_transport", "kubernetes", deferred, "safe Kubernetes API endpoint")
+elif kubectl_server:
     checks.append(check("kubernetes_apiserver_query_transport", "kubernetes", "pass", kubectl_server, "kubectl health queries bypass the local k3s agent load balancer"))
 else:
     checks.append(check("kubernetes_apiserver_query_transport", "kubernetes", "warning", "safe Kubernetes API endpoint unavailable", "non-loopback HTTPS endpoint or the control-plane-local 6443 API"))
@@ -2247,10 +2273,16 @@ rejoin_evidence = {
 }
 local_node_present = False
 local_node_observed = ""
+pod_cidr = ""
 if kubectl_base:
-    ok_node, node_out = run(kubectl_base + ["get", "node", node_name, "-o", "name"], 5)
-    local_node_present = ok_node is True
+    ok_node, node_out = run(kubectl_base + ["get", "node", node_name, "-o", "jsonpath={.metadata.name} {.spec.podCIDR}"], 5)
+    observed_name, _, observed_cidr = node_out.partition(" ")
+    local_node_present = ok_node is True and observed_name == node_name
+    if local_node_present:
+        pod_cidr = observed_cidr.strip()
     local_node_observed = node_out
+elif not cluster_diagnostics:
+    rejoin_evidence["local_query"] = "not_observed"
 if local_node_present or (rejoin_status == "not_required" and rejoin_reason == "node_present"):
     checks.append(check(
         "k3s_cluster_membership",
@@ -2287,10 +2319,10 @@ else:
         "k3s_cluster_membership",
         "kubernetes",
         "warning",
-        local_node_observed or "cluster rejoin observation unavailable",
+        local_node_observed or ("cluster rejoin observation unavailable" if cluster_diagnostics else deferred),
         "Kubernetes Node identity observable",
         False,
-        evidence=rejoin_evidence,
+        evidence=dict(rejoin_evidence, observation_state="not_observed"),
     ))
 
 if kubectl_base:
@@ -2306,7 +2338,7 @@ if kubectl_base:
     else:
         checks.append(check("node_lease_freshness", "kubernetes", "warning", lease_out, "node lease readable"))
 else:
-    checks.append(check("node_lease_freshness", "kubernetes", "warning", "kubectl unavailable", "node lease readable"))
+    optional_probe_skipped("node_lease_freshness", "kubernetes", "kubectl unavailable" if cluster_diagnostics else deferred, "node lease readable")
 
 def observe_cri_status():
     name = "pod_sandbox_creation"
@@ -2355,7 +2387,10 @@ def observe_cri_status():
         return unavailable("CRI readiness conditions were incomplete")
     return check(name, "cri", "pass", "CRI reported RuntimeReady=true and NetworkReady=true", expected)
 
-checks.append(observe_cri_status())
+if cluster_diagnostics:
+    checks.append(observe_cri_status())
+else:
+    optional_probe_skipped("pod_sandbox_creation", "cri", deferred, "CRI runtime and network readiness")
 
 def run_capture(argv, timeout=5):
     if not argv or not shutil.which(argv[0]):
@@ -2582,51 +2617,49 @@ def pod_context_evidence(ctx, extra=None):
         evidence.update(extra)
     return evidence
 
-def optional_probe_skipped(name, category, observed, expected, evidence=None):
-    details = dict(evidence or {})
-    details["observation_state"] = "not_observed"
-    checks.append(check(name, category, "warning", "probe not observed: " + (observed or "target unavailable"), expected, False, evidence=details))
-
 def pod_context_probe_eligible(ctx):
     # Edge-control Pods intentionally have egress policy limited to Fugue API
     # TLS and DNS; do not use their namespace to probe the Kubernetes Service.
     labels = ctx.get("labels") or {}
     return labels.get("app.kubernetes.io/component") != "edge-control"
 
-pod_ctx, same_service, pod_context_reason = select_pod_probe_context()
+if cluster_diagnostics and diagnostic_headroom():
+    pod_ctx, same_service, pod_context_reason = select_pod_probe_context()
+else:
+    pod_ctx, same_service, pod_context_reason = None, None, deferred
 same_service_reason = pod_context_reason if pod_ctx else ""
-
-kube_service_dns_name = "kubernetes.default.svc.cluster.local"
-kube_dns_service_ip = ""
-if pod_ctx and pod_ctx.get("dns_servers"):
-    kube_dns_service_ip = pod_ctx["dns_servers"][0]
-if not kube_dns_service_ip:
-    ok_dns_svc, dns_svc_out = kubectl_jsonpath(["-n", "kube-system", "get", "svc", "kube-dns"], "{.spec.clusterIP}", 5)
-    if ok_dns_svc:
-        kube_dns_service_ip = dns_svc_out.strip()
-if not kube_dns_service_ip:
-    kube_dns_service_ip = "10.43.0.10"
-
-kubernetes_service_ip = ""
-ok_kube_svc, kube_svc_out = kubectl_jsonpath(["-n", "default", "get", "svc", "kubernetes"], "{.spec.clusterIP}", 5)
-if ok_kube_svc:
-    kubernetes_service_ip = kube_svc_out.strip()
-if not kubernetes_service_ip:
-    kubernetes_service_ip = "10.43.0.1"
-
-coredns_ip = ""
-ok_pod, pod_out = kubectl_jsonpath(["-n", "kube-system", "get", "pod", "-l", "k8s-app=kube-dns"], "{.items[0].status.podIP}", 5)
-if ok_pod:
-    coredns_ip = pod_out.strip()
 
 if not pod_ctx:
     unavailable = pod_context_reason or "pod network namespace unavailable"
-    checks.append(check("pod_dns_to_kube_dns_service", "dns", "warning", unavailable, "pod-netns DNS query to kube-dns service IP"))
-    checks.append(check("pod_dns_to_coredns_pod", "dns", "warning", unavailable, "pod-netns DNS query to CoreDNS pod IP"))
-    checks.append(check("kubernetes_default_svc_dns", "dns", "warning", unavailable, "pod-netns resolver resolves kubernetes.default.svc.cluster.local"))
-    checks.append(check("same_namespace_service_dns", "dns", "warning", unavailable, "pod-netns resolver resolves a same-namespace ClusterIP service"))
-    checks.append(check("same_namespace_service_tcp", "network", "warning", unavailable, "pod-netns TCP connect to a same-namespace ClusterIP service"))
+    optional_probe_skipped("pod_dns_to_kube_dns_service", "dns", unavailable, "pod-netns DNS query to kube-dns service IP")
+    optional_probe_skipped("pod_dns_to_coredns_pod", "dns", unavailable, "pod-netns DNS query to CoreDNS pod IP")
+    optional_probe_skipped("kubernetes_default_svc_dns", "dns", unavailable, "pod-netns resolver resolves kubernetes.default.svc.cluster.local")
+    optional_probe_skipped("same_namespace_service_dns", "dns", unavailable, "pod-netns resolver resolves a same-namespace ClusterIP service")
+    optional_probe_skipped("same_namespace_service_tcp", "network", unavailable, "pod-netns TCP connect to a same-namespace ClusterIP service")
 else:
+    kube_service_dns_name = "kubernetes.default.svc.cluster.local"
+    kube_dns_service_ip = ""
+    if pod_ctx.get("dns_servers"):
+        kube_dns_service_ip = pod_ctx["dns_servers"][0]
+    if not kube_dns_service_ip:
+        ok_dns_svc, dns_svc_out = kubectl_jsonpath(["-n", "kube-system", "get", "svc", "kube-dns"], "{.spec.clusterIP}", 5)
+        if ok_dns_svc:
+            kube_dns_service_ip = dns_svc_out.strip()
+    if not kube_dns_service_ip:
+        kube_dns_service_ip = "10.43.0.10"
+
+    kubernetes_service_ip = ""
+    ok_kube_svc, kube_svc_out = kubectl_jsonpath(["-n", "default", "get", "svc", "kubernetes"], "{.spec.clusterIP}", 5)
+    if ok_kube_svc:
+        kubernetes_service_ip = kube_svc_out.strip()
+    if not kubernetes_service_ip:
+        kubernetes_service_ip = "10.43.0.1"
+
+    coredns_ip = ""
+    ok_pod, pod_out = kubectl_jsonpath(["-n", "kube-system", "get", "pod", "-l", "k8s-app=kube-dns"], "{.items[0].status.podIP}", 5)
+    if ok_pod:
+        coredns_ip = pod_out.strip()
+
     ok, out = pod_dns_query(pod_ctx, kube_dns_service_ip, kube_service_dns_name, kubernetes_service_ip)
     kube_dns_evidence = pod_context_evidence(pod_ctx, {"dns_server": kube_dns_service_ip, "query": kube_service_dns_name})
     if ok is None:
@@ -2692,12 +2725,12 @@ try:
 except Exception as exc:
     checks.append(check("external_dns", "dns", "warning", str(exc), "external DNS resolves"))
 
-ok, out = run_capture(["iptables-save"], 4)
-if ok is None:
-    checks.append(check("managed_iptables_stale_rule", "iptables", "warning", out, "Fugue managed iptables audit"))
-elif ok:
+rules_ok, rules_out = run_capture(["iptables-save"], 4)
+if rules_ok is None:
+    checks.append(check("managed_iptables_stale_rule", "iptables", "warning", rules_out, "Fugue managed iptables audit"))
+elif rules_ok:
     managed_lines = []
-    for line in out.splitlines():
+    for line in rules_out.splitlines():
         if "-j DNAT" not in line or "--dport 53" not in line or "--to-destination" not in line:
             continue
         if "FUGUE-MANAGED-DNAT" in line:
@@ -2708,20 +2741,17 @@ elif ok:
     stale = any("FUGUE-MANAGED-DNAT-STALE" in line or "--comment" not in line for line in managed_lines)
     checks.append(check("managed_iptables_stale_rule", "iptables", "fail" if stale else "pass", ("%d suspect stale rule(s)" % len(managed_lines)) if stale else "no stale managed marker", "no stale Fugue managed DNAT", stale, evidence={"suspect_rules": str(len(managed_lines))}))
 else:
-    checks.append(check("managed_iptables_stale_rule", "iptables", "warning", out, "iptables-save succeeds"))
+    checks.append(check("managed_iptables_stale_rule", "iptables", "warning", rules_out, "iptables-save succeeds"))
 
-pod_cidr = ""
-kubectl_base = kubectl_base_command()
-if kubectl_base:
-    ok_podcidr, podcidr_out = run(kubectl_base + ["get", "node", node_name, "-o", "jsonpath={.spec.podCIDR}"], 5)
-    if ok_podcidr:
-        pod_cidr = podcidr_out.strip()
 if pod_cidr:
     ok_route, route_out = run_capture(["ip", "route"], 3)
-    drift = ok_route is True and pod_cidr not in route_out
-    checks.append(check("pod_cidr_drift", "cni", "fail" if drift else "pass", route_out if drift else pod_cidr, "PodCIDR route present", drift))
+    if ok_route:
+        drift = pod_cidr not in route_out
+        checks.append(check("pod_cidr_drift", "cni", "fail" if drift else "pass", route_out if drift else pod_cidr, "PodCIDR route present", drift))
+    else:
+        optional_probe_skipped("pod_cidr_drift", "cni", "route table unavailable", "PodCIDR route present")
 else:
-    checks.append(check("pod_cidr_drift", "cni", "warning", "PodCIDR unavailable", "Kubernetes node spec podCIDR"))
+    optional_probe_skipped("pod_cidr_drift", "cni", "PodCIDR unavailable" if cluster_diagnostics else deferred, "Kubernetes node spec podCIDR")
 
 ok_link, link_out = run_capture(["ip", "link", "show"], 3)
 if ok_link is None:
@@ -2732,16 +2762,15 @@ elif ok_link:
 else:
     checks.append(check("cni_bridge", "cni", "warning", link_out, "ip link show succeeds"))
 
-ok_proxy, proxy_out = run_capture(["iptables-save"], 4)
-if ok_proxy:
-    has_proxy = "KUBE-SERVICES" in proxy_out or "KUBE-SVC" in proxy_out
-    checks.append(check("kube_proxy_rules", "kube-proxy", "pass" if has_proxy else "warning", "kube proxy rules present" if has_proxy else proxy_out[-240:], "kube-proxy iptables/ipvs rules present; missing marker requires corroborating node evidence before hard gating", False, repair_action="human_kube_proxy_boundary"))
+if rules_ok:
+    has_proxy = "KUBE-SERVICES" in rules_out or "KUBE-SVC" in rules_out
+    checks.append(check("kube_proxy_rules", "kube-proxy", "pass" if has_proxy else "warning", "kube proxy rules present" if has_proxy else rules_out[-240:], "kube-proxy iptables/ipvs rules present; missing marker requires corroborating node evidence before hard gating", False, repair_action="human_kube_proxy_boundary"))
 else:
     ok_ipvs, ipvs_out = run(["ipvsadm", "-Ln"], 4)
     if ok_ipvs:
         checks.append(check("kube_proxy_rules", "kube-proxy", "pass", "ipvs rules readable", "kube-proxy iptables/ipvs rules present"))
     else:
-        checks.append(check("kube_proxy_rules", "kube-proxy", "warning", proxy_out or ipvs_out, "kube-proxy iptables/ipvs rules present"))
+        checks.append(check("kube_proxy_rules", "kube-proxy", "warning", rules_out or ipvs_out, "kube-proxy iptables/ipvs rules present"))
 
 try:
     stat = os.statvfs("/")

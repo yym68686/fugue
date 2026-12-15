@@ -13,7 +13,7 @@ func TestNodeUpdaterCRIStatusRequiresExplicitRuntimeEvidence(t *testing.T) {
 	const start = "def observe_cri_status():"
 	_, tail, found := strings.Cut(script, start)
 	testkit.Require(t, found, "missing CRI status observer")
-	source, _, found := strings.Cut(tail, "\nchecks.append(observe_cri_status())")
+	source, _, found := strings.Cut(tail, "\nif cluster_diagnostics:")
 	testkit.Require(t, found, "missing CRI status observer boundary")
 	harness := `
 import json
@@ -73,7 +73,7 @@ func TestNodeUpdaterProbesOnlyUntilFirstEligibleSandboxWithService(t *testing.T)
 		return start + body + "\n"
 	}
 	source := between("def cni_netns_path(", "def pod_netns_run(") +
-		between("def pod_context_probe_eligible(", "pod_ctx, same_service, pod_context_reason =")
+		between("def pod_context_probe_eligible(", "if cluster_diagnostics and diagnostic_headroom():")
 	harness := `
 import json
 from types import SimpleNamespace
@@ -145,5 +145,70 @@ assert_inventory_failure("unknown flag: --state", unsupported=True)
 `
 	if out, err := exec.Command("python3", "-c", harness).CombinedOutput(); err != nil {
 		t.Fatalf("release-installed probe discovery: %v\n%s", err, out)
+	}
+}
+
+func TestNodeUpdaterPeriodicDiagnosticsRespectHostHeadroom(t *testing.T) {
+	var server Server
+	script := server.nodeUpdaterInstallScript("https://api.invalid")
+	_, body, found := strings.Cut(script, "python3 - <<'PY_NODE_DEEP_HEALTH'\n")
+	testkit.Require(t, found, "missing deep health heartbeat")
+	body, _, found = strings.Cut(body, "\nPY_NODE_DEEP_HEALTH")
+	testkit.Require(t, found, "unterminated deep health heartbeat")
+	harness := `
+import io, json, os
+from types import SimpleNamespace
+from unittest.mock import patch
+from contextlib import redirect_stdout
+
+def heartbeat(mode, available):
+    calls = []
+    def read(path, *args, **kwargs):
+        if path == "/proc/meminfo":
+            return io.StringIO("MemTotal: 1048576 kB\nMemAvailable: %s kB\n" % available)
+        raise FileNotFoundError(path)
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        output = ""
+        if "node" in argv:
+            output = "node-one 192.0.2.0/24"
+        if "info" in argv:
+            output = '{"status":{"conditions":[{"type":"RuntimeReady","status":false}]}}'
+        return SimpleNamespace(stdout=output, stderr="", returncode=0)
+
+    env = {"FUGUE_HEARTBEAT_MODE": mode, "KUBECONFIG": "/fixture",
+           "FUGUE_HEARTBEAT_K3S_SERVER": "https://192.0.2.1:6443", "FUGUE_HEARTBEAT_CLUSTER_NODE_NAME": "node-one"}
+    stdout = io.StringIO()
+    with patch.dict(os.environ, env, clear=True), patch("builtins.open", read), \
+         patch("shutil.which", return_value=True), patch("subprocess.run", run), \
+         patch("socket.create_connection"), patch("socket.getaddrinfo"), redirect_stdout(stdout):
+        exec(program, {})
+    checks = {v["name"]:v for v in json.loads(stdout.getvalue())["deep_health"]["checks"]}
+    assert calls.count(["iptables-save"]) == 1, calls
+    assert "memory_pressure" in checks and "k3s_agent_process" in checks
+    return checks, [c for c in calls if c[0] in ("crictl","kubectl")]
+
+for available in [30000, "unknown", 2000000]:
+    checks, commands = heartbeat("reconcile-observe", available)
+    assert not commands, commands
+    for key in ("node_lease_freshness", "pod_sandbox_creation", "pod_cidr_drift",
+                "pod_dns_to_kube_dns_service", "same_namespace_service_tcp", "k3s_cluster_membership"):
+        c = checks[key]
+        assert c["status"] == "warning" and c["evidence"]["observation_state"] == "not_observed", c
+        assert not c["hard_fail"] and not c["repair_action"], c
+
+for mode, available in [("reconcile-observe", 400000), ("observe", 30000)]:
+    checks, commands = heartbeat(mode, available)
+    assert sum("get" in c and "node" in c for c in commands) == 1, commands
+    assert checks["k3s_cluster_membership"]["status"] == "pass"
+    assert checks["pod_sandbox_creation"]["hard_fail"]
+    assert checks["pod_cidr_drift"]["hard_fail"]
+    assert not any("svc" in c or "pod" in c for c in commands), commands
+`
+	cmd := exec.Command("python3", "-c", "import sys\nprogram=sys.stdin.read()\n"+harness)
+	cmd.Stdin = strings.NewReader(body)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("rendered heartbeat: %v\n%s", err, out)
 	}
 }

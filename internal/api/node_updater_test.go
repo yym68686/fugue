@@ -397,7 +397,7 @@ func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 	testkit.Require(t, !strings.Contains(script, `ok_link, link_out = run(["ip", "link", "show"], 3)`), "node-updater deep health must inspect the complete ip link output before deciding whether cni0 is absent")
 	testkit.Require(t, !strings.Contains(script, `tcp_connect_check("local_apiserver_127_0_0_1_6444"`), "node-updater deep health must not open a connection through the local k3s agent load balancer")
 	testkit.Require(t, !(strings.Contains(script, `node_name = os.uname().nodename`) || strings.Contains(script, `["get", "node", os.uname().nodename`)), "node-updater deep health must use the resolved Kubernetes node identity instead of the host OS hostname")
-	testkit.ContainsAll(t, script, `FUGUE_HEARTBEAT_CLUSTER_NODE_NAME="$(node_deep_health_cluster_node_name)"`, `node_name = os.environ.get("FUGUE_HEARTBEAT_CLUSTER_NODE_NAME", "").strip() or os.uname().nodename`, `["get", "node", node_name, "-o", "jsonpath={.spec.podCIDR}"]`, `edge_role = os.environ.get("FUGUE_HEARTBEAT_EDGE_ROLE", "unknown").strip().lower()`, `if edge_role == "edge":`, `elif edge_role != "non-edge":`)
+	testkit.ContainsAll(t, script, `FUGUE_HEARTBEAT_CLUSTER_NODE_NAME="$(node_deep_health_cluster_node_name)"`, `node_name = os.environ.get("FUGUE_HEARTBEAT_CLUSTER_NODE_NAME", "").strip() or os.uname().nodename`, `["get", "node", node_name, "-o", "jsonpath={.metadata.name} {.spec.podCIDR}"]`, `edge_role = os.environ.get("FUGUE_HEARTBEAT_EDGE_ROLE", "unknown").strip().lower()`, `if edge_role == "edge":`, `elif edge_role != "non-edge":`)
 	scriptPath := filepath.Join(t.TempDir(), "node-updater.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 	cmd := exec.Command("bash", "-n", scriptPath)
