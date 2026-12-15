@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"net/url"
 	"os"
 	"reflect"
@@ -20,7 +21,7 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 	tb.Helper()
 	address := os.Getenv("FUGUE_TEST_DATABASE_URL")
 	if address == "" {
-		tb.Skip("requires disposable local PostgreSQL")
+		address = testpostgres.Database(tb, "")
 	}
 	u, err := url.Parse(address)
 	testkit.Require(tb, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
@@ -142,78 +143,73 @@ func BenchmarkImageCachePruneTaskMetricRead(b *testing.B) {
 }
 
 func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *testing.T) {
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			var s *Store
-			s = metricsProjectionTestDB(t)
-			now := time.Now().UTC().Truncate(time.Microsecond)
-			var history []model.NodeUpdateTask
-			add := func(id, node, runtime, dryRun, reason string, created, updated int) {
-				history = append(history, model.NodeUpdateTask{ID: id, MachineID: node, ClusterNodeName: "worker", RuntimeID: runtime, Type: model.NodeUpdateTaskTypePruneImageCache, Status: model.NodeUpdateTaskStatusCompleted, Payload: map[string]string{"dry_run": dryRun, "allow_delete": "true", "prune_reason": reason}, ResultMessage: "deleted_bytes=" + fmt.Sprint(updated), CreatedAt: now.Add(time.Duration(created) * time.Second), UpdatedAt: now.Add(time.Duration(updated) * time.Second)})
-			}
-			for i := 0; i < 2000; i++ {
-				add(fmt.Sprintf("history-%04d", i), "node", "runtime", "false", "image-cache-orphan", i, i)
-			}
-			// UpdatedAt, not CreatedAt, chooses the current result. A manual prune
-			// must suppress all older orphan-prune results for these same labels.
-			add("manual-latest", "node", "runtime", "false", "manual", -1, 3000)
-			add("dry-run", "node", "runtime", "true", "image-cache-orphan", 2001, 2001)
-			add("new-runtime", "node", "runtime-2", "false", "image-cache-orphan", 2002, 2002)
-			add("other-node", "node-2", "runtime", "false", "image-cache-orphan", 2003, 2003)
-			// Preserve raw whitespace variants in the store. The existing controller
-			// reducer must still pick the newer normalized label across those groups.
-			add("whitespace", " node ", "runtime", " false ", "image-cache-orphan", 2004, 4000)
-			add("nil-payload", "node", "runtime", "", "", 2005, 2005)
-			history[len(history)-1].Payload = nil
-			add("missing-payload", "node", "runtime", "", "", 2006, 2006)
-			history[len(history)-1].Payload = map[string]string{}
-			add("failed", "node", "runtime", "false", "image-cache-orphan", 5000, 5000)
-			history[len(history)-1].Status = model.NodeUpdateTaskStatusFailed
-			add("other-type", "node", "runtime", "false", "image-cache-orphan", 6000, 6000)
-			history[len(history)-1].Type = model.NodeUpdateTaskTypeReportImageCache
-			{
-				tx, err := s.db.Begin()
-				mustNoErr(t, err)
-				for _, task := range history {
-					payload, _ := json.Marshal(task.Payload)
-					if _, err = tx.Exec(`INSERT INTO fugue_node_update_tasks(id,machine_id,cluster_node_name,runtime_id,task_type,status,payload_json,result_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, task.ID, task.MachineID, task.ClusterNodeName, task.RuntimeID, task.Type, task.Status, payload, task.ResultMessage, task.CreatedAt, task.UpdatedAt); err != nil {
-						_ = tx.Rollback()
-						t.Fatal(err)
-					}
-				}
-				testkit.NoErr(t, tx.Commit())
-			}
-			got := testkit.Must(s.ListImageCachePruneTaskMetrics(context.Background()))(t)
-			ids := make([]string, 0, len(got))
-			for _, task := range got {
-				ids = append(ids, task.ID)
-			}
-			sort.Strings(ids)
-			want := []string{"dry-run", "manual-latest", "missing-payload", "new-runtime", "other-node", "whitespace"}
-			testkit.Requiref(t, reflect.DeepEqual(ids, want), "history was not reduced to latest raw label groups: got %v want %v", ids, want)
-			// Reproduce the consumer's trim-and-select behavior independently, using
-			// the full history as an oracle (including its post-selection reason filter).
-			selected := func(tasks []model.NodeUpdateTask) map[[5]string]string {
-				latest := map[[5]string]model.NodeUpdateTask{}
-				for _, task := range tasks {
-					if task.Type != model.NodeUpdateTaskTypePruneImageCache || task.Status != model.NodeUpdateTaskStatusCompleted {
-						continue
-					}
-					key := [5]string{strings.TrimSpace(task.MachineID), strings.TrimSpace(task.ClusterNodeName), strings.TrimSpace(task.RuntimeID), strings.TrimSpace(task.Payload["dry_run"]), strings.TrimSpace(task.Payload["allow_delete"])}
-					old, ok := latest[key]
-					if !ok || task.UpdatedAt.After(old.UpdatedAt) {
-						latest[key] = task
-					}
-				}
-				out := map[[5]string]string{}
-				for key, task := range latest {
-					if strings.TrimSpace(task.Payload["prune_reason"]) == "image-cache-orphan" {
-						out[key] = task.ResultMessage
-					}
-				}
-				return out
-			}
-			testkit.Requiref(t, reflect.DeepEqual(selected(got), selected(history)), "metric values changed: got %v want %v", selected(got), selected(history))
-		})
+	s := metricsProjectionTestDB(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var history []model.NodeUpdateTask
+	add := func(id, node, runtime, dryRun, reason string, created, updated int) {
+		history = append(history, model.NodeUpdateTask{ID: id, MachineID: node, ClusterNodeName: "worker", RuntimeID: runtime, Type: model.NodeUpdateTaskTypePruneImageCache, Status: model.NodeUpdateTaskStatusCompleted, Payload: map[string]string{"dry_run": dryRun, "allow_delete": "true", "prune_reason": reason}, ResultMessage: "deleted_bytes=" + fmt.Sprint(updated), CreatedAt: now.Add(time.Duration(created) * time.Second), UpdatedAt: now.Add(time.Duration(updated) * time.Second)})
 	}
+	for i := 0; i < 2000; i++ {
+		add(fmt.Sprintf("history-%04d", i), "node", "runtime", "false", "image-cache-orphan", i, i)
+	}
+	// UpdatedAt, not CreatedAt, chooses the current result. A manual prune
+	// must suppress all older orphan-prune results for these same labels.
+	add("manual-latest", "node", "runtime", "false", "manual", -1, 3000)
+	add("dry-run", "node", "runtime", "true", "image-cache-orphan", 2001, 2001)
+	add("new-runtime", "node", "runtime-2", "false", "image-cache-orphan", 2002, 2002)
+	add("other-node", "node-2", "runtime", "false", "image-cache-orphan", 2003, 2003)
+	// Preserve raw whitespace variants in the store. The existing controller
+	// reducer must still pick the newer normalized label across those groups.
+	add("whitespace", " node ", "runtime", " false ", "image-cache-orphan", 2004, 4000)
+	add("nil-payload", "node", "runtime", "", "", 2005, 2005)
+	history[len(history)-1].Payload = nil
+	add("missing-payload", "node", "runtime", "", "", 2006, 2006)
+	history[len(history)-1].Payload = map[string]string{}
+	add("failed", "node", "runtime", "false", "image-cache-orphan", 5000, 5000)
+	history[len(history)-1].Status = model.NodeUpdateTaskStatusFailed
+	add("other-type", "node", "runtime", "false", "image-cache-orphan", 6000, 6000)
+	history[len(history)-1].Type = model.NodeUpdateTaskTypeReportImageCache
+	{
+		tx, err := s.db.Begin()
+		mustNoErr(t, err)
+		for _, task := range history {
+			payload, _ := json.Marshal(task.Payload)
+			if _, err = tx.Exec(`INSERT INTO fugue_node_update_tasks(id,machine_id,cluster_node_name,runtime_id,task_type,status,payload_json,result_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, task.ID, task.MachineID, task.ClusterNodeName, task.RuntimeID, task.Type, task.Status, payload, task.ResultMessage, task.CreatedAt, task.UpdatedAt); err != nil {
+				_ = tx.Rollback()
+				t.Fatal(err)
+			}
+		}
+		testkit.NoErr(t, tx.Commit())
+	}
+	got := testkit.Must(s.ListImageCachePruneTaskMetrics(context.Background()))(t)
+	ids := make([]string, 0, len(got))
+	for _, task := range got {
+		ids = append(ids, task.ID)
+	}
+	sort.Strings(ids)
+	want := []string{"dry-run", "manual-latest", "missing-payload", "new-runtime", "other-node", "whitespace"}
+	testkit.Requiref(t, reflect.DeepEqual(ids, want), "history was not reduced to latest raw label groups: got %v want %v", ids, want)
+	// Reproduce the consumer's trim-and-select behavior independently, using
+	// the full history as an oracle (including its post-selection reason filter).
+	selected := func(tasks []model.NodeUpdateTask) map[[5]string]string {
+		latest := map[[5]string]model.NodeUpdateTask{}
+		for _, task := range tasks {
+			if task.Type != model.NodeUpdateTaskTypePruneImageCache || task.Status != model.NodeUpdateTaskStatusCompleted {
+				continue
+			}
+			key := [5]string{strings.TrimSpace(task.MachineID), strings.TrimSpace(task.ClusterNodeName), strings.TrimSpace(task.RuntimeID), strings.TrimSpace(task.Payload["dry_run"]), strings.TrimSpace(task.Payload["allow_delete"])}
+			old, ok := latest[key]
+			if !ok || task.UpdatedAt.After(old.UpdatedAt) {
+				latest[key] = task
+			}
+		}
+		out := map[[5]string]string{}
+		for key, task := range latest {
+			if strings.TrimSpace(task.Payload["prune_reason"]) == "image-cache-orphan" {
+				out[key] = task.ResultMessage
+			}
+		}
+		return out
+	}
+	testkit.Requiref(t, reflect.DeepEqual(selected(got), selected(history)), "metric values changed: got %v want %v", selected(got), selected(history))
 }

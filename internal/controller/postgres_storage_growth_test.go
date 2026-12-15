@@ -12,6 +12,7 @@ import (
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5"
 	"io"
 	"log"
@@ -192,7 +193,7 @@ var _ pgx.Row = storageSQLRow{}
 func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 	address := os.Getenv("FUGUE_TEST_DATABASE_URL")
 	if address == "" {
-		t.Skip("requires disposable loopback PostgreSQL")
+		address = testpostgres.Database(t, "")
 	}
 	parsed, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback fugue_test database")

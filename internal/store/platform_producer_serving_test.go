@@ -9,8 +9,6 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
-	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,14 +25,14 @@ type servingFixture struct {
 	coldObjects *archiveTestObjects
 }
 
-func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servingFixture {
+func newServingFixture(t *testing.T, legacyPolicyInput bool) servingFixture {
 	t.Helper()
 	db, isolated, _ := hotInventoryTestDatabase(t)
 	s := &Store{db: db, databaseURL: isolated}
 	configureTestPlatformArtifactSigning(s)
 	var coldDigest string
 	var coldObjects *archiveTestObjects
-	if len(legacyPolicyInput) > 0 && legacyPolicyInput[0] {
+	if legacyPolicyInput {
 		t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 		testkit.Require(t, s.db != nil, "cold producer fixture requires isolated PostgreSQL")
 		prepareCompilerInputTestSchema(t, s)
@@ -181,17 +179,7 @@ func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.Pl
 }
 
 func TestProducedTrafficLifecyclePostgres(t *testing.T) {
-	dsn := os.Getenv("FUGUE_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("requires disposable PostgreSQL")
-	}
-	u, err := url.Parse(dsn)
-	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database; each fixture uses its own schema")
-	testProducedTrafficLifecycle(t, dsn)
-}
-
-func testProducedTrafficLifecycle(t *testing.T, dsn string) {
-	f := newServingFixture(t, dsn)
+	f := newServingFixture(t, false)
 	s := f.s
 	p := producerTestPrincipal()
 	candidate := f.candidate(t)
@@ -335,9 +323,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 		}
 		testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(f.policy.DNSPolicyArtifactID, []model.PlatformArtifactValidationResult{{Name: "revoked input", Pass: false}})))
 		before := trafficLKGState(t, s, "global")
-		if address := os.Getenv("FUGUE_TEST_DATABASE_URL"); dsn != "" && address == dsn {
-			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '1 hour' WHERE scope_key='global'`)))
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '1 hour' WHERE scope_key='global'`)))
 		restored, err := rollback(f.authority.ID)
 		mustNoErr(t, err)
 		testkit.Require(t, !(restored.ArtifactID != positive.ArtifactID || !reflect.DeepEqual(before, trafficLKGState(t, s, "global"))), "rollback changed verified recovery pointers")

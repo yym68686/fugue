@@ -13,7 +13,7 @@ import (
 func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *testing.T) {
 	for _, scenario := range []string{"success", "stale_policy", "stale_full", "unverified", "other_constraint", "two_hosts", "wrong_operation"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := physicalDNSReconfigurationFixture(t, "")
+			fixture := physicalDNSReconfigurationFixture(t)
 			previous, err := platformproducer.Decode(fixture.old)
 			mustNoErr(t, err)
 			source, err := fixture.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)

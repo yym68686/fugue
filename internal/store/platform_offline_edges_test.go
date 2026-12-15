@@ -11,7 +11,7 @@ import (
 func TestOfflineConfigurationIsFencedAndPreservesServingLKG(t *testing.T) {
 	for _, scenario := range []string{"success", "stale_full", "constraint_changed", "static_changed", "frozen", "two_holds", "invalid_date"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := physicalDNSFixtureWithQuery(t, "", func(query map[string]any) {})
+			fixture := physicalDNSReconfigurationFixture(t)
 			previous, err := platformproducer.Decode(fixture.old)
 			mustNoErr(t, err)
 			source, err := fixture.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)

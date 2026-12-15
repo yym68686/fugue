@@ -7,7 +7,6 @@ import (
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
-	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -42,13 +41,9 @@ func TestPublicationAdmissionOnlyMarksProducerAdvisoryLockTimeout(t *testing.T) 
 }
 
 func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
-	dsn := os.Getenv("FUGUE_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("requires disposable PostgreSQL")
-	}
 	for _, name := range []string{"policy lock", "scope lock", "changed witness", "still held"} {
 		t.Run(name, func(t *testing.T) {
-			f := newServingFixture(t, dsn, true)
+			f := newServingFixture(t, true)
 			s := f.s
 			candidate := f.candidate(t)
 			req, guard := producedShadowIntent(candidate.ID, f.authority.ID, "")

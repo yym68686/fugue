@@ -7,16 +7,13 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
-	"net/url"
-	"os"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func runtimeInputFixture(t *testing.T, address string) reconfigurationFixture {
+func runtimeInputFixture(t *testing.T, _ string) reconfigurationFixture {
 	t.Helper()
-	f := physicalDNSReconfigurationFixture(t, address)
+	f := physicalDNSReconfigurationFixture(t)
 	return runtimeInputSuccessor(t, f)
 }
 
@@ -88,21 +85,15 @@ func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurati
 }
 
 func TestRuntimeInputReconfigurationPostgres(t *testing.T) {
-	address := os.Getenv("FUGUE_TEST_DATABASE_URL")
-	if address == "" {
-		t.Skip("disposable PostgreSQL not configured")
-	}
-	u, err := url.Parse(address)
-	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
 	for _, fixture := range []struct {
 		name string
 		make func(*testing.T, string) reconfigurationFixture
 	}{{"global", runtimeInputFixture}, {"cell", cellRuntimeInputFixture}} {
 		t.Run(fixture.name, func(t *testing.T) {
-			t.Run("simultaneous", func(t *testing.T) { testSimultaneousProducerReconfiguration(t, address, fixture.make) })
+			t.Run("simultaneous", func(t *testing.T) { testSimultaneousProducerReconfiguration(t, "", fixture.make) })
 			for _, scenario := range []string{"success", "stale-full", "unverified"} {
 				t.Run(scenario, func(t *testing.T) {
-					f := fixture.make(t, address)
+					f := fixture.make(t, "")
 					if scenario == "stale-full" {
 						f.request.ProducerReconfiguration.ServingFull.FencingToken++
 					} else if scenario == "unverified" {

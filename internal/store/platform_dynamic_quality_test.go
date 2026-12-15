@@ -14,7 +14,7 @@ import (
 func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {
 	for _, scenario := range []string{"success", "adopt_equivalent", "reject_distinct", "stale_full", "constraint_changed", "static_changed", "frozen"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := physicalDNSFixtureWithQuery(t, "", func(query map[string]any) {
+			fixture := physicalDNSFixtureWithQuery(t, func(query map[string]any) {
 				query["ecs_enabled"], query["exploration_percent"] = false, 0
 				query["ordered_projection"] = platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}
 				if scenario == "adopt_equivalent" || scenario == "reject_distinct" {
@@ -86,7 +86,7 @@ func TestHostedPairedQualityHandoff(t *testing.T) {
 				q = paired
 				paired.Policy.AdvantageMS += 10
 			}
-			fixture := physicalDNSFixtureWithQuery(t, "", func(query map[string]any) {
+			fixture := physicalDNSFixtureWithQuery(t, func(query map[string]any) {
 				query["ecs_enabled"], query["exploration_percent"] = false, 0
 				query["ordered_projection"] = platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}
 				query["dynamic_quality"] = q

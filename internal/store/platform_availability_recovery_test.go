@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconfigurationFixture {
+func availabilityRecoveryFixture(t *testing.T, scenario string) reconfigurationFixture {
 	t.Helper()
-	f := physicalDNSReconfigurationFixture(t, database)
+	f := physicalDNSReconfigurationFixture(t)
 	previous, err := platformproducer.Decode(f.old)
 	mustNoErr(t, err)
 	source, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
@@ -113,9 +113,9 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 	return f
 }
 
-func testAvailabilityRecoveryTransaction(t *testing.T, database, scenario string) {
+func testAvailabilityRecoveryTransaction(t *testing.T, scenario string) {
 	t.Helper()
-	f := availabilityRecoveryFixture(t, database, scenario)
+	f := availabilityRecoveryFixture(t, scenario)
 	_, fullBefore, _, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
 	mustNoErr(t, err)
 	lkgBefore, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
@@ -140,14 +140,14 @@ func testAvailabilityRecoveryTransaction(t *testing.T, database, scenario string
 
 func TestAvailabilityRecoveryPostgres(t *testing.T) {
 	for _, scenario := range []string{"success", "retained_hold", "no_message", "wrong_message", "normal_operation", "stale_full", "stale_policy", "wrong_evidence"} {
-		t.Run(scenario, func(t *testing.T) { testAvailabilityRecoveryTransaction(t, disposablePhysicalDNSDatabase(t), scenario) })
+		t.Run(scenario, func(t *testing.T) { testAvailabilityRecoveryTransaction(t, scenario) })
 	}
 }
 
 func TestOfflineRollbackBindsCurrentFenceAndOriginalLKG(t *testing.T) {
 	for _, scenario := range []string{"success", "ordinary_unverified", "no_message", "wrong_message", "wrong_message_time", "stale_full", "stale_policy", "wrong_rollback_target", "nonproducer", "override", "bypassed", "future_rollback"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := availabilityRecoveryFixture(t, "", scenario)
+			f := availabilityRecoveryFixture(t, scenario)
 			pre := f.request.ProducerReconfiguration
 			ctx := context.Background()
 			testkit.WantErr(t, f.s.ValidateDNSProducerSelection(ctx, pre.PreviousPolicy, pre.ServingFull), "ordinary publication accepted an unverified rollback")

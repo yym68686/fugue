@@ -11,6 +11,7 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"net/url"
 	"os"
 	"reflect"
@@ -29,13 +30,13 @@ func savePhysicalDNSTestArtifact(t *testing.T, state *Store, kind, scope, genera
 	return artifact
 }
 
-func physicalDNSReconfigurationFixture(t *testing.T, database string) reconfigurationFixture {
-	return physicalDNSFixtureWithQuery(t, database, nil)
+func physicalDNSReconfigurationFixture(t *testing.T) reconfigurationFixture {
+	return physicalDNSFixtureWithQuery(t, nil)
 }
 
-func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[string]any)) reconfigurationFixture {
+func physicalDNSFixtureWithQuery(t *testing.T, edit func(map[string]any)) reconfigurationFixture {
 	t.Helper()
-	serving := newServingFixture(t, database)
+	serving := newServingFixture(t, false)
 	source, err := serving.s.GetPlatformArtifact(serving.policy.DNSPolicyArtifactID)
 	mustNoErr(t, err)
 	source.Content["generation"] = "dns-active"
@@ -96,7 +97,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 	t.Helper()
 	database := os.Getenv("FUGUE_TEST_DATABASE_URL")
 	if database == "" {
-		t.Skip("disposable PostgreSQL not configured")
+		database = testpostgres.Database(t, "")
 	}
 	parsed, err := url.Parse(database)
 	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
@@ -124,7 +125,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 }
 
 func TestPhysicalDNSProducerReconfigurationPostgres(t *testing.T) {
-	fixture := physicalDNSReconfigurationFixture(t, disposablePhysicalDNSDatabase(t))
+	fixture := physicalDNSReconfigurationFixture(t)
 	before, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 	mustNoErr(t, err)
 	stale := fixture.request

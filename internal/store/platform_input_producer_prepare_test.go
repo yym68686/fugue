@@ -6,7 +6,6 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +13,7 @@ import (
 
 func producerPreparationFixture(t *testing.T, action string) (servingFixture, PublicationInputPreparationContract, func(*Store) error) {
 	t.Helper()
-	dsn := os.Getenv("FUGUE_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("requires disposable PostgreSQL")
-	}
-	f := newServingFixture(t, dsn, true)
+	f := newServingFixture(t, true)
 	s := f.s
 	p := producerTestPrincipal()
 	c := PublicationInputPreparationContract{Version: 1, Mode: "release", OperationKey: "neutral-producer-prepare", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 8 << 20, MaxStoredBytes: 8 << 20, MaxGetBytes: 16 << 20, MaxGetRequests: 32, MaxSeconds: 30}, Producer: &ProducerInputPreparationIntent{Action: action, PolicyReleaseID: f.authority.ID}}
