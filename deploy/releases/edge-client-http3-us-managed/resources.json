@@ -288,7 +288,7 @@
               {
                 "podSelector": {
                   "matchLabels": {
-                    "app.kubernetes.io/component": "edge-worker-us-managed-fixed-b",
+                    "app.kubernetes.io/component": "edge-worker-us-managed-ready-b",
                     "app.kubernetes.io/instance": "fugue",
                     "app.kubernetes.io/name": "fugue",
                     "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829"
