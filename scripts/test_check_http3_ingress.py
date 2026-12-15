@@ -1,6 +1,8 @@
 import json
 import subprocess
 import unittest
+
+from scripts.check_http3_ingress import check_idle, listener_sessions
 from unittest.mock import patch
 
 from scripts.check_http3_ingress import (check_pod, check_port, check_repair,
@@ -8,6 +10,16 @@ from scripts.check_http3_ingress import (check_pod, check_port, check_repair,
 
 
 class IngressGuard(unittest.TestCase):
+    def test_listener_waits_for_active_connections_or_requests_and_missing_metrics(self):
+        idle = "fugue_http3_connections 0\nfugue_http3_requests_active 0\n"
+        self.assertEqual(listener_sessions(idle), {"connections": 0, "requests_active": 0})
+        with patch("scripts.observe_front_candidate.read_text") as read:
+            for metrics in ("", idle + idle, idle.replace("connections 0", "connections 1"),
+                            idle.replace("active 0", "active 2")):
+                read.return_value = metrics
+                with self.assertRaises(ValueError):
+                    check_idle("system", {"metadata": {"name": "listener"}})
+
     def test_disconnected_read_requires_both_durable_state_and_live_readiness(self):
         activation = dict(active_slot="a", generation=5, bundle_generation="bundle", edge_group_id="group",
                           worker_source_commit="revision", worker_image_digest="image", authority="edge-control")

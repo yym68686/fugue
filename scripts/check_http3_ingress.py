@@ -245,6 +245,20 @@ def verify_activation(namespace, front, activation, repairing):
                                              {"metadata": {"name": front}}, live)
 
 
+def listener_sessions(raw):
+    values = {}
+    for name in ("connections", "requests_active"):
+        matches = re.findall(r"^fugue_http3_" + name + r" ([0-9]+)$", raw, re.MULTILINE)
+        values[name] = int(one(matches, "UDP " + name + " gauge"))
+    return values
+
+
+def check_idle(namespace, listener):
+    uri = f"/api/v1/namespaces/{namespace}/pods/{listener['metadata']['name']}:7834/proxy/metrics"
+    sessions = listener_sessions(observation.read_text("get", "--raw", uri))
+    require(not any(sessions.values()), "listener is still serving QUIC traffic")
+
+
 def main(directory, namespace, workload):
     root = Path(directory)
     pins = json.loads((root / "ingress.json").read_text())
@@ -257,6 +271,8 @@ def main(directory, namespace, workload):
     endpoints = kubectl("get", "endpointslices", "-n", namespace, "-o", "json")["items"]
     front, activation = check_binding(resources, pins, node, services, pods, endpoints, namespace, workload)
     verify_activation(namespace, front, activation, bool(pins.get("restoreFrontAccess")))
+    if pins.get("listener"):
+        check_idle(namespace, one((p for p in pods if p["metadata"]["uid"] == pins["listener"]["pod"]), "current listener"))
     print(f"HTTP/3 binding verified on {name}, activation generation {activation['generation']}")
 
 

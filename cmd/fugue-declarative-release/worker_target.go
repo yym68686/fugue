@@ -75,6 +75,9 @@ func checkFrontGuard(r declarativerelease.PlanRelease) error {
 }
 
 func checkedManifest(r declarativerelease.PlanRelease) ([]byte, error) {
+	if err := checkFleetFiles(r); err != nil {
+		return nil, err
+	}
 	if err := checkFrontGuard(r); err != nil {
 		return nil, err
 	}

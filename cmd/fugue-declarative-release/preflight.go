@@ -30,7 +30,7 @@ func runPreflight(parent context.Context, args []string, out io.Writer) error {
 	if plan.HeadSHA != args[2] {
 		return errors.New("preflight plan does not match checkout revision")
 	}
-	if err := verifyReleaseCheckout(plan.HeadSHA); err != nil {
+	if err := verifyPlanCheckout(plan, ""); err != nil {
 		return err
 	}
 	if err := os.Mkdir(args[3], 0700); err != nil {

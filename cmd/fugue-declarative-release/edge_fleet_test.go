@@ -1,0 +1,113 @@
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"fugue/internal/declarativerelease"
+)
+
+func TestFleetPlanPinsPolicyGuardAndManifest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	files := []string{"authorization.json", "intent.json", "resources.json", "guard.json"}
+	digest := sha256.New()
+	for _, name := range files {
+		fmt.Fprintf(digest, "%s\x00", name)
+	}
+	dir := fmt.Sprintf("%s%x", fleetRoot, digest.Sum(nil))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(dir+"/"+name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range files {
+		write(name, name)
+	}
+	r := declarativerelease.PlanRelease{IntentPath: dir + "/intent.json", ManifestPath: dir + "/resources.json"}
+	if err := checkFleetFiles(r); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		write(name, "changed")
+		if err := checkFleetFiles(r); err == nil {
+			t.Fatalf("accepted a changed %s", name)
+		}
+		write(name, name)
+	}
+	r.ManifestPath = dir + "/../../resources.json"
+	if err := checkFleetFiles(r); err == nil {
+		t.Fatal("accepted a manifest outside the bound directory")
+	}
+}
+
+func TestFleetIntentRequiresExactHistory(t *testing.T) {
+	intent := declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind,
+		Component: "edge-client-http3-example", Generation: 1, Rollback: "previous-git-lkg"}
+	raw, err := declarativerelease.CanonicalJSON(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := declarativerelease.PlanRelease{ComponentID: intent.Component, IntentGeneration: 1, IntentDigest: fmt.Sprintf("sha256:%x", sha256.Sum256(raw))}
+	if _, err := previousFleetIntent(r); err != nil {
+		t.Fatal(err)
+	}
+	r.IntentGeneration++
+	if _, err := previousFleetIntent(r); err == nil {
+		t.Fatal("accepted changed predecessor generation")
+	}
+}
+
+func TestFleetRefusesDriftOrRollback(t *testing.T) {
+	files, terminal, prior := monitorBundleFixture(t)
+	raw, err := declarativerelease.CanonicalJSON(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := decodeMonitorBundle(files, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := monitorSnapshot{Bundle: bundle}
+	r := prior
+	r.IntentGeneration++
+	r.ExpectedPreviousConfigSHA = bundle.Record.ConfigSHA
+	r.ExpectedPreviousImageDigest = bundle.Artifact.TopDigest
+	if err := matchFleetPredecessor(r, snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.State.RollbackStatus = "lkg-restored"
+	if err := matchFleetPredecessor(r, snap); err == nil {
+		t.Fatal("a rolled back release cannot advance")
+	}
+	snap.State.RollbackStatus = ""
+	r.ExpectedPreviousImageDigest = "sha256:" + strings.Repeat("0", 64)
+	if err := matchFleetPredecessor(r, snap); err == nil {
+		t.Fatal("accepted changed image digest")
+	}
+}
+
+func TestFleetCannotTargetOtherComponentOrOtherWriter(t *testing.T) {
+	dir := fleetRoot + strings.Repeat("a", 64)
+	c := declarativerelease.Component{ID: "edge-client-http3-example", IntentPath: dir + "/intent.json", ManifestPath: dir + "/resources.json",
+		Artifact: declarativerelease.Artifact{Dockerfile: "Dockerfile.edge", Context: "."},
+		Workload: declarativerelease.Workload{Kind: "DaemonSet", Container: "http3", Name: "fugue-edge-http3-example"}}
+	if err := fleetComponent(c, dir); err != nil {
+		t.Fatal(err)
+	}
+	c.Delivery = &declarativerelease.Delivery{Writer: "guardian"}
+	if err := fleetComponent(c, dir); err == nil {
+		t.Fatal("accepted a second writer")
+	}
+	c.Delivery = nil
+	c.ID = "other"
+	if err := fleetComponent(c, dir); err == nil {
+		t.Fatal("accepted a non-Edge component")
+	}
+}

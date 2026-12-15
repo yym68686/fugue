@@ -6,5 +6,13 @@
   "frontImage": "ghcr.io/yym68686/fugue-edge@sha256:b441f0700fbcab0a199832522de23db0f665290c0a152bc5de8ab3fa8aaa3e1c",
   "workerUID": "1f19b1fa-2e8e-42db-a094-17bd4696671f",
   "workerController": "1d503bc9-4339-4b5e-83ab-2c1f2b8d7c53",
-  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e"
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "workerCaddyImage": "ghcr.io/yym68686/fugue-edge@sha256:3c7076854a9d7613a5b8eff730637ffe6cf28eff23e3475735b8ea1fc58ada5a",
+  "listener": {
+    "controller": "b1365070-421d-406e-b637-3c58a247738b",
+    "service": "1d3e967d-6b8a-497e-afbe-4e688178cc3b",
+    "pod": "8e92e14e-a869-4ee3-8f5b-1b75a8f01f6a",
+    "source": "4e6af23d67bd1bc82cf369bb91e63c43db250468",
+    "digest": "sha256:589066f7c664b3ac5503caf26bae48fc16aec6e788723496ef97e22de84ed435"
+  }
 }

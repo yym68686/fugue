@@ -10,8 +10,8 @@
         "namespace": "fugue-system",
         "labels": {
           "app.kubernetes.io/component": "edge-client-http3-us-primary",
-          "app.kubernetes.io/instance": "fugue",
           "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/instance": "fugue",
           "fugue.io/edge-node": "vps-591f4447",
           "fugue.io/edge-group-id": "edge-group-country-us"
         }
@@ -20,21 +20,25 @@
         "selector": {
           "matchLabels": {
             "app.kubernetes.io/component": "edge-client-http3-us-primary",
-            "app.kubernetes.io/instance": "fugue",
             "app.kubernetes.io/name": "fugue",
+            "app.kubernetes.io/instance": "fugue",
             "fugue.io/edge-node": "vps-591f4447",
             "fugue.io/edge-group-id": "edge-group-country-us"
           }
         },
         "updateStrategy": {
-          "type": "OnDelete"
+          "type": "RollingUpdate",
+          "rollingUpdate": {
+            "maxUnavailable": 0,
+            "maxSurge": 1
+          }
         },
         "template": {
           "metadata": {
             "labels": {
               "app.kubernetes.io/component": "edge-client-http3-us-primary",
-              "app.kubernetes.io/instance": "fugue",
               "app.kubernetes.io/name": "fugue",
+              "app.kubernetes.io/instance": "fugue",
               "fugue.io/edge-node": "vps-591f4447",
               "fugue.io/edge-group-id": "edge-group-country-us"
             }
@@ -106,7 +110,7 @@
                   },
                   {
                     "name": "FUGUE_HTTP3_NAME",
-                    "value": "i00.pro"
+                    "value": "api.fugue.pro"
                   },
                   {
                     "name": "FUGUE_HTTP3_ACTIVATION",
@@ -114,9 +118,24 @@
                   },
                   {
                     "name": "GOMEMLIMIT",
-                    "value": "192MiB"
+                    "value": "179MiB"
+                  },
+                  {
+                    "name": "FUGUE_HTTP3_AUTHORITIES",
+                    "value": "worker"
                   }
                 ],
+                "resources": {
+                  "limits": {
+                    "ephemeral-storage": "128Mi",
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "10m",
+                    "ephemeral-storage": "16Mi",
+                    "memory": "32Mi"
+                  }
+                },
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
                   "capabilities": {
@@ -125,17 +144,6 @@
                     ]
                   },
                   "readOnlyRootFilesystem": true
-                },
-                "resources": {
-                  "requests": {
-                    "cpu": "10m",
-                    "memory": "32Mi",
-                    "ephemeral-storage": "16Mi"
-                  },
-                  "limits": {
-                    "memory": "256Mi",
-                    "ephemeral-storage": "128Mi"
-                  }
                 },
                 "volumeMounts": [
                   {
@@ -146,6 +154,11 @@
                   {
                     "name": "tls",
                     "mountPath": "/tls",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "static",
+                    "mountPath": "/static",
                     "readOnly": true
                   }
                 ],
@@ -163,9 +176,9 @@
                     "path": "/livez",
                     "port": "health"
                   },
-                  "periodSeconds": 15,
-                  "timeoutSeconds": 2,
-                  "failureThreshold": 3
+                  "periodSeconds": 10,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
                 }
               }
             ],
@@ -173,15 +186,23 @@
               {
                 "name": "activation",
                 "hostPath": {
-                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/front",
-                  "type": "Directory"
+                  "type": "Directory",
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/front"
                 }
               },
               {
                 "name": "tls",
                 "hostPath": {
-                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/fixed-b-caddy/caddy/fugue-loaded-certificates/i00.pro",
-                  "type": "Directory"
+                  "type": "Directory",
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-us/fixed-b-caddy/caddy/fugue-loaded-certificates"
+                }
+              },
+              {
+                "name": "static",
+                "secret": {
+                  "secretName": "fugue-app-wildcard-tls",
+                  "defaultMode": 256,
+                  "optional": false
                 }
               }
             ]
@@ -323,8 +344,8 @@
         "namespace": "fugue-system",
         "labels": {
           "app.kubernetes.io/component": "edge-client-http3-us-primary",
-          "app.kubernetes.io/instance": "fugue",
           "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/instance": "fugue",
           "fugue.io/edge-node": "vps-591f4447",
           "fugue.io/edge-group-id": "edge-group-country-us"
         }
@@ -338,8 +359,8 @@
         "internalTrafficPolicy": "Local",
         "selector": {
           "app.kubernetes.io/component": "edge-client-http3-us-primary",
-          "app.kubernetes.io/instance": "fugue",
           "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/instance": "fugue",
           "fugue.io/edge-node": "vps-591f4447",
           "fugue.io/edge-group-id": "edge-group-country-us"
         },
@@ -349,6 +370,40 @@
             "protocol": "UDP",
             "port": 443,
             "targetPort": 8443
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "fugue-edge-http3-us-primary-health",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/instance": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        }
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "internalTrafficPolicy": "Local",
+        "selector": {
+          "app.kubernetes.io/component": "edge-client-http3-us-primary",
+          "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/instance": "fugue",
+          "fugue.io/edge-node": "vps-591f4447",
+          "fugue.io/edge-group-id": "edge-group-country-us"
+        },
+        "ports": [
+          {
+            "name": "health",
+            "protocol": "TCP",
+            "port": 7834,
+            "targetPort": 7834
           }
         ]
       }

@@ -51,6 +51,8 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 	switch args[0] {
+	case "fleet-plan":
+		return runFleetPlan(args, output)
 	case "plan":
 		return runPlan(args, output)
 	case "emit-github-output":
@@ -714,9 +716,6 @@ func runPrepare(args []string, output io.Writer) (resultErr error) {
 			}
 		}()
 	}
-	if err := verifyReleaseCheckout(plan.HeadSHA); err != nil {
-		return err
-	}
 	receiptFile, err := os.Open(args[3])
 	if err != nil {
 		return err
@@ -728,6 +727,9 @@ func runPrepare(args []string, output io.Writer) (resultErr error) {
 	}
 	if closeReceiptErr != nil {
 		return closeReceiptErr
+	}
+	if err := verifyPlanCheckout(plan, receipt.ImmutableRef); err != nil {
+		return err
 	}
 	manifestRaw, err := checkedManifest(release)
 	if err != nil {
@@ -815,6 +817,13 @@ func runPrepare(args []string, output io.Writer) (resultErr error) {
 func loadLKGManifest(release declarativerelease.PlanRelease) ([]byte, error) {
 	if !release.ExpectedPreviousPresent {
 		return nil, nil
+	}
+	if strings.HasPrefix(release.IntentPath, fleetRoot) {
+		previous, err := fleetPredecessor(release)
+		if err != nil {
+			return nil, err
+		}
+		return previous.Forward, nil
 	}
 	manifestPath, err := historicalComponentManifestPath(release.ExpectedPreviousConfigSHA, release.ComponentID)
 	if err != nil {
