@@ -57,6 +57,8 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return runPlan(args, output)
 	case "emit-github-output":
 		return runEmitGitHubOutput(args)
+	case "verify-worker-inputs":
+		return verifyWorkerInputs(args)
 	case "emit-delivery":
 		return runEmitDelivery(args, output)
 	case "build":

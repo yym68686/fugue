@@ -8,10 +8,114 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 
 	"fugue/internal/declarativerelease"
 )
+
+// Check the fetched revision without switching the checkout or executing
+// code from it. The plan and execution bundle remain bound to the original
+// commit. A later release may change an unrelated workload's rollout, but
+// cannot transfer ownership or change the worker or its guards.
+func verifyWorkerInputs(args []string) error {
+	if len(args) != 4 || !edgeSourceSHAPattern.MatchString(args[3]) {
+		return errors.New("usage: verify-worker-inputs PLAN COMPONENT FETCHED_SHA")
+	}
+	plan, err := readPlan(args[1])
+	if err != nil {
+		return err
+	}
+	r, err := selectedRelease(plan, args[2])
+	if err != nil || r.WorkerTarget == nil || r.WorkerTarget.IdleSlotDigest == "" {
+		return errors.New("selected release is not a fixed Worker installation")
+	}
+	return checkWorkerInputs(plan.HeadSHA, args[3], r.ComponentID, r.IntentPath)
+}
+
+func checkWorkerInputs(revision, main, id, intent string) error {
+	if err := exec.Command("git", "merge-base", "--is-ancestor", revision, main).Run(); err != nil {
+		return fmt.Errorf("worker revision %s is not an ancestor of fetched main %s", revision, main)
+	}
+	const groupPath = "deploy/releases/edge-groups.json"
+	paths := []string{
+		filepath.Dir(intent), groupPath, ".github/actions/deploy-declarative-component/action.yml",
+		"scripts/replace_idle_worker_slot.py", "scripts/retire_edge_workloads.py", "deploy/environments/production/edge-workload-retire/config.json",
+		"scripts/run_node_worker_handoff.py", "scripts/retire_front_hostport.py", "scripts/front_connection_witness.py",
+		"scripts/observe_front_candidate.py", "scripts/reconcile_front_probe_transport.py",
+	}
+	changed, err := exec.Command("git", append([]string{"diff", "--name-only", "--no-renames", revision, main, "--"}, paths...)...).Output()
+	if err != nil {
+		return fmt.Errorf("compare worker guard inputs: %w", err)
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("worker %s inputs changed on main: %s", id, changed)
+	}
+	groupRaw, err := exec.Command("git", "show", revision+":"+groupPath).Output()
+	if err != nil {
+		return fmt.Errorf("read worker groups: %w", err)
+	}
+	groups, err := declarativerelease.DecodeEdgeGroupRegistry(bytes.NewReader(groupRaw))
+	if err != nil {
+		return err
+	}
+	var snapshots [2]declarativerelease.Registry
+	for i, ref := range []string{revision, main} {
+		raw, err := exec.Command("git", "show", ref+":deploy/releases/components.json").Output()
+		if err != nil {
+			return fmt.Errorf("read component registry at %s: %w", ref, err)
+		}
+		if len(raw) > 1<<20 {
+			return fmt.Errorf("component registry at %s exceeds the decoding limit", ref)
+		}
+		registry, err := declarativerelease.DecodeRegistry(bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		canonical, err := declarativerelease.CanonicalJSON(registry)
+		if err != nil || !bytes.Equal(bytes.TrimSpace(raw), canonical) {
+			return fmt.Errorf("non-canonical Worker registry at %s", ref)
+		}
+		if registry.EdgeGroupRegistryPath != groupPath {
+			return errors.New("unexpected Worker group registry path")
+		}
+		snapshots[i], err = declarativerelease.MergeEdgeGroupRegistry(registry, groups)
+		if err != nil {
+			return err
+		}
+	}
+	return compareWorkerRegistries(snapshots[0], snapshots[1], id, intent)
+}
+
+func compareWorkerRegistries(original, current declarativerelease.Registry, id, intent string) error {
+	if len(original.Components) != len(current.Components) {
+		return errors.New("release inventory changed on main")
+	}
+	found := false
+	for i, before := range original.Components {
+		after := current.Components[i]
+		if before.ID == id {
+			found = true
+			if before.IntentPath != intent || !reflect.DeepEqual(before, after) {
+				return fmt.Errorf("fixed Worker %s changed on main", id)
+			}
+			continue
+		}
+		// Only settings private to a different component can advance.
+		// Compare every other field, including any fields added in future.
+		before.SourceRoots = after.SourceRoots
+		before.Workload.HealthTimeoutSeconds = after.Workload.HealthTimeoutSeconds
+		before.Workload.RolloutMode = after.Workload.RolloutMode
+		if !reflect.DeepEqual(before, after) {
+			return fmt.Errorf("component %s ownership or shared release inputs changed on main", before.ID)
+		}
+	}
+	if !found {
+		return fmt.Errorf("fixed Worker %s is absent from the registry", id)
+	}
+	return nil
+}
 
 func bindWorkerTargets(registry declarativerelease.Registry, selected []declarativerelease.PlanRelease) error {
 	byID := make(map[string]declarativerelease.Component, len(registry.Components))
