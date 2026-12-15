@@ -52,6 +52,7 @@ type RouteIntentSource interface {
 }
 
 type RouteIntentClientConfig struct {
+	Dispatch       *GroupDispatch
 	ScopeKey       string
 	EdgeGroupID    string
 	Endpoint       string
@@ -81,6 +82,7 @@ type cachedRouteIntentSnapshot struct {
 }
 
 type RouteIntentClient struct {
+	dispatch     *GroupDispatch
 	scopeKey     string
 	groupID      string
 	endpoint     *url.URL
@@ -150,7 +152,7 @@ func NewRouteIntentClient(config RouteIntentClientConfig) (*RouteIntentClient, e
 	if config.Now != nil {
 		now = func() time.Time { return config.Now().UTC() }
 	}
-	return &RouteIntentClient{scopeKey: platformcontrol.ConfiguredConsumerScope(config.ScopeKey), endpoint: endpoint, groupID: config.EdgeGroupID, issuerFile: issuerFile, podTokenFile: config.PodTokenFile, nodeID: strings.TrimSpace(config.IdentityNodeID), client: client, now: now}, nil
+	return &RouteIntentClient{dispatch: config.Dispatch, scopeKey: platformcontrol.ConfiguredConsumerScope(config.ScopeKey), endpoint: endpoint, groupID: config.EdgeGroupID, issuerFile: issuerFile, podTokenFile: config.PodTokenFile, nodeID: strings.TrimSpace(config.IdentityNodeID), client: client, now: now}, nil
 }
 
 // ValidateRouteIntentClientConfig validates immutable names and paths without
@@ -311,6 +313,9 @@ func (client *RouteIntentClient) fetchRouteIntentsAttempt(ctx context.Context, f
 		if err := json.Unmarshal(cached.payload, &snapshot); err != nil {
 			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: cached snapshot decode", ErrRouteIntentVersionBinding)
 		}
+		if client.dispatch != nil && globalGray(snapshot.TrafficRelease) {
+			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, ErrRouteIntentVersionBinding
+		}
 		return snapshot, usedCachedCred, nil
 	}
 	if response.StatusCode != http.StatusOK {
@@ -353,6 +358,9 @@ func (client *RouteIntentClient) fetchRouteIntentsAttempt(ctx context.Context, f
 	generation := strings.TrimSpace(snapshot.Generation)
 	if strings.TrimSpace(response.Header.Get(RouteIntentGenerationHeader)) != generation || response.Header.Get("ETag") != strconv.Quote(generation) {
 		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: generation or ETag", ErrRouteIntentVersionBinding)
+	}
+	if err := client.dispatch.observe(ctx, client.groupID, snapshot.TrafficRelease, response.Header, client.now()); err != nil {
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, err
 	}
 	client.mu.Lock()
 	client.cachedSnapshot = cachedRouteIntentSnapshot{

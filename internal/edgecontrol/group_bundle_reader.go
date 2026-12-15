@@ -42,6 +42,7 @@ type GroupBundleReaderStore interface {
 }
 
 type GroupBundleHandlerConfig struct {
+	Dispatch                  *GroupDispatch
 	Store                     GroupBundleReaderStore
 	GroupIDs                  []string
 	KeyringDir                string
@@ -66,6 +67,7 @@ type groupBundleReaderKeyring struct {
 }
 
 type groupBundleHandler struct {
+	dispatch                  *GroupDispatch
 	store                     GroupBundleReaderStore
 	groups                    map[string]struct{}
 	keyringDir                string
@@ -97,7 +99,7 @@ func NewGroupBundleHandler(config GroupBundleHandlerConfig) (http.Handler, error
 	if managed != "" && (!filepath.IsAbs(managed) || filepath.Clean(managed) != managed) {
 		return nil, errors.New("managed Edge reader keyring path is invalid")
 	}
-	return &groupBundleHandler{store: config.Store, groups: allowed, keyringDir: keyringDir, managedIdentityKeyringDir: managed, now: now}, nil
+	return &groupBundleHandler{dispatch: config.Dispatch, store: config.Store, groups: allowed, keyringDir: keyringDir, managedIdentityKeyringDir: managed, now: now}, nil
 }
 
 func (handler *groupBundleHandler) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -184,15 +186,7 @@ func (handler *groupBundleHandler) ServeHTTP(w http.ResponseWriter, request *htt
 		}
 		return
 	}
-	var state GroupAuthorityState
-	var err error
-	if serving, optimized := handler.store.(interface {
-		ReadGroupServingAuthority(context.Context, string) (GroupAuthorityState, error)
-	}); optimized {
-		state, err = serving.ReadGroupServingAuthority(request.Context(), groupID)
-	} else {
-		state, err = handler.store.ReadGroupAuthority(request.Context(), groupID)
-	}
+	state, err := readServingAuthority(request.Context(), handler.store, groupID)
 	if err != nil || !state.PublishedExists {
 		writeGroupBundleError(w, http.StatusServiceUnavailable, "group_bundle_unavailable")
 		return
@@ -202,6 +196,12 @@ func (handler *groupBundleHandler) ServeHTTP(w http.ResponseWriter, request *htt
 		writeGroupBundleError(w, http.StatusServiceUnavailable, "group_bundle_unavailable")
 		return
 	}
+	etagRequest := strings.TrimSpace(request.Header.Get("If-None-Match"))
+	published, err = handler.dispatch.selectReader(published, edgeID, etagRequest, handler.now())
+	if err != nil {
+		writeGroupBundleError(w, http.StatusServiceUnavailable, "group_delivery_pending")
+		return
+	}
 	etag := strconv.Quote(published.Digest)
 	w.Header().Set("ETag", etag)
 	w.Header().Set(GroupBundleGenerationHeader, published.Bundle.Generation)
@@ -209,7 +209,7 @@ func (handler *groupBundleHandler) ServeHTTP(w http.ResponseWriter, request *htt
 	w.Header().Set(GroupBundlePublicationHeader, strconv.FormatUint(published.PublicationSequence, 10))
 	w.Header().Set(GroupBundleRecoveryEpochHeader, strconv.FormatUint(published.RecoveryEpoch, 10))
 	w.Header().Set("Cache-Control", "private, no-cache, no-store")
-	if strings.TrimSpace(request.Header.Get("If-None-Match")) == etag {
+	if etagRequest == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -297,4 +297,13 @@ func writeGroupBundleError(w http.ResponseWriter, status int, code string) {
 		Schema string `json:"schema"`
 		Error  string `json:"error"`
 	}{Schema: "edge-control-error/v1", Error: code})
+}
+
+func readServingAuthority(ctx context.Context, store GroupBundleReaderStore, group string) (GroupAuthorityState, error) {
+	if serving, ok := store.(interface {
+		ReadGroupServingAuthority(context.Context, string) (GroupAuthorityState, error)
+	}); ok {
+		return serving.ReadGroupServingAuthority(ctx, group)
+	}
+	return store.ReadGroupAuthority(ctx, group)
 }

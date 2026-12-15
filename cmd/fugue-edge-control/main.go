@@ -362,7 +362,9 @@ func buildAuthorityProcess(cfg config) (*edgecontrol.AuthorityRuntime, http.Hand
 	if err != nil {
 		return nil, nil, err
 	}
+	dispatch := edgecontrol.NewGroupDispatch(store)
 	client, err := edgecontrol.NewRouteIntentClient(edgecontrol.RouteIntentClientConfig{
+		Dispatch:    dispatch,
 		ScopeKey:    cfg.PlatformScopeKey,
 		EdgeGroupID: cfg.AuthorityGroupIDs[0],
 		Endpoint:    cfg.RouteIntentURL, IssuerFile: cfg.RouteIntentIssuerFile, PodTokenFile: cfg.RouteIntentPodTokenFile, IdentityNodeID: cfg.RouteIntentIdentityNode, CAFile: cfg.RouteIntentCAFile, ServerName: cfg.RouteIntentServerName, BootstrapIP: cfg.RouteIntentBootstrapIP,
@@ -394,7 +396,8 @@ func buildAuthorityProcess(cfg config) (*edgecontrol.AuthorityRuntime, http.Hand
 		return nil, nil, err
 	}
 	bundles, err := edgecontrol.NewGroupBundleHandler(edgecontrol.GroupBundleHandlerConfig{
-		Store: store, GroupIDs: cfg.AuthorityGroupIDs, KeyringDir: cfg.GroupReaderKeyringDir,
+		Dispatch: dispatch,
+		Store:    store, GroupIDs: cfg.AuthorityGroupIDs, KeyringDir: cfg.GroupReaderKeyringDir,
 		ManagedIdentityKeyringDir: cfg.InventoryKeyringDir,
 	})
 	if err != nil {

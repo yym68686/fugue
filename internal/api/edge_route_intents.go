@@ -54,7 +54,7 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusForbidden, "Control identity cannot read another authority")
 		return
 	}
-	if snapshot, found, err := s.edgeRouteIntentSnapshotForRead(r.Context(), group, claims.ScopeKey); err != nil {
+	if snapshot, dispatch, found, err := s.edgeRouteIntentSnapshotForRead(r.Context(), group, claims.ScopeKey); err != nil {
 		s.logRouteIntentFailure(group, err)
 		httpx.WriteError(w, http.StatusServiceUnavailable, "traffic release recovery state is unavailable; retain the current serving bundle")
 		return
@@ -62,6 +62,7 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("ETag", edgeRouteBundleETag(snapshot.Generation))
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Fugue-Route-Intent-Source", "traffic-release")
+		w.Header().Set("X-Fugue-Route-Dispatch", dispatch)
 		w.Header().Set("X-Fugue-Route-Intent-Generation", snapshot.Generation)
 		// A promotion can change the release binding without changing the route generation.
 		httpx.WriteJSON(w, http.StatusOK, snapshot)

@@ -54,6 +54,20 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	consumers, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	mustNoErr(t, err)
 	binding := s.platformConvergenceBinding(set)
+	dispatchBinding := &model.TrafficReleaseBinding{ReleaseID: release.ID, ReleaseSetID: parent.ID, ReleaseChannel: release.ReleaseChannel, FencingToken: release.FencingToken}
+	checkDispatch := func(want bool) {
+		t.Helper()
+		got, err := s.routeDNSConverged(t.Context(), set.ID, dispatchBinding, child, newConsumerArtifactReader(state.GetPlatformArtifactReadOnly))
+		if err != nil || got != want {
+			t.Fatalf("DNS handoff authorization = %v, want %v, error %v", got, want, err)
+		}
+	}
+	checkDispatch(true)
+	dispatchBinding.FencingToken++
+	if ok, err := s.routeDNSConverged(t.Context(), set.ID, dispatchBinding, child, state.GetPlatformArtifactReadOnly); ok || err == nil {
+		t.Fatal("wrong gray fence authorized handoff")
+	}
+	dispatchBinding.FencingToken--
 	if got := s.evaluateLiveConsumerConvergence(context.Background(), set, consumers, binding); !got.Pass {
 		t.Fatal(got)
 	}
@@ -88,6 +102,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 			testkit.Require(t, !(got.Pass || got.State != wantState || got.RequiredObserved != 1 || got.RequiredPassing != 0 || len(got.Assessments) != 1 || !strings.Contains(strings.Join(got.Assessments[0].Reasons, ","), reason)), got)
 			testkit.Require(t, reflect.DeepEqual(got.Assessments[0].Observed, &consumers[0]), "live assessment rewrote original evidence")
 			if scenario != "canceled" {
+				checkDispatch(false)
 				response := performJSONRequest(t, s, "GET", "/v1/admin/platform-state/convergence?release_set_id="+parent.ID+"&artifact_kind=dns_answer_bundle", "backend-admin", nil)
 				testkit.Require(t, !(response.Code != 200 || !strings.Contains(response.Body.String(), reason)), response.Code, response.Body.String())
 				_, healthy, err := s.publishedRouteDiagnostics(ctx, "edge-group-a")

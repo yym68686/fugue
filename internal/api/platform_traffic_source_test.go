@@ -113,6 +113,9 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		}
 		var snapshot model.EdgeRouteIntentSnapshot
 		mustDecodeJSON(t, r, &snapshot)
+		if got := r.Header().Values("X-Fugue-Route-Dispatch"); len(got) != 1 || got[0] != "direct" {
+			t.Fatal("non-deployment route must advance directly", got)
+		}
 		testkit.Require(t, equalJSONProjection(t, observed, snapshot), "request-scoped artifact reads changed route projection")
 		testkit.Require(t, !(r.Header().Get("X-Fugue-Route-Intent-Source") != "traffic-release" || snapshot.TrafficRelease == nil || snapshot.TrafficRelease.ReleaseID != release.ID || snapshot.Generation != compiled.RouteArtifact.Generation), "wrong release selected")
 		ledger := edgecontrol.NewMemoryGroupShadowLedger()
