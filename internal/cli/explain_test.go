@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fugue/internal/cli/releasequery"
+	"fugue/internal/releasequery"
 	"fugue/internal/testkit"
 )
 
@@ -67,4 +67,28 @@ func TestExplainRequiresExactRunAndComponent(t *testing.T) {
 			t.Errorf("%q: %v, stdout %q", tc.args, err, out.String())
 		}
 	}
+}
+
+func TestExplainRunWithoutComponentKeepsWorkflowFailuresSeparate(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REV", strings.Repeat("a", 40))
+	stub := `#!/bin/sh
+set -eu
+case "$2" in
+view)
+printf '{"headSha":"%s","attempt":3,"status":"completed","conclusion":"failure","jobs":[{"name":"independent","conclusion":"failure","steps":[{"name":"build token=private-value","conclusion":"failure"}]}]}' "$REV" ;;
+download)
+test "$5" = fugue-production-operations-72-3 || exit 1
+printf '{"schema":"fugue.release-operations/v1","headSha":"%s","operations":["dns_transport","node-worker-handoff"]}' "$REV" >"$7/fugue-production-operations.json" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := mustRunCLI(t, "explain", "--repo", "example/release", "--run", "72")
+	testkit.ContainsAll(t, out, "attempt=3", "conclusion=failure", "workflowFailure=independent", "step=build token=[redacted]", "plannedOperation=dns_transport", "unverified=node-worker-handoff evidence unavailable")
+	testkit.NotContainsAny(t, out, "private-value", "commitState=committed")
 }

@@ -6,6 +6,21 @@ commit use `HEAD^` as the base. The command prints the selected release plan as
 JSON. Check the component, generation, expected predecessor and `workerTarget`
 before publishing through the push to `main`.
 
+The same command lists independent Worker handoffs, DNS transport, port and
+slot operations, and selected maintenance jobs on stderr. It lists production
+inputs separately so an unfamiliar declaration remains visible. For a machine
+readable copy set `RELEASE_OPERATIONS_FILE` to a path outside the checkout.
+The component plan on stdout retains its original digest and format. A valid
+handoff declaration verifies static protocol support only. At execution time
+the independent jobs still check the current source, live predecessor, owner,
+leases, probes and connections.
+
+An empty component list can accompany a Worker handoff. Check the handoff
+selection before concluding that no change is planned. For a historical
+replay use a checkout of that revision and its parent as the base. The
+comparison must include deletions and the exact component intents.
+
+
 The hosted plan job checks release declarations and source constraints. For a
 nonempty production plan the trusted runner reads the live management mode,
 predecessor and referenced resources before regression tests and image builds.
@@ -21,6 +36,8 @@ artifacts and logs. The GitHub Actions run ID is the number after
 It reads the latest attempt of that run and never writes to the cluster.
 
 ```sh
+fugue explain --run "$RUN_ID"
+fugue explain node-worker-handoff --run "$RUN_ID"
 fugue explain "$COMPONENT" --run "$RUN_ID"
 fugue explain "$COMPONENT" --run "$RUN_ID" --json
 ```
@@ -74,3 +91,32 @@ trial cannot establish a successful request. Temporary failures may enter trial
 after backoff with matching identity and authorization. Quota holds require an
 authorized reset. Only successes in the new window count. Maintenance and
 manual holds remain in effect until their declarations change.
+
+## Reading historical evidence
+
+A workflow failure and a component receipt answer different questions. The
+overview shows failed jobs and steps alongside the plan and component results.
+The Worker view checks the sealed journal, independent plan, held and fresh
+socket identities, and the matching Front generation. A reservation is still
+pending. After a lost reply, look up that submission before doing anything
+else. Selection and a canary cannot establish production traffic. A measured
+drain does not grant permission to retire the predecessor. Expiry of an
+artifact leaves an evidence gap. The timestamp belongs to the retained
+observation and makes no claim about current service.
+
+## Verification cost
+
+A clean commit containing only regular JSON declarations outside Go package
+trees compiles the release validators instead of every binary. The contract,
+preflight, declared fixture and independent safety checks still run. Unknown
+inputs, symlinks, deletes, dirty checkouts and tags take the full compile path.
+The PostgreSQL suite keeps its setup, migration, ownership and restart checks.
+For a single Go owner it compares test imports, explicit source readers and
+the compiled test binary graph before reducing the final package batch. Any
+disagreement selects the full batch. A tag can only reuse a matching full
+success. Local `make test-postgres` always runs the complete batch.
+
+Measure the interval from push to business verification separately from
+workflow duration. Track the first missing fact, time to diagnose it, and
+any follow-up release needed because a later transition was missed. Compare
+declaration-only, local code and full regression runs separately.

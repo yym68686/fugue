@@ -20,6 +20,7 @@ type Attempt struct {
 	Receipt          string `json:"receiptDigest,omitempty"`
 	Outcome          string `json:"outcome"`
 	CommitState      string `json:"commitState"`
+	ReasonCode       string `json:"reasonCode,omitempty"`
 	Reason           string `json:"reason,omitempty"`
 	Next             string `json:"next,omitempty"`
 	ObservedAt       string `json:"observedAt,omitempty"`
@@ -27,6 +28,7 @@ type Attempt struct {
 
 type Explanation struct {
 	guardianConfirmed bool
+	buildPackage      string
 	LastConfirmed     string         `json:"lastConfirmed,omitempty"`
 	Category          string         `json:"category,omitempty"`
 	EvidenceSource    string         `json:"evidenceSource,omitempty"`
@@ -41,7 +43,9 @@ type Explanation struct {
 	Status            map[string]any `json:"guardianStatus,omitempty"`
 }
 
-func direct(r declarativerelease.ExecutionResult) Explanation {
+// Direct interprets the receipt for one component. The live monitor and the
+// historical Actions reader use the same commit and compensation semantics.
+func Direct(r declarativerelease.ExecutionResult) Explanation {
 	a := Attempt{Component: r.Component, Revision: r.ConfigSHA,
 		PlanDigest: r.ExecutionPlanDigest, Outcome: r.Status, CommitState: "unknown", Receipt: r.ReceiptDigest, Reason: r.Reason}
 	if r.FailureDetail != "" {
@@ -70,7 +74,6 @@ type Stage struct {
 func (v *Explanation) describeStages(buildReceipt string) {
 	a := v.Attempt
 	v.BuildReceipt = buildReceipt
-	v.FirstUnmet, v.LastConfirmed, v.Category = "", "", ""
 	v.EvidenceSource = "github_actions_release_artifacts"
 	intent := Stage{"intent", "unverified", "need a revision-bound release plan or preflight report"}
 	build := Stage{"build", "unverified", "need the selected attempt's immutable image receipt and execution plan"}
@@ -109,9 +112,9 @@ func (v *Explanation) describeStages(buildReceipt string) {
 		v.Stages = append(v.Stages, Stage{"reconciliation", "unverified", "check a fresh managed target status and canary bound to the current monitor"})
 	case a.Component == "schema":
 		v.Stages = append(v.Stages, Stage{"schema_adoption", "unverified", "verify the installed schema revision and a reader using that revision"})
-	case strings.HasPrefix(a.Component, "edge-client-dns-"):
+	case v.buildPackage == "./cmd/fugue-dns", v.buildPackage == "" && strings.HasPrefix(a.Component, "edge-client-dns-"):
 		v.Stages = append(v.Stages, selection, Stage{"dns_adoption", "unverified", "check selected backend and adopted bundle identity"}, Stage{"dns_answer", "unverified", "verify a live answer separately from backend readiness"}, drain)
-	case strings.HasPrefix(a.Component, "edge-worker-"), strings.HasPrefix(a.Component, "edge-control-"):
+	case v.buildPackage == "./cmd/fugue-edge", v.buildPackage == "./cmd/fugue-edge-control", v.buildPackage == "" && (strings.HasPrefix(a.Component, "edge-worker-") || strings.HasPrefix(a.Component, "edge-control-")):
 		v.Stages = append(v.Stages, selection, Stage{"dns_adoption", "unverified", "check the adopted DNS bundle independently of Worker selection"}, dispatch, drain)
 	case strings.HasSuffix(a.Component, "-worker"), a.Component == "tls-issuer", a.Component == "edge-image-gc":
 		v.Stages = append(v.Stages, Stage{"execution_progress", "unverified", "verify writer ownership or standby role and a recent task or observation for this revision"})
@@ -124,6 +127,11 @@ func (v *Explanation) describeStages(buildReceipt string) {
 	default:
 		v.Stages = append(v.Stages, selection, dispatch, drain)
 	}
+	v.describeProgress()
+}
+
+func (v *Explanation) describeProgress() {
+	v.FirstUnmet, v.LastConfirmed, v.Category = "", "", ""
 	for _, stage := range v.Stages {
 		if stage.State != "confirmed" {
 			v.FirstUnmet = stage.Name

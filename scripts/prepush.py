@@ -193,6 +193,41 @@ def changed_files(base: str) -> list[str]:
     return sorted(paths)
 
 
+def deployment_data(path: str) -> bool:
+    # Go can embed descendants of its package only. An ancestor with Go
+    # sources invalidates this shortcut, including platform-specific files.
+    if not path.startswith(("deploy/releases/", "deploy/environments/production/")):
+        return False
+    if not path.endswith(".json"):
+        return False
+    file = ROOT / path
+    if file.is_symlink() or not file.is_file():
+        return False
+    for parent in file.parents:
+        if parent.is_symlink() or any(parent.glob("*.go")):
+            return False
+        if parent == ROOT:
+            return True
+    return False
+
+
+def declaration_only(base: str) -> bool:
+    """Prove a clean, nonempty data-only commit without relying on the filtered test diff."""
+    if not base or base == "HEAD" or os.environ.get("GITHUB_REF_TYPE") == "tag":
+        return False
+    try:
+        if git_output(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]):
+            return False
+        diff = git_output(["diff", "--name-status", "--no-renames", "-z", f"{base}...HEAD", "--"])
+        fields = diff.decode().split("\0")
+        if len(fields) < 3 or fields[-1] or len(fields) % 2 != 1:
+            return False
+        return all(status in ("A", "M") and deployment_data(path)
+                   for status, path in zip(fields[::2], fields[1::2]))
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return False
+
+
 def root_module_go_file(name: str) -> bool:
     """Match the same module boundary as the root `go build ./...`.
 
@@ -588,6 +623,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     declarative_vet_finished = threading.Event()
 
     compile_task = ("compile-all", ["go", "build", "-p", "4", "./..."])
+    if shadow_select is None and declaration_only(base):
+        compile_task = ("compile-release", ["go", "build", "-p", "4", "-o", os.devnull, "./cmd/fugue-declarative-release"])
     build_before_tests = False
     tests_before_build = False
     primary_finished = None
@@ -649,9 +686,11 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             "scripts.test_prepush_shadow_contract", "scripts.test_prepush_local"]
     if any(name in {".github/workflows/ci.yml", "scripts/select_production_maintenance.py",
                     "scripts/test_select_production_maintenance.py", "scripts/select_dns_configuration.py",
-                    "scripts/test_select_dns_configuration.py"} or name.startswith("deploy/environments/production/local-snapshot-review/") for name in paths):
+                    "scripts/release_operations.py", "scripts/test_release_operations.py",
+                    "scripts/test_select_dns_configuration.py"} or name.startswith(("deploy/environments/production/local-snapshot-review/",
+                        "deploy/environments/production/node-worker-handoff/", "deploy/environments/production/dns-transport/")) for name in paths):
         non_go_tasks["production-maintenance-selection-tests"] = ["python3", "-m", "unittest",
-            "scripts.test_select_production_maintenance", "scripts.test_select_dns_configuration"]
+            "scripts.test_select_production_maintenance", "scripts.test_select_dns_configuration", "scripts.test_release_operations"]
     if any(name.startswith("internal/pgimage/") or name in {"deploy/environments/production/cnpg-controller/release.json", "scripts/generate_postgres_image_catalog.py"} for name in paths):
         non_go_tasks["postgres-image-catalog-drift"] = [sys.executable, "scripts/generate_postgres_image_catalog.py", "--check"]
         non_go_tasks["postgres-image-catalog-tests"] = [sys.executable, "-m", "unittest", "scripts.test_generate_postgres_image_catalog"]
@@ -908,7 +947,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                 status, output = run(command, task_timeout_seconds(name, time_remaining(deadline, before)))
         if name == "affected-vet" and declarative_engine_changed:
             declarative_vet_finished.set()
-        if name == "compile-all" and (declarative_engine_changed or declarative_data_changed):
+        if name == compile_task[0] and (declarative_engine_changed or declarative_data_changed):
             declarative_compile_finished.set()
         return status, output, before
 

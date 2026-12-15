@@ -83,7 +83,7 @@ func legacyFailure(view Explanation, digest string, log []byte) Explanation {
 	view.Attempt.RecordDigest, view.Attempt.Receipt = digest, string(matches[0][2])
 	view.Attempt.Outcome, view.Attempt.CommitState = "rejected", "not_committed"
 	view.Attempt.Reason = string(matches[0][3])
-	view.Attempt.Next = releaseguardian.BlockedNext(view.Attempt.Reason)
+	view.Attempt.ReasonCode, view.Attempt.Next = releaseguardian.HistoricalFailure(view.Attempt.Reason)
 	view.ObservedRevision = view.Attempt.Predecessor
 	return view
 }

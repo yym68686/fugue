@@ -164,13 +164,20 @@ def read(sha, path):
     return json.loads(git('show', sha + ':' + path))
 
 
-def select(before, after):
+def changed_paths(before, after):
     for sha in (before, after):
         if not re.fullmatch('[0-9a-f]{40}', sha) or sha == '0' * 40:
             raise ValueError('production maintenance requires exact push commit identities')
     git('merge-base', '--is-ancestor', before, after)
     diff = git('diff', '--name-status', '--no-renames', '-z', before, after).split('\0')
-    changes = dict(zip(diff[1::2], diff[::2]))
+    return dict(zip(diff[1::2], diff[::2]))
+
+
+def select(before, after):
+    return select_changes(before, after, changed_paths(before, after))
+
+
+def select_changes(before, after, changes):
     if changes.get(DECLARATIONS['control_plane_cpu']) == 'D':
         raise ValueError('restore control-plane CPU weight with an explicit declaration rather than deleting it')
     selected = {name: changes.get(path) == 'A' or

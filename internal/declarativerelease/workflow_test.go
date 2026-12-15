@@ -392,8 +392,8 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		}
 	}
 	testkit.Require(t, !(compileIndex < 0 || gateIndex <= compileIndex), "Go dependency download and fixture compilation must stay outside the bounded prepush check")
-	fixtureBuild := testkit.Must(os.ReadFile("../../scripts/production_synthetic_ci_build.sh"))(t)
-	testkit.Require(t, strings.Contains(string(fixtureBuild), "\ngo mod download\ngo test ./... -run '^$'\n"), "the hosted preparation must warm Go dependencies and compile all tests")
+	// scripts.test_prepush runs the actual preparation script against
+	// clean, uncertain and mixed inputs, including the full fallback.
 }
 
 func checkPreviewAndObservation(t *testing.T, jobs *yaml.Node) {

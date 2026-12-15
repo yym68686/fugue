@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+suites=(./internal/{api,store,controller,store/internal/apikeypg,store/internal/appmailpg,store/internal/apprelease,store/internal/appsshidentity,store/internal/appstatuspg,store/internal/artifactcontent,store/internal/edgecredentials,store/internal/edgenetwork,observationstorage/internal/edgequality,store/internal/localpvinventory,store/internal/imagecache,store/internal/machines,store/internal/runtimepg,cli,cli/datacontract,releaseflow,sshcontrol,qualityrollup,operationqueue,operationqueue/integration})
+if [[ "${1:-}" == --select-ci ]]; then
+  exec python3 -B -m scripts.select_postgres_regressions "${2:?base commit required}" "${suites[@]}"
+fi
+
 : "${FUGUE_STORE_TEST_POSTGRES:?set to a disposable, empty, loopback PostgreSQL database}"
 if [[ "${GITHUB_ACTIONS:-}" == true && -n "${BASE_SHA:-}" && -n "${RUNNER_TEMP:-}" ]]; then
   bash scripts/rehearse_postgres_cold_direct.sh "$BASE_SHA" "$RUNNER_TEMP"
@@ -70,4 +75,7 @@ SQL
 fi
 python3 -B -m unittest scripts.test_provision_automation_shadow_worker
 go test -count=1 -timeout 2m ./internal/{observationstorage,passiveasnwriter} -run '^Test(HeartbeatRetentionPostgresResumesWithSignedBoundary|PassiveASNInputsPostgresReadScopeAndFreshness|PassiveASNWriterPostgresAtomicRestartAndFences)$'
-go test -count=1 -timeout 35m -p 2 -parallel 4 ./internal/{store,store/internal/apikeypg,store/internal/appmailpg,store/internal/apprelease,store/internal/appsshidentity,store/internal/appstatuspg,store/internal/artifactcontent,store/internal/edgecredentials,store/internal/edgenetwork,observationstorage/internal/edgequality,store/internal/localpvinventory,store/internal/imagecache,store/internal/machines,store/internal/runtimepg,api,controller,cli,cli/datacontract,releaseflow,sshcontrol,qualityrollup,operationqueue,operationqueue/integration} "$@"
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_TYPE:-}" == branch && -n "${AFFECTED_PG_SUITES:-}" ]]; then
+  read -r -a suites <<<"$AFFECTED_PG_SUITES"
+fi
+go test -count=1 -timeout 35m -p 3 -parallel 4 "${suites[@]}" "$@"

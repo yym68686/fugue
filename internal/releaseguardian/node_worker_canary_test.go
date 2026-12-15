@@ -127,6 +127,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	}
 	pending, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	mustNoErr(t, err)
+	mustNoErr(t, pending.ValidateSubmission(plan.SourceCommit, plan.DeclarationDigest))
 	if pending.Phase != "claimed" || pending.FrontDrain != nil {
 		t.Fatal("elapsed time cannot replace the Front drain receipt")
 	}
@@ -156,6 +157,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	}
 	detached, err := restarted.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	mustNoErr(t, err)
+	mustNoErr(t, detached.ValidateSubmission(plan.SourceCommit, plan.DeclarationDigest))
 	if detached.Phase != "claimed" || !detached.RetainedOnNode || detached.FrontDrain != nil || detached.Result.Activation != on {
 		t.Fatal("committed selection lost pending drain status")
 	}
@@ -195,6 +197,25 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	mustNoErr(t, restarted.CompleteRetainedDrain(ctx, *cleanup, 0, first.Deadline.Add(time.Minute)))
 	archived, err := store.ReadNodeWorkerStatus(ctx, group, j.Digest)
 	mustNoErr(t, err)
+	mustNoErr(t, archived.ValidateSubmission(plan.SourceCommit, plan.DeclarationDigest))
+	for name, change := range map[string]func(*NodeWorkerStatus){
+		"wrong journal":         func(s *NodeWorkerStatus) { s.JournalDigest = d("9") },
+		"missing plan":          func(s *NodeWorkerStatus) { s.Plan = nil },
+		"different declaration": func(s *NodeWorkerStatus) { s.Plan.DeclarationDigest = d("9") },
+		"unclaimed result":      func(s *NodeWorkerStatus) { s.Phase = "reserved" },
+		"missing receipt":       func(s *NodeWorkerStatus) { s.Result = nil },
+		"reconnected witness":   func(s *NodeWorkerStatus) { s.Result.Witness.Held.ID = s.Result.Witness.Fresh.ID },
+		"different generation":  func(s *NodeWorkerStatus) { s.FrontDrain.Generation++ },
+		"drain still retained":  func(s *NodeWorkerStatus) { s.RetainedOnNode = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			readback := testkit.Must(store.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest))(t)
+			change(&readback)
+			if readback.ValidateSubmission(plan.SourceCommit, plan.DeclarationDigest) == nil {
+				t.Fatal("inconsistent archived handoff was accepted")
+			}
+		})
+	}
 	if archived.Phase != "archived" || archived.RetainedOnNode || archived.FrontDrain == nil || archived.FrontDrain.Forced != 0 || !archived.FrontDrain.ObservedAt.Equal(first.Deadline) {
 		t.Fatal("missing measured drain receipt after node guard release")
 	}

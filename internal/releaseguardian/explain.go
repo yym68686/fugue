@@ -23,6 +23,7 @@ type Attempt struct {
 	Receipt          string `json:"receiptDigest,omitempty"`
 	Outcome          string `json:"outcome"`
 	CommitState      string `json:"commitState"`
+	ReasonCode       string `json:"reasonCode,omitempty"`
 	Reason           string `json:"reason,omitempty"`
 	Next             string `json:"next,omitempty"`
 	ObservedAt       string `json:"observedAt,omitempty"`
@@ -45,14 +46,28 @@ func (a *Attempt) blocked(reason string) {
 	if reason == "" {
 		reason = "no matching terminal observation is available for this attempt"
 	}
-	a.Reason, a.Next = reason, BlockedNext(reason)
+	a.ReasonCode, a.Reason = "unconfirmed_release", reason
+	a.Next = "reconcile the exact desired generation and monitor before retrying"
 }
 
-func BlockedNext(reason string) string {
-	if strings.Contains(reason, ErrNodeWorkerGroupMode.Error()) {
-		return "declare a node-scoped Worker candidate with its public Front and exact predecessor; do not retry a group write"
+func (a *Attempt) rejected(err error) {
+	a.blocked(err.Error())
+	if errors.Is(err, ErrNodeWorkerGroupMode) {
+		a.ReasonCode, a.Next = "node_local_worker", nodeLocalNext
 	}
-	return "reconcile the exact desired generation and monitor before retrying"
+}
+
+const nodeLocalNext = "declare a node-scoped Worker candidate with its public Front and exact predecessor"
+
+// Historical failure receipts have only a description. Decode known v1
+// explanations at this boundary only. A diagnostic can never drive a write.
+func HistoricalFailure(reason string) (code, next string) {
+	var a Attempt
+	a.blocked(reason)
+	if strings.TrimPrefix(reason, "forward-apply-rejected-before-commit: ") == ErrNodeWorkerGroupMode.Error() {
+		return "node_local_worker", nodeLocalNext
+	}
+	return a.ReasonCode, a.Next
 }
 
 // Preflight has no authority to change the desired record or serving state.
@@ -65,7 +80,7 @@ func PreflightAttempt(revision string, release declarativerelease.PlanRelease, e
 	}
 	if err != nil {
 		a.Outcome = "preflight_blocked"
-		a.blocked(err.Error())
+		a.rejected(err)
 	}
 	return a
 }
@@ -88,7 +103,7 @@ func DescribeAttempt(bundle ExecutionBundle, desired DesiredRelease, status Rele
 			return a
 		}
 	} else if err != nil {
-		a.blocked(err.Error())
+		a.rejected(err)
 	}
 	if desired.Key() != key || desired.Validate() != nil || status.Key() != a.Key || status.Validate(time.Now().UTC()) != nil {
 		if a.Reason == "" {
@@ -101,6 +116,7 @@ func DescribeAttempt(bundle ExecutionBundle, desired DesiredRelease, status Rele
 	case failure != nil:
 		a.Outcome, a.Receipt = "restored", failure.Receipt
 		a.blocked(failure.Reason)
+		a.ReasonCode, a.Next = HistoricalFailure(failure.Reason)
 		if failure.ObservedAt != "" {
 			a.ObservedAt = failure.ObservedAt
 		}
@@ -120,7 +136,7 @@ func DescribeAttempt(bundle ExecutionBundle, desired DesiredRelease, status Rele
 		a.blocked(errStableTargetUnproven.Error())
 	case status.State == StateRolloutPending && status.WorkerDrainPlanDigest != "" && status.WorkerDrainPlanDigest == a.PlanDigest:
 		a.Outcome, a.CommitState, a.Receipt = "draining", "not_committed", status.RolloutReceiptDigest
-		a.Reason, a.Next = status.Reason, "wait for retained connections to drain; Guardian owns resumption"
+		a.ReasonCode, a.Reason, a.Next = "connection_drain", status.Reason, "wait for retained connections to drain while Guardian resumes the operation"
 	case status.WorkerDrainPlanDigest != "":
 		a.blocked("drain evidence belongs to a different execution plan")
 	default:

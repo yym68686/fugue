@@ -1,6 +1,9 @@
 package releasequery
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Historical Guardian bundles require the Unix-only rollout validator. A
 // serving status alone cannot establish which revision was rejected.
@@ -12,4 +15,8 @@ func (ActionsRepo) explainLegacy(_ context.Context, _ actionsRun, _, _, _ string
 func (v *Explanation) verifyGuardian(_ map[string][]byte) bool {
 	v.MonitorError = "use macOS or Linux to verify the Guardian monitor and execution bundle"
 	return false
+}
+
+func (ActionsRepo) explainHandoff(_ context.Context, _ actionsRun, _, _, _ string) (Explanation, error) {
+	return Explanation{}, errors.New("use macOS or Linux to verify the Guardian handoff")
 }

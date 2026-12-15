@@ -3,6 +3,7 @@ package releaseguardian
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -654,5 +655,19 @@ func TestCommittedReleaseTargetAliasRetainsEveryServingIdentity(t *testing.T) {
 			value.RecordDigest = digest(raw)
 			testkit.Require(t, !SameCommittedReleaseTarget(value, canonical), "different target adopted")
 		})
+	}
+}
+
+func TestPreflightBlockUsesTheTypedCause(t *testing.T) {
+	var release declarativerelease.PlanRelease
+	release.ComponentID = "worker"
+	wrapped := errors.Join(errors.New("translated context"), ErrNodeWorkerGroupMode)
+	conflict := PreflightAttempt("revision", release, wrapped)
+	if conflict.ReasonCode != "node_local_worker" || conflict.Outcome != "preflight_blocked" {
+		t.Fatalf("typed error lost: %+v", conflict)
+	}
+	lookalike := PreflightAttempt("revision", release, errors.New(wrapped.Error()))
+	if lookalike.ReasonCode == conflict.ReasonCode {
+		t.Fatal("user-facing text determined the current preflight decision")
 	}
 }

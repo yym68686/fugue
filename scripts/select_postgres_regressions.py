@@ -7,6 +7,71 @@ import subprocess
 import sys
 
 
+# Never narrow schema, transaction, public contract, shared state or test harness
+# changes. The disposable setup, ACL and restart rehearsals run before this batch.
+FULL_INPUTS = ("internal/store/", "internal/testpostgres/", "internal/schemamigrate/",
+               "internal/api/", "internal/controller/", "internal/model/", "internal/operationqueue/",
+               "internal/releaseflow/", "internal/platformconfig/", "internal/apispec/", "cmd/fugue-store-setup/")
+
+
+def local_edits(changes):
+    """Only single-owner Go changes plus explicit release data can be scoped."""
+    from scripts import prepush
+    sources = []
+    for path, status in changes.items():
+        if status not in ("A", "M") or path.startswith(FULL_INPUTS):
+            return []
+        if path.startswith("deploy/releases/") and prepush.deployment_data(path):
+            continue
+        if not path.startswith(("internal/", "cmd/")) or not path.endswith(".go"):
+            return []
+        sources.append(path)
+    if len({path.rpartition("/")[0] for path in sources}) != 1:
+        return []
+    return sources
+
+
+def affected_suites(sources, suites, graph, compiled):
+    """Require both reverse-import coverage and Go's real test binary graph."""
+    from scripts import prepush, prepush_shadow as deps
+    selection = deps.select(sources, graph, prepush.ROOT,
+                            repository_tests=deps.REPOSITORY_TEST_CONSUMERS,
+                            application_source_tests=deps.APPLICATION_SOURCE_TEST_CONSUMERS)
+    if selection["scope"] == "full":
+        return suites
+    # Discard test-name filters. A selected package runs all of its tests.
+    tests = deps.test_scopes(selection["goTests"])
+    owners = {pkg["ImportPath"] for pkg in graph if pkg.get("Dir") == str((prepush.ROOT / sources[0]).parent)}
+    if len(owners) != 1:
+        return suites
+    # Include test-only imports and refuse partial or ambiguous graph results.
+    main = owners.pop()
+    module = main.removesuffix(sources[0].rpartition("/")[0]).rstrip("/")
+    if not module or module == main:
+        return suites
+    for suite in suites:
+        binary = module + suite[1:] + ".test"
+        if binary not in compiled or (main in compiled[binary] and suite not in tests):
+            return suites
+    return [suite for suite in suites if suite in tests]
+
+
+def scoped_suites(changes, suites):
+    from scripts import prepush_shadow as deps
+    try:
+        sources = local_edits(changes)
+        if not sources:
+            return suites
+        graph = deps.packages_from_stream(output(*deps.graph_command()))
+        binaries = output("go", "list", "-test", "-f",
+                          '{{if and (not .ForTest) (eq .Name "main")}}{{.ImportPath}} {{join .Deps " "}}{{end}}', *suites)
+        compiled = {row[0]: set(row[1:]) for row in map(str.split, binaries.splitlines()) if row}
+        return affected_suites(sources, suites, graph, compiled)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, StopIteration) as error:
+        print(f"Dependency evidence unavailable ({type(error).__name__}), running all packages", file=sys.stderr)
+        return suites
+
+
 def step_name(revision, base, runner, go, postgres):
     inputs = [revision, base, runner, go, postgres]
     if not all(inputs) or not all(runner):
@@ -56,12 +121,38 @@ def select(base):
             print("reused=true", file=result)
 
 
-def main(base):
+def postgres_input(path):
+    return path.startswith(("internal/", "cmd/", "openapi/")) or path in {
+        "go.mod", "go.sum", ".github/workflows/ci.yml", "scripts/test_postgres_store.sh",
+        "scripts/select_postgres_regressions.py", "scripts/rehearse_postgres_cold_direct.sh",
+        "scripts/prepush.py", "scripts/prepush_shadow.py", "scripts/test_select_postgres_regressions.py",
+        "scripts/test_provision_guardian_route_recovery_preview.py", "scripts/test_passive_asn_comparison_access.py",
+        "scripts/test_provision_automation_shadow_worker.py", "scripts/provision_automation_shadow_worker.py",
+        "scripts/provision_guardian_route_recovery_preview.py", "scripts/passive_asn_comparison_access.py",
+    }
+
+
+def main(base, suites=()):
     try:
+        if suites and os.environ.get("GITHUB_REF_TYPE") == "branch":
+            from scripts.select_production_maintenance import changed_paths
+            changes = changed_paths(base, os.environ["GITHUB_SHA"])
+            if not any(postgres_input(path) for path in changes):
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as result:
+                    print("unaffected=true", file=result)
+                return
+            selected = scoped_suites(changes, suites)
+            print(f"PostgreSQL package batch: full={len(suites)}, affected={len(selected)}")
+            if selected and len(selected) < len(suites):
+                # A narrower run never publishes the full step name eligible for tag reuse.
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as result:
+                    print("suites=" + " ".join(selected), file=result)
+                    print("name=Run affected packages and mandatory PostgreSQL rehearsals", file=result)
+                return
         select(base)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         print(f"PostgreSQL evidence unavailable ({type(error).__name__}), running the suite")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])

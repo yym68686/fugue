@@ -13,6 +13,12 @@ git diff --no-renames --name-only "$base...$head" -- >"$tmp/paths"
 go test -count=1 ./internal/releasesourceaudit -run '^TestRetiredReleaseModesHaveZeroRepositoryHits$' >&2
 go build -trimpath -o "$tmp/release" ./cmd/fugue-declarative-release
 "$tmp/release" plan deploy/releases/components.json "$base" "$head" "$tmp/paths" >"$tmp/plan"
+# Preserve the immutable component plan bytes. Runtime declarations remain
+# separate and are never interpreted as permission to execute a release.
+if [[ -z "${2:-}" || -n "${RELEASE_OPERATIONS_FILE:-}" ]]; then
+  python3 -B -m scripts.release_operations "$(git merge-base "$base" "$head")" "$head" >"${RELEASE_OPERATIONS_FILE:-$tmp/operations}"
+  jq -r '"Components selected: " + ((.releases // [] | map(.component) | join(", ")) | if . == "" then "none" else . end)' "$tmp/plan" >&2
+fi
 selected=$(jq -r '(.releases // [])[] | .component' "$tmp/plan")
 while IFS= read -r component; do
   [[ -n "$component" ]] || continue

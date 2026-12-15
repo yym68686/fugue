@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -130,14 +131,49 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 }
 
 func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing.T) {
-	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
-	registry, decodeErr := declarativerelease.DecodeRegistry(file)
-	closeErr := file.Close()
-	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode registry: decode=%v close=%v", decodeErr, closeErr)
+	t.Chdir("../..")
+	registry := testkit.Must(loadProductionRegistry("deploy/releases/components.json"))(t)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "list")
+	t.Setenv("LIST_LOG", log)
+	t.Setenv("GO_EXEC", testkit.Must(exec.LookPath("go"))(t))
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "go"), []byte(`#!/bin/sh
+if [ "$1" = list ]; then
+  for arg in "$@"; do last="$arg"; done
+  printf '%s\n' "$last" >> "$LIST_LOG"
+fi
+exec "$GO_EXEC" "$@"
+`), 0755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	packages := map[string]bool{}
+	for idx := range registry.Components {
+		c := &registry.Components[idx]
+		c.SourceRoots = append(c.SourceRoots, "extra/"+c.ID)
+		packages[c.Artifact.BuildPackage] = true
+	}
 	expanded := testkit.Must(expandComponentDependencyRoots(registry))(t)
+	queries := strings.Fields(string(testkit.Must(os.ReadFile(log))(t)))
+	for _, pkg := range queries {
+		if !packages[pkg] {
+			t.Fatalf("duplicate or unrequested dependency graph for %q", pkg)
+		}
+		delete(packages, pkg)
+	}
+	if len(packages) != 0 {
+		t.Fatalf("missing dependency queries %v", packages)
+	}
+	t.Logf("%d components, %d distinct dependency graphs", len(expanded.Components), len(queries))
 	foundAPIHTTP := false
 	for _, component := range expanded.Components {
 		testkit.Requiref(t, sort.StringsAreSorted(component.SourceRoots), "%s expanded roots are not canonical", component.ID)
+		if !slices.Contains(component.SourceRoots, "extra/"+component.ID) {
+			t.Fatalf("%s lost private roots", component.ID)
+		}
+		for _, root := range component.SourceRoots {
+			if strings.HasPrefix(root, "extra/") && root != "extra/"+component.ID {
+				t.Fatalf("%s inherited another component root %s", component.ID, root)
+			}
+		}
 		if component.ID == "api" {
 			for _, root := range component.SourceRoots {
 				if root == "internal/httpx" {

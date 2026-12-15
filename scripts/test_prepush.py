@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import threading
 import time
@@ -10,6 +11,80 @@ import unittest
 from unittest import mock
 
 from scripts import prepush
+
+
+class DeploymentCompilationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "fixture"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.test")
+        self.git("config", "commit.gpgsign", "false")
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/prepush.py").write_bytes(Path(prepush.__file__).read_bytes())
+        self.intent = self.root / "deploy/releases/api/intent.json"
+        self.intent.parent.mkdir(parents=True)
+        self.intent.write_text("{}")
+        self.old = self.root / "old.go"
+        self.old.write_text("package example")
+        self.commit()
+        self.old.unlink()
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        self.enterContext(mock.patch.dict(os.environ, {"GITHUB_REF_TYPE": "branch"}))
+        self.source = prepush.ROOT
+        self.enterContext(mock.patch.object(prepush, "ROOT", self.root))
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "fixture")
+
+    def preparation(self):
+        command = self.root.parent / "go"
+        command.write_text('#!/bin/sh\necho "$*" >> "$BUILDS"\n')
+        command.chmod(0o755)
+        record = self.root.parent / "commands"
+        record.write_text("")
+        env = dict(os.environ, PYTHONPATH=str(self.source), GITHUB_EVENT_NAME="pull_request",
+                   BASE_SHA=self.base, PATH=str(command.parent) + os.pathsep + os.environ["PATH"],
+                   BUILDS=str(record))
+        subprocess.run(["bash", str(self.source / "scripts/production_synthetic_ci_build.sh")],
+                       check=True, cwd=self.root, env=env, capture_output=True)
+        return record.read_text().splitlines()
+
+    def test_hosted_preparation_and_prepush_use_the_same_conservative_scope(self):
+        self.intent.write_text('{"generation":2}')
+        self.commit()
+        self.assertTrue(prepush.declaration_only(self.base))
+        self.assertEqual(self.preparation(), ["test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run ^$"])
+        self.assertFalse(prepush.declaration_only("HEAD~2"), "deletions cannot be omitted")
+        with mock.patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag"}):
+            self.assertFalse(prepush.declaration_only(self.base))
+        self.old.write_text("package example")
+        self.assertFalse(prepush.declaration_only(self.base), "uncommitted file")
+        self.commit()
+        self.assertEqual(self.preparation(), ["mod download", "test ./... -run ^$"])
+
+    def test_embeds_symlinks_unknown_and_empty_changes_fall_back(self):
+        self.assertFalse(prepush.declaration_only(self.base))
+        self.assertFalse(prepush.deployment_data("deploy/other.json"))
+        self.intent.unlink()
+        self.intent.symlink_to(self.root / "scripts/prepush.py")
+        self.commit()
+        self.assertFalse(prepush.declaration_only(self.base))
+        self.intent.unlink()
+        self.intent.write_text('{}')
+        (self.intent.parent / 'reader_windows.go').write_text('package example')
+        self.commit()
+        self.intent.write_text('{"data":true}')
+        self.commit()
+        self.assertFalse(prepush.declaration_only('HEAD^'))
 
 
 class CommandTimeoutTest(unittest.TestCase):

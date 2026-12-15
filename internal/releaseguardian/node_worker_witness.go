@@ -65,11 +65,20 @@ func (arm NodeWorkerArm) Validate(j edgegroupfront.NodeWorkerJournal, now time.T
 }
 
 func (w NodeWorkerWitness) Validate(j edgegroupfront.NodeWorkerJournal, arm NodeWorkerArm, on edgegroupfront.ActivationState, now time.Time) error {
+	if !w.Held.Same(arm.Held) || w.ObservedAt.After(now) || !w.ObservedAt.Before(arm.Deadline) {
+		return errors.New("node Worker witness no longer matches the armed connection and window")
+	}
+	return w.validateConnections(j, on)
+}
+
+// Archived readbacks retain the socket identities but not the live arm.
+// This check alone cannot authorize the cutover.
+func (w NodeWorkerWitness) validateConnections(j edgegroupfront.NodeWorkerJournal, on edgegroupfront.ActivationState) error {
 	if w.Schema != NodeWorkerWitnessSchema || w.JournalDigest != j.Digest ||
-		!w.Held.Same(arm.Held) || !w.Fresh.Valid(j, w.ObservedAt) ||
-		w.Fresh.ID == w.Held.ID || w.Fresh.Slot != j.Candidate.Slot || w.Fresh.Target == w.Held.Target ||
-		w.Fresh.StartedAt.Before(on.UpdatedAt) || w.ObservedAt.Before(on.UpdatedAt) || w.ObservedAt.After(now) ||
-		!w.ObservedAt.Before(arm.Deadline) || j.Progress(on) != edgegroupfront.NodeWorkerActivated {
+		!w.Held.Valid(j, on.UpdatedAt) || w.Held.Slot != j.Expected.ActiveSlot ||
+		!w.Fresh.Valid(j, w.ObservedAt) || w.Fresh.ID == w.Held.ID ||
+		w.Fresh.Slot != j.Candidate.Slot || w.Fresh.Target == w.Held.Target ||
+		w.Fresh.StartedAt.Before(on.UpdatedAt) || j.Progress(on) != edgegroupfront.NodeWorkerActivated {
 		return errors.New("node Worker witness does not prove both a retained and a new connection")
 	}
 	if !w.matchesProbe(j, on) {

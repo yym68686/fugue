@@ -149,3 +149,59 @@ func (store *AuthorityStore) recordFrontDrain(ctx context.Context, j edgegroupfr
 	return store.createImmutable(ctx, nodeWorkerInputName("front-drained", j.Digest), j.Recipient.Group,
 		"node-worker-front-drain", "drain.json", d)
 }
+
+// ValidateSubmission checks a historical readback with the same journal, plan,
+// result and drain validators as the live store. A missing checkpoint cannot
+// prove that a cutover did or did not occur.
+func (s NodeWorkerStatus) ValidateSubmission(commit, declaration string) error {
+	if commit == "" || !ValidNodeWorkerSubmission(commit, declaration) {
+		return errors.New("invalid independent Worker submission")
+	}
+	if s.Phase == "not_found" {
+		if s != (NodeWorkerStatus{Phase: "not_found"}) {
+			return errors.New("absent Worker submission has unexpected checkpoints")
+		}
+		return nil
+	}
+	if s.Journal == nil {
+		return errors.New("missing Worker handoff journal")
+	}
+	j, err := s.Journal.Seal()
+	if err != nil || j.Digest != s.JournalDigest || j.Digest != s.Journal.Digest {
+		return errors.New("inconsistent Worker handoff journal")
+	}
+	switch s.Phase {
+	case "reserved":
+		if s.Plan != nil || s.Result != nil || s.FrontDrain != nil || s.RetainedOnNode {
+			return errors.New("reservation cannot attest to Worker selection")
+		}
+		return nil
+	case "claimed", "archived":
+		if s.Plan == nil || !s.Plan.matches(j) || s.Plan.SourceCommit != commit || s.Plan.DeclarationDigest != declaration || s.Plan.ProbeProtocol != NodeWorkerProbeIndependent {
+			return errors.New("Worker plan does not bind the declared independent submission")
+		}
+	default:
+		return errors.New("unknown Worker handoff phase")
+	}
+	if s.Result == nil {
+		if s.Phase == "archived" || s.FrontDrain != nil || s.RetainedOnNode {
+			return errors.New("missing Worker handoff result")
+		}
+		return nil
+	}
+	if !s.Result.matches(j) {
+		return errors.New("Worker result does not match the selected journal")
+	}
+	if w := s.Result.Witness; w != nil {
+		if err := w.validateConnections(j, s.Result.Activation); err != nil {
+			return err
+		}
+	}
+	if s.FrontDrain != nil && !s.FrontDrain.matches(j, *s.Result) {
+		return errors.New("Worker drain belongs to a different handoff")
+	}
+	if s.RetainedOnNode && (s.Phase != "claimed" || s.Result.DrainStart == nil || s.FrontDrain != nil) {
+		return errors.New("inconsistent retained Worker checkpoint")
+	}
+	return nil
+}

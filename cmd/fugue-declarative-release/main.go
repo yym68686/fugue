@@ -518,35 +518,28 @@ func expandComponentDependencyRoots(registry declarativerelease.Registry) (decla
 	if err != nil || root == "" {
 		return declarativerelease.Registry{}, errors.New("repository root is invalid")
 	}
+	// All components use the same checkout and build environment for this
+	// invocation. Only the Go graph is shared, never component-specific roots.
+	graphs := make(map[string][]string)
 	for index := range registry.Components {
 		component := &registry.Components[index]
-		raw, listErr := boundedExternalInDirectory(context.Background(), root, nil, 4<<20, "go", "list", "-deps", "-f", "{{if and .Module .Dir}}{{.Dir}}{{end}}", component.Artifact.BuildPackage)
-		if listErr != nil {
-			return declarativerelease.Registry{}, fmt.Errorf("resolve %s dependency graph: %w", component.ID, listErr)
+		pkg := component.Artifact.BuildPackage
+		deps, ok := graphs[pkg]
+		if !ok {
+			deps, err = repositoryDependencies(root, pkg)
+			if err != nil {
+				return declarativerelease.Registry{}, fmt.Errorf("resolve %s dependency graph: %w", component.ID, err)
+			}
+			graphs[pkg] = deps
 		}
-		roots := make(map[string]struct{}, len(component.SourceRoots)+32)
+		roots := make(map[string]struct{}, len(component.SourceRoots)+len(deps))
 		for _, value := range component.SourceRoots {
 			roots[value] = struct{}{}
 		}
-		for _, value := range []string{".dockerignore", "go.mod", "go.sum"} {
+		for _, value := range deps {
 			roots[value] = struct{}{}
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			directory := strings.TrimSpace(line)
-			if directory == "" {
-				continue
-			}
-			absolute, absErr := filepath.Abs(directory)
-			if absErr != nil {
-				return declarativerelease.Registry{}, fmt.Errorf("resolve %s dependency path: %w", component.ID, absErr)
-			}
-			relative, relErr := filepath.Rel(root, absolute)
-			if relErr != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				continue
-			}
-			roots[filepath.ToSlash(relative)] = struct{}{}
-		}
-		component.SourceRoots = component.SourceRoots[:0]
+		component.SourceRoots = make([]string, 0, len(roots))
 		for value := range roots {
 			component.SourceRoots = append(component.SourceRoots, value)
 		}
@@ -556,6 +549,30 @@ func expandComponentDependencyRoots(registry declarativerelease.Registry) (decla
 		return declarativerelease.Registry{}, fmt.Errorf("validate expanded component dependency graph: %w", err)
 	}
 	return registry, nil
+}
+
+func repositoryDependencies(root, pkg string) ([]string, error) {
+	raw, err := boundedExternalInDirectory(context.Background(), root, nil, 4<<20, "go", "list", "-deps", "-f", "{{if and .Module .Dir}}{{.Dir}}{{end}}", pkg)
+	if err != nil {
+		return nil, err
+	}
+	deps := []string{".dockerignore", "go.mod", "go.sum"}
+	for _, line := range strings.Split(string(raw), "\n") {
+		directory := strings.TrimSpace(line)
+		if directory == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(directory)
+		if err != nil {
+			return nil, err
+		}
+		relative, err := filepath.Rel(root, absolute)
+		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			continue
+		}
+		deps = append(deps, filepath.ToSlash(relative))
+	}
+	return deps, nil
 }
 
 func runReceipt(args []string, output io.Writer) error {

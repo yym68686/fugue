@@ -1018,8 +1018,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
     def test_actions_mutations_require_an_explicit_declaration_and_common_concurrency(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         plan, body = workflow.split("\n  node_worker_handoff_plan:", 1)[1].split("\n  node_worker_handoff:", 1)
-        self.assertIn("git diff --name-only", plan)
-        self.assertIn("test ! -L", plan)
+        self.assertIn('scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --worker-output "$GITHUB_OUTPUT"', plan)
         self.assertIn("needs.node_worker_handoff_plan.outputs.config != ''", body)
         self.assertIn("git diff --exit-code HEAD origin/main", body)
         for name in ("node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery"):

@@ -49,7 +49,7 @@ func TestReportRequiresMatchingAttempt(t *testing.T) {
 
 func TestDirectCommitState(t *testing.T) {
 	for status, want := range map[string]string{"verified": "committed", "failed-no-write": "not_committed", "compensated": "unknown", "recovery-required": "unknown"} {
-		if got := direct(declarativerelease.ExecutionResult{Status: status}); got.Attempt.CommitState != want {
+		if got := Direct(declarativerelease.ExecutionResult{Status: status}); got.Attempt.CommitState != want {
 			t.Fatalf("%s: %+v", status, got)
 		}
 	}

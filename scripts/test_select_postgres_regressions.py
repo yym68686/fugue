@@ -66,3 +66,50 @@ class PostgresRegressionsTest(unittest.TestCase):
                 outputs = result.read().decode().splitlines()
                 self.assertIn(f"name={self.name}", outputs)
                 self.assertEqual("reused=true" in outputs, reuse)
+
+
+class PostgresScopeTests(unittest.TestCase):
+    def test_scoped_run_cannot_be_reused_by_a_tag(self):
+        from scripts.select_postgres_regressions import main
+        suites = ["./internal/store", "./internal/api"]
+        with tempfile.NamedTemporaryFile() as output:
+            env = dict(GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=output.name, GITHUB_SHA="a"*40)
+            with patch.dict(os.environ, env), patch("scripts.select_production_maintenance.changed_paths", return_value={"internal/worker/a.go":"M"}), \
+                 patch("scripts.select_postgres_regressions.scoped_suites",return_value=suites[1:]), \
+                 patch("scripts.select_postgres_regressions.select") as full:
+                main("b"*40,suites)
+            full.assert_not_called()
+            receipt = output.read().decode()
+            self.assertIn("suites=./internal/api", receipt)
+            self.assertNotIn("Run store-backed regressions", receipt)
+
+    def test_unknown_and_shared_inputs_keep_the_full_batch(self):
+        from scripts.select_postgres_regressions import local_edits, postgres_input
+        self.assertTrue(postgres_input("openapi/openapi.yaml"))
+        self.assertFalse(postgres_input("docs/guide.md"))
+        for path in ("internal/store/x.go", "internal/model/x.go", "internal/schemamigrate/x.sql",
+                     "internal/controller/x.go", "internal/operationqueue/x.go", "scripts/prepush.py"):
+            self.assertTrue(postgres_input(path))
+            self.assertEqual(local_edits({path:"M"}), [])
+        for changes in ({"internal/worker/a.go":"D"}, {"internal/worker/a.go":"M","cmd/worker/b.go":"M"},
+                        {"internal/worker/a.go":"M","other/input":"A"}):
+            self.assertEqual(local_edits(changes), [])
+
+    def test_binary_graph_checks_test_imports_and_requires_agreement(self):
+        from scripts import prepush, prepush_shadow
+        from scripts.select_postgres_regressions import affected_suites
+        def package(name,**kw):
+            return dict(Dir=str(prepush.ROOT/"internal"/name),ImportPath="example/internal/"+name,**kw)
+        graph=[package("worker",GoFiles=["changed.go"]),package("reader",TestImports=["example/internal/worker"]),
+               package("independent")]
+        suites=["./internal/reader","./internal/independent"]
+        binaries={"example/internal/reader.test":{"example/internal/worker"}, "example/internal/independent.test":set()}
+        with patch.object(prepush_shadow,"REPOSITORY_TEST_CONSUMERS",set()), \
+             patch.object(prepush_shadow,"APPLICATION_SOURCE_TEST_CONSUMERS",{}):
+            def selected():
+                return affected_suites(["internal/worker/changed.go"], suites, graph, binaries)
+            self.assertEqual(selected(), suites[:1])
+            binaries["example/internal/independent.test"].add("example/internal/worker")
+            self.assertEqual(selected(), suites)
+            del binaries["example/internal/independent.test"]
+            self.assertEqual(selected(), suites)

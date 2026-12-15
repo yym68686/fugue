@@ -66,9 +66,6 @@ func (store *AuthorityStore) ReadNodeWorkerSubmissionStatus(ctx context.Context,
 		// Reserving before claiming protects retries across process loss.
 		// A reservation alone has no mutation or probing authority.
 		status.Journal, status.Phase = &sub.Journal, "reserved"
-	} else if status.Plan == nil || status.Plan.SourceCommit != commit ||
-		status.Plan.DeclarationDigest != declaration || status.Plan.ProbeProtocol != NodeWorkerProbeIndependent {
-		return status, errors.New("readback did not match the exact independent node Worker submission")
 	}
-	return status, nil
+	return status, status.ValidateSubmission(commit, declaration)
 }

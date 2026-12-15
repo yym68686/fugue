@@ -25,7 +25,9 @@ var componentName = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 var revisionSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func (repo ActionsRepo) command(ctx context.Context, args ...string) *exec.Cmd {
-	args = append(args, "--repo", string(repo))
+	if repo != "" {
+		args = append(args, "--repo", string(repo))
+	}
 	return exec.CommandContext(ctx, "gh", append([]string{"run"}, args...)...)
 }
 
@@ -57,34 +59,57 @@ func (repo ActionsRepo) ExplainRun(parent context.Context, key, id string) (Expl
 	if strings.TrimSpace(string(repo)) == "" {
 		return Explanation{}, errors.New("--repo must name the GitHub release repository")
 	}
+	return repo.explainRun(parent, key, id)
+}
+
+// ExplainCheckoutRun resolves the repository from the release tool's Git checkout.
+func ExplainCheckoutRun(ctx context.Context, key, id string) (Explanation, error) {
+	return ActionsRepo("").explainRun(ctx, key, id)
+}
+
+func (repo ActionsRepo) explainRun(parent context.Context, key, id string) (Explanation, error) {
 	if !componentName.MatchString(key) {
 		return Explanation{}, errors.New("invalid component identity")
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
-	var view Explanation
-	if n, err := strconv.ParseUint(id, 10, 64); err != nil || n == 0 || strconv.FormatUint(n, 10) != id {
-		return view, errors.New("expected numeric Actions run ID")
+	run, err := repo.resolve(ctx, id)
+	if err != nil {
+		return Explanation{}, err
 	}
+	return repo.readComponent(ctx, key, id, run)
+}
+
+func (repo ActionsRepo) resolve(ctx context.Context, id string) (actionsRun, error) {
 	var run actionsRun
-	metadata, err := boundedOutput(repo.command(ctx, "view", id, "--json", "headSha,attempt,jobs"))
+	if n, err := strconv.ParseUint(id, 10, 64); err != nil || n == 0 || strconv.FormatUint(n, 10) != id {
+		return run, errors.New("expected numeric Actions run ID")
+	}
+	metadata, err := boundedOutput(repo.command(ctx, "view", id, "--json", "headSha,attempt,status,conclusion,jobs"))
 	if errors.Is(err, exec.ErrNotFound) {
-		return view, errors.New("GitHub CLI (gh) is required to read Actions release evidence")
+		return run, errors.New("GitHub CLI (gh) is required to read Actions release evidence")
 	}
 	if ctx.Err() != nil {
-		return view, ctx.Err()
+		return run, ctx.Err()
 	}
 	if err != nil || json.Unmarshal(metadata, &run) != nil || !revisionSHA.MatchString(run.HeadSHA) || run.Attempt <= 0 {
-		return view, fmt.Errorf("cannot resolve Actions run %s and attempt, check gh access in the release repository", id)
+		return run, fmt.Errorf("cannot resolve Actions run %s and attempt, check gh access in the release repository", id)
 	}
+	return run, nil
+}
+
+func (repo ActionsRepo) readComponent(ctx context.Context, key, id string, run actionsRun) (Explanation, error) {
 	dir, err := os.MkdirTemp("", "fugue-explain-")
 	if err != nil {
-		return view, err
+		return Explanation{}, err
 	}
 	defer os.RemoveAll(dir)
 	prefix := "fugue-" + key
 	suffix := fmt.Sprintf("-%s-%d", id, run.Attempt)
-	view, err = repo.readAttempt(ctx, key, id, run, dir, prefix, suffix)
+	if key == "node-worker-handoff" {
+		return repo.explainHandoff(ctx, run, id, dir, suffix)
+	}
+	view, err := repo.readAttempt(ctx, key, id, run, dir, prefix, suffix)
 	if err != nil {
 		return Explanation{}, err
 	}
@@ -139,6 +164,12 @@ func (v *Explanation) recordedBuildReceipt(dir string) string {
 	if a.RecordDigest != "" && a.CommitState == "committed" {
 		v.guardianConfirmed = v.verifyGuardian(files)
 	}
+	for _, release := range plan.Releases {
+		if release.ComponentID == a.Component {
+			v.buildPackage = release.Artifact.BuildPackage
+			break
+		}
+	}
 	return artifact.ReceiptDigest
 }
 
@@ -166,13 +197,13 @@ func (repo ActionsRepo) readAttempt(ctx context.Context, key, id string, run act
 		raw, err = os.ReadFile(filepath.Join(dir, prefix+"-execution-result.json"))
 		if err == nil {
 			if r, err := declarativerelease.DecodeExecutionResult(bytes.NewReader(raw)); err == nil && r.Component == key && r.ConfigSHA == run.HeadSHA {
-				view = direct(r)
+				view = Direct(r)
 				if first, err := os.ReadFile(filepath.Join(dir, prefix+"-execution-result.json.initial")); err == nil {
 					initial, err := declarativerelease.DecodeExecutionResult(bytes.NewReader(first))
 					if err != nil || initial.Component != r.Component || initial.ConfigSHA != r.ConfigSHA || initial.ExecutionPlanDigest != r.ExecutionPlanDigest {
 						return view, errors.New("original execution receipt does not match reconciled component, revision and plan")
 					}
-					a := direct(initial).Attempt
+					a := Direct(initial).Attempt
 					view.InitialAttempt = &a
 				}
 				return view, nil
@@ -191,11 +222,14 @@ func (repo ActionsRepo) readAttempt(ctx context.Context, key, id string, run act
 }
 
 type actionsRun struct {
-	HeadSHA string
-	Attempt int
-	Jobs    []struct {
+	HeadSHA            string
+	Attempt            int
+	Status, Conclusion string
+	Jobs               []struct {
 		Name, Conclusion string
 		DatabaseID       int64
+		CompletedAt      string
+		Steps            []struct{ Name, Conclusion string }
 	}
 }
 

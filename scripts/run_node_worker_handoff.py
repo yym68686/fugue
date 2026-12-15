@@ -1100,6 +1100,17 @@ def run(config, evidence_path, participation_policy=None):
     require(evidence["peers_unchanged"], "non-target release template or process changed during the pilot")
 
 
+def validate_declaration(path):
+    cfg = validate(json.loads(path.read_text()))
+    if cfg.get("evidenceProtocol") == "independent_canary_v1":
+        resources = json.loads((Path(__file__).resolve().parents[1] / "deploy/releases/guardian/resources.json").read_text())
+        deployment = one([item for item in resources["items"] if item["kind"] == "Deployment"
+                          and item["metadata"]["name"] == cfg["guardian"]["deployment"]
+                          and item["metadata"]["namespace"] == cfg["namespace"]], "declared Guardian deployment")
+        require_independent_submission(deployment["spec"]["template"]["spec"])
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("validate", "run"))
@@ -1107,24 +1118,20 @@ def main():
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--participation-policy", type=Path)
     args = parser.parse_args()
+    if args.operation == "validate":
+        validate_declaration(args.config)
+        return
     cfg = validate(json.loads(args.config.read_text()))
-    if args.operation == "validate" and cfg.get("evidenceProtocol") == "independent_canary_v1":
-        resources = json.loads((Path(__file__).resolve().parents[1] / "deploy/releases/guardian/resources.json").read_text())
-        deployment = one([item for item in resources["items"] if item["kind"] == "Deployment"
-                          and item["metadata"]["name"] == cfg["guardian"]["deployment"]
-                          and item["metadata"]["namespace"] == cfg["namespace"]], "declared Guardian deployment")
-        require_independent_submission(deployment["spec"]["template"]["spec"])
-    if args.operation == "run":
-        require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
-                and os.environ.get("GITHUB_REF") == "refs/heads/main" and matches(SHA, os.environ.get("GITHUB_SHA")),
-                "node Worker handoff only runs in the ordinary main GitHub Actions deployment")
-        require(args.evidence is not None and not args.evidence.exists(), "new evidence file required")
-        policy = None
-        if args.participation_policy and not cfg.get("evidenceProtocol"):
-            from scripts.reconcile_node_participation import validate as validate_policy
-            policy = validate_policy(json.loads(args.participation_policy.read_text()))
-            require(policy["namespace"] == cfg["namespace"], "participation policy belongs to another namespace")
-        run(cfg, args.evidence, policy)
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_REF") == "refs/heads/main" and matches(SHA, os.environ.get("GITHUB_SHA")),
+            "node Worker handoff only runs in the ordinary main GitHub Actions deployment")
+    require(args.evidence is not None and not args.evidence.exists(), "new evidence file required")
+    policy = None
+    if args.participation_policy and not cfg.get("evidenceProtocol"):
+        from scripts.reconcile_node_participation import validate as validate_policy
+        policy = validate_policy(json.loads(args.participation_policy.read_text()))
+        require(policy["namespace"] == cfg["namespace"], "participation policy belongs to another namespace")
+    run(cfg, args.evidence, policy)
 
 
 if __name__ == "__main__":

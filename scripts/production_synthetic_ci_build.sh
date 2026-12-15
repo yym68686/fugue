@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 python3 -B -m unittest scripts.test_verify_production_synthetic_revision
-go mod download
-go test ./... -run '^$'
+if python3 -B - "${BASE_SHA:-}" <<'PYTHON'
+import sys
+from scripts.prepush import declaration_only
+
+sys.exit(0 if declaration_only(sys.argv[1]) else 1)
+PYTHON
+then
+  echo 'Declaration-only change. Compiling release validators and declared fixtures.'
+  go test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run '^$'
+else
+  go mod download
+  go test ./... -run '^$'
+fi
 declaration=deploy/environments/production/postgres-cold/synthetic.json
 [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REF:-} == refs/heads/main ]] || exit 0
 base=${BASE_SHA:?}
