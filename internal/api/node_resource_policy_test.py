@@ -14,6 +14,31 @@ class ResourcePolicyTests(unittest.TestCase):
         self.current = {"max_user_instances": 128, "max_user_watches": 8192}
         self.facts = {"by_uid_upper_bounds": {"0": {"instances_upper_bound": 132, "watches_upper_bound": 3000}}, "unreadable": 0}
 
+    def test_count_live_pod_tasks_once_without_launching_cri(self):
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run") as run:
+            proc = Path(directory)
+            for pid, task in enumerate(["a", "b", "a", "c"], 1):
+                path = proc / str(pid)
+                path.mkdir()
+                group = "/kubepods.slice/kubepods-pod1.slice/cri-containerd-" + task*64 + ".scope"
+                (path / "cgroup").write_text("0::" + group + "\n2:cpu:" + group + "/child\n")
+            (proc / "5").mkdir()  # exited
+            (proc / "6").mkdir()
+            (proc / "6/cgroup").write_text("0::/system.slice/runtime.service\n")
+            self.assertEqual(policy.container_density(proc), 3)
+            run.assert_not_called()
+            # Never silently use a partial inventory with a mixed runtime.
+            (proc / "6/cgroup").write_text("0::/kubepods.slice/unknown.scope\n")
+            run.return_value.stdout = "a\nb\nc\nd\n"
+            self.assertEqual(policy.container_density(proc), 4)
+            run.assert_called_once()
+
+    def test_missing_local_evidence_preserves_cri_errors(self):
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run") as run:
+            run.side_effect = policy.subprocess.TimeoutExpired("crictl", 8)
+            with self.assertRaises(policy.subprocess.TimeoutExpired):
+                policy.container_density(Path(directory))
+
     def test_density_headroom_caps_and_no_lowering(self):
         low, unmet = policy.planned_limits(self.intent, 100, self.facts, self.current)
         high, _ = policy.planned_limits(self.intent, 200, self.facts, self.current)

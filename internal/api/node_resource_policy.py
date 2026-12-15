@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -114,7 +115,34 @@ def atomic_write(path, content):
             os.unlink(staged)
 
 
+def running_pod_tasks(proc):
+    # Count distinct running containers, including sandbox tasks, for a
+    # conservative inotify budget. One shim can supervise an entire Pod.
+    # Unknown runtimes or partial /proc views must use the CRI query.
+    tasks = set()
+    for process in proc.iterdir():
+        if not process.name.isdigit():
+            continue
+        try:
+            paths = (process / "cgroup").read_text().splitlines()
+        except FileNotFoundError:
+            continue  # The process exited during the scan.
+        except (OSError, UnicodeError):
+            return None
+        for line in paths:
+            if ":/kubepods" not in line:
+                continue
+            match = re.search(r"/cri-containerd-([0-9a-f]{64})\.scope(?:/|$)", line)
+            if not match:
+                return None
+            tasks.add(match[1])
+    return len(tasks) or None
+
+
 def container_density(proc=PROC):
+    local = running_pod_tasks(proc)
+    if local is not None:
+        return local
     try:
         cp = subprocess.run(["crictl", "ps", "--quiet"], text=True, capture_output=True, timeout=8, check=True)
         return len(cp.stdout.split())
@@ -164,7 +192,7 @@ def apply_limits(current, desired):
 
 def observation(reconcile_current=False):
     # The periodic updater reconciles and observes the same host. Use one
-    # descriptor census and one CRI inventory in that invocation, but always
+    # descriptor census and one container count in that invocation, but always
     # read back live limits and allocate after reconciliation. Never share this
     # volatile sample with a later heartbeat (including after a task).
     result = {}
@@ -195,7 +223,7 @@ def observation(reconcile_current=False):
 
 
 def main(mode):
-    if mode in ("observe", "reconcile-observe"):
+    if mode in ("observe", "reconcile-observe", "post-task"):
         return observation(reconcile_current=mode == "reconcile-observe")
     if mode == "task":
         policy = json.loads(os.environ.get("FUGUE_NODE_UPDATE_TASK_POLICY_JSON", ""))

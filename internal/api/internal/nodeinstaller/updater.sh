@@ -2006,9 +2006,9 @@ now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00",
 def diagnostic_headroom():
     # A cold K3s multicall client can fault in over 100 MiB on its own.
     # Reserve a client working set in addition to the node emergency margin.
-    # Explicit diagnostics and task acknowledgements are independent of the
-    # timer. Never persist a skipped observation as a healthy result.
-    if os.environ.get("FUGUE_HEARTBEAT_MODE") != "reconcile-observe":
+    # Only explicit deep diagnostics bypass the budget. A task has its own
+    # acknowledgement and should not force expensive follow-up probes.
+    if os.environ.get("FUGUE_HEARTBEAT_MODE") == "observe":
         return True
     try:
         with open("/proc/meminfo", encoding="ascii") as fh:
@@ -4477,17 +4477,17 @@ run_once() {
     if ! complete_task completed "${FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE:-node update task completed}"; then
       record_last_error "task ${FUGUE_NODE_UPDATE_TASK_ID} completion acknowledgement failed"
       log "task completion acknowledgement failed"
-      heartbeat || true
+      heartbeat post-task || true
       return 1
     fi
-    heartbeat || true
+    heartbeat post-task || true
     return 0
   fi
   record_last_error "${FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE:-task ${FUGUE_NODE_UPDATE_TASK_ID} failed with exit code ${rc}}"
   if ! complete_task failed "node update task failed" "$(last_error)"; then
     log "task failure acknowledgement failed"
   fi
-  heartbeat || true
+  heartbeat post-task || true
   return "${rc}"
 }
 

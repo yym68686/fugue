@@ -189,8 +189,9 @@ def heartbeat(mode, available):
     assert "memory_pressure" in checks and "k3s_agent_process" in checks
     return checks, [c for c in calls if c[0] in ("crictl","kubectl")]
 
-for available in [30000, "unknown", 2000000]:
-    checks, commands = heartbeat("reconcile-observe", available)
+for mode, available in [("reconcile-observe", 30000), ("post-task", 30000),
+                        ("reconcile-observe", "unknown"), ("reconcile-observe", 2000000)]:
+    checks, commands = heartbeat(mode, available)
     assert not commands, commands
     for key in ("node_lease_freshness", "pod_sandbox_creation", "pod_cidr_drift",
                 "pod_dns_to_kube_dns_service", "same_namespace_service_tcp", "k3s_cluster_membership"):
