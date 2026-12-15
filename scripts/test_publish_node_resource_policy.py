@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from scripts.publish_node_resource_policy import API, TASK, publish
+from scripts.publish_node_resource_policy import API, TASK, publish, push_canary_nodes, updater_canary_nodes
 
 
 class PublishNodePolicyTests(unittest.TestCase):
@@ -123,6 +123,31 @@ class PublishNodePolicyTests(unittest.TestCase):
         upgrades = [w for w in writes if w["type"] == "upgrade-node-updater"]
         self.assertEqual([(w["node_updater_id"], w["payload"]["target_version"]) for w in upgrades], [("canary", "v50")])
         sleep.assert_called_once()
+
+    def test_canary_diff_and_schedule(self):
+        old = dict(generation=1, nodes=["one", "two"], minimum_updater_version="v3",
+                   minimum_updater_version_by_node={"one": "v4"})
+        new = dict(old, generation=2, minimum_updater_version_by_node={"one": "v5"})
+        self.assertEqual(updater_canary_nodes(old, new), ["one"])
+        for change in (old, dict(new, nodes=["one"]), dict(new, minimum_updater_version="v4"),
+                       dict(new, minimum_updater_version_by_node={}), dict(new, enabled=False)):
+            self.assertIsNone(updater_canary_nodes(old, change))
+        path = Path("policy/targets.json")
+        with patch.dict("os.environ", EVENT_NAME="schedule"):
+            self.assertIsNone(push_canary_nodes(path, new))
+        with patch.dict("os.environ", EVENT_NAME="push", BASE_SHA="a"*40):
+            with patch("subprocess.check_output", side_effect=["M\t"+str(path), json.dumps(old)]):
+                self.assertEqual(push_canary_nodes(path, new), ["one"])
+            with patch("subprocess.check_output", return_value="M\t"+str(path)+"\nM\tpolicy/policy.json"):
+                self.assertIsNone(push_canary_nodes(path, new))
+
+    def test_updater_canary_does_not_reapply_policy_to_unchanged_nodes(self):
+        api, writes = self.upgrade_api(current="v48")
+        result = publish(api, ["selected", "offline"], self.policy, apply=True, upgrade_updaters=True,
+                         minimum_updater_version="v47", minimum_updater_version_by_node={"selected": "v48"},
+                         canary_nodes=["selected"])
+        self.assertEqual(set(result), {"selected"})
+        self.assertEqual([w["type"] for w in writes], [TASK])
 
     def test_invalid_canary_rejected_before_any_api_call(self):
         def api(*args):

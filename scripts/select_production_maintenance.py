@@ -8,6 +8,7 @@ import sys
 
 from scripts.install_longhorn_snapshot_cleanup import RELEASE_PATHS as CLEANUP_EXECUTOR_PATHS
 from scripts.recover_longhorn_snapshot import Recovery
+from scripts.publish_node_resource_policy import updater_canary_nodes
 
 ROOT = 'deploy/environments/production'
 REVIEW = ROOT + '/local-snapshot-review'
@@ -190,6 +191,10 @@ def select(before, after):
     )
     selected['cnpg_retention'] = any(changes.get(path) in {'A', 'M'} for path in CNPG_RETENTION_EXECUTOR)
     selected['local_node_resources'] = any(changes.get(path) in {'A', 'M'} for path in LOCAL_NODE_RESOURCE_EXECUTOR)
+    targets = ROOT + '/node-resource-policy/targets.json'
+    if changes.get(targets) == 'M' and not any(p in changes for p in LOCAL_NODE_RESOURCE_EXECUTOR if p != targets):
+        if updater_canary_nodes(read(before, targets), read(after, targets)):
+            selected['local_node_resources'] = False
     if changes.get(PLATFORM_WILDCARD_ACTIVE) == 'D':
         raise ValueError('do not remove the independent ACME readers without an explicit successor')
     selected['platform_wildcard'] = (

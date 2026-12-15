@@ -132,6 +132,16 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan.select(before, after), {key: key == 'local_node_resources' for key in self.outputs})
                 before = after
 
+    def test_only_raising_a_remote_updater_does_not_reinstall_local_policy(self):
+        path = plan.ROOT + '/node-resource-policy/targets.json'
+        cfg = dict(generation=1, nodes=["one", "two"], minimum_updater_version="v3")
+        self.write(path, cfg)
+        before = self.commit()
+        self.write(path, dict(cfg, generation=2, minimum_updater_version_by_node={"one": "v4"}))
+        self.assertFalse(plan.select(before, self.commit())['local_node_resources'])
+        self.write(plan.ROOT + '/node-resource-policy/policy.json', {"changed": True})
+        self.assertTrue(plan.select(before, self.commit())['local_node_resources'])
+
     def test_formatting_does_not_replay_configuration_intent(self):
         path = plan.DECLARATIONS['expansion']
         self.write(path, {'size': '10Gi'})

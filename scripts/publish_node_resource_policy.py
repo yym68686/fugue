@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -44,8 +45,40 @@ def version_number(value):
     return int(value[1:]) if isinstance(value, str) and re.fullmatch(r"v[1-9][0-9]*", value) else 0
 
 
+def updater_canary_nodes(previous, current):
+    """A node-only version raise has no local installer or fleet policy effect."""
+    ignored = {"generation", "minimum_updater_version_by_node"}
+    if {k: v for k, v in previous.items() if k not in ignored} != {k: v for k, v in current.items() if k not in ignored}:
+        return None
+    old = previous.get("minimum_updater_version_by_node", {})
+    new = current.get("minimum_updater_version_by_node", {})
+    if not isinstance(old, dict) or not isinstance(new, dict) or not old.keys() <= new.keys():
+        return None
+    changed = [node for node in new if new[node] != old.get(node)]
+    floor = current.get("minimum_updater_version")
+    if not changed or any(version_number(new[n]) <= version_number(old.get(n, floor)) for n in changed):
+        return None
+    return changed
+
+
+def push_canary_nodes(config_path, current):
+    if os.environ.get("EVENT_NAME") != "push":
+        return None
+    base = os.environ["BASE_SHA"]
+    if not re.fullmatch("[0-9a-f]{40}", base):
+        raise ValueError("exact push predecessor required")
+    # Scheduled reconciliation and any change to the policy still cover all nodes.
+    paths = subprocess.check_output(["git", "diff", "--name-status", "--no-renames", base, "HEAD", "--",
+                                     str(config_path.parent), "scripts/install_local_node_resource_policy.py",
+                                     "internal/api/node_resource_policy.py"], text=True).splitlines()
+    if paths != ["M\t" + str(config_path)]:
+        return None
+    previous = json.loads(subprocess.check_output(["git", "show", base + ":" + str(config_path)]))
+    return updater_canary_nodes(previous, current)
+
+
 def publish(api, targets, policy, apply=False, wait_seconds=0, upgrade_updaters=False, minimum_updater_version=None,
-            minimum_updater_version_by_node=None):
+            minimum_updater_version_by_node=None, canary_nodes=None):
     validate(policy)
     minimum = version_number(minimum_updater_version)
     if minimum_updater_version is not None and not minimum:
@@ -58,7 +91,10 @@ def publish(api, targets, policy, apply=False, wait_seconds=0, upgrade_updaters=
         raise ValueError("minimum_updater_version_by_node must pin valid versions on declared targets")
     floors = {node: version_number(overrides[node]) if node in overrides else minimum for node in targets}
     deadline = time.monotonic() + wait_seconds
-    remaining, submitted, results, upgrades = set(targets), {}, {}, set()
+    remaining = set(targets if canary_nodes is None else canary_nodes)
+    if not remaining or not remaining <= set(targets):
+        raise ValueError("canary must be a declared target")
+    submitted, results, upgrades = {}, {}, set()
     while remaining:
         updaters = api("GET", "/v1/node-updaters")["node_updaters"]
         by_node = {}
@@ -74,6 +110,8 @@ def publish(api, targets, policy, apply=False, wait_seconds=0, upgrade_updaters=
             if age > 900:
                 continue
             node = updater.get("cluster_node_name")
+            if node not in remaining:
+                continue
             if node in by_node:
                 raise ValueError("multiple active updaters for target " + node)
             by_node[node] = updater
@@ -134,7 +172,7 @@ def main():
         raise ValueError("configuration writer credential missing")
     results = publish(API(config["origin"], token), config["nodes"], policy, args.apply, args.wait_seconds,
                       args.upgrade_updaters, config.get("minimum_updater_version"),
-                      config.get("minimum_updater_version_by_node"))
+                      config.get("minimum_updater_version_by_node"), push_canary_nodes(config_path, config))
     print(json.dumps({"applied": args.apply, "results": results}, sort_keys=True))
 
 
