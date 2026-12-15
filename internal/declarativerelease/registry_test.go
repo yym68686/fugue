@@ -394,6 +394,24 @@ func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T)
 	}
 }
 
+func TestProductionAPITracksNodeUpdaterPolicyAndOpenAPICompilerInputs(t *testing.T) {
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
+	defer file.Close()
+	registry := testkit.Must(DecodeRegistry(file))(t)
+	var api Component
+	for _, component := range registry.Components {
+		if component.ID == "api" {
+			api = component
+			break
+		}
+	}
+	testkit.Require(t, api.ID == "api", "API component is absent from the production registry")
+	testkit.Require(t, containsString(api.SourceRoots, "internal/noderesourcepolicy"),
+		"API must rebuild when a node updater policy changes")
+	testkit.Require(t, containsString(api.SourceRoots, "internal/apispec"),
+		"API must rebuild when its generated OpenAPI contract changes")
+}
+
 func TestProductionTrafficEpochCompilerOwnersAreExplicit(t *testing.T) {
 	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	registry, decodeErr := DecodeRegistry(file)
