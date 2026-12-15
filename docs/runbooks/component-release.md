@@ -116,6 +116,22 @@ the compiled test binary graph before reducing the final package batch. Any
 disagreement selects the full batch. A tag can only reuse a matching full
 success. Local `make test-postgres` always runs the complete batch.
 
+The hosted planner and prepush job cache their own Go builds. Both use
+the module files and their respective build script. Record cache hits
+separately from test results. The disposable PostgreSQL service uses a
+bounded 3 GiB memory filesystem for database copies. Each fixture retains
+its own database or schema. Cold migration and Kubernetes recovery
+rehearsals keep their separate storage. A local targeted run can exercise
+recovery with the regular test template. For example, after provisioning
+an empty loopback database and setting `FUGUE_STORE_TEST_POSTGRES`, run
+
+```sh
+bash scripts/test_postgres_store.sh -run '^Test(TrafficLKG.*Recovery|AvailabilityRecoveryPostgres|ProducedTrafficLifecyclePostgres|StorageGrowthSQLWitnessWithLocalPostgres)$'
+```
+
+This still performs setup and access checks. Only the final test batch
+uses the filter. Create another empty database for the full suite.
+
 Measure the interval from push to business verification separately from
 workflow duration. Track the first missing fact, time to diagnose it, and
 any follow-up release needed because a later transition was missed. Compare

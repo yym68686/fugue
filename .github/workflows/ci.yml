@@ -1152,7 +1152,13 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with: {go-version-file: go.mod}
+        with:
+          go-version-file: go.mod
+          # The trimmed planner and the untrimmed tests produce distinct archives.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            scripts/check_release_plan.sh
       - name: Materialize the exact declarative component plan
         id: release
         env:
@@ -1229,6 +1235,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=3g
           --health-cmd "pg_isready -U postgres -d fugue_test"
           --health-interval 5s --health-timeout 5s --health-retries 12
     outputs:
@@ -1279,6 +1286,11 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          # A planner-only cache never includes the full test dependency graph.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            scripts/production_synthetic_ci_build.sh
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: fugue-production-release-plan-${{ github.sha }}
@@ -1295,7 +1307,8 @@ jobs:
       - name: Compile tests and declared fixtures
         id: fixture_build
         timeout-minutes: 10
-        env: {BASE_SHA: '${{ github.event.before }}'}
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: bash scripts/production_synthetic_ci_build.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.fixture_build.outputs.cold == 'true'
