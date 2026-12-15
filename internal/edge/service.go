@@ -140,7 +140,7 @@ type Service struct {
 	frontNetworkDiag         FrontNetworkObservationStatus
 	frontNetworkInFlight     atomic.Bool
 	frontNetworkLast         atomic.Int64
-	http3ReadyUntil          atomic.Int64
+	discovery                http3Discovery
 	cacheRevalidating        map[string]struct{}
 	bodyBufferActiveMu       sync.Mutex
 	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
@@ -3136,6 +3136,7 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	s.edgeRequestBodyBufferManager().writeMetrics(w)
 	s.flows.writeMetrics(w)
+	s.writeDiscoveryMetrics(w, time.Now())
 	s.writeHTTPCacheMetrics(w)
 	fmt.Fprintln(w, "# HELP fugue_edge_origin_dns_tcp_fallback_attempts_total Kubernetes origin DNS retries over TCP after a UDP transport failure.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_origin_dns_tcp_fallback_attempts_total counter")

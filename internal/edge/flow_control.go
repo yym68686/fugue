@@ -28,6 +28,7 @@ type edgeFlowControl struct {
 	ready                                    list.List // owners with queued work, in round-robin order
 	active, dispatching, queued              int
 	window, capacity                         int
+	capacityLimit                            flowLimit
 	nextSample                               time.Time
 	wakeup                                   *time.Timer
 	cacheBytes                               int64
@@ -146,13 +147,20 @@ func nodeMemory(info string) (total, available int64) {
 
 // A container limit can exceed physical RAM. Leave an emergency margin
 // for the node, then share remaining headroom with the TLS proxy and peers.
-func (r edgeFlowResources) memoryHeadroom() int64 {
+func (r edgeFlowResources) memoryBudget() (int64, flowLimit) {
 	free := r.memoryLimit - r.memoryLimit/4 - r.memoryUsed
 	if r.nodeTotal > 0 {
 		margin := min(r.nodeTotal/16, 128<<20)
-		free = min(free, (r.nodeAvailable-margin)/2)
+		if node := (r.nodeAvailable - margin) / 2; node < free {
+			return max(0, node), flowNodeMemory
+		}
 	}
-	return max(0, free)
+	return max(0, free), flowProcessMemory
+}
+
+func (r edgeFlowResources) memoryHeadroom() int64 {
+	free, _ := r.memoryBudget()
+	return free
 }
 
 func readResourceValue(path string) int64 {
@@ -225,21 +233,33 @@ func sampleEdgeFlowResources() edgeFlowResources {
 // Leave a quarter of memory and descriptors for TLS, cache, control traffic
 // and other allocations. Recompute headroom as usage changes. Never evict
 // existing streams just because a resource limit has fallen.
-func (r edgeFlowResources) available(active int) int {
-	// A fully consumed budget closes admission for the whole sample. A
-	// stream finishing is not evidence that memory or descriptors returned.
-	memory := r.memoryLimit - r.memoryLimit/4
-	headroom := r.memoryHeadroom() / edgeFlowWorkingSet
-	ceiling := memory / edgeFlowWorkingSet
+type flowLimit string
+
+const (
+	flowAvailable     flowLimit = ""
+	flowNodeMemory    flowLimit = "node_memory"
+	flowProcessMemory flowLimit = "process_memory"
+	flowDescriptors   flowLimit = "file_descriptors"
+	flowOccupied      flowLimit = "active_and_queued"
+)
+
+// Capacity and its limiting resource use the same sample and reservation.
+// A stream finishing cannot reopen an exhausted budget before the next sample.
+func (r edgeFlowResources) available(active int) (int, flowLimit) {
+	free, limit := r.memoryBudget()
+	headroom := free / edgeFlowWorkingSet
+	ceiling := (r.memoryLimit - r.memoryLimit/4) / edgeFlowWorkingSet
 	if r.descriptorLimit > 0 {
 		files := r.descriptorLimit - r.descriptorLimit/4
-		headroom = min(headroom, (files-r.descriptorUsed)/3)
+		if n := (files - r.descriptorUsed) / 3; n < headroom {
+			headroom, limit = n, flowDescriptors
+		}
 		ceiling = min(ceiling, files/3)
 	}
 	if headroom <= 0 {
-		return 0
+		return 0, limit
 	}
-	return int(min(ceiling, int64(active)+headroom))
+	return int(min(ceiling, int64(active)+headroom)), flowAvailable
 }
 
 func (c *edgeFlowControl) refreshLocked(now time.Time) {
@@ -251,7 +271,7 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	}
 	c.last = c.sample()
 	c.nextSample = now.Add(edgeFlowSampleInterval)
-	c.capacity = c.last.available(c.active)
+	c.capacity, c.capacityLimit = c.last.available(c.active)
 	// Start with enough parallel I/O for the execution budget. Grow only
 	// with demand, and contract when blocked consumers retain resources.
 	base := runtime.GOMAXPROCS(0) * 16
@@ -288,11 +308,17 @@ func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
 
 // Discovery is for new clients. It needs the global budget, without
 // reserving a permit, entering a tenant queue or counting a request.
-func (c *edgeFlowControl) hasAdmissionCapacity() bool {
+func (c *edgeFlowControl) admissionLimit(now time.Time) flowLimit {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.refreshLocked(time.Now())
-	return c.hasSpaceLocked()
+	c.refreshLocked(now)
+	if c.hasSpaceLocked() {
+		return flowAvailable
+	}
+	if c.capacityLimit != "" {
+		return c.capacityLimit
+	}
+	return flowOccupied
 }
 
 func (c *edgeFlowControl) hasSpaceLocked() bool {

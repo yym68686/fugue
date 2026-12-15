@@ -64,16 +64,17 @@ def validate(c):
             require(all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("journalDigest", "releaseDigest", "caddyDigest"))
                     and all(handoff.matches(handoff.UID, proof[k]) for k in ("archiveUID", "resultUID")),
                     "expired preparation requires exact Guardian records and both images")
-        require(not drained and not retired and not c["peers"] and "priorExclusions" not in c and
-                "slot" in c and handoff.matches(handoff.NAME, proof["component"]) and
-                proof["component"].startswith("edge-worker-") and c["old"]["controller"] == "fugue-" + proof["component"] and
-                c["old"]["generation"] == 1 and handoff.matches(handoff.SHA, proof["source"]) and
-                all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("declarationDigest", "imageDigest", "releasePlanDigest")),
-                "idle Worker must be the unchanged first installation of an isolated controller")
+        require(not drained and not retired, "installation history conflicts with prior handoff")
+        validate_installation(c, proof)
     if drained:
         require(not retired and "slot" in c, "drain evidence requires one explicit, still installed slot")
-        handoff.fields(c["drainedHandoff"], "journalDigest archiveUID drainUID resultUID")
-        validate_history(c["drainedHandoff"])
+        proof = c["drainedHandoff"]
+        isolated = "installation" in proof
+        handoff.fields(proof, "journalDigest archiveUID drainUID resultUID" + (" installation" if isolated else ""))
+        validate_history(proof)
+        if isolated:
+            handoff.fields(proof["installation"], "component declarationDigest source imageDigest releasePlanDigest")
+            validate_installation(c, proof["installation"])
     elif retired and "declarationDigest" in c["retirement"]:
         proof = c["retirement"]
         has_overlap = "drainedOverlap" in proof
@@ -115,8 +116,23 @@ def validate(c):
     return c
 
 
+def validate_installation(c, proof):
+    require(not c["peers"] and "priorExclusions" not in c and
+            "slot" in c and handoff.matches(handoff.NAME, proof["component"]) and
+            proof["component"].startswith("edge-worker-") and c["old"]["controller"] == "fugue-" + proof["component"] and
+            c["old"]["generation"] == 1 and handoff.matches(handoff.SHA, proof["source"]) and
+            all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("declarationDigest", "imageDigest", "releasePlanDigest")),
+            "idle Worker must be the unchanged first installation of an isolated controller")
+
+
 def installation(c):
     return c.get("unpreparedInstallation", c.get("expiredInstallation", c.get("unselectedInstallation")))
+
+
+def isolated_predecessor(c):
+    # A drained Worker still belongs to its original node-scoped install.
+    # Only never-selected installations use pre-cutover preparation checks.
+    return c.get("drainedHandoff", {}).get("installation") or installation(c)
 
 
 def slot_ports(slot):
@@ -180,6 +196,12 @@ def require_handoff_history(c, ds, cluster, proof, *, overlap=None):
             drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"] == active["generation"] and
             activation["worker_source_commit"] == active["source"] and activation["worker_image_digest"] == active["imageDigest"],
             "verified activation and completed drain do not match the serving Worker")
+    if "installation" in proof:
+        installed = proof["installation"]
+        require(journal["expected"]["worker_source_commit"] == installed["source"] and
+                journal["expected"]["worker_image_digest"] == installed["imageDigest"] and
+                drain.get("forced_connections") == 0 and type(drain["forced_connections"]) is int,
+                "handoff does not prove natural drain of the pinned isolated installation")
     if overlap is None:
         require("drainedOverlap" not in proof, "missing retained overlap process")
         require_prior_worker(c, journal, c["old"]["podUID"], ds["spec"]["template"])
@@ -303,10 +325,14 @@ def previous_installation(c, proof):
     path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
     require(path.is_file() and not path.is_symlink(), "original installation declaration missing")
     previous = json.loads(path.read_text())
+    # Only an archived, verified handoff may have changed activation since
+    # this installation. The v1 declaration omitted the original A slot.
+    pinned = ["namespace", "node", "group", "nodeUID", "overlapPredecessor"]
+    if "drainedHandoff" not in c:
+        pinned.extend(["active", "front", "probeIngress", "slot"])
     require(kube.digest(previous) == proof["declarationDigest"] and
             previous["next"] == {"component": proof["component"], "controller": c["old"]["controller"]} and
-            all(previous.get(k) == c.get(k) for k in ("namespace", "node", "group", "nodeUID", "active", "front",
-                                                     "probeIngress", "slot", "overlapPredecessor")),
+            previous.get("slot", "a") == c["slot"] and all(previous.get(k) == c.get(k) for k in pinned),
             "installed predecessor was not admitted against this exact serving identity")
     return previous
 
@@ -317,7 +343,7 @@ def worker_component(c, registry):
     require(transition["groupId"] == c["group"] and worker["workload"]["namespace"] == c["namespace"]
             and worker["concurrency"] == "fugue-production-" + worker["id"] and worker["id"] != c["next"]["component"],
             "Worker group release lease differs from the declared target")
-    proof = installation(c)
+    proof = isolated_predecessor(c)
     if proof is not None:
         previous_installation(c, proof)
     elif "retirement" not in c:
@@ -341,7 +367,7 @@ def parked_patch(c, ds):
     recorded = annotations.get(key)
     affinity = parking.exclusion_affinity([*prior, c["node"]])
     baseline = parking.exclusion_affinity(prior) if prior else None
-    proof = installation(c)
+    proof = isolated_predecessor(c)
     if proof is not None:
         baseline = parking.node_affinity(c["node"], "In")
         labels = template["metadata"]["labels"]
@@ -763,7 +789,19 @@ def main():
     if sys.argv[1:] == ["--preflight"]:
         c = validate(json.load(sys.stdin))
         worker_component(c, json.loads(Path("deploy/releases/edge-groups.json").read_text()))
-        check_ingress(c, parking.Cluster(dict(c, legacy=c["old"]["controller"])), handoff.ActiveCluster(c))
+        cluster = parking.Cluster(dict(c, legacy=c["old"]["controller"]))
+        live = handoff.ActiveCluster(c)
+        _, _, process = check_ingress(c, cluster, live)
+        if "drainedHandoff" in c:
+            ds = cluster.get("daemonset", c["old"]["controller"])
+            patch = parked_patch(c, ds)
+            pod = None
+            if patch:
+                pod = live.worker_at(live.pods(node=c["node"]), slot_ports(c["slot"])[1])
+                require(handoff.obj_uid(pod) == c["old"]["podUID"] and
+                        parking.owner(pod, c["old"]["controller"], c["old"]["controllerUID"]),
+                        "drained predecessor changed before preparation")
+            verify_drained_handoff(c, ds, cluster, pod, process)
         return
     parser = argparse.ArgumentParser()
     for arg in ("config", "execution", "tool", "result", "evidence"):

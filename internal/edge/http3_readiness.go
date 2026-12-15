@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 )
 
 const externalHTTP3Announcement = `h3=":443"; ma=60`
@@ -47,16 +50,105 @@ func validateExternalHTTP3ReadyURL(raw string) error {
 	return nil
 }
 
-// Readiness is refreshed independently of route publication. Never block
-// forwarding on a health probe or reload Caddy to change discovery state.
+// The listener probe and every attempted announcement expose their own
+// evidence. Never use a prior response or a successful probe as admission.
+type discoveryDecision struct {
+	reason     discoveryReason
+	observedAt time.Time
+	validUntil time.Time
+}
+
+type discoveryReason uint8
+
+const (
+	discoveryUnobserved discoveryReason = iota
+	discoveryAllowed
+	discoveryDisabled
+	listenerURLInvalid
+	listenerUnreachable
+	listenerNotReady
+	listenerInvalid
+	listenerExpired
+	listenerAuthoritiesUnavailable
+	activationUnavailable
+	activationMismatch
+	responseIneligible
+	responseFallback
+	responseHTTP3
+	routeExcluded
+	routeUnconfirmed
+	routeExpired
+	routeChanged
+	routeHosted
+	rootUnavailable
+	originUnproven
+	originExpired
+	nodeMemoryExhausted
+	workerMemoryExhausted
+	descriptorsExhausted
+	permitsOccupied
+	discoveryReasonCount
+)
+
+var discoveryNames = [discoveryReasonCount]string{
+	discoveryUnobserved: "unobserved", discoveryAllowed: "allowed", discoveryDisabled: "disabled",
+	listenerURLInvalid: "listener_url_invalid", listenerUnreachable: "listener_unreachable",
+	listenerNotReady: "listener_not_ready", listenerInvalid: "listener_invalid", listenerExpired: "listener_expired",
+	listenerAuthoritiesUnavailable: "listener_authorities_unavailable",
+	activationUnavailable:          "activation_unavailable", activationMismatch: "activation_mismatch",
+	responseIneligible: "response_ineligible", responseFallback: "fallback", responseHTTP3: "already_http3",
+	routeExcluded: "route_excluded", routeUnconfirmed: "route_unconfirmed", routeExpired: "route_expired",
+	routeChanged: "route_changed", routeHosted: "hosted_route", rootUnavailable: "root_unavailable",
+	originUnproven: "origin_unproven", originExpired: "origin_expired",
+	nodeMemoryExhausted: "node_memory", workerMemoryExhausted: "worker_memory",
+	descriptorsExhausted: "worker_descriptors", permitsOccupied: "worker_permits",
+}
+
+type http3Discovery struct {
+	listener          atomic.Pointer[discoveryDecision]
+	responses, proofs discoveryCounts
+}
+
+type discoveryCounts [discoveryReasonCount]struct {
+	total    atomic.Uint64
+	observed atomic.Int64
+}
+
+// Keep one bounded series per path and outcome. A scrape cannot initiate a
+// probe, sample resources, reserve admission or observe host/tenant identity.
+func (s *Service) writeDiscoveryMetrics(w io.Writer, now time.Time) {
+	d := s.listenerDecision(now)
+	fmt.Fprintf(w, "fugue_edge_http3_listener{reason=%q} 1\n", discoveryNames[d.reason])
+	if !d.observedAt.IsZero() {
+		fmt.Fprintf(w, "fugue_edge_http3_listener_observed_timestamp_seconds %d\n", d.observedAt.Unix())
+	}
+	if !d.validUntil.IsZero() {
+		fmt.Fprintf(w, "fugue_edge_http3_listener_valid_until_timestamp_seconds %d\n", d.validUntil.Unix())
+	}
+	s.discovery.responses.write(w, "response")
+	s.discovery.proofs.write(w, "proof")
+}
+
+func (c *discoveryCounts) write(w io.Writer, path string) {
+	for reason, name := range discoveryNames {
+		n := c[reason].total.Load()
+		if n == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "fugue_edge_http3_discovery_total{path=%q,reason=%q} %d\n", path, name, n)
+		fmt.Fprintf(w, "fugue_edge_http3_discovery_last_timestamp_seconds{path=%q,reason=%q} %d\n", path, name, c[reason].observed.Load())
+	}
+}
+
+// Refresh independently of route publication and forwarding.
 func (s *Service) monitorHTTP3Readiness(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
-		until := s.checkExternalHTTP3Readiness(ctx)
-		prev := s.http3ReadyUntil.Swap(until)
-		if (prev == 0) != (until == 0) && s.Logger != nil {
-			s.Logger.Printf("edge HTTP/3 discovery readiness changed; ready=%t group=%s node=%s", until != 0, s.Config.EdgeGroupID, s.Config.EdgeID)
+		d := s.checkExternalHTTP3Readiness(ctx)
+		prev := s.discovery.listener.Swap(&d)
+		if (prev == nil || prev.reason != d.reason) && s.Logger != nil {
+			s.Logger.Printf("edge_http3_listener reason=%s observed_at=%s valid_until=%s group=%s node=%s", discoveryNames[d.reason], d.observedAt.UTC().Format(time.RFC3339Nano), d.validUntil.UTC().Format(time.RFC3339Nano), s.Config.EdgeGroupID, s.Config.EdgeID)
 		}
 		select {
 		case <-ctx.Done():
@@ -66,51 +158,131 @@ func (s *Service) monitorHTTP3Readiness(ctx context.Context) {
 	}
 }
 
+func (s *Service) listenerDecision(now time.Time) discoveryDecision {
+	if !s.Config.CaddyHTTP3ExternalIngress {
+		return discoveryDecision{reason: discoveryDisabled}
+	}
+	current := s.discovery.listener.Load()
+	if current == nil {
+		return discoveryDecision{reason: discoveryUnobserved}
+	}
+	d := *current
+	if d.reason == discoveryAllowed && !d.validUntil.After(now) {
+		d.reason = listenerExpired
+	}
+	return d
+}
+
 // The UDP ingress authenticates each SNI with an ordinary HEAD / proof.
 // A path-specific success alone cannot authorize discovery for the host.
-func (s *Service) advertiseHTTP3Response(h http.Header, obs *edgeProxyObservation, now time.Time) {
-	if obs == nil || obs.FallbackHit || obs.PeerFallback || obs.Protocol == "HTTP/3.0" ||
-		s.routeExcluded(obs.Route) || now.UnixNano() >= s.http3ReadyUntil.Load() {
-		return
+func (s *Service) responseDiscovery(obs *edgeProxyObservation, now time.Time) discoveryDecision {
+	d := s.listenerDecision(now)
+	if d.reason != discoveryAllowed {
+		return d
 	}
 	index := s.currentRouteIndex()
-	if index == nil || index.publication.Candidate || !index.validUntil.After(now) ||
-		index.bundleVersion == "" || index.bundleVersion != obs.BundleVersion {
-		return
+	switch {
+	case obs == nil:
+		d.reason = responseIneligible
+	case obs.FallbackHit || obs.PeerFallback:
+		d.reason = responseFallback
+	case obs.Protocol == "HTTP/3.0":
+		d.reason = responseHTTP3
+	case s.routeExcluded(obs.Route):
+		d.reason = routeExcluded
+	case index == nil || index.publication.Candidate:
+		d.reason = routeUnconfirmed
+	case !index.validUntil.After(now):
+		d.reason = routeExpired
+	case index.bundleVersion == "" || index.bundleVersion != obs.BundleVersion:
+		d.reason = routeChanged
+	}
+	if d.reason != discoveryAllowed {
+		return d
 	}
 	if _, hosted := index.hosted[obs.Host]; hosted {
-		return
+		d.reason = routeHosted
+		return d
 	}
 	route, found, fallback, _, _ := index.routeForRequest(obs.Host, "/")
 	if !found || fallback || route.Status != model.EdgeRouteStatusActive || s.routeExcluded(route) {
-		return
+		d.reason = rootUnavailable
+		return d
 	}
 	until, err := s.originDialProofUntil(route, now, index.validUntil)
-	if err == nil && until.After(now) {
-		s.advertiseHTTP3(h, now)
+	switch {
+	case errors.Is(err, originbinding.ErrExpired):
+		d.reason = originExpired
+	case err != nil:
+		d.reason = originUnproven
+	case !until.After(now):
+		d.reason = originExpired
+	case until.Before(d.validUntil):
+		d.validUntil = until
+	}
+	return d
+}
+
+// The route proof already checked the exact signed route. Neither observation
+// can reserve admission or change the behavior of an established connection.
+func (s *Service) advertiseHTTP3Proof(h http.Header, now, until time.Time) {
+	d := s.listenerDecision(now)
+	if until.Before(d.validUntil) {
+		d.validUntil = until
+	}
+	s.discovery.proofs.record(h, s.discoveryOutcome(d, now), now)
+}
+
+func (s *Service) advertiseHTTP3Response(h http.Header, obs *edgeProxyObservation, now time.Time) {
+	d := s.responseDiscovery(obs, now)
+	s.discovery.responses.record(h, s.discoveryOutcome(d, now), now)
+}
+
+func (s *Service) discoveryOutcome(d discoveryDecision, now time.Time) discoveryReason {
+	if d.reason != discoveryAllowed {
+		return d.reason
+	}
+	if !d.validUntil.After(now) {
+		return routeExpired
+	}
+	// The monitor can withdraw readiness during the origin check.
+	if latest := s.listenerDecision(now); latest.reason != discoveryAllowed {
+		return latest.reason
+	}
+	switch s.flows.admissionLimit(now) {
+	case flowAvailable:
+		return discoveryAllowed
+	case flowNodeMemory:
+		return nodeMemoryExhausted
+	case flowProcessMemory:
+		return workerMemoryExhausted
+	case flowDescriptors:
+		return descriptorsExhausted
+	default:
+		return permitsOccupied
 	}
 }
 
-func (s *Service) advertiseHTTP3(h http.Header, now time.Time) {
-	if !s.Config.CaddyHTTP3ExternalIngress || now.UnixNano() >= s.http3ReadyUntil.Load() {
-		return
-	}
-	// The listener and the selected Worker have separate admission budgets.
-	// A healthy UDP endpoint alone cannot accept an end-to-end request.
-	if s.flows.hasAdmissionCapacity() {
+func (counts *discoveryCounts) record(h http.Header, reason discoveryReason, now time.Time) {
+	if reason == discoveryAllowed {
 		h.Set("Alt-Svc", externalHTTP3Announcement)
 	}
+	counts[reason].observed.Store(now.Unix())
+	counts[reason].total.Add(1)
 }
 
-func (s *Service) checkExternalHTTP3Readiness(parent context.Context) int64 {
+func (s *Service) checkExternalHTTP3Readiness(parent context.Context) discoveryDecision {
+	blocked := func(reason discoveryReason) discoveryDecision {
+		return discoveryDecision{reason: reason, observedAt: time.Now()}
+	}
 	if validateExternalHTTP3ReadyURL(s.Config.CaddyHTTP3ReadyURL) != nil {
-		return 0
+		return blocked(listenerURLInvalid)
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Config.CaddyHTTP3ReadyURL, nil)
 	if err != nil {
-		return 0
+		return blocked(listenerURLInvalid)
 	}
 	client := &http.Client{
 		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
@@ -119,29 +291,44 @@ func (s *Service) checkExternalHTTP3Readiness(parent context.Context) int64 {
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0
+		return blocked(listenerUnreachable)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0
+		return blocked(listenerNotReady)
 	}
 	var state http3Readiness
-	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&state) != nil {
-		return 0
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &state) != nil {
+		return blocked(listenerInvalid)
 	}
 	live, ok, err := edgegroupfront.ReadActivationState(s.RouteBundleSource.ActivationStateFile)
-	now := time.Now()
-	if err != nil || !ok || !s.validHTTP3Readiness(state, live, now) {
-		return 0
+	if err != nil || !ok {
+		return blocked(activationUnavailable)
 	}
-	return min(state.ValidUntil.UnixNano(), now.Add(10*time.Second).UnixNano())
+	return s.evaluateHTTP3Readiness(state, live, time.Now())
 }
 
-func (s *Service) validHTTP3Readiness(state http3Readiness, live edgegroupfront.ActivationState, now time.Time) bool {
+func (s *Service) evaluateHTTP3Readiness(state http3Readiness, live edgegroupfront.ActivationState, now time.Time) discoveryDecision {
 	cfg := s.Config
-	return state.Status == "ready" && state.Authorities && state.ValidUntil.After(now) &&
-		state.Node == cfg.EdgeID && state.Group == cfg.EdgeGroupID && state.Slot == cfg.EdgeSlot &&
-		state.Worker == cfg.EdgeReleaseEpoch && state.Generation > 0 && state.Generation == live.Generation &&
-		state.Group == live.GroupID && state.Slot == live.ActiveSlot && state.Worker == live.WorkerSourceCommit &&
-		state.Image == live.WorkerImageDigest && s.matchesPreparedImage(state.Image)
+	d := discoveryDecision{observedAt: now, validUntil: state.ValidUntil}
+	switch {
+	case state.Status != "ready":
+		d.reason = listenerNotReady
+	case !state.ValidUntil.After(now):
+		d.reason = listenerExpired
+	case state.Node != cfg.EdgeID || state.Group != cfg.EdgeGroupID || state.Slot != cfg.EdgeSlot ||
+		state.Worker != cfg.EdgeReleaseEpoch || state.Generation == 0 || state.Generation != live.Generation ||
+		state.Group != live.GroupID || state.Slot != live.ActiveSlot || state.Worker != live.WorkerSourceCommit ||
+		state.Image != live.WorkerImageDigest || !s.matchesPreparedImage(state.Image):
+		d.reason = activationMismatch
+	case !state.Authorities:
+		d.reason = listenerAuthoritiesUnavailable
+	default:
+		d.reason = discoveryAllowed
+		if bound := now.Add(10 * time.Second); bound.Before(d.validUntil) {
+			d.validUntil = bound
+		}
+	}
+	return d
 }

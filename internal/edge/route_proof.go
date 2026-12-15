@@ -115,7 +115,7 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !retained && expectedState == "" && !selected && r.URL.Path == "/" {
-		s.advertiseHTTP3(w.Header(), now)
+		s.advertiseHTTP3Proof(w.Header(), now, until)
 	}
 	w.Header().Set(routeproof.DigestHeader, digest)
 	w.Header().Set(routeproof.NonceHeader, r.Header.Get(routeproof.NonceHeader))

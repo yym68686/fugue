@@ -192,6 +192,17 @@ class IdleSlotPreparationTests(unittest.TestCase):
 
         cluster.get.side_effect = get
         idle.require_handoff_history(c, ds, cluster, c["retirement"])
+        # A node installation needs the exact archived pair and a quiet Front.
+        installed = dict(source="prior", imageDigest="old-image")
+        proof = dict(c["retirement"], installation=installed)
+        with self.assertRaises(ValueError):
+            idle.require_handoff_history(c, ds, cluster, proof)
+        with patch.dict(drain, forced_connections=0):
+            idle.require_handoff_history(c, ds, cluster, proof)
+            for obj, key, value in [(drain, "forced_connections", 1), (drain, "forced_connections", False),
+                                    (installed, "source", "other"), (installed, "imageDigest", "another")]:
+                with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
+                    idle.require_handoff_history(c, ds, cluster, proof)
         for record, key in [(c['retirement'], 'archiveUID'), (journal, 'candidate_worker_uid'), (journal, 'service_uid'),
                             (journal, 'probe_service_uid'), (drain, 'front_uid'), (drain, 'journal_digest'),
                             (result, 'outcome'), (result['activation'], 'worker_image_digest')]:
@@ -352,6 +363,48 @@ class IdleSlotPreparationTests(unittest.TestCase):
         for change in (dict(protocol="UDP"), dict(containerPort=18443)):
             with patch.dict(spec["containers"][0]["ports"][1], change):
                 self.assertFalse(idle.owns_fixed_ports(spec, "b"))
+
+    def test_drained_node_slot_reuses_its_original_installation_and_no_peer(self):
+        prior = dict(namespace="system", node="local", group="pool", nodeUID="original",
+                     active=dict(generation=2), next=dict(component="edge-worker-old", controller="fugue-edge-worker-old"))
+        proof = dict(component=prior["next"]["component"], declarationDigest=idle.kube.digest(prior),
+                     source="a"*40, imageDigest="sha256:"+"b"*64, releasePlanDigest="sha256:"+"c"*64)
+        old = dict(controller=prior["next"]["controller"], controllerUID="id", generation=1)
+        c = dict(prior, slot="a", active=dict(generation=5), drainedHandoff=dict(installation=proof), peers={},
+                 old=old, next=dict(component="edge-worker-new", controller="fugue-edge-worker-new"))
+        idle.validate_installation(c, proof)
+        self.assertIsNone(idle.installation(c))
+        self.assertEqual(idle.isolated_predecessor(c), proof)
+        with patch.object(Path, "read_text", return_value=json.dumps(prior)), patch.object(Path, "is_file", return_value=True):
+            self.assertEqual(idle.previous_installation(c, proof), prior)
+            for key, value in [("node", "foreign"), ("nodeUID", "replacement"), ("slot", "b"), ("group", "other")]:
+                with self.subTest(key=key), patch.dict(c, {key:value}), self.assertRaises(ValueError):
+                    idle.previous_installation(c, proof)
+            with patch.dict(proof, declarationDigest="sha256:"+"f"*64), self.assertRaises(ValueError):
+                idle.previous_installation(c, proof)
+            changed = dict(c)
+            del changed["drainedHandoff"]
+            with self.assertRaises(ValueError):
+                idle.previous_installation(changed, proof)
+        labels = {"fugue.io/edge-slot":"a","fugue.io/edge-group-id":"pool","app.kubernetes.io/component":proof["component"]}
+        annotations = {"fugue.pro/production-config-sha":proof["source"],"fugue.pro/release-plan-digest":proof["releasePlanDigest"]}
+        spec = dict(affinity=idle.parking.node_affinity("local", "In"), nodeSelector={"kubernetes.io/hostname":"local"},
+                    containers=[dict(ports=[dict(hostPort=p) for p in idle.slot_ports("a")])])
+        template = dict(metadata=dict(labels=labels), spec=spec)
+        old["templateDigest"] = idle.kube.digest(template)
+        ds = dict(metadata=dict(name=old["controller"], uid="id", namespace="system", generation=1,
+                                resourceVersion="7",annotations=annotations),
+                  spec=dict(template=template,updateStrategy=dict(type="OnDelete")))
+        ops = idle.parked_patch(c, ds)
+        self.assertEqual(ops[-1]["value"], idle.parking.exclusion_affinity(["local"]))
+        for obj, key, value in [(c, "peers", {"other":"peer"}), (old, "generation", 2),
+                                (annotations, "fugue.pro/production-config-sha", "f"*40),
+                                (annotations, "fugue.pro/release-plan-digest", "sha256:"+"a"*64),
+                                (labels, "fugue.io/edge-slot", "b"), (spec, "nodeSelector", {}),
+                                (old, "controllerUID", "other")]:
+            with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
+                idle.validate_installation(c, proof)
+                idle.parked_patch(c, ds)
 
     def test_fixed_candidate_allows_only_its_own_scoped_ingress(self):
         cfg = dict(namespace='edge', node='local', group='pool', next=dict(controller='new', component='candidate'))

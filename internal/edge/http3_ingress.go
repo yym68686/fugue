@@ -494,7 +494,7 @@ func (g *http3Ingress) health() http.Handler {
 			Slot: activation.ActiveSlot, Worker: activation.WorkerSourceCommit, Image: activation.WorkerImageDigest,
 			// Withdrawal of discovery must not remove the UDP endpoint
 			// underneath established QUIC connections.
-			Authorities: g.staticDir != "" && g.flows.hasAdmissionCapacity(), ValidUntil: p.until,
+			Authorities: g.staticDir != "" && g.flows.admissionLimit(time.Now()) == flowAvailable, ValidUntil: p.until,
 		})
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {

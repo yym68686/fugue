@@ -59,6 +59,31 @@ for Alt-Svc on matching client HTTP/1 and HTTP/2 responses. Its lifetime is
 and verify existing QUIC sessions have drained before removing the listener.
 Use the declarative release pipeline for each transition.
 
+### Diagnose missing Alt-Svc
+
+Read the **selected** Worker's private metrics. Check that its version,
+slot and node match the Front activation before interpreting any counters.
+The listener and the response have distinct observations.
+
+* `fugue_edge_http3_listener` shows the latest listener decision. Compare
+  `fugue_edge_http3_listener_observed_timestamp_seconds` and
+  `fugue_edge_http3_listener_valid_until_timestamp_seconds` with the
+  sample time. A missing sample means no observation. For activation mismatch
+  compare the generation, image, node, slot and release. For listener
+  authorities unavailable check the UDP ingress proof and its own flow budget.
+* Compare changes in `fugue_edge_http3_discovery_total` and
+  `fugue_edge_http3_discovery_last_timestamp_seconds` for the same path
+  and reason. The response path records client responses. The proof path
+  records independent root probes. A counter from an earlier version or an
+  earlier request is insufficient evidence for a particular host.
+* For `route_changed`, compare the current bundle with the one that served
+  the request. A fallback, hosted route, exclusion or expired origin proof
+  withholds discovery. Wait for current root and origin evidence.
+* For `node_memory`, `worker_memory`, `worker_descriptors` or
+  `worker_permits`, compare the matching flow metrics below. Keep existing
+  connections. Recheck after the next resource sample and a real HTTP/2
+  response. Verify HTTP/3 negotiation separately using the same authority.
+
 ## Pressure, scheduling and isolation
 
 The budget is per Worker process. Resource sampling accounts for memory
@@ -185,6 +210,14 @@ controller, old Pod, new serving generation and ordered prior node exclusions
 in the successor's idle-slot.json. Bind drainedHandoff to the immutable
 archive, Front drain and verified result from that transition. This does not
 replace a retirement receipt for a controller that was already removed.
+
+When a later rotation returns to a single-node controller, include its
+original installation under `drainedHandoff.installation`. Use the original
+component, canonical idle-slot declaration digest, release plan digest,
+source and image. Its first controller generation, exact node and both
+running processes must still match. The archived outcome must identify the
+current serving generation and a completed drain with zero forced connections.
+A changed process needs new evidence before reuse.
 
 For an installed candidate whose preparation expired without a cutover,
 use `expiredInstallation`. Bind the immutable journal and no-cutover result,

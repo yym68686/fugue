@@ -91,7 +91,7 @@ func TestEdgeHTTP3ExplicitTransport(t *testing.T) {
 		t.Fatal("external advertisement must require the exact Worker response")
 	}
 	beforeReady := data
-	s.http3ReadyUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	s.discovery.listener.Store(&discoveryDecision{reason: discoveryAllowed, validUntil: time.Now().Add(time.Minute)})
 	data, _, err = s.buildCaddyConfig(b)
 	mustNoErr(t, err)
 	if !bytes.Equal(beforeReady, data) || bytes.Contains(data, []byte(`"fugue_http3"`)) {
@@ -419,9 +419,9 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 				{true, "/missing", 404, announcement},
 				{false, "/missing", 404, ""},
 			} {
-				worker.http3ReadyUntil.Store(0)
+				worker.discovery.listener.Store(nil)
 				if test.ready {
-					worker.http3ReadyUntil.Store(time.Now().Add(time.Second * 10).UnixNano())
+					worker.discovery.listener.Store(&discoveryDecision{reason: discoveryAllowed, validUntil: time.Now().Add(time.Second * 10)})
 				}
 				req, err := http.NewRequestWithContext(ctx, "GET", "https://"+frontAddr+test.path, nil)
 				mustNoErr(t, err)
