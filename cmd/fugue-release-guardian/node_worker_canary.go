@@ -142,7 +142,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	dial func(netip.AddrPort) (*routeprobe.HeldTLS, error),
 ) error {
 	j, addr := fence.Journal, public.Addr()
-	// Leave a full reconciliation interval for the Guardian to see the arm.
+	// Leave a full reconciliation interval for informer or ticker recovery.
 	prepared, err := store.PreparedWorkerPublication(observation, fence, time.Now().Add(nodeWorkerReconcileInterval))
 	if err != nil || prepared == "" {
 		return err

@@ -173,6 +173,9 @@ def load_state(policy, cm, event, commit, engine):
         require(cm["metadata"]["labels"] == LABELS and "state.json" in cm["data"], "foreign fleet status")
         old = json.loads(cm["data"]["state.json"])
         require(old["schema"] == SCHEMA and old["generation"] <= policy["generation"], "fleet policy rollback")
+        # Changing compatibility cannot settle a write whose result is unknown.
+        # A blocked preflight made no write and can use a new policy.
+        attempts = {uid: a for uid, a in old["attempts"].items() if a["phase"] in ("applying", "blocked")}
         if old["generation"] == policy["generation"]:
             require(old["policyDigest"] == digest, "policy bytes changed without generation advance")
             attempts = old["attempts"]
@@ -198,7 +201,7 @@ def store(ns, state, old):
     return saved
 
 
-def ensure_current(tool):
+def ensure_current(tool, phase):
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.environ["GITHUB_REF"] == "refs/heads/main"
             and os.environ["GITHUB_EVENT_NAME"] in ("push", "schedule"), "production main lane required")
     commit = os.environ["GITHUB_SHA"]
@@ -206,10 +209,13 @@ def ensure_current(tool):
             and not release.command(["git", "status", "--porcelain", "--untracked-files=no"]), "unclean release checkout")
     release.command(["git", "fetch", "--no-tags", "origin", "main"])
     release.command(["git", "merge-base", "--is-ancestor", commit, "origin/main"])
-    release.command(["git", "diff", "--quiet", "HEAD", "origin/main", "--", *INPUTS])
+    changed = release.command(["git", "diff", "--name-only", "HEAD", "origin/main", "--", *INPUTS]).splitlines()
+    if changed:
+        require(phase == "plan", "release plan inputs advanced before execution")
+        return None, changed
     lane = release.command([tool, "fleet-lane"])
     files = release.command(["git", "ls-files", "-s", "--", *INPUTS])
-    return release.digest((lane + "\n" + files).encode())
+    return release.digest((lane + "\n" + files).encode()), []
 
 
 def write(path, doc):
@@ -347,7 +353,18 @@ def main():
     args = parser.parse_args()
     if args.phase == "plan":
         args.work.mkdir(mode=0o700)
-    engine = ensure_current(args.tool)
+    engine, superseded = ensure_current(args.tool, args.phase)
+    if superseded:
+        detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["GITHUB_SHA"],
+                  "changedInputs": superseded, "writes": 0, "next": "use the current main workflow"}
+        write(args.work / "superseded.json", detail)
+        print("Edge fleet plan skipped because main advanced before observation. No production state was written.")
+        print(front.canonical(detail), flush=True)
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                print("### Edge fleet plan superseded\n\nA newer main revision owns the current inputs. This run made no production writes.\n",
+                      file=summary)
+        return
     policy = validate(json.loads(POLICY.read_text()))
     cm = release.read_config(policy["namespace"], STATE)
     state = load_state(policy, cm, os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], engine)

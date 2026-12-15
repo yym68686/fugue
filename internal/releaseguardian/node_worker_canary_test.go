@@ -6,6 +6,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
@@ -67,6 +68,18 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	arm.JournalDigest, arm.Group, arm.Arm.JournalDigest = j.Digest, j.Recipient.Group, j.Digest
 	arm = signFor(arm, fence)
 	mustNoErr(t, store.CreateNodeWorkerCanaryEvidence(ctx, fence, arm))
+	object, err := client.CoreV1().ConfigMaps("test-system").Get(ctx, "fugue-node-worker-canary-arm-"+j.Digest[7:39], metav1.GetOptions{})
+	mustNoErr(t, err)
+	notice, ok := NodeWorkerCanaryNotice(object)
+	testkit.Require(t, ok && notice.Verify(fence, verifier) == nil, "immutable arm addition was not recognized as signed wake evidence")
+	mutable := object.DeepCopy()
+	mutable.Immutable = nil
+	_, ok = NodeWorkerCanaryNotice(mutable)
+	testkit.Require(t, !ok, "mutable ConfigMap could wake node Worker reconciliation")
+	renamed := object.DeepCopy()
+	renamed.Name += "-other"
+	_, ok = NodeWorkerCanaryNotice(renamed)
+	testkit.Require(t, !ok, "mismatched ConfigMap name could wake node Worker reconciliation")
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	status, err = restarted.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, plan.DeclarationDigest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.JournalDigest != j.Digest || status.Plan == nil), "claim readback after restart did not match the reservation: %+v %v", status, err)

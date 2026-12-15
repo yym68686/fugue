@@ -266,7 +266,11 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		b.s.originDispatchMu.Lock()
 		got := b.s.originDispatches[key]
 		b.s.originDispatchMu.Unlock()
-		testkit.Require(t, !(!got.confirmed || len(a.s.originDispatches) != 0), "only the final Worker that connected to the literal VIP may attest the dispatch")
+		a.s.originDispatchMu.Lock()
+		sourceReceipts := len(a.s.originDispatches)
+		a.s.originDispatchMu.Unlock()
+		testkit.Require(t, got.confirmed, "the final Worker did not attest its successful literal-VIP dispatch")
+		testkit.Requiref(t, sourceReceipts == 0, "source Worker recorded %d dispatch receipts", sourceReceipts)
 	}
 	if code := request(prepared.Permit); code != http.StatusForbidden || count.Load() != 3 {
 		t.Fatalf("replayed permit: %d, count %d", code, count.Load())

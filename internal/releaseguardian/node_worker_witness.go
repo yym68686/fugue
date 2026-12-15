@@ -142,15 +142,22 @@ func (store *AuthorityStore) readNodeWorkerRecordObject(ctx context.Context, gro
 	if err != nil {
 		return nil, err
 	}
+	if err := decodeNodeWorkerRecord(object, group, kind, key, guardianOwned, output); err != nil {
+		return nil, err
+	}
+	return object, nil
+}
+
+func decodeNodeWorkerRecord(object *corev1.ConfigMap, group, kind, key string, guardianOwned bool, output any) error {
 	if object.UID == "" || object.ResourceVersion == "" || object.DeletionTimestamp != nil || object.Immutable == nil || !*object.Immutable ||
 		len(object.Data) != 1 || len(object.BinaryData) != 0 || object.Labels["fugue.pro/group"] != group ||
 		object.Labels["fugue.pro/authority-kind"] != kind || len(object.Data[key]) > 16<<10 ||
 		guardianOwned && (object.Labels["fugue.pro/authority-store"] != "true" ||
 			object.Labels["app.kubernetes.io/managed-by"] != "fugue-release-guardian") ||
 		decodeStrict([]byte(object.Data[key]), output) != nil {
-		return nil, errors.New("invalid immutable node Worker release input")
+		return errors.New("invalid immutable node Worker release input")
 	}
-	return object, nil
+	return nil
 }
 
 type NodeWorkerResult struct {

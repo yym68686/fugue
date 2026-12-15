@@ -494,6 +494,46 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	}
 	arm := waitForEvidence(store, true)
 	testkit.Require(t, arm.RoutePublicationProofDigest == publication, "arm did not sign the exact observed route publication")
+	// Exercise the same informer path used in production, including its
+	// initial-list guard and the signed active-claim check before wake-up.
+	rawArm, err := json.Marshal(arm)
+	testkit.NoErr(t, err)
+	immutable := true
+	armObject := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "fugue-node-worker-canary-arm-" + arm.JournalDigest[7:39],
+			UID:  types.UID("arm-object"), ResourceVersion: "1",
+			Labels: map[string]string{"fugue.pro/group": arm.Group, "fugue.pro/authority-kind": "node-worker-canary-arm"},
+		},
+		Immutable: &immutable, Data: map[string]string{"canary.json": string(rawArm)},
+	}
+	eventRuntime := &authorityRuntime{
+		nodeWrite: true, fronts: map[string]*frontAuthorityActivator{
+			group: {nodeWorkerCanary: verifier},
+		},
+		canaries: map[string]chan releaseguardian.NodeWorkerCanaryEvidence{
+			group: make(chan releaseguardian.NodeWorkerCanaryEvidence, 2),
+		},
+	}
+	eventRuntime.enqueueCanary(armObject, true)
+	testkit.Require(t, len(eventRuntime.canaries[group]) == 0, "historical informer list caused a reconciliation")
+	eventRuntime.enqueueCanary(armObject, false)
+	testkit.Require(t, len(eventRuntime.canaries[group]) == 1, "missing arm event")
+	evidence := <-eventRuntime.canaries[group]
+	var wake canaryWake
+	testkit.Require(t, wake.accept(ctx, store, verifier, evidence), "new sealed arm did not wake its live claim")
+	testkit.Require(t, !wake.accept(ctx, store, verifier, evidence), "duplicate arm repeated reconciliation")
+	altered := arm
+	altered.Signature = "tampered"
+	rawAltered, err := json.Marshal(altered)
+	testkit.NoErr(t, err)
+	alteredObject := armObject.DeepCopy()
+	alteredObject.Data["canary.json"] = string(rawAltered)
+	eventRuntime.enqueueCanary(alteredObject, false)
+	testkit.Require(t, len(eventRuntime.canaries[group]) == 1, "missing signature test event")
+	untrusted := <-eventRuntime.canaries[group]
+	var unauthenticated canaryWake
+	testkit.Require(t, !unauthenticated.accept(ctx, store, verifier, untrusted), "invalid signature advanced the active Worker claim")
 	testkit.NoErr(t, child.Process.Kill())
 	testkit.Require(t, child.Wait() != nil, "the disposable runner unexpectedly exited normally")
 	reader := openStore()
@@ -524,6 +564,17 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		return
 	}
 	w := waitForEvidence(reader, false)
+	rawWitness, err := json.Marshal(w)
+	testkit.NoErr(t, err)
+	witnessObject := armObject.DeepCopy()
+	witnessObject.Name = "fugue-node-worker-canary-witness-" + w.JournalDigest[7:39]
+	witnessObject.Labels["fugue.pro/authority-kind"] = "node-worker-canary-witness"
+	witnessObject.Data["canary.json"] = string(rawWitness)
+	eventRuntime.enqueueCanary(witnessObject, false)
+	testkit.Require(t, len(eventRuntime.canaries[group]) == 1, "missing witness event")
+	witnessNotice := <-eventRuntime.canaries[group]
+	testkit.Require(t, wake.accept(ctx, reader, verifier, witnessNotice), "new sealed witness did not wake its live claim")
+	testkit.Require(t, !wake.accept(ctx, reader, verifier, witnessNotice), "duplicate witness repeated reconciliation")
 	a, err := current()
 	testkit.NoErr(t, err)
 	testkit.NoErr(t, w.ValidateCutover(fence, arm, a, time.Now().UTC()))
@@ -569,7 +620,14 @@ func TestIndependentWorkerPublicationChangesBeforeCommit(t *testing.T) {
 	testkit.WantErr(t, testkit.Err(matchingWorkerPublication(original, old)), "candidate still on an earlier route")
 	armed := testkit.Must(matchingWorkerPublication(original, original))(t)
 	testkit.NoErr(t, verifyArmedPublication(armed, armed, armed))
+	testkit.Require(t, errors.Is(verifyWorkerPreparation("", armed), errPreparationUnavailable), "expired preparation was not reported as an unavailable authorization")
+	changedPrep := "sha256:" + strings.Repeat("9", 64)
+	testkit.Require(t, errors.Is(verifyWorkerPreparation(changedPrep, armed), errPreparationReplaced), "replacement preparation was not identified")
 	testkit.WantErr(t, verifyArmedPublication("", armed, armed), "expired preparation allowed commit")
+	refresh := original
+	refresh.Version = "v2"
+	refreshed := testkit.Must(matchingWorkerPublication(refresh, refresh))(t)
+	testkit.Require(t, errors.Is(verifyArmedPublication(armed, refreshed, armed), errPublicationChanged), "a newer publication under the same release reused the signed arm")
 	replacement := original
 	replacement.TrafficRelease = &model.TrafficReleaseBinding{ReleaseID: "new", FencingToken: 2}
 	testkit.WantErr(t, testkit.Err(matchingWorkerPublication(original, replacement)), "same route under a different release was treated as ready")

@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgegroupfront"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // NodeWorkerCanaryEvidence is a separate signature domain from a group
@@ -95,6 +96,23 @@ func (e NodeWorkerCanaryEvidence) record() (phase, kind string) {
 		return "canary-arm", "node-worker-canary-arm"
 	}
 	return "canary-witness", "node-worker-canary-witness"
+}
+
+// NodeWorkerCanaryNotice recognizes immutable informer additions only. The
+// consumer must verify the signature against the active fence before waking.
+// Reconciliation reads the authoritative records again under the group lease.
+func NodeWorkerCanaryNotice(cm *corev1.ConfigMap) (NodeWorkerCanaryEvidence, bool) {
+	if cm == nil || cm.Data["canary.json"] == "" {
+		return NodeWorkerCanaryEvidence{}, false
+	}
+	var e NodeWorkerCanaryEvidence
+	group, kind := cm.Labels["fugue.pro/group"], cm.Labels["fugue.pro/authority-kind"]
+	if decodeNodeWorkerRecord(cm, group, kind, "canary.json", false, &e) != nil {
+		return NodeWorkerCanaryEvidence{}, false
+	}
+	phase, wantKind := e.record()
+	return e, group == e.Group && kind == wantKind && e.Signature != "" &&
+		cm.Name != "" && cm.Name == nodeWorkerInputName(phase, e.JournalDigest)
 }
 
 // CreateNodeWorkerCanaryEvidence does not authorize any mutation. The reader

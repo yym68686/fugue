@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/releaseguardian"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -22,6 +23,7 @@ type authorityRuntime struct {
 	fronts     map[string]*frontAuthorityActivator
 	groups     []string
 	queues     map[string]chan struct{}
+	canaries   map[string]chan releaseguardian.NodeWorkerCanaryEvidence
 	once       sync.Once
 	nodeWrite  bool
 }
@@ -106,18 +108,62 @@ func newAuthorityRuntimeWithActivators(store *releaseguardian.AuthorityStore, cl
 	if err := controller.SetHealthObservers(observers); err != nil {
 		return nil, err
 	}
-	runtime := &authorityRuntime{controller: controller, store: store, fronts: map[string]*frontAuthorityActivator{}, groups: groups, queues: map[string]chan struct{}{}}
+	runtime := &authorityRuntime{controller: controller, store: store, fronts: map[string]*frontAuthorityActivator{}, groups: groups,
+		queues: map[string]chan struct{}{}, canaries: map[string]chan releaseguardian.NodeWorkerCanaryEvidence{}}
 	for group, activator := range activators {
 		runtime.fronts[group] = activator.(*groupAuthorityActivator).front
 		runtime.fronts[group].nodeWorkerCanary = verifiers[group]
 	}
 	for _, group := range groups {
 		runtime.queues[group] = make(chan struct{}, 1)
+		runtime.canaries[group] = make(chan releaseguardian.NodeWorkerCanaryEvidence, 2)
 	}
 	return runtime, nil
 }
 
 const nodeWorkerReconcileInterval = 30 * time.Second
+
+// Only an independent writer's new immutable arm or witness can interrupt
+// the recovery interval. Mutable projections, lease events and initial lists
+// must never drive a write loop. A dropped notification falls back to the tick.
+func (runtime *authorityRuntime) enqueueCanary(value any, initial bool) {
+	cm, ok := value.(*corev1.ConfigMap)
+	if !ok || initial || runtime == nil || !runtime.nodeWrite {
+		return
+	}
+	e, ok := releaseguardian.NodeWorkerCanaryNotice(cm)
+	if !ok || runtime.fronts[e.Group] == nil {
+		return
+	}
+	select {
+	case runtime.canaries[e.Group] <- e:
+	default:
+	}
+}
+
+// Owned by the group's single reconciliation loop. Remember at most the
+// current claim's two phases, even when the informer reconnects.
+type canaryWake struct {
+	arm, witness string
+}
+
+func (w *canaryWake) accept(ctx context.Context, store *releaseguardian.AuthorityStore, verifier releaseguardian.CandidateCanaryVerifier, e releaseguardian.NodeWorkerCanaryEvidence) bool {
+	last := &w.witness
+	if e.Arm != nil {
+		last = &w.arm
+	}
+	if *last == e.JournalDigest {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	fence, active, err := store.LoadNodeWorker(ctx, e.Group)
+	if err != nil || !active || e.Verify(fence, verifier) != nil {
+		return false
+	}
+	*last = e.JournalDigest
+	return true
+}
 
 func (runtime *authorityRuntime) Start(ctx context.Context) {
 	if runtime == nil {
@@ -129,10 +175,15 @@ func (runtime *authorityRuntime) Start(ctx context.Context) {
 			go func() {
 				ticker := time.NewTicker(nodeWorkerReconcileInterval)
 				defer ticker.Stop()
+				var seen canaryWake
 				for {
 					select {
 					case <-ctx.Done():
 						return
+					case e := <-runtime.canaries[group]:
+						if seen.accept(ctx, runtime.store, runtime.fronts[group].nodeWorkerCanary, e) {
+							runtime.reconcileNodeWorker(ctx, group)
+						}
 					case <-ticker.C:
 						if runtime.reconcileNodeWorker(ctx, group) {
 							continue
@@ -166,8 +217,7 @@ func (runtime *authorityRuntime) nodeWorkerOwnsGroup(ctx context.Context, group 
 		return false
 	}
 	// Lease acquisition and release themselves generate informer events.
-	// Only the bounded ticker may advance an armed node transaction; the
-	// event queue must not turn a persistent gate into a write retry loop.
+	// The generic event queue must not advance node transactions.
 	_, found, err := runtime.store.LoadNodeWorker(ctx, group)
 	if found || err != nil {
 		return true

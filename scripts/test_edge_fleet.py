@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -114,10 +115,34 @@ class FleetPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             loop.load_state({**p, "generation": 1}, cm, "push", "old", "engine")
         self.assertIsNone(loop.load_state({**p, "generation": 3}, cm, "schedule", "later", "engine"))
+        advanced = loop.load_state({**p, "generation": 3}, cm, "push", "later", "engine")
+        self.assertEqual(advanced["attempts"], s["attempts"])
         s["policyDigest"] = version("b")["digest"]
         cm["data"]["state.json"] = json.dumps(s)
         with self.assertRaises(ValueError):
             loop.load_state(p, cm, "push", "later", "engine")
+
+    def test_superseded_plan_stops_before_observation_and_execution_still_fails(self):
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_EVENT_NAME": "push", "GITHUB_SHA": "commit"}
+        changed = ["scripts/edge_fleet.py", str(fleet.POLICY)]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env), patch.object(
+                release, "command") as command, patch.object(release, "read_config") as read, patch.object(
+                loop, "store") as write:
+            work = Path(tmp) / "plan"
+            with patch("sys.argv", ["loop", "plan", str(work), "tool", "probe"]), patch("builtins.print"):
+                command.side_effect = ["commit", "", "", "", "\n".join(changed)]
+                loop.main()
+            self.assertEqual(json.loads((work / "superseded.json").read_text())["changedInputs"], changed)
+            self.assertFalse((work / "dispatch.json").exists())
+            read.assert_not_called()
+            write.assert_not_called()
+            command.side_effect = ["commit", "", "", "", "\n".join(changed)]
+            with self.assertRaisesRegex(ValueError, "release plan inputs advanced before execution"):
+                loop.ensure_current("tool", "execute")
+            command.side_effect = ["commit", "", "", "", subprocess.CalledProcessError(128, ["git", "diff"])]
+            with self.assertRaises(subprocess.CalledProcessError):
+                loop.ensure_current("tool", "plan")
 
     def test_compare_and_swap_and_no_writes_when_stable(self):
         s = {"nodes": {1: "held"}}

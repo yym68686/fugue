@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"fugue/internal/edgegroupfront"
@@ -222,6 +223,19 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	} else if !independent {
 		return errors.New("legacy Worker preparation requires a retained connection")
 	}
+	// An independent arm seals the existing preparation. Re-running prepare
+	// would reopen a window after the original receipt expired. The Front
+	// validates the exact on-disk receipt again in the guarded commit.
+	sealed := independent && arm != nil
+	if sealed {
+		prepared, err := store.PreparedWorkerPublication(ctx, fence, a.now())
+		if err != nil {
+			return err
+		}
+		if err := verifyWorkerPreparation(prepared, armedPublication); err != nil {
+			return err
+		}
+	}
 	runtime, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
 	if err != nil {
 		return err
@@ -242,12 +256,14 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 		return err
 	}
 	var prep edgegroupfront.PublicationPreparation
-	if err := a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "prepare", deadline, &prep); err != nil {
-		return err
-	}
-	if prep.CreatedAt.Before(j.CreatedAt) || !prep.Matches(state, j.Candidate.Slot, j.Candidate.WorkerSourceCommit, a.now().UTC()) ||
-		prep.WorkerImageDigest != j.Candidate.WorkerImageDigest || prep.BundleGeneration != j.Candidate.BundleGeneration {
-		return errors.New("node Worker preparation receipt did not match the exact signed publication and candidate")
+	if !sealed {
+		if err := a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "prepare", deadline, &prep); err != nil {
+			return err
+		}
+		if prep.CreatedAt.Before(j.CreatedAt) || !prep.Matches(state, j.Candidate.Slot, j.Candidate.WorkerSourceCommit, a.now().UTC()) ||
+			prep.WorkerImageDigest != j.Candidate.WorkerImageDigest || prep.BundleGeneration != j.Candidate.BundleGeneration {
+			return errors.New("node Worker preparation receipt did not match the exact signed publication and candidate")
+		}
 	}
 	var current string
 	if independent {
@@ -288,20 +304,47 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 }
 
 func (a *frontAuthorityActivator) nodeWorkerPublication(ctx context.Context, j edgegroupfront.NodeWorkerJournal, runtime nodeWorkerRuntime) (string, error) {
-	prior, err := a.readLocalWorkerActiveProof(ctx, j, runtime.prior, j.Expected.BundleGeneration)
-	if err != nil {
-		return "", fmt.Errorf("retained Worker publication: %w", err)
+	// Both TLS reads are independent. Observe them in the same interval
+	// to minimize skew during a signed publication refresh.
+	var prior routeprobe.Proof
+	var priorErr error
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		prior, priorErr = a.readLocalWorkerActiveProof(ctx, j, runtime.prior, j.Expected.BundleGeneration)
+	})
+	next, nextErr := a.readLocalWorkerActiveProof(ctx, j, runtime.next, j.Candidate.BundleGeneration)
+	reads.Wait()
+	if priorErr != nil {
+		return "", fmt.Errorf("retained Worker publication: %w", priorErr)
 	}
-	next, err := a.readLocalWorkerActiveProof(ctx, j, runtime.next, j.Candidate.BundleGeneration)
-	if err != nil {
-		return "", fmt.Errorf("candidate Worker publication: %w", err)
+	if nextErr != nil {
+		return "", fmt.Errorf("candidate Worker publication: %w", nextErr)
 	}
 	return matchingWorkerPublication(prior, next)
 }
 
+var (
+	errPreparationUnavailable = errors.New("independent Worker preparation is absent or expired")
+	errPreparationReplaced    = errors.New("independent Worker preparation does not match the signed arm")
+	errPublicationChanged     = errors.New("live route publication changed after the independent arm")
+)
+
+func verifyWorkerPreparation(prepared, armed string) error {
+	if prepared == "" {
+		return errPreparationUnavailable
+	}
+	if !exactSHA256Digest(armed) || prepared != armed {
+		return errPreparationReplaced
+	}
+	return nil
+}
+
 func verifyArmedPublication(prepared, current, armed string) error {
-	if !exactSHA256Digest(armed) || current != armed || prepared != armed {
-		return errors.New("route publication changed or preparation expired after the independent arm")
+	if err := verifyWorkerPreparation(prepared, armed); err != nil {
+		return err
+	}
+	if current != armed {
+		return errPublicationChanged
 	}
 	return nil
 }

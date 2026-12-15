@@ -190,8 +190,11 @@ func runGuardian(ctx context.Context, kubeConfig *rest.Config, client kubernetes
 	}
 	filter := buildGuardianEventFilter(ctx, store, targets, authority)
 	factory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(namespace))
-	handler := cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(value any) { filter.enqueue(controller, authority, nil, value) },
+	handler := cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(value any, initial bool) {
+			authority.enqueueCanary(value, initial)
+			filter.enqueue(controller, authority, nil, value)
+		},
 		UpdateFunc: func(oldValue, value any) { filter.enqueue(controller, authority, oldValue, value) },
 		DeleteFunc: func(value any) { filter.enqueue(controller, authority, nil, value) },
 	}

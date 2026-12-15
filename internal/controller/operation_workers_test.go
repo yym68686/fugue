@@ -264,27 +264,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	doneOne := make(chan error, 1)
-	doneTwo := make(chan error, 1)
-	go func() {
-		doneOne <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	go func() {
-		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
-	if _, ok := started[opOne.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
-	}
-	if _, ok := started[opTwo.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opTwo.ID, started)
-	}
-	importer.release(opOne.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, doneOne, "first parallel github sync import drain")
-	waitForDrain(t, doneTwo, "second parallel github sync import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertIndependentImports(t, svc, importer, operationLaneGitHubSyncImport, opOne.ID, opTwo.ID)
 }
 
 func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testing.T) {
@@ -301,23 +281,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	doneOne := make(chan error, 1)
-	doneTwo := make(chan error, 1)
-	go func() {
-		doneOne <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	go func() {
-		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
-	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
-	importer.release(opOne.ID)
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, doneOne, "first same-app github sync import drain")
-	waitForDrain(t, doneTwo, "second same-app github sync import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertSerializedImports(t, svc, importer, operationLaneGitHubSyncImport, opOne.ID, opTwo.ID)
 }
 
 func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testing.T) {
@@ -335,27 +299,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{PollInterval: time.Hour}, importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	doneOne := make(chan error, 1)
-	doneTwo := make(chan error, 1)
-	go func() {
-		doneOne <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	go func() {
-		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
-	if _, ok := started[opOne.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
-	}
-	if _, ok := started[opTwo.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opTwo.ID, started)
-	}
-	importer.release(opOne.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, doneOne, "first different-app github sync import drain")
-	waitForDrain(t, doneTwo, "second different-app github sync import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertIndependentImports(t, svc, importer, operationLaneGitHubSyncImport, opOne.ID, opTwo.ID)
 }
 
 func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
@@ -424,17 +368,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{PollInterval: time.Hour}, importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	done := make(chan error, 1)
-	go func() { done <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport) }()
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
-	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
-	importer.release(opOne.ID)
-	waitForOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, done, "unbounded same-app github sync import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertSerializedImports(t, svc, importer, operationLaneGitHubSyncImport, opOne.ID, opTwo.ID)
 }
 
 func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
@@ -452,27 +386,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	doneOne := make(chan error, 1)
-	doneTwo := make(chan error, 1)
-	go func() {
-		doneOne <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
-	}()
-	go func() {
-		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
-	}()
-	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
-	if _, ok := started[opOne.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
-	}
-	if _, ok := started[opTwo.ID]; !ok {
-		t.Fatalf("expected operation %s to start, got %v", opTwo.ID, started)
-	}
-	importer.release(opOne.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, doneOne, "first parallel import drain")
-	waitForDrain(t, doneTwo, "second parallel import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertIndependentImports(t, svc, importer, operationLaneForegroundImport, opOne.ID, opTwo.ID)
 }
 
 func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
@@ -489,23 +403,7 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
-	doneOne := make(chan error, 1)
-	doneTwo := make(chan error, 1)
-	go func() {
-		doneOne <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
-	}()
-	go func() {
-		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
-	}()
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
-	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
-	importer.release(opOne.ID)
-	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
-	importer.release(opTwo.ID)
-	waitForDrain(t, doneOne, "first same-app import drain")
-	waitForDrain(t, doneTwo, "second same-app import drain")
-	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	assertOperationStatus(t, stateStore, opTwo.ID, model.OperationStatusCompleted)
+	assertSerializedImports(t, svc, importer, operationLaneForegroundImport, opOne.ID, opTwo.ID)
 }
 
 func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
@@ -552,34 +450,97 @@ func stringsOrDefault(value, fallback string) string {
 	return value
 }
 
-func waitForStartedImportOperation(t *testing.T, started <-chan string) string {
+// The watchdog bounds a stalled test. Worker completion and committed queue
+// state establish ordering, including when a transaction is slow to commit.
+func runImportWorkers(t *testing.T, svc *Service, lane operationLane) (context.Context, <-chan error) {
 	t.Helper()
-	select {
-	case opID := <-started:
-		return opID
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for import operation to start")
-		return ""
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	t.Cleanup(cancel)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- svc.drainPendingOperationsInLane(ctx, lane) }()
 	}
+	return ctx, done
 }
 
-func assertNoStartedImportOperation(t *testing.T, started <-chan string, wait time.Duration) {
+func assertIndependentImports(t *testing.T, svc *Service, importer *controlledImporter, lane operationLane, first, second string) {
 	t.Helper()
-	select {
-	case opID := <-started:
-		t.Fatalf("expected no import operation to start yet, got %s", opID)
-	case <-time.After(wait):
+	ctx, done := runImportWorkers(t, svc, lane)
+	pending := map[string]bool{first: true, second: true}
+	for len(pending) > 0 {
+		select {
+		case id := <-importer.started:
+			if !pending[id] {
+				t.Fatalf("unexpected or duplicate start %q", id)
+			}
+			delete(pending, id)
+		case err := <-done:
+			t.Fatalf("worker exited before both imports started, missing %v, error %v", pending, err)
+		case <-ctx.Done():
+			t.Fatalf("imports did not overlap, missing %v", pending)
+		}
 	}
+	for _, id := range []string{first, second} {
+		assertOperationStatus(t, svc.Store, id, model.OperationStatusRunning)
+	}
+	importer.release(first)
+	importer.release(second)
+	for range 2 {
+		select {
+		case err := <-done:
+			mustNoErr(t, err)
+		case id := <-importer.started:
+			t.Fatalf("import %q restarted after release", id)
+		case <-ctx.Done():
+			t.Fatal("parallel workers did not finish after both releases")
+		}
+	}
+	assertOperationStatus(t, svc.Store, first, model.OperationStatusCompleted)
+	assertOperationStatus(t, svc.Store, second, model.OperationStatusCompleted)
 }
 
-func waitForDrain(t *testing.T, done <-chan error, label string) {
+func assertSerializedImports(t *testing.T, svc *Service, importer *controlledImporter, lane operationLane, first, second string) {
 	t.Helper()
+	ctx, done := runImportWorkers(t, svc, lane)
+	select {
+	case id := <-importer.started:
+		testkit.Equal(t, id, first)
+	case <-ctx.Done():
+		t.Fatal("first import did not start")
+	}
+	// The competing worker must inspect the queue and leave the second
+	// operation pending while the first is held inside the importer.
 	select {
 	case err := <-done:
 		mustNoErr(t, err)
-	case <-time.After(2 * time.Second):
-		t.Fatalf("%s timed out", label)
+	case id := <-importer.started:
+		t.Fatalf("import %q overlapped the first import", id)
+	case <-ctx.Done():
+		t.Fatal("competing worker did not finish its claim")
 	}
+	assertOperationStatus(t, svc.Store, first, model.OperationStatusRunning)
+	assertOperationStatus(t, svc.Store, second, model.OperationStatusPending)
+	importer.release(first)
+	select {
+	case id := <-importer.started:
+		testkit.Equal(t, id, second)
+	case err := <-done:
+		t.Fatalf("worker stopped before the second import, error %v", err)
+	case <-ctx.Done():
+		t.Fatal("second import did not start after release")
+	}
+	assertOperationStatus(t, svc.Store, first, model.OperationStatusCompleted)
+	assertOperationStatus(t, svc.Store, second, model.OperationStatusRunning)
+	importer.release(second)
+	select {
+	case err := <-done:
+		mustNoErr(t, err)
+	case id := <-importer.started:
+		t.Fatalf("unexpected third start %q", id)
+	case <-ctx.Done():
+		t.Fatal("second import did not finish after release")
+	}
+	assertOperationStatus(t, svc.Store, second, model.OperationStatusCompleted)
 }
 
 func assertOperationStatus(t *testing.T, stateStore *store.Store, operationID string, want string) {

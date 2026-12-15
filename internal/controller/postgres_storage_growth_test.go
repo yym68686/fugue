@@ -197,6 +197,14 @@ func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 	}
 	parsed, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback fugue_test database")
+	// The client connects over loopback even when a port mapper exposes a
+	// disposable container. Pin the server address on a separate connection.
+	ctx := t.Context()
+	baseline := testkit.Must(pgx.Connect(ctx, address))(t)
+	defer baseline.Close(ctx)
+	var primaryIP string
+	testkit.NoErr(t, baseline.QueryRow(ctx, "SELECT host(inet_server_addr())").Scan(&primaryIP))
+	testkit.Require(t, primaryIP != "", "disposable primary requires a TCP address")
 	readOnly := false
 	svc := &Service{postgresPrimarySQLConnect: func(ctx context.Context, _ string) (postgreswitness.Connection, error) {
 		conn, err := pgx.Connect(ctx, address)
@@ -211,12 +219,15 @@ func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 		}
 		return conn, nil
 	}}
-	first, err := svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{})
+	first, err := svc.storageGrowthSQLWitness(ctx, "ignored", primaryIP, model.AppPostgresSpec{})
 	testkit.Requiref(t, !(err != nil || first == ""), "SQL witness %q: %v", first, err)
-	second, err := svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{})
+	second, err := svc.storageGrowthSQLWitness(ctx, "ignored", primaryIP, model.AppPostgresSpec{})
 	testkit.Requiref(t, !(err != nil || second != first), "unstable postmaster witness %q %q: %v", first, second, err)
+	if _, err := svc.storageGrowthSQLWitness(ctx, "ignored", "192.0.2.17", model.AppPostgresSpec{}); err == nil || !strings.Contains(err.Error(), "instead of target primary") {
+		t.Fatalf("mismatched primary was not rejected by the server address check: %v", err)
+	}
 	readOnly = true
-	if _, err = svc.storageGrowthSQLWitness(context.Background(), "ignored", "127.0.0.1", model.AppPostgresSpec{}); err == nil || !strings.Contains(err.Error(), "transaction_read_only") {
+	if _, err = svc.storageGrowthSQLWitness(ctx, "ignored", primaryIP, model.AppPostgresSpec{}); err == nil || !strings.Contains(err.Error(), "transaction_read_only") {
 		t.Fatalf("read-only primary accepted: %v", err)
 	}
 }
