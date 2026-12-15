@@ -2,10 +2,10 @@
 import copy
 
 from scripts import reconcile_front_probe_transport as transport
-from scripts.edge_fleet import (COMPONENT, NODE, GROUP, SLOT, PORTS, container, environment,
+from scripts.edge_fleet import (COMPONENT, NODE, GROUP, PORTS, container, environment,
                                 front, handoff, managed_name, one, release_of, require, worker_on)
 from scripts.check_http3_ingress import check_binding, fixed_roots
-from scripts.http3_worker_access import verify_access
+from scripts import http3_worker_access as access_check
 
 
 def owner(pod):
@@ -151,28 +151,20 @@ def render_listener(policy, v, previous=None):
 
 
 def access(v, metadata, selector, previous, rotating=None):
-    scope = {key: v["worker"]["metadata"]["labels"][key] for key in selector["matchLabels"]}
-    scope[SLOT] = v["active"]["active_slot"]
-    target = {"matchLabels": scope}
-    ports = [{"protocol": "TCP", "port": PORTS[scope[SLOT]][1]}]
-    egress = {"to": [{"podSelector": target}, {"ipBlock": {"cidr": v["address"] + "/32"}}], "ports": ports}
+    slot = v["active"]["active_slot"]
+    labels = selector["matchLabels"]
+    members = rotating or {slot: v["worker"]}
+    rules = [access_check.egress_rule(member, key, labels, v["address"]) for key, member in members.items()]
+    target = {"matchLabels": access_check.worker_target(v["worker"], slot, labels)}
+    ports = [{"protocol": "TCP", "port": PORTS[slot][1]}]
     quic = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": metadata,
             "spec": {"podSelector": selector, "policyTypes": ["Ingress", "Egress"],
                      "ingress": [{"ports": [{"protocol": "UDP", "port": 8443}, {"protocol": "TCP", "port": 7834}]}],
-                     "egress": [egress]}}
+                     "egress": rules}}
     worker = {"apiVersion": quic["apiVersion"], "kind": "NetworkPolicy",
               "metadata": {**metadata, "name": metadata["name"] + "-worker"},
               "spec": {"podSelector": target, "policyTypes": ["Ingress"],
                        "ingress": [{"from": [{"podSelector": selector}], "ports": ports}]}}
-    if rotating:
-        # The immutable Worker release supplies ingress. Egress remains
-        # restricted to the two physical HTTPS host ports on this node.
-        rules = []
-        for slot, member in rotating.items():
-            labels = {k: member["metadata"]["labels"][k] for k in (*selector["matchLabels"], SLOT)}
-            rules.append({"to": [{"podSelector": {"matchLabels": labels}}, {"ipBlock": {"cidr": v["address"] + "/32"}}],
-                          "ports": [{"protocol": "TCP", "port": PORTS[slot][1]}]})
-        quic["spec"]["egress"] = rules
     if not previous:
         return [quic, worker]
     # Preserve all ingress grants in the immutable predecessor, in particular
@@ -188,5 +180,8 @@ def preflight(v, manifest, pins, services, pods, endpoints, policies):
     entries = manifest["items"]
     check_binding(entries, pins, v["inventory"], services, pods, endpoints, v["namespace"], v["workload"])
     proposed = [i for i in entries if i["kind"] == "NetworkPolicy"]
-    verify_access(policies, proposed, v["worker"]["metadata"]["labels"], v["tcp"]["metadata"]["labels"],
-                  PORTS[v["active"]["active_slot"]])
+    members = {slot: worker_on(pods, slot) for slot in pins.get("fixedWorkers", {})}
+    members[v["active"]["active_slot"]] = v["worker"]
+    ds = one((entry for entry in entries if entry["kind"] == "DaemonSet"), "listener")
+    access_check.require_paths(policies, proposed, members, v["tcp"]["metadata"]["labels"],
+                               ds["spec"]["template"]["metadata"]["labels"])

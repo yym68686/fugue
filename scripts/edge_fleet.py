@@ -9,15 +9,11 @@ from scripts import edge_node_participation as participation
 from scripts import observe_front_candidate as front
 from scripts import run_node_worker_handoff as handoff
 from scripts.check_http3_ingress import one, require, service_endpoint
+from scripts.http3_worker_access import COMPONENT, NODE, GROUP, PORTS, SLOT
 
 POLICY = Path("deploy/environments/production/edge-fleet/policy.json")
 FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": 1}
-COMPONENT = "app.kubernetes.io/component"
-NODE = "fugue.io/edge-node"
-GROUP = "fugue.io/edge-group-id"
-SLOT = "fugue.io/edge-slot"
 FIXED = "fugue.worker-transport-fixed/v2"
-PORTS = {"a": (18080, 18443), "b": (28080, 28443)}
 ANNOUNCEMENT = 'h3=":443"; ma=60'
 
 
@@ -81,7 +77,7 @@ def environment(pod, name):
     return values
 
 
-def release_of(pod, name, policy, *, isolated_unready=False):
+def release_of(pod, name, policy, *, isolated_unready=False, observe_listener=False):
     ann = pod["metadata"]["annotations"]
     revision = ann["fugue.pro/oci-revision"]
     image = container(pod, name)["image"]
@@ -89,9 +85,10 @@ def release_of(pod, name, policy, *, isolated_unready=False):
     require(repository == policy["target"]["repository"] and handoff.matches(handoff.DIGEST, digest)
             and handoff.matches(handoff.SHA, revision) and revision == ann["fugue.pro/production-config-sha"],
             "unrecognized Edge release identity")
-    if isolated_unready:
-        require(name == "edge-front" and ann["fugue.pro/source-commit"] == revision,
-                "only an unselected Front can use the degraded predecessor path")
+    if isolated_unready or observe_listener:
+        role = "http3" if observe_listener else "edge-front"
+        require(name == role and ann["fugue.pro/source-commit"] == revision,
+                "unexpected degraded predecessor role or revision")
         proc = handoff.process(pod, name)
         require(not proc["ready"] and proc["runtime_image"].endswith("@" + digest),
                 "isolated process differs from declared predecessor")
@@ -121,12 +118,12 @@ def eligibility(node):
     return ""
 
 
-def selected(svc, pods, endpoints):
+def selected(svc, pods, endpoints, *, require_ready=True):
     selector = svc["spec"]["selector"]
     require(selector and not svc["metadata"].get("deletionTimestamp"), "Service is not stable")
     pod = one((p for p in pods if all(p["metadata"]["labels"].get(k) == v for k, v in selector.items())),
               "selected Pod for " + svc["metadata"]["name"])
-    service_endpoint(svc, endpoints, pod["metadata"]["uid"])
+    service_endpoint(svc, endpoints, pod["metadata"]["uid"], require_ready=require_ready)
     return pod
 
 
@@ -162,7 +159,7 @@ def managed_name(node):
     return "fleet-" + hashlib.sha256(node["metadata"]["uid"].encode()).hexdigest()[:16]
 
 
-def node_view(policy, node, services, endpoints, pods, active):
+def node_view(policy, node, services, endpoints, pods, active, *, observe_listener=False):
     """Resolve consumers, not just controllers. No desired template can prove selection."""
     key = node_key(node)
     group, name = key["group"], key["node"]
@@ -192,20 +189,24 @@ def node_view(policy, node, services, endpoints, pods, active):
     udp = [s for s in services if address in s["spec"].get("externalIPs", [])
            and any(p.get("protocol") == "UDP" and p["port"] == 443 for p in s["spec"]["ports"])]
     listener = service = None
+    degraded = False
     workload = "fugue-edge-http3-" + managed_name(node)
     if udp:
         service = one(udp, "UDP Service")
         workload = service["metadata"]["name"]
-        listener = selected(service, local, endpoints)
+        listener = selected(service, local, endpoints, require_ready=not observe_listener)
+        degraded = observe_listener and not handoff.process(listener, "http3")["ready"]
+        if observe_listener and not degraded:
+            service_endpoint(service, endpoints, handoff.obj_uid(listener))
         labels = listener["metadata"]["labels"]
         require(labels[NODE] == name and labels[GROUP] == group and labels[COMPONENT].startswith("edge-client-http3-")
                 and workload == "fugue-" + labels[COMPONENT].replace("edge-client-", "edge-", 1),
                 "unmanaged UDP Service")
-        versions["http3"] = release_of(listener, "http3", policy)
+        versions["http3"] = release_of(listener, "http3", policy, observe_listener=degraded)
     return {**key, "address": address, "local": local, "versions": versions, "serving": serving, "tcp": tcp,
             "active": active, "worker": worker, "udp": service, "listener": listener, "workload": workload,
             "binding": binding if fixed else "", "namespace": policy["namespace"], "inventory": node,
-            "services": services, "endpoints": endpoints, "transportSchema": transport_config.get("schema", ""),
+            "services": services, "endpoints": endpoints, "listenerUnready": degraded, "transportSchema": transport_config.get("schema", ""),
             "discoveryEnabled": environment(worker, "edge").get("FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS") == "true"}
 
 
@@ -224,7 +225,8 @@ def capabilities(policy, view, services, endpoints):
             svc = one(health, "HTTP/3 readiness Service")
             require(svc["spec"]["internalTrafficPolicy"] == "Local" and not svc["spec"].get("externalIPs")
                     and svc["spec"]["selector"] == view["udp"]["spec"]["selector"]
-                    and selected(svc, view["local"], endpoints) == listener, "misdirected readiness Service")
+                    and selected(svc, view["local"], endpoints, require_ready=not view.get("listenerUnready")) == listener,
+                    "misdirected readiness Service")
         http3_ok = bool(health) and accepts(policy, "http3", versions["http3"]) and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
         follows = bool(view["binding"]) and env.get("FUGUE_HTTP3_WORKER_TRANSPORT") == view["binding"]
         if not follows and not env.get("FUGUE_HTTP3_WORKER_TRANSPORT"):

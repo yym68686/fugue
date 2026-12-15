@@ -3060,14 +3060,15 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml scripts/release_operations.py scripts/select_production_maintenance.py deploy/environments/production/node-participation scripts/edge_node_participation.py scripts/reconcile_node_participation.py scripts/configure_edge_release_hold.py scripts/reconcile_edge_member.py scripts/run_node_worker_handoff.py scripts/node_worker_handoff.py scripts/front_connection_witness.py scripts/{read_front_conntrack,observe_front_node_conntrack,observe_front_candidate}.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/retire_front_hostport.py scripts/{observe_diagnostic_front,prepare_passive_asn_server_diagnostics,prepare_observation_worker_diagnostic_wiring}.py
-          python3 -m unittest scripts.test_run_node_worker_handoff scripts.test_node_worker_handoff scripts.test_front_connection_witness
+          git diff --exit-code HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml scripts/release_operations.py scripts/select_production_maintenance.py deploy/environments/production/node-participation scripts/edge_node_participation.py scripts/reconcile_node_participation.py scripts/configure_edge_release_hold.py scripts/reconcile_edge_member.py scripts/run_node_worker_handoff.py scripts/http3_worker_access.py scripts/passive_asn_backend_policy.py scripts/check_http3_ingress.py scripts/replace_idle_worker_slot.py scripts/retire_edge_workloads.py scripts/node_worker_handoff.py scripts/front_connection_witness.py scripts/{read_front_conntrack,observe_front_node_conntrack,observe_front_candidate}.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/retire_front_hostport.py scripts/{observe_diagnostic_front,prepare_passive_asn_server_diagnostics,prepare_observation_worker_diagnostic_wiring}.py
+          python3 -m unittest scripts.test_run_node_worker_handoff scripts.test_node_worker_handoff scripts.test_front_connection_witness scripts.test_http3_worker_access
       - name: Submit the declared protocol and display the Guardian receipt
         env:
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/node-worker-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          python3 -B -m scripts.http3_worker_access --before-handoff "$CONFIG"
           python3 -m scripts.run_node_worker_handoff run "$CONFIG" --evidence "$evidence" --participation-policy deploy/environments/production/node-participation/policy.json
       - name: Retain exact node Worker transaction evidence
         if: always()

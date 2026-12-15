@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 from scripts import check_http3_ingress as ingress
 from scripts import edge_fleet_release as release
 from scripts import edge_fleet_front as fronts
 from scripts import edge_fleet_worker as workers
+from scripts import edge_fleet_access as paths
 from scripts import reconcile_front_probe_transport as transport
 from scripts import retire_front_hostport as parking
 from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, POLICY, capabilities, eligibility, front, handoff,
@@ -36,7 +38,7 @@ INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.p
           "go.mod", "go.sum"]
 COMPONENT_ACTIONS = {"release_listener", "release_front", "release_worker"}
 SELECTORS = {"select_front", "follow_probe"}
-ACTIONS = COMPONENT_ACTIONS | SELECTORS | {"handoff_worker"}
+ACTIONS = COMPONENT_ACTIONS | SELECTORS | {"handoff_worker", paths.ACTION}
 STALE_WITNESS_SECONDS = 1800
 
 
@@ -61,7 +63,7 @@ def view_of(policy, node, svcs, endpoints):
     require(svc, "node has no serving Front")
     tcp = selected(svc, pods, endpoints)
     active = front.state({"namespace": ns, "activationPath": handoff.STATE, "group": node_key(node)["group"]}, tcp)
-    return node_view(policy, node, svcs, endpoints, pods, active)
+    return node_view(policy, node, svcs, endpoints, pods, active, observe_listener=True)
 
 
 def current(policy, key):
@@ -193,6 +195,12 @@ def transport_action(caps, probe, standby, slot, guard):
 
 def decide(policy, v, caps, old, probe):
     facts = status(v, caps)
+    if v.get("listenerUnready"):
+        # Only a proven, missing authorization may advance an unready listener.
+        require(all(caps.values()), "unready listener is not a verified fixed transport")
+        gap = paths.missing(v, v["active"]["active_slot"])
+        require(gap and gap["reason"] == "listener_egress_missing", "listener unavailable with no repairable egress gap")
+        return paths.decision(facts, gap)
     if not caps["workerAuthorities"]:
         return listener_action(policy, v, caps, facts)
     if not ready_for(json.loads(listener_status(v, "readyz")), v, v["active"]):
@@ -218,6 +226,10 @@ def decide(policy, v, caps, old, probe):
             reason, action = transport_action(caps, probe_info, standby, slot, guard)
             if action == "release_listener":
                 return listener_action(policy, v, caps, facts)
+            if action == "handoff_worker":
+                gap = paths.missing(v, slot["slot"])
+                if gap:
+                    return paths.decision(facts, gap)
             return {**facts, "reason": reason, "next": action}
     elif not all(caps.values()):
         guard = remaining(v)
@@ -329,8 +341,11 @@ def before(v):
             "workerUID": handoff.obj_uid(v["worker"]), "workerProcess": handoff.worker_process(v["worker"]),
             "activation": transport.digest(v["active"]), "listener": None}
     if v["listener"]:
+        process = handoff.process(v["listener"], "http3")
+        # Readiness can change while the very same process regains access.
+        process.pop("ready")
         pins["listener"] = {"podUID": handoff.obj_uid(v["listener"]), "service": handoff.obj_uid(v["udp"]),
-                            "process": transport.digest(handoff.process(v["listener"], "http3"))}
+                            "process": transport.digest(process)}
     return pins
 
 
@@ -344,7 +359,7 @@ def unchanged(v, attempt):
 
 def fingerprint(row):
     # Timestamps, samples and fluctuating drain counts do not re-arm a failed preparation.
-    fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby")
+    fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby", "path")
     relevant = {k: row.get(k) for k in fields}
     relevant["journal"] = row.get("guard", {}).get("journal")
     return transport.digest(relevant)
@@ -400,6 +415,8 @@ def resume(policy, v, row, attempt, tool=None):
     if action not in SELECTORS and ("before" not in attempt or unchanged(v, attempt)):
         if action == "handoff_worker":
             proven = workers.outcome(v, attempt)
+        elif action == paths.ACTION:
+            proven = paths.observed(v, row, attempt)
         else:
             proven = release_observed(policy, v, row, attempt, tool)
         if proven:
@@ -454,6 +471,12 @@ def prepare(policy, v, row, args):
                "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
     if action in COMPONENT_ACTIONS:
         attempt.update(component_plan(policy, v, row, args))
+    elif action == paths.ACTION:
+        config = paths.declaration(policy, v, row["path"], args.tool)
+        paths.create(config, preview=True)
+        write(work / "grant.json", config)
+        attempt.update(config=config, input=transport.digest(config), path=row["path"],
+                       listener=v["listener"]["metadata"]["name"])
     elif action in SELECTORS:
         config = fronts.selection(policy, v, action)
         write(work / "selector.json", config)
@@ -547,6 +570,11 @@ def recheck(policy, state, cm, args, delivery):
             "live release inputs changed")
     if action in COMPONENT_ACTIONS:
         component_plan(policy, v, row, args, prepared=attempt)
+    elif action == paths.ACTION:
+        config = paths.declaration(policy, v, row["path"], args.tool)
+        require(config == attempt["config"] == json.loads((args.work / "grant.json").read_text())
+                and transport.digest(config) == attempt["input"] and row["path"] == attempt["path"]
+                and v["listener"]["metadata"]["name"] == attempt["listener"], "listener grant changed")
     elif action in SELECTORS:
         config = fronts.selection(policy, v, action)
         evidence = json.loads((args.work / "baseline.json").read_text())
@@ -572,6 +600,10 @@ def dispatch(attempt, args):
                 and receipt["declaration_digest"] == attempt["input"]
                 and receipt["generation"] == attempt["config"]["generation"], "unverified local selector change")
         attempt.update(phase="external_pending", localDigest=transport.digest(receipt))
+        return
+    if action == paths.ACTION:
+        attempt["grantUID"] = paths.create(attempt["config"], preview=False)
+        paths.wait_ready(attempt)
         return
     if action == "handoff_worker":
         handoff.run_independent(attempt["config"], work / "guardian.json")
@@ -602,6 +634,12 @@ def apply(policy, state, cm, args):
             return
         after, caps = current(policy, key)
         row = decide(policy, after, caps, {}, args.probe)
+        if attempt["action"] == paths.ACTION and row["reason"] == "announcement_pending":
+            # One Worker sampling interval. An admission hold is an observation,
+            # never a reason to repeat the grant or the handoff.
+            time.sleep(6)
+            after, caps = current(policy, key)
+            row = decide(policy, after, caps, {}, args.probe)
         row = resume(policy, after, row, attempt, args.tool)
         require(attempt["phase"] == "verified", "writer result lacks current consumer or release evidence")
         state["nodes"][uid] = changed(state["nodes"][uid], row)

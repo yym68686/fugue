@@ -786,7 +786,9 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             "python3", "-B", "-m", "unittest", "scripts.test_verify_route_recovery_schedule_comparison",
         ]
     if any(name in {".github/workflows/ci.yml", "scripts/node_worker_handoff.py", "scripts/run_node_worker_handoff.py",
-                    "scripts/test_node_worker_handoff.py", "scripts/test_run_node_worker_handoff.py"}
+                    "scripts/test_node_worker_handoff.py", "scripts/test_run_node_worker_handoff.py",
+                    "scripts/http3_worker_access.py", "scripts/check_http3_ingress.py", "scripts/replace_idle_worker_slot.py",
+                    "scripts/passive_asn_backend_policy.py"}
            or name.startswith("deploy/environments/production/node-worker-handoff/") for name in paths):
         non_go_tasks["node-worker-handoff-tests"] = ["python3", "-m", "unittest", "scripts.test_node_worker_handoff", "scripts.test_run_node_worker_handoff"]
     if any(name in {".github/workflows/ci.yml", "scripts/retire_front_hostport.py", "scripts/test_retire_front_hostport.py"}
@@ -798,6 +800,10 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
            or name.startswith("deploy/releases/edge-client-http3-") for name in paths):
         non_go_tasks["http3-ingress-tests"] = ["python3", "-m", "unittest", "scripts.test_check_http3_ingress",
                                              "scripts.test_http3_worker_access"]
+    if any("edge_fleet" in name or name in {"scripts/http3_worker_access.py", "scripts/check_http3_ingress.py",
+            "scripts/run_node_worker_handoff.py", "scripts/replace_idle_worker_slot.py",
+            "deploy/environments/production/edge-fleet/policy.json"} for name in paths):
+        non_go_tasks["edge-fleet-tests"] = ["python3", "-B", "-m", "unittest", "scripts.test_edge_fleet"]
     if any(name in {".github/actions/deploy-declarative-component/action.yml", "scripts/check_unselected_front_roll.py",
                     "scripts/test_check_unselected_front_roll.py", "scripts/verify_front_rollout_images.py",
                     "scripts/test_verify_front_rollout_images.py"} or name.endswith("/unselected-front.json") for name in paths):

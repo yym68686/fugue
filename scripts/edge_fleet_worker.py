@@ -7,6 +7,7 @@ import subprocess
 
 from scripts import edge_fleet_front as fronts
 from scripts import edge_fleet_release as release
+from scripts import http3_worker_access as access
 from scripts import reconcile_front_probe_transport as transport
 from scripts import replace_idle_worker_slot as idle
 from scripts import retire_front_hostport as parking
@@ -308,6 +309,9 @@ def handoff_config(policy, v, info, tool, *, pinned=None):
     candidate = worker_on(v["local"], info["slot"])
     require(handoff.obj_uid(candidate) == info["podUID"] and handoff.worker_process(candidate) == info["process"],
             "candidate process changed")
+    members = {v["active"]["active_slot"]: v["worker"], info["slot"]: candidate}
+    access.require_paths(access.inventory(v["namespace"]), [], members, v["tcp"]["metadata"]["labels"],
+                         v["listener"]["metadata"]["labels"])
     prior, _ = verified_worker(policy, candidate, tool)
     release.require_upgrade({"target": info["version"]}, v["versions"]["worker"])
     version = publication(v, policy["probe"]["host"], pinned)

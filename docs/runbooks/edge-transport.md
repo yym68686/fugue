@@ -55,6 +55,8 @@ Use the first unmet condition for each node.
 | `quic_draining`, `memory_pressure` or `announcement_active` | Wait for current session and memory evidence. An advertised listener requires an explicit discovery withdrawal and drain before replacement. |
 | `listener_ahead_of_policy` | Confirm the newer image receipt and advance compatibility or the target. Do not roll back a newer runtime automatically. |
 | `prepare_blocked` or `unresolved_attempt` | Compare the archived plan and the live monitor or Guardian operation. A changed input can rearm preparation. An uncertain write requires evidence of its outcome before another write. |
+| `listener_egress_missing` | The HTTPS host port is still reserved, but its Pod peer changed. Review the pinned destination and the archived `grant.json`. The fleet can create one additional namespaced Pod grant after verifying both component records. |
+| `worker_ingress_missing` | The installed Worker must authorize the listener on its own HTTPS port. Correct the owning release before handoff. |
 | `announcement_pending` | Check listener readiness and the response decision below. Reinstalling an identical Worker cannot repair an expired route proof. |
 
 For a fixed pair, the original Front witnesses release of the inactive slot.
@@ -329,6 +331,21 @@ change. If no ingress policy selects the Worker yet, prepare its full ingress
 policy separately. Adding the first policy implicitly denies every omitted
 source, even when TCP was healthy during preflight. After rollout, verify
 the original TCP endpoint and an HTTPS request alongside the UDP checks.
+
+For a fixed rotation, inspect both directions for each slot. A node /32
+does not cover every Pod path after host port translation. A replacement
+Worker can occupy the same port with a different component selector. Both
+manual declarations and fleet handoffs validate the effective rules before
+claiming the transition. A claimed operation is always read back by identity.
+
+If the listener already has the node /32 and HTTPS port and the verified
+Worker already permits that listener, the fleet may add only the missing
+Pod peer. The grant belongs to the installed Worker DaemonSet. It never
+overwrites a component policy. The lane rechecks the archived inputs after
+a server dry run. Completion requires the same running processes, both
+ready endpoints, and fresh public HTTP/2 and HTTP/3 witnesses. A lost
+response requires readback of that grant. Check discovery separately
+until the reason is `verified`.
 
 The pod has no account token. It reads the activation directory and the
 configured Caddy certificate generations, including private keys. Keep this
