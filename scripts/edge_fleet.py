@@ -1,0 +1,198 @@
+"""Desired and observed capability versions for serving, node-local Edge transports."""
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import re
+
+from scripts import edge_node_participation as participation
+from scripts import observe_front_candidate as front
+from scripts import reconcile_front_probe_transport as transport
+from scripts import run_node_worker_handoff as handoff
+from scripts.check_http3_ingress import one, require, service_endpoint
+
+POLICY = Path("deploy/environments/production/edge-fleet/policy.json")
+FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": 1}
+COMPONENT = "app.kubernetes.io/component"
+NODE = "fugue.io/edge-node"
+GROUP = "fugue.io/edge-group-id"
+SLOT = "fugue.io/edge-slot"
+FIXED = "fugue.worker-transport-fixed/v2"
+PORTS = {"a": (18080, 18443), "b": (28080, 28443)}
+ANNOUNCEMENT = 'h3=":443"; ma=60'
+
+
+def validate(policy):
+    handoff.fields(policy, "schema generation namespace features probe compatible target")
+    require(policy["schema"] == "fugue.edge-fleet/v1" and type(policy["generation"]) is int
+            and 0 < policy["generation"] < 2**53 and handoff.matches(handoff.NAME, policy["namespace"]),
+            "invalid Edge fleet identity")
+    require(front.canonical(policy["features"]) == front.canonical(FEATURES), "unsupported Edge feature version")
+    probe = policy["probe"]
+    handoff.fields(probe, "host path")
+    require(re.fullmatch(r"[a-z0-9][-a-z0-9.]*[a-z0-9]", probe["host"]) and len(probe["host"]) <= 253
+            and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
+    handoff.fields(policy["compatible"], "front worker http3")
+    target = policy["target"]
+    handoff.fields(target, "repository revision digest")
+    require(re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+", target["repository"]), "invalid Edge repository")
+    for role, versions in policy["compatible"].items():
+        require(isinstance(versions, list), "expected a list of compatible releases")
+        seen = set()
+        for item in [target, *versions]:
+            if item is not target:
+                handoff.fields(item, "revision digest")
+            require(handoff.matches(handoff.SHA, item["revision"]) and handoff.matches(handoff.DIGEST, item["digest"])
+                    and item["revision"] not in seen, "invalid or ambiguous " + role + " release")
+            seen.add(item["revision"])
+    return policy
+
+
+def accepts(policy, role, release):
+    versions = [policy["target"], *policy["compatible"][role]]
+    return any(release["revision"] == item["revision"] and release["digest"] == item["digest"] for item in versions)
+
+
+def container(pod, name):
+    return one((c for c in pod["spec"]["containers"] if c["name"] == name), name + " container")
+
+
+def environment(pod, name):
+    entries = container(pod, name).get("env", [])
+    values = {e["name"]: e.get("value") for e in entries}
+    require(len(values) == len(entries), "ambiguous container environment")
+    return values
+
+
+def release_of(pod, name, policy):
+    ann = pod["metadata"]["annotations"]
+    revision = ann["fugue.pro/oci-revision"]
+    image = container(pod, name)["image"]
+    repository, _, digest = image.partition("@")
+    require(repository == policy["target"]["repository"] and handoff.matches(handoff.DIGEST, digest)
+            and handoff.matches(handoff.SHA, revision) and revision == ann["fugue.pro/production-config-sha"],
+            "unrecognized Edge release identity")
+    handoff.pin_image(pod, name, revision, digest)
+    return {"revision": revision, "digest": digest}
+
+
+def node_key(node):
+    meta = node["metadata"]
+    return {"node": meta["name"], "nodeUID": meta["uid"], "group": meta["labels"].get(GROUP, "")}
+
+
+def eligibility(node):
+    meta = node["metadata"]
+    if participation.ANNOTATION in meta.get("annotations", {}):
+        return "held"
+    if not participation.node_ready(node):
+        return "offline"
+    if any(c.get("type") in ("MemoryPressure", "DiskPressure", "PIDPressure")
+           and c.get("status") != "False" for c in node["status"]["conditions"]):
+        return "resource_pressure"
+    try:
+        handoff.require_worker_release_node(node_key(node), node)
+    except ValueError:
+        return "not_admitted"
+    return ""
+
+
+def selected(svc, pods, endpoints):
+    selector = svc["spec"]["selector"]
+    require(selector and not svc["metadata"].get("deletionTimestamp"), "Service is not stable")
+    pod = one((p for p in pods if all(p["metadata"]["labels"].get(k) == v for k, v in selector.items())),
+              "selected Pod for " + svc["metadata"]["name"])
+    service_endpoint(svc, endpoints, pod["metadata"]["uid"])
+    return pod
+
+
+def worker_on(pods, slot):
+    def uses_slot(pod):
+        if pod["metadata"]["labels"].get(SLOT) != slot:
+            return False
+        ports = [p["hostPort"] for c in pod["spec"]["containers"] if c["name"] == "caddy"
+                 for p in c.get("ports", []) if p.get("hostPort") and p.get("protocol", "TCP") == "TCP"]
+        return sorted(ports) == list(PORTS[slot])
+    return one((p for p in pods if uses_slot(p)), "fixed Worker " + slot)
+
+
+def ready_for(ready, key, active):
+    expected = {"status": "ready", "group": key["group"], "node": key["node"], "slot": active["active_slot"],
+                "generation": active["generation"], "worker": active["worker_source_commit"],
+                "image": active["worker_image_digest"]}
+    return (all(ready.get(k) == v for k, v in expected.items()) and ready.get("authorities") is True
+            and front.timestamp(ready["valid_until"]) > front.now())
+
+
+def worker_discovery(env, service, namespace):
+    return (env.get("FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS") == "true"
+            and env.get("FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT") == "443"
+            and env.get("FUGUE_EDGE_CADDY_HTTP3_READY_URL") == f"http://{service}-health.{namespace}.svc:7834/readyz")
+
+
+def managed_name(node):
+    return "fleet-" + hashlib.sha256(node["metadata"]["uid"].encode()).hexdigest()[:16]
+
+
+def node_view(policy, node, services, endpoints, pods, active):
+    """Resolve consumers, not just controllers. No desired template can prove selection."""
+    key = node_key(node)
+    group, name = key["group"], key["node"]
+    require(not eligibility(node) and handoff.matches(handoff.NAME, group) and handoff.matches(handoff.NAME, name),
+            "node unavailable for Edge convergence")
+    serving = participation.node_service(services, name)
+    require(serving and serving["metadata"]["labels"]["app.kubernetes.io/managed-by"] == participation.stage.MANAGER,
+            "no managed serving Front")
+    address = one(serving["spec"]["externalIPs"], "public address")
+    ip = ipaddress.ip_address(address)
+    require(ip.is_global and ip.version == 4 and address in {a["address"] for a in node["status"]["addresses"]},
+            "serving address is not owned by node")
+    local = [p for p in pods if p["spec"]["nodeName"] == name and p["status"]["phase"] not in ("Succeeded", "Failed")]
+    tcp = selected(serving, local, endpoints)
+    worker = worker_on(local, active["active_slot"])
+    require(active["edge_group_id"] == group and worker["metadata"]["labels"][GROUP] == group
+            and tcp["status"]["hostIP"] == worker["status"]["hostIP"] == address, "node or group mismatch")
+    versions = {"front": release_of(tcp, "edge-front", policy), "worker": release_of(worker, "edge", policy)}
+    require(versions["worker"] == {"revision": active["worker_source_commit"], "digest": active["worker_image_digest"]},
+            "serving Worker differs from activation")
+    binding = environment(tcp, "edge-front").get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT") or "{}"
+    fixed = json.loads(binding).get("schema") == FIXED
+    udp = [s for s in services if address in s["spec"].get("externalIPs", [])
+           and any(p.get("protocol") == "UDP" and p["port"] == 443 for p in s["spec"]["ports"])]
+    listener = service = None
+    workload = "fugue-edge-http3-" + managed_name(node)
+    if udp:
+        service = one(udp, "UDP Service")
+        workload = service["metadata"]["name"]
+        listener = selected(service, local, endpoints)
+        labels = listener["metadata"]["labels"]
+        require(labels[NODE] == name and labels[GROUP] == group and labels[COMPONENT].startswith("edge-client-http3-")
+                and workload == "fugue-" + labels[COMPONENT].replace("edge-client-", "edge-", 1),
+                "unmanaged UDP Service")
+        versions["http3"] = release_of(listener, "http3", policy)
+    return {**key, "address": address, "local": local, "versions": versions, "serving": serving, "tcp": tcp,
+            "active": active, "worker": worker, "udp": service, "listener": listener, "workload": workload,
+            "binding": binding if fixed else "", "namespace": policy["namespace"], "inventory": node}
+
+
+def capabilities(policy, view, services, endpoints):
+    versions, active = view["versions"], view["active"]
+    front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"])
+    worker_ok = accepts(policy, "worker", versions["worker"]) and worker_discovery(
+        environment(view["worker"], "edge"), view["workload"], policy["namespace"])
+    listener = view["listener"]
+    http3_ok = follows = False
+    if listener:
+        env = environment(listener, "http3")
+        health = [s for s in services if s["metadata"]["name"] == view["workload"] + "-health"]
+        if health:
+            svc = one(health, "HTTP/3 readiness Service")
+            require(svc["spec"]["internalTrafficPolicy"] == "Local" and not svc["spec"].get("externalIPs")
+                    and svc["spec"]["selector"] == view["udp"]["spec"]["selector"]
+                    and selected(svc, view["local"], endpoints) == listener, "misdirected readiness Service")
+        http3_ok = bool(health) and accepts(policy, "http3", versions["http3"]) and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
+        follows = bool(view["binding"]) and env.get("FUGUE_HTTP3_WORKER_TRANSPORT") == view["binding"]
+        if not follows:
+            require(json.loads(env["FUGUE_HTTP3_ACTIVATION"]) == active, "listener bootstrap is stale")
+    return {"fixedRotation": front_ok, "workerAuthorities": http3_ok, "followsActivation": follows,
+            "discoveryWorker": worker_ok}

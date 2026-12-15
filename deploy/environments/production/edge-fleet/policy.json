@@ -1,0 +1,39 @@
+{
+  "schema": "fugue.edge-fleet/v1",
+  "generation": 1,
+  "namespace": "fugue-system",
+  "features": {
+    "fixedWorkerRotation": 2,
+    "http3WorkerAuthorities": 1,
+    "verifiedAltSvc": 1
+  },
+  "probe": {
+    "host": "api.fugue.pro",
+    "path": "/healthz"
+  },
+  "compatible": {
+    "front": [
+      {
+        "revision": "8080840af8060bb9bd9484955638af0096c56ba2",
+        "digest": "sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606"
+      }
+    ],
+    "http3": [
+      {
+        "revision": "16c97653d5bf37fed10bda17c6eca43f9584ae33",
+        "digest": "sha256:e2431c0bfc8c880cd369422db97633894e971dabca59bb05ea6fdfb285e8a9ed"
+      }
+    ],
+    "worker": [
+      {
+        "revision": "25a6daac431a28989b9a2c3354d1155c01c57bac",
+        "digest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec"
+      }
+    ]
+  },
+  "target": {
+    "revision": "20fe0b117fd495083e774fd751d334d9c4c29199",
+    "digest": "sha256:2a7d8f857b52cb61b2cd617520a7b31e07ab23f9b3510aaaab447d9b5f02c1c8",
+    "repository": "ghcr.io/yym68686/fugue-edge"
+  }
+}

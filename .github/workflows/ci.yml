@@ -1305,6 +1305,10 @@ jobs:
         run: |
           go test -count=1 ./internal/store ./internal/operationqueue -run '^Test(RequeueWaitUsesDurableTransitionTime|RetryBackoffAndDurableAttemptIdentity)$'
           python3 -B -m unittest scripts.test_select_postgres_regressions
+      - name: Check fleet policy, recovery and public Edge proof
+        run: |
+          python3 -B -m unittest scripts.test_edge_fleet scripts.test_check_http3_ingress scripts.test_http3_worker_access
+          go test ./cmd/fugue-edge-fleet-probe
       - name: Run the repository prepush contract
         env:
           PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -7246,6 +7250,57 @@ jobs:
     concurrency: {group: '${{ matrix.concurrency }}', cancel-in-progress: false, queue: max}
     permissions: {actions: read, contents: read, packages: read}
     steps: *deploy-edge-matrix
+
+  edge_fleet:
+    needs: [prepush, deploy_edge_client, deploy_edge_worker]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.prepush.result == 'success' && !contains(needs.*.result, 'failure') || github.event_name == 'schedule' && github.event.schedule == '*/5 * * * *') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
+    permissions: {contents: read, packages: read}
+    timeout-minutes: 30
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build the production writer and direct client probe
+        run: |
+          set -euo pipefail
+          go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-writer" ./cmd/fugue-declarative-release
+          go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-probe" ./cmd/fugue-edge-fleet-probe
+          echo "FLEET_WORK=$RUNNER_TEMP/edge-fleet-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >>"$GITHUB_ENV"
+      - name: Compare feature versions against the live serving paths and prepare one transition
+        id: fleet
+        env:
+          FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
+          FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B -m scripts.reconcile_edge_fleet plan "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Retain the rollback plan before changing a component
+        if: steps.fleet.outputs.dispatch == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Recheck the physical node and exact predecessor before execution and verify serving
+        if: steps.fleet.outputs.dispatch == 'true'
+        env:
+          FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
+          FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B -m scripts.reconcile_edge_fleet execute "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Preserve the observations and terminal outcome
+        if: always() && env.FLEET_WORK != '' && (failure() || steps.fleet.outputs.dispatch == 'true' || github.event_name == 'push')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/
+          if-no-files-found: warn
+          retention-days: 30
 
   deploy_edge_image_gc:
     needs: [prepush, component-build]
