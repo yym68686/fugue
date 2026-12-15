@@ -1,0 +1,8 @@
+{
+  "schema": "fugue.k3s-agent-memory-intent/v1",
+  "enabled": true,
+  "origin": "https://api.fugue.pro",
+  "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+  "memory_mib": 160,
+  "gogc": 100
+}

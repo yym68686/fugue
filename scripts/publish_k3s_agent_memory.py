@@ -118,8 +118,9 @@ def wait_task(api, task_id, deadline, poll_seconds):
 
 def publish(api, intent, wait_seconds=840, poll_seconds=12):
     node = intent.get("node")
+    restore = intent.get("restore", False)
     memory_mib, gogc = intent.get("memory_mib"), intent.get("gogc")
-    if (not isinstance(node, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", node) or
+    if (type(restore) is not bool or not isinstance(node, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", node) or
             type(memory_mib) is not int or not 128 <= memory_mib <= 16384 or
             type(gogc) is not int or not 25 <= gogc <= 100):
         raise ValueError("declared node and Go runtime budget are invalid")
@@ -140,6 +141,13 @@ def publish(api, intent, wait_seconds=840, poll_seconds=12):
             type(preview.get("runtime_matches")) is not bool or
             preview.get("restarted") is not False):
         raise RuntimeError("node returned a preview that does not bind the declared target and live predecessor")
+    # For removal the declared values identify the budget we are allowed to
+    # undo. Reuse the ordinary read-only observation so an unrelated change
+    # cannot be removed or mistaken for a completed rollback.
+    if restore:
+        if not preview["runtime_matches"] or preview["previous"] not in ("absent", expected_target):
+            raise RuntimeError("declared rollback does not match the live managed budget")
+        expected_target = "absent"
     if preview["previous"] == expected_target and preview["runtime_matches"]:
         return {"state": "unchanged", "node": node, "available_mib": preview["available_mib"],
                 "process_rss_mib": preview["process_rss_mib"], "task_id": preview_id, "restarted": False}
@@ -148,8 +156,11 @@ def publish(api, intent, wait_seconds=840, poll_seconds=12):
     if current["id"] != updater["id"]:
         raise RuntimeError("node updater identity changed between preview and apply")
     apply_policy = {"schema": SCHEMA, "node": node, "boot_id": preview["boot_id"],
-                    "invocation_id": preview["before"], "previous": preview["previous"],
-                    "memory_mib": memory_mib, "gogc": gogc}
+                    "invocation_id": preview["before"], "previous": preview["previous"]}
+    if restore:
+        apply_policy["restore"] = True
+    else:
+        apply_policy.update(memory_mib=memory_mib, gogc=gogc)
     apply_id = create_task(api, updater["id"], apply_policy, False, True)
     task, applied = wait_task(api, apply_id, deadline, poll_seconds)
     if (applied.get("state") != "applied" or applied.get("node") != node or

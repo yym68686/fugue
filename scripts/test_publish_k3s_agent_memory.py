@@ -79,6 +79,28 @@ class AgentMemoryPublisherTests(unittest.TestCase):
         self.assertEqual(len(writes), 2)
         self.assertEqual(json.loads(writes[1]["payload"]["policy_json"])["previous"], target)
 
+    def test_restore_only_removes_the_named_live_budget(self):
+        self.intent["restore"] = True
+        digest = target_digest(160, 100)
+        applied = {"state": "applied", "node": "edge-one", "boot_id": self.boot,
+                   "before": self.before, "invocation_id": self.after, "previous": digest,
+                   "target": "absent", "runtime_matches": True, "available_mib": 55,
+                   "process_rss_mib": 100, "restarted": True}
+        api, writes = self.publisher(previous=digest, applied=applied)
+        result = publish(api, self.intent)
+        self.assertEqual(result["target"], "absent")
+        self.assertNotIn("restore", json.loads(writes[0]["payload"]["policy_json"]))
+        self.assertEqual(json.loads(writes[1]["payload"]["policy_json"]), {
+            "schema": SCHEMA, "node": "edge-one", "boot_id": self.boot, "invocation_id": self.before,
+            "previous": digest, "restore": True})
+        api, writes = self.publisher(previous="absent")
+        self.assertEqual(publish(api, self.intent)["state"], "unchanged")
+        self.assertEqual(len(writes), 1)
+        api, writes = self.publisher(previous=target_digest(192, 100))
+        with self.assertRaisesRegex(RuntimeError, "rollback"):
+            publish(api, self.intent)
+        self.assertEqual(len(writes), 1)
+
     def test_unverified_preview_stops_before_apply(self):
         invalid = {"state": "preview", "node": "another-node", "boot_id": self.boot,
                    "before": self.before, "previous": "absent", "target": target_digest(160, 100),
