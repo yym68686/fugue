@@ -492,7 +492,9 @@ func (g *http3Ingress) health() http.Handler {
 		_ = json.NewEncoder(w).Encode(http3Readiness{
 			Status: "ready", Group: activation.GroupID, Node: g.node, Generation: activation.Generation,
 			Slot: activation.ActiveSlot, Worker: activation.WorkerSourceCommit, Image: activation.WorkerImageDigest,
-			Authorities: g.staticDir != "", ValidUntil: p.until,
+			// Withdrawal of discovery must not remove the UDP endpoint
+			// underneath established QUIC connections.
+			Authorities: g.staticDir != "" && g.flows.hasAdmissionCapacity(), ValidUntil: p.until,
 		})
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {

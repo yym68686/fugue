@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -313,4 +314,47 @@ func TestHTTP3IngressWorkerAuthorities(t *testing.T) {
 	if g.lookup(ctx, platform) != nil {
 		t.Fatal("draining listener admitted new work")
 	}
+}
+
+func TestHTTP3DiscoveryTracksAdmissionWithoutEvictingConnections(t *testing.T) {
+	const host = "app.example.test"
+	cert, key := testCaddyTLSKeyPair(t, host)
+	g := ingressFixture(t, host, cert, key)
+	g.staticDir = t.TempDir()
+	g.store(host, g.expected.Generation, &http3Proof{cert: &tls.Certificate{}, until: time.Now().Add(time.Minute), generation: g.expected.Generation})
+	resources := edgeFlowResources{nodeTotal: 960 << 20, nodeAvailable: 100 << 20, memoryLimit: 44 << 20, memoryUsed: 12 << 20}
+	g.flows.sample = func() edgeFlowResources { return resources }
+	h := g.health()
+	check := func(want bool) {
+		t.Helper()
+		g.flows.nextSample = time.Time{}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+		var state http3Readiness
+		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &state))
+		if rec.Code != 200 || state.Status != "ready" || state.Authorities != want {
+			t.Fatalf("expected transport ready and worker authority discovery=%t, got %d %s", want, rec.Code, rec.Body)
+		}
+	}
+	check(true)
+	held := requireEdgeFlow(t, &g.flows, "retained")
+	held.headers()
+	resources.nodeAvailable = 58 << 20
+	check(false)
+	if _, err := g.flows.acquire(t.Context(), "next"); !errors.Is(err, errEdgeBusy) {
+		t.Fatalf("no budget, got %v", err)
+	}
+	if g.flows.active != 1 || g.flows.admitted != 1 || g.flows.rejected != 1 {
+		t.Fatal("readiness changed request accounting or evicted a response")
+	}
+	resources.nodeAvailable = 100 << 20
+	check(true)
+	resources.descriptorLimit, resources.descriptorUsed = 100, 75
+	check(false)
+	resources.descriptorUsed = 10
+	check(true)
+	g.staticDir = ""
+	check(false)
+	held.finish()
+	checkFlowDrained(t, &g.flows)
 }

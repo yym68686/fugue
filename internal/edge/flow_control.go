@@ -286,6 +286,19 @@ func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
 	return o.dispatching < share && o.active < c.capacity-c.capacity/8
 }
 
+// Discovery is for new clients. It needs the global budget, without
+// reserving a permit, entering a tenant queue or counting a request.
+func (c *edgeFlowControl) hasAdmissionCapacity() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refreshLocked(time.Now())
+	return c.hasSpaceLocked()
+}
+
+func (c *edgeFlowControl) hasSpaceLocked() bool {
+	return c.active+c.queued < c.capacity
+}
+
 func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -306,7 +319,7 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 	// Count each request once, whether it is active or waiting. The
 	// dispatch window limits concurrent work, not the size of a burst
 	// that can wait safely within the process resource budget.
-	if c.active+c.queued >= c.capacity || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
+	if !c.hasSpaceLocked() || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
 		c.rejected++
 		c.mu.Unlock()
 		return nil, errEdgeBusy

@@ -306,7 +306,12 @@ on the replacement Worker. A loopback QUIC test port is optional.
 
 The Worker checks readiness every five seconds. The listener must support
 multiple authorities and match the live group, node, slot, generation,
-release and image. The gate closes on a failed check or at proof expiry,
+release and image. A fresh route proof keeps the UDP endpoint ready for established streams.
+The listener reports `authorities: false` for a single-host listener or
+when the global budget has no space for new requests. Compare capacity to
+active plus queued requests and inspect memory and descriptor gauges.
+The admission check shares the request sampler and takes no permits.
+Per-tenant checks still apply to each request. The gate closes on a failed check or at proof expiry,
 with a maximum local lifetime of ten seconds. Active routes advertise
 `h3=":443"; ma=60` on TCP responses, including cache hits. The header is
 excluded from cached objects and removed on the public HTTP/3 hop. Check
