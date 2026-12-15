@@ -687,6 +687,32 @@ func dnsLiveTransitionRecords(old *dnsServingState, bridge *dnsReleaseBridge, no
 	return dnsTransitionRecords(old, bridge)
 }
 
+// A rejected global candidate already spent a sweep. Bound its second
+// (retained) sweep by the proofs still answering queries, including a prior
+// partial transition. Leave one probe timeout for validation and publication,
+// sharing a shorter remaining window so retained probes can still progress.
+// This only schedules work. It cannot renew a proof or cancel the authority
+// recheck, and an interrupted probe is handled as not observed.
+func dnsRetainedSweepDeadline(old *dnsServingState, now time.Time) time.Time {
+	policy := old.payload.Policy.DNSReadiness
+	deadline := now.Add(time.Duration(policy.ProbeIntervalSeconds) * time.Second)
+	reserve := time.Duration(policy.ProbeTimeoutSeconds) * time.Second
+	bound := func(facts []dnsReadinessFact) {
+		for _, f := range facts {
+			if until := f.Proof.ValidUntil; f.Ready && until.After(now) {
+				if stop := until.Add(-min(reserve, until.Sub(now)/2)); stop.Before(deadline) {
+					deadline = stop
+				}
+			}
+		}
+	}
+	bound(old.facts)
+	if old.transition != nil && old.transition.state != nil {
+		bound(old.transition.state.facts)
+	}
+	return deadline
+}
+
 func (s *Service) refreshedDNSServingFacts(ctx context.Context, old *dnsServingState, probe dnsReadinessProbeFunc, reason string, bridge *dnsReleaseBridge, observations []dnsReadinessFact, readers ...*dnsRetainedRouteSourceReader) (result *dnsServingState, resultErr error) {
 	ctx, finish := observeDNSSyncPhase(ctx, "retained_facts")
 	defer func() { finish(resultErr) }()
@@ -712,7 +738,13 @@ func (s *Service) refreshedDNSServingFacts(ctx context.Context, old *dnsServingS
 		ctx = routeprobe.WithRetainedLKG(ctx)
 	}
 	priority := dnsProbePriorities(old.payload, s.Config.DNSNodeID, nil)
-	facts := collectRetainedDNSReadinessFacts(ctx, old, bridge, observations, probe, s.retainedDNSProbes.shareHistory(s.probeHistoryStore()).bind(old.record.Candidate.Assignment, s.Logger, s.Config.CachePath).prioritize(priority))
+	scan := ctx
+	if old.record.Positive && old.record.RouteSources == nil && bridge != nil && bridge.payload.routeSources == nil && len(observations) > 0 && old.payload.Policy.DNSReadiness != nil {
+		var cancel context.CancelFunc
+		scan, cancel = context.WithDeadline(ctx, dnsRetainedSweepDeadline(old, time.Now()))
+		defer cancel()
+	}
+	facts := collectRetainedDNSReadinessFacts(scan, old, bridge, observations, probe, s.retainedDNSProbes.shareHistory(s.probeHistoryStore()).bind(old.record.Candidate.Assignment, s.Logger, s.Config.CachePath).prioritize(priority))
 	var observedSuccessor *dnsReleaseBridge
 	if len(observations) > 0 {
 		// Only compare with a source plan that completed its observation and
