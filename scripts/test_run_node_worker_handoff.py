@@ -71,7 +71,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
             idle.require_unselected(config, pod, state, prep, bindings, cluster, "release")
         with patch.object(idle, "previous_installation", return_value=previous), \
              patch.object(idle, "expired_journal") as archive, patch.object(driver, "pin_image"), \
-             patch.object(driver, "worker_process", return_value="process"), patch.object(Path, "read_bytes", return_value=b"guard"), \
+             patch.object(driver, "worker_process", return_value="process"), patch.object(idle, "installation_bytes", return_value=b"guard"), \
              patch.object(idle.subprocess, "run") as check:
             verify()
             archive.assert_called_once_with(previous, state, prep, cluster)
@@ -395,7 +395,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
         idle.validate_installation(c, proof)
         self.assertIsNone(idle.installation(c))
         self.assertEqual(idle.isolated_predecessor(c), proof)
-        with patch.object(Path, "read_text", return_value=json.dumps(prior)), patch.object(Path, "is_file", return_value=True):
+        with patch.object(idle, "installation_bytes", return_value=json.dumps(prior).encode()):
             self.assertEqual(idle.previous_installation(c, proof), prior)
             for key, value in [("node", "foreign"), ("nodeUID", "replacement"), ("slot", "b"), ("group", "other")]:
                 with self.subTest(key=key), patch.dict(c, {key:value}), self.assertRaises(ValueError):

@@ -117,6 +117,25 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	testkit.Require(t, !(strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`)), "drain observation must not select historical or uncommitted public transports")
 }
 
+func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testing.T) {
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
+	var document yaml.Node
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
+	jobs := yamlMappingValue(t, document.Content[0], "jobs")
+	apply := yamlMappingValue(t, jobs, "edge_fleet")
+	probe := yamlMappingValue(t, jobs, "edge_fleet_external")
+	finish := yamlMappingValue(t, jobs, "edge_fleet_finish")
+	testkit.Require(t, yamlMappingValue(t, probe, "runs-on").Value == "ubuntu-latest", "public probe must leave the control plane")
+	for _, job := range []*yaml.Node{apply, finish} {
+		testkit.Require(t, yamlMappingValue(t, job, "environment").Value == "production", "fleet changes require the production lane")
+		group := yamlMappingValue(t, yamlMappingValue(t, job, "concurrency"), "group").Value
+		testkit.Require(t, group == "fugue-production-front-executor-replacement", "selector writers must serialize with existing replacements")
+	}
+	testkit.ContainsAll(t, yamlMappingValue(t, finish, "if").Value, "always()", "needs.edge_fleet.outputs.selector")
+	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(probe))(t)), "scripts.replace_front_executor external", "edge-fleet-plan-", "edge-fleet-external-")
+	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(finish))(t)), "needs.edge_fleet_external.result", "edge-fleet-plan-", "scripts.reconcile_edge_fleet finish")
+}
+
 func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	entries, err := os.ReadDir("../../.github/workflows")
 	mustNoErr(t, err)
@@ -277,7 +296,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"dns_authority_stage_plan", "dns_configuration_plan", "dns_observation_policy", "dns_port_retirement",
 		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
 		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
-		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_member_recovery",
+		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_finish", "edge_member_recovery",
 		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust",
 		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
 		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",

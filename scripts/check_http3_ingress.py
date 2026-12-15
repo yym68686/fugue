@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from scripts import observe_front_candidate as observation
+from scripts import replace_idle_worker_slot as idle
 
 
 def require(condition, message):
@@ -47,7 +48,33 @@ def check_pod(pods, uid, node, namespace, revision, *, require_ready=True):
     return pod
 
 
-def check_worker(worker, activation, pins, listener, pod):
+def fixed_roots(activation, workers):
+    group = activation["edge_group_id"]
+    require(re.fullmatch("[a-z0-9][-a-z0-9]*", group) and set(workers) == {"a", "b"},
+            "expected both physical Worker slots")
+    base = "/var/lib/fugue/edge-owned/" + group + "/"
+    roots = {}
+    secrets = set()
+    for slot, worker in workers.items():
+        meta, spec = worker["metadata"], worker["spec"]
+        labels = meta["labels"]
+        volumes = {v["name"]: v for v in spec["volumes"]}
+        edge = one((c for c in spec["containers"] if c["name"] == "edge"), "slot process")
+        mode = one((e.get("value") for e in edge["env"] if e["name"] == "FUGUE_EDGE_CADDY_TLS_MODE"), "slot TLS mode")
+        path = volumes["caddy-data"]["hostPath"]["path"]
+        require(labels["fugue.io/edge-slot"] == slot and labels["fugue.io/edge-group-id"] == group
+                and labels["fugue.io/edge-node"] == spec["nodeName"] and idle.owns_fixed_ports(spec, slot)
+                and mode == "shared-only" and volumes["activation-state"]["hostPath"]["path"] == base + "front"
+                and path in (base + "fixed-" + slot + "-caddy", base + "caddy-data"),
+                "invalid fixed slot certificate source")
+        secrets.add(volumes["caddy-static-tls"]["secret"]["secretName"])
+        roots[slot] = path + "/caddy/fugue-loaded-certificates"
+    require(len(secrets) == 1 and len({p["spec"]["nodeName"] for p in workers.values()}) == 1,
+            "fixed slots must share the node and static certificate")
+    return roots
+
+
+def check_worker(worker, activation, pins, listener, pod, *, workers=None):
     containers = {c["name"]: c for c in worker["spec"]["containers"]}
     require(set(containers) == {"edge", "caddy"}, "unexpected Worker containers")
     edge, caddy = containers["edge"], containers["caddy"]
@@ -76,11 +103,27 @@ def check_worker(worker, activation, pins, listener, pod):
     else:
         require("FUGUE_HTTP3_AUTHORITIES" not in env, "unknown HTTP/3 authority policy")
         cert_path += "/" + env["FUGUE_HTTP3_NAME"]
-    expected["tls"] = cert_path
-    require(set(volumes) == set(mounts) and len(volumes) == len(pod["volumes"])
+    layout = env.get("FUGUE_HTTP3_CERTIFICATE_LAYOUT")
+    if layout is not None:
+        require(layout == "fixed" and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
+                and env.get("FUGUE_HTTP3_WORKER_TRANSPORT") and workers, "invalid certificate layout")
+        roots = fixed_roots(activation, workers)
+        require(roots["a"] != roots["b"], "shared certificates require the shared mount")
+        del mounts["tls"]
+        for slot, root in roots.items():
+            mounts["tls-" + slot] = "/tls/" + slot
+            expected["tls-" + slot] = root
+    else:
+        expected["tls"] = cert_path
+        if workers:
+            require(len(set(fixed_roots(activation, workers).values())) == 1,
+                    "slot-private certificates need both read-only roots")
+    require(len(listener["volumeMounts"]) == len(mounts)
+            and set(volumes) == set(mounts) and len(volumes) == len(pod["volumes"])
             and {v["name"]: v["mountPath"] for v in listener["volumeMounts"]} == mounts
             and all(v.get("readOnly") and not ({"subPath", "subPathExpr"} & v.keys()) for v in listener["volumeMounts"])
-            and all(volumes[name]["hostPath"] == {"path": path, "type": "Directory"}
+            and all(volumes[name] == {"name": name, "hostPath": {"path": path,
+                     "type": "DirectoryOrCreate" if name.startswith("tls-") else "Directory"}}
                     for name, path in expected.items()), "unexpected certificate or activation mounts")
 
 
@@ -214,7 +257,20 @@ def check_binding(resources, pins, node, services, pods, endpoints, namespace, w
             and worker["metadata"]["labels"]["fugue.io/edge-slot"] == activation["active_slot"]
             and worker["metadata"]["labels"]["fugue.io/edge-group-id"] == activation["edge_group_id"]
             and worker["status"]["hostIP"] == address, "Worker release no longer matches activation")
-    check_worker(worker, activation, pins, listener, pod)
+    slots = None
+    if "fixedWorkers" in pins:
+        require("FUGUE_HTTP3_WORKER_TRANSPORT" in env and set(pins["fixedWorkers"]) == {"a", "b"},
+                "incomplete fixed Worker binding")
+        slots = {}
+        for slot, proof in pins["fixedWorkers"].items():
+            member = check_pod(pods, proof["uid"], name, namespace, proof["revision"])
+            owner = one((o for o in member["metadata"]["ownerReferences"] if o.get("controller")), "fixed Worker controller")
+            require(owner["kind"] == "DaemonSet" and owner["uid"] == proof["controller"]
+                    and idle.handoff.worker_process(member) == proof["process"], "fixed Worker process changed")
+            idle.handoff.pin_image(member, "edge", proof["revision"], proof["digest"])
+            slots[slot] = member
+        require(slots[activation["active_slot"]] == worker, "fixed Worker selection changed")
+    check_worker(worker, activation, pins, listener, pod, workers=slots)
     if repair:
         require(front["status"]["phase"] == "Running", "Front process not running")
         policy = one((r for r in resources if r["kind"] == "NetworkPolicy"

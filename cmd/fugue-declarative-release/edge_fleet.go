@@ -20,8 +20,8 @@ import (
 )
 
 // The production workflow is shared with other independently deployed
-// components. Only the global defaults and this job execute in the fleet
-// runner. Changes to other jobs must not supersede an already tested policy.
+// components. Bind the three fleet jobs and global defaults together.
+// Unrelated jobs must not supersede an already tested policy.
 func fleetLaneDigest(raw []byte) (string, error) {
 	var workflow map[string]any
 	if err := yaml.Unmarshal(raw, &workflow); err != nil {
@@ -31,7 +31,13 @@ func fleetLaneDigest(raw []byte) (string, error) {
 	if !ok || jobs["edge_fleet"] == nil {
 		return "", errors.New("missing Edge fleet job")
 	}
-	workflow["jobs"] = map[string]any{"edge_fleet": jobs["edge_fleet"]}
+	lane := map[string]any{"edge_fleet": jobs["edge_fleet"]}
+	for _, name := range []string{"edge_fleet_external", "edge_fleet_finish"} {
+		if job, ok := jobs[name]; ok {
+			lane[name] = job
+		}
+	}
+	workflow["jobs"] = lane
 	data, err := declarativerelease.CanonicalJSON(workflow)
 	if err != nil {
 		return "", err

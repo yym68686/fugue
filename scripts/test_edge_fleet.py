@@ -238,3 +238,202 @@ class FleetPolicy(unittest.TestCase):
                 release.persist(d, {"guard.json": b"second"})
             self.assertEqual((d / "guard.json").read_bytes(), b"first")
             os.chdir(root)
+
+
+class FleetTransitions(unittest.TestCase):
+    def test_drain_protects_both_selectors_and_worker_even_with_a_ready_standby(self):
+        caps = {**capabilities(), "fixedRotation": False, "followsActivation": False, "discoveryWorker": False}
+        guard = {"natural": True, "remaining": 1, "completed": False}
+        probe = {"follows": True}
+        slot = {"present": True, "compatible": False}
+        standby = {"ready": True, "compatible": True}
+        for count, completed in ((1, False), (0, False), (0, True)):
+            guard.update(remaining=count, completed=completed)
+            for follows in (True, False):
+                probe["follows"] = follows
+                self.assertEqual(loop.transport_action(caps, probe, standby, slot, guard)[1],
+                                 "wait_for_guardian_archive")
+        probe["follows"] = True
+        self.assertEqual(loop.transport_action(caps, probe, standby, slot, None)[1], "check_worker_history")
+        slot["drain"] = {"journalDigest": "exact"}
+        self.assertEqual(loop.transport_action(caps, probe, standby, slot, None)[1], "release_worker")
+        slot["compatible"] = True
+        self.assertEqual(loop.transport_action(caps, probe, standby, slot, None)[1], "select_front")
+        caps["fixedRotation"] = True
+        self.assertEqual(loop.transport_action(caps, {"follows": False}, None, slot, None)[1], "follow_probe")
+        self.assertEqual(loop.transport_action(caps, probe, None, slot, None)[1], "release_listener")
+        caps["followsActivation"] = True
+        self.assertEqual(loop.transport_action(caps, probe, None, slot, None)[1], "handoff_worker")
+
+    def test_vacant_slot_requires_the_specific_retained_overlap_and_drain_receipts(self):
+        caps = {**capabilities(), "fixedRotation": False, "discoveryWorker": False}
+        slot = {"present": False, "compatible": False}
+        def action():
+            return loop.transport_action(caps, {"follows": True}, None, slot, None)[1]
+        self.assertEqual(action(), "check_worker_topology")
+        slot["overlap"] = "prior"
+        self.assertEqual(action(), "check_worker_history")
+        slot["drain"] = {"journalDigest": "exact"}
+        self.assertEqual(action(), "release_worker")
+
+    def test_held_node_never_enters_a_release_even_after_an_unknown_write(self):
+        n = node()
+        n["metadata"]["annotations"] = {loop.participation.ANNOTATION: "maintenance"}
+        with patch.object(loop, "view_of") as observe, patch.object(loop, "release_observed") as resolve:
+            row, v = loop.inspect(policy(), n, [], [], {}, None)
+            self.assertEqual(loop.resume(policy(), v, row, {"phase": "applying"})["reason"], "held")
+            observe.assert_not_called()
+            resolve.assert_not_called()
+
+    def test_newer_unlisted_listener_waits_for_activation_without_a_downgrade(self):
+        v = view()
+        v["versions"]["http3"] = version("c")
+        with patch.object(release, "command", return_value=version()["revision"]), patch.object(loop, "listener_wait") as wait:
+            self.assertEqual(loop.listener_action(policy(), v, capabilities(), {})["next"], "await_policy")
+            wait.assert_not_called()
+        with patch.object(release, "command", return_value="unrelated"), self.assertRaises(ValueError):
+            release.require_upgrade(policy(), version("c"))
+        with self.assertRaises(ValueError):
+            release.require_upgrade(policy(), dict(version(), digest=version("c")["digest"]))
+
+    def test_unrelated_samples_do_not_rearm_a_failed_plan_or_starve_another_node(self):
+        from types import SimpleNamespace
+        nodes = [node("a"), node("b")]
+        def inspect(p, n, *args):
+            row = {**fleet.node_key(n), "next": "release_worker", "reason": "worker_outdated",
+                   "activation": 3, "witness": {"at": loop.utc()}, "idleSlot": {"podUID": "installed"}}
+            return row, {"inventory": n}
+        row, _ = inspect(None, nodes[0])
+        row["witness"]["at"] = "earlier"
+        state = {"nodes": {}, "attempts": {"uid-a": {"phase": "prepare_blocked", "at": "then",
+                                                       "fingerprint": loop.fingerprint(row), "detail": "invalid"}}}
+        cm = {"metadata": {"uid": "status", "resourceVersion": "42"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])), \
+             patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=inspect), \
+             patch.object(loop, "store", return_value=cm), patch.object(loop, "report"), patch.object(loop, "emit"), \
+             patch.object(loop, "prepare", return_value={"action": "release_worker"}) as prepare:
+            loop.plan(policy(), state, cm, SimpleNamespace(work=Path(tmp), tool=None, probe=None))
+            self.assertEqual(prepare.call_args.args[1]["inventory"], nodes[1])
+            self.assertEqual(state["nodes"]["uid-a"]["reason"], "prepare_blocked")
+            row["idleSlot"]["podUID"] = "replaced"
+            self.assertEqual(loop.resume(policy(), view(), row, state["attempts"]["uid-a"]), row)
+
+    def test_dispatch_loses_its_fence_before_reading_or_writing_a_changed_node(self):
+        key = fleet.node_key(node())
+        delivery = {"key": key, "attempt": {"action": "select_front"}, "stateUID": "status", "resourceVersion": "1"}
+        cm = {"metadata": {"uid": "status", "resourceVersion": "2"}}
+        with patch.object(loop, "current") as current, self.assertRaisesRegex(ValueError, "superseded"):
+            loop.recheck(policy(), {}, cm, None, delivery)
+        current.assert_not_called()
+
+    def test_lost_selector_finish_only_allows_one_read_only_review(self):
+        from types import SimpleNamespace
+        v = view()
+        row = {**fleet.node_key(v["inventory"]), "reason": "probe_outdated", "next": "follow_probe"}
+        a = {"action": "select_front", "phase": "external_pending", "at": loop.utc(), "localDigest": "local",
+             "config": {"selector": "original"}}
+        self.assertEqual(loop.resume(policy(), v, row, a)["next"], "wait_for_external_proof")
+        a["at"] = "2021-01-01T00:00:00Z"
+        state = {"nodes": {}, "attempts": {v["nodeUID"]: a}}
+        cm = {"metadata": {"uid": "state"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])), \
+             patch.object(loop, "list_items", return_value=[v["inventory"]]), patch.object(loop, "inspect", return_value=(row, v)), \
+             patch.object(loop, "store", return_value=cm), patch.object(loop, "report"), patch.object(loop, "emit") as emit, \
+             patch.object(loop, "unchanged", return_value=True), patch.object(loop.fronts, "verify_selection") as verify, \
+             patch.object(loop, "prepare") as prepare, patch.dict(os.environ, GITHUB_RUN_ID="2", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="head"):
+            loop.plan(policy(), state, cm, SimpleNamespace(work=Path(tmp), tool=None, probe=None))
+            self.assertTrue(json.loads((Path(tmp) / "dispatch.json").read_text())["reviewOnly"])
+            emit.assert_called_once_with("selector")
+            verify.assert_called_once()
+            prepare.assert_not_called()
+            a["review"]["at"] = a["at"]
+            self.assertEqual(loop.resume(policy(), v, row, a)["reason"], "unresolved_attempt")
+
+    def test_external_samples_must_prove_the_exact_node_and_both_authorities(self):
+        routes = [{"host": h + ".example.org", "path": "/"} for h in ("one", "two")]
+        config = {"observation": {"probes": routes, "group": "group", "node": "one"}, "probePort": 15443}
+        now = fleet.front.now()
+        def earlier(seconds):
+            return (now - datetime.timedelta(seconds=seconds)).isoformat()
+        proof = {"edge": "one", "group": "group", "digest": version()["digest"]}
+        samples = [{"at": earlier(i), "proofs": [{**r, "proof": dict(proof)} for r in routes]}
+                   for i in [61, 46, 31, 16, 1]]
+        receipt = {"schema": "fugue.front-executor-external-evidence/v1", "listener_port": 15443,
+                   "declaration_digest": loop.transport.digest(config), "observations": samples}
+        loop.fronts.verify_external(config, receipt, earlier(65))
+        for obj, key, value in ((receipt, "listener_port", 443), (samples[1], "at", earlier(80)),
+                                (samples[1]["proofs"][1]["proof"], "edge", "peer"),
+                                (samples[2], "proofs", samples[2]["proofs"][:1])):
+            with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                loop.fronts.verify_external(config, receipt, earlier(65))
+
+    def test_worker_handoff_cannot_submit_an_identical_release(self):
+        v = {"versions": {"worker": version()}}
+        for same in (version(), dict(version("b"), digest=version()["digest"]), dict(version(), digest=version("b")["digest"])):
+            with self.assertRaises(ValueError):
+                loop.workers.require_distinct(v, same)
+        loop.workers.require_distinct(v, version("c"))
+
+    def test_announcement_requires_the_live_public_header(self):
+        v, caps = view(), capabilities()
+        self.assertEqual(fleet.observed_features(v, caps)["verifiedAltSvc"], 0)
+        self.assertEqual(fleet.observed_features(v, caps, {"altSvc": ""})["verifiedAltSvc"], 0)
+        caps["discoveryWorker"] = False
+        self.assertEqual(fleet.observed_features(v, caps, {"altSvc": fleet.ANNOUNCEMENT})["verifiedAltSvc"], 0)
+
+    def test_publication_cannot_regress_in_either_dimension(self):
+        v = view()
+        pin = "bundle.p10.r4"
+        with patch.object(fleet.front, "proof") as observe:
+            for version_id, allowed in (("new.p11.r4", True), ("bundle.p10.r5", True), ("new.p11.r3", False),
+                                        ("other.p10.r4", False), ("old.p9.r4", False)):
+                observe.return_value = {"edge": v["node"], "group": v["group"], "version": version_id}
+                if allowed:
+                    self.assertEqual(loop.workers.publication(v, "example.org", pin), pin)
+                else:
+                    with self.assertRaises(ValueError):
+                        loop.workers.publication(v, "example.org", pin)
+
+    def test_generated_installation_is_recovered_only_from_its_immutable_forward_record(self):
+        idle = loop.workers.idle
+        component = "edge-worker-fleet-sample"
+        cfg = {"old": {"controller": "fugue-" + component}}
+        proof = {"component": component, "source": "source", "releasePlanDigest": "plan"}
+        raw = '{"node":"local"}\n'
+        state = {"component": component, "recordDigest": "record", "consecutiveFailures": 0}
+        pointer = {"data": {"recordName": "stored", "state.json": json.dumps(state)}}
+        release = {"component": component, "workerTarget": {"idleSlotDigest": idle.handoff.sha(raw.encode())}}
+        controller = {"kind": "DaemonSet", "metadata": {"name": cfg["old"]["controller"],
+                                                          "annotations": {idle.INSTALLATION: raw}}}
+        data = {"record.json": json.dumps({**state, "configSha": "source", "releasePlanDigest": "plan"}),
+                "release-plan.json": json.dumps({"planDigest": "plan", "releases": [release]}),
+                "forward.json": json.dumps({"items": [controller]})}
+        record = {"immutable": True, "metadata": {}, "data": data}
+        with patch.object(idle.parking, "Cluster") as cluster:
+            cluster.return_value.get.side_effect = lambda kind, name: record if name == "stored" else pointer
+            self.assertEqual(idle.installation_bytes(cfg, proof), raw.encode())
+            for obj, key, value in ((record, "immutable", False), (proof, "releasePlanDigest", "changed"),
+                                    (data, "forward.json", data["forward.json"].replace("local", "peer"))):
+                with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                    idle.installation_bytes(cfg, proof)
+
+    def test_slot_private_certificates_are_pinned_to_both_physical_workers(self):
+        from scripts.check_http3_ingress import fixed_roots
+        base = "/var/lib/fugue/edge-owned/group/"
+        def member(slot):
+            labels = {fleet.NODE: "node", fleet.GROUP: "group", fleet.SLOT: slot}
+            volumes = [{"name": "caddy-data", "hostPath": {"path": base + "fixed-" + slot + "-caddy"}},
+                       {"name": "activation-state", "hostPath": {"path": base + "front"}},
+                       {"name": "caddy-static-tls", "secret": {"secretName": "certificate"}}]
+            containers = [{"name": "edge", "env": [{"name": "FUGUE_EDGE_CADDY_TLS_MODE", "value": "shared-only"}]},
+                          {"name": "caddy", "ports": [{"hostPort": p, "containerPort": p} for p in fleet.PORTS[slot]]}]
+            return {"metadata": {"labels": labels}, "spec": {"nodeName": "node", "containers": containers, "volumes": volumes}}
+        slots = {k: member(k) for k in ("a", "b")}
+        activation = {"edge_group_id": "group"}
+        roots = fixed_roots(activation, slots)
+        self.assertNotEqual(roots["a"], roots["b"])
+        spec = slots["b"]["spec"]
+        for obj, key, value in ((spec["volumes"][0]["hostPath"], "path", base + "fixed-a-caddy"),
+                                (spec, "nodeName", "other"), (spec["volumes"][2]["secret"], "secretName", "other")):
+            with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                fixed_roots(activation, slots)

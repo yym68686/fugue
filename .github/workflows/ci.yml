@@ -7266,6 +7266,8 @@ jobs:
 
   edge_fleet:
     needs: [prepush, deploy_edge_client, deploy_edge_worker]
+    outputs:
+      selector: ${{ steps.baseline.outputs.selector }}
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.prepush.result == 'success' && !contains(needs.*.result, 'failure') || github.event_name == 'schedule' && github.event.schedule == '*/5 * * * *') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -7292,14 +7294,18 @@ jobs:
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet plan "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
-      - name: Retain the rollback plan before changing a component
-        if: steps.fleet.outputs.dispatch == 'true'
+      - name: Archive the declaration and any compensation inputs before dispatch
+        if: steps.fleet.outputs.dispatch == 'true' || steps.fleet.outputs.selector == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: edge-fleet-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.FLEET_WORK }}/
           if-no-files-found: error
           retention-days: 30
+      - name: Mark the archived selector for independent validation
+        id: baseline
+        if: steps.fleet.outputs.selector == 'true'
+        run: echo 'selector=true' >> "$GITHUB_OUTPUT"
       - name: Recheck the physical node and exact predecessor before execution and verify serving
         if: steps.fleet.outputs.dispatch == 'true'
         env:
@@ -7312,6 +7318,70 @@ jobs:
         with:
           name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.FLEET_WORK }}/
+          if-no-files-found: warn
+          retention-days: 30
+
+  edge_fleet_external:
+    needs: [edge_fleet]
+    if: ${{ !cancelled() && needs.edge_fleet.result == 'success' && needs.edge_fleet.outputs.selector == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: edge-fleet-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-plan
+      - name: Verify remote TLS and physical route authority
+        run: python3 -B -m scripts.replace_front_executor external "$RUNNER_TEMP/fleet-plan/selector.json" --evidence "$RUNNER_TEMP/external.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-external-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/external.json
+          if-no-files-found: error
+          retention-days: 30
+
+  edge_fleet_finish:
+    needs: [edge_fleet, edge_fleet_external]
+    if: ${{ always() && needs.edge_fleet.outputs.selector == 'true' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
+    permissions: {contents: read, actions: read}
+    timeout-minutes: 10
+    env:
+      EXTERNAL_RESULT: ${{ needs.edge_fleet_external.result }}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: edge-fleet-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-finish-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: env.EXTERNAL_RESULT == 'success'
+        continue-on-error: true
+        with:
+          name: edge-fleet-external-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-finish-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify selected endpoints or compensate the exact selector change
+        run: |
+          set -euo pipefail
+          go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-writer" ./cmd/fugue-declarative-release
+          go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-probe" ./cmd/fugue-edge-fleet-probe
+          python3 -B -m scripts.reconcile_edge_fleet finish "$RUNNER_TEMP/fleet-finish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: edge-fleet-finish-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-finish-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 30
 

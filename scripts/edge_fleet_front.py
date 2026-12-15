@@ -5,8 +5,11 @@ import json
 from scripts import check_unselected_front_roll as standby
 from scripts import edge_fleet_release as release
 from scripts import http3_worker_access as isolation
-from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, container, environment, handoff, one,
-                                release_of, require, selected, transport, worker_on)
+from scripts import reconcile_front_probe_transport as transport
+from scripts import replace_front_executor as replacement
+from scripts import retire_front_hostport as parking
+from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, container, environment, front, handoff, one,
+                                release_of, require, selected, worker_on)
 from scripts.edge_fleet_ingress import owner
 
 
@@ -23,11 +26,12 @@ def probe_service(v, services):
                "independent node probe Service")
 
 
-def other_front(v):
-    return one((p for p in v["local"] if p["metadata"]["labels"].get(NODE) == v["node"]
+def standby_front(v):
+    others = [p for p in v["local"] if p["metadata"]["labels"].get(NODE) == v["node"]
                 and p["metadata"]["labels"].get(GROUP) == v["group"]
                 and p["metadata"]["labels"].get(COMPONENT, "").startswith("edge-client-front-")
-                and p["metadata"]["uid"] != v["tcp"]["metadata"]["uid"]), "standby Front")
+                and p["metadata"]["uid"] != v["tcp"]["metadata"]["uid"]]
+    return one(others, "standby Front") if others else None
 
 
 def binding_for(policy, v, policies):
@@ -99,3 +103,165 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
             "standby cannot drop an existing grant")
     manifest["items"] = [item for item in manifest["items"] if item not in replaced] + expected
     return manifest, guard
+
+
+def ready(pod):
+    return any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
+
+
+def diagnostic(pod):
+    if len(pod["spec"]["containers"]) == 1:
+        return None
+    helper = container(pod, "diagnostic-renewer")
+    volume = one((v for v in pod["spec"]["volumes"] if v["name"] == "passive-asn-trust"), "diagnostic trust")
+    return {"renewerImage": helper["image"], "trustConfigMap": volume["configMap"]["name"]}
+
+
+def candidate(policy, v, pod):
+    version = release_of(pod, "edge-front", policy, isolated_unready=not ready(pod))
+    env = environment(pod, "edge-front")
+    binding = json.loads(env.get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT") or "{}")
+    usable = (accepts(policy, "front", version) and binding.get("schema") == FIXED
+              and binding.get("node") == v["node"] and binding.get("group") == v["group"]
+              and env.get("FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE") == "natural")
+    return {"podUID": handoff.obj_uid(pod), "version": version, "ready": ready(pod), "compatible": usable}
+
+
+def declaration(policy, v, guard):
+    pod = standby_front(v)
+    require(pod, "missing isolated standby")
+    version = candidate(policy, v, pod)["version"]
+    release.require_upgrade(policy, version)
+    previous, manifest = release.predecessor(v["namespace"], pod, version)
+    workload = previous["workload"]
+    require(workload["container"] == "edge-front" and workload["rolloutMode"] == "rolling",
+            "unsupported standby release")
+    ds = release.ingress.kubectl("get", "daemonset", "-n", v["namespace"], workload["name"], "-o", "json")
+    policies = release.ingress.kubectl("get", "networkpolicies", "-n", v["namespace"], "-o", "json")
+    require(not policies["metadata"].get("continue"), "incomplete ingress policy inventory")
+    retained = None
+    if guard:
+        actor = policy["rollout"]["guardian"]
+        retained = {"journalDigest": guard["journal"],
+                    "guardian": {k: actor[k] for k in ("deployment", "source", "imageDigest")}}
+    manifest, fence = render(policy, v, manifest, pod, ds, probe_service(v, v["services"]), policies["items"], retained)
+    return release.component_files(policy, v, previous["component"], workload, previous["health"], manifest,
+                                   fence, previous, version)
+
+
+def check_standby(directory, component, policy, work, *, images=False):
+    path = directory / "unselected-front.json"
+    require(path.read_bytes() == (directory / "guard.json").read_bytes(), "standby guard changed")
+    guard = standby.validate(json.loads(path.read_text()))
+    if images:
+        release.command(["python3", "-B", "-m", "scripts.verify_front_rollout_images", path, work / "execution",
+                         "--component", component, "--revision", policy["target"]["revision"],
+                         "--evidence", work / "images.json"], timeout=390)
+    release.command(["python3", "-B", "-m", "scripts.check_unselected_front_roll", path,
+                     "--target", guard["daemonSet"], "--namespace", guard["namespace"]], timeout=180)
+
+
+def selection(policy, v, action):
+    """Bind exactly one selector update. The probe may only follow the public consumer."""
+    parking.Cluster(v).no_worker_transaction()
+    serving = v["serving"]
+    probe = probe_service(v, v["services"])
+    current_probe = selected(probe, v["local"], v["endpoints"])
+    follow = action == "follow_probe"
+    require(action in ("select_front", "follow_probe"), "unknown Front transition")
+    require(probe["metadata"]["annotations"].get(transport.FOLLOWS_SERVING) == handoff.obj_uid(serving)
+            and (current_probe == v["tcp"]) != follow, "probe baseline changed")
+    baseline = probe if follow else serving
+    pod = v["tcp"] if follow else standby_front(v)
+    require(pod, "missing replacement executor")
+    info = candidate(policy, v, pod)
+    require(info["compatible"] and info["ready"], "replacement Front is not ready for rotation")
+    version = info["version"]
+    release.predecessor(v["namespace"], pod, version)
+    require(handoff.ActiveCluster(v).native(pod, "--worker-fixed-rotation") == v["active"],
+            "candidate did not prove the live activation")
+    labels = pod["metadata"]["labels"]
+    selector = {key: labels[key] for key in serving["spec"]["selector"]}
+    require(selector.get(NODE) == v["node"] and selector.get(COMPONENT) == labels[COMPONENT],
+            "incomplete serving selector")
+    meta = service_id(baseline)
+    generation = meta["generation"]
+    profile = {"schema": "fugue.front-observation/v1", "namespace": v["namespace"], "node": v["node"],
+               "group": v["group"], "activationPath": handoff.STATE, "probes": policy["rollout"]["routes"],
+               "samples": 3, "intervalSeconds": 10, "candidateSource": version["revision"],
+               "legacySelector": baseline["spec"]["selector"], "candidateSelector": selector}
+    config = {"schema": "fugue.front-executor-replacement/v2", "service": meta["name"], "serviceUID": meta["uid"],
+              "address": v["address"], "expectedGeneration": generation, "generation": generation + 1,
+              "rollbackGeneration": generation + 2, "verificationSeconds": 60, "observation": profile,
+              "candidateAuthority": "node-worker-v1", "candidateImageDigest": version["digest"]}
+    helper = diagnostic(pod)
+    if helper:
+        config["candidateDiagnostic"] = helper
+    if follow:
+        source = service_id(serving)
+        config.update(schema=replacement.PROBE_FOLLOW, probePort=15443,
+                      servingSource={"service": source["name"], "serviceUID": source["uid"],
+                                     "generation": source["generation"], "podUID": info["podUID"]})
+    return replacement.validate(config)
+
+
+def probe_state(v):
+    probe = probe_service(v, v["services"])
+    consumer = selected(probe, v["local"], v["endpoints"])
+    require(probe["metadata"]["annotations"].get(transport.FOLLOWS_SERVING) == handoff.obj_uid(v["serving"]),
+            "probe belongs to a different serving Service")
+    follows = probe["spec"]["selector"] == v["serving"]["spec"]["selector"]
+    require(follows == (consumer == v["tcp"]), "ambiguous probe selector")
+    return {**service_id(probe), "podUID": handoff.obj_uid(consumer), "follows": follows}
+
+
+def verify_external(config, receipt, started):
+    profile = config["observation"]
+    expected = [(p["host"], p["path"]) for p in profile["probes"]]
+    require(receipt["schema"] == "fugue.front-executor-external-evidence/v1"
+            and receipt["declaration_digest"] == transport.digest(config)
+            and receipt.get("listener_port") == config.get("probePort")
+            and len(receipt["observations"]) == 5, "external evidence belongs to another change")
+    before = front.timestamp(started)
+    now = front.now()
+    for sample in receipt["observations"]:
+        at = front.timestamp(sample["at"])
+        require(before < at <= now and (now - at).total_seconds() < 1800
+                and [(r["host"], r["path"]) for r in sample["proofs"]] == expected,
+                "stale or incomplete external samples")
+        before = at
+        for route in sample["proofs"]:
+            proof = route["proof"]
+            require(proof["edge"] == profile["node"] and proof["group"] == profile["group"]
+                    and handoff.matches(handoff.DIGEST, proof["digest"]), "foreign route witness")
+
+
+def service_digest(service, spec, annotations):
+    meta = service["metadata"]
+    return transport.digest([meta["uid"], meta.get("labels"), spec, annotations])
+
+
+def selection_witness(config, evidence):
+    # Keep only the expected public state and process identities. Re-observation
+    # after job loss never needs permission to restore an old selector.
+    previous = evidence["baseline"]
+    spec, annotations = replacement.selected(config, previous)
+    return {"service": service_digest(previous, spec, annotations),
+            "source": transport.digest(evidence.get("serving_source")),
+            "runtime": evidence["observations"].get("candidate_runtime")}
+
+
+def verify_selection(v, attempt):
+    config, expected = attempt["config"], attempt["selected"]
+    live = probe_service(v, v["services"]) if "probePort" in config else v["serving"]
+    require(service_digest(live, live["spec"], live["metadata"]["annotations"]) == expected["service"]
+            and handoff.obj_uid(selected(live, v["local"], v["endpoints"])) == attempt["candidateUID"],
+            "live Service or EndpointSlice differs from the verified selector")
+    old, new = replacement.executors(config)
+    require(handoff.obj_uid(old) == attempt["oldUID"] and handoff.obj_uid(new) == attempt["candidateUID"],
+            "one of the two retained Fronts changed")
+    require(transport.digest(replacement.serving_source(config, new)) == expected["source"],
+            "serving Service or endpoint changed before final verification")
+    replacement.require_candidate_runtime(config, new, {"candidate_runtime": expected["runtime"]})
+    require(handoff.ActiveCluster(v).native(new, "--worker-fixed-rotation") == v["active"],
+            "selected Front lost fixed rotation")

@@ -8,7 +8,8 @@ import subprocess
 
 from scripts import check_http3_ingress as ingress
 from scripts import http3_worker_access
-from scripts.edge_fleet import COMPONENT, POLICY, one, require, front, transport
+from scripts import reconcile_front_probe_transport as transport
+from scripts.edge_fleet import COMPONENT, POLICY, one, require, front
 from scripts.edge_fleet_ingress import owner, render_listener
 
 API = "release.fugue.dev/v2"
@@ -23,7 +24,7 @@ def read_config(ns, name):
     return transport.kubectl("get", "configmap", "-n", ns, name, "--ignore-not-found", "-o", "json")
 
 
-def predecessor(ns, pod, version):
+def predecessor(ns, pod, version, *, plan_digest=None):
     """This is the renderer input. The Go planner separately validates the entire immutable bundle."""
     component = pod["metadata"]["labels"][COMPONENT]
     pointer = read_config(ns, "fugue-release-monitor-" + component)
@@ -35,7 +36,11 @@ def predecessor(ns, pod, version):
     require(record and record.get("immutable") is True
             and record["metadata"]["labels"]["fugue.pro/component"] == component, "missing immutable release")
     data = record["data"]
-    release = one((r for r in json.loads(data["release-plan.json"])["releases"]
+    plan = json.loads(data["release-plan.json"])
+    if plan_digest is not None:
+        require(plan["planDigest"] == plan_digest == pod["metadata"]["annotations"]["fugue.pro/release-plan-digest"],
+                "different release plan reached the controller")
+    release = one((r for r in plan["releases"]
                    if r["component"] == component), "previous component release")
     result = json.loads(data["terminal-result.json"])
     final = result["final"]
@@ -66,7 +71,7 @@ def declaration(policy, v):
                            previous, v["versions"].get("http3"))
 
 
-def component_files(policy, v, component, workload, health, manifest, guard, previous, prior):
+def component_files(policy, v, component, workload, health, manifest, guard, previous, prior, *, targets=None):
     require(bool(previous) == bool(prior), "ambiguous predecessor")
     revision = prior["revision"] if prior else ""
     intent = {"apiVersion": API, "kind": "ProductionComponentIntent", "component": component,
@@ -74,18 +79,26 @@ def component_files(policy, v, component, workload, health, manifest, guard, pre
               "expectedPreviousPresent": bool(previous), "expectedPreviousConfigSha": revision,
               "expectedPreviousManifestSha": revision, "expectedPreviousOciRevision": revision,
               "expectedPreviousImageDigest": prior["digest"] if prior else "", "rollback": "previous-git-lkg"}
+    kind = workload["container"]
+    if kind == "edge-front" and guard.get("unready"):
+        intent["unreadyFrontGuardDigest"] = digest((front.canonical(guard) + "\n").encode())
     authorization = {"commit": os.environ["GITHUB_SHA"], "policyDigest": digest(POLICY.read_bytes()),
                      "component": component, "node": v["node"], "nodeUID": v["nodeUID"], "group": v["group"]}
     inputs = {"authorization.json": authorization, "intent.json": intent,
               "resources.json": manifest, "guard.json": guard}
     raw = {name: (front.canonical(doc) + "\n").encode() for name, doc in inputs.items()}
     directory = ROOT / hashlib.sha256(b"".join(item + b"\0" for item in raw.values())).hexdigest()
-    artifact = {"buildPackage": "./cmd/fugue-edge", "context": ".", "dockerfile": "Dockerfile.edge",
+    package = "./cmd/fugue-edge-front" if kind == "edge-front" else "./cmd/fugue-edge"
+    artifact = {"buildPackage": package, "context": ".", "dockerfile": "Dockerfile.edge",
                 "repository": policy["target"]["repository"]}
-    entry = {"id": component, "family": "edge-client", "artifact": artifact, "health": health,
+    entry = {"id": component, "family": "edge" if kind == "edge" else "edge-client",
+             "artifact": artifact, "health": health,
              "concurrency": "fugue-production-" + component, "sourceRoots": ["Dockerfile.edge"],
              "workload": workload, "intentPath": str(directory / "intent.json"),
              "manifestPath": str(directory / "resources.json")}
+    if kind == "edge":
+        require(targets and not previous, "new fixed Worker requires explicit artifact targets")
+        entry["artifactTargets"] = targets
     registry = {"apiVersion": API, "kind": "ProductionComponentRegistry", "components": [entry]}
     raw["components.json"] = (front.canonical(registry) + "\n").encode()
     guard_name = {"http3": "ingress", "edge": "idle-slot", "edge-front": "unselected-front"}[workload["container"]]
@@ -141,7 +154,7 @@ def check_listener(directory, v):
 
 
 def execute(work, tool):
-    result = work / "result.json"
+    result = work / "terminal.json"
     try:
         command([tool, "execute", work / "execution"], result, 900)
     except subprocess.CalledProcessError:
@@ -150,3 +163,17 @@ def execute(work, tool):
     receipt = json.loads(result.read_text())
     require(receipt["status"] == "verified", "release did not reach a verified result")
     return receipt
+
+
+def ahead_of_policy(policy, version):
+    target = policy["target"]
+    if version["revision"] == target["revision"]:
+        require(version["digest"] == target["digest"], "ambiguous release digest")
+        return False
+    base = command(["git", "merge-base", version["revision"], target["revision"]])
+    require(base in (version["revision"], target["revision"]), "divergent Edge release histories")
+    return base == target["revision"]
+
+
+def require_upgrade(policy, version):
+    require(not ahead_of_policy(policy, version), "release would downgrade an Edge runtime")

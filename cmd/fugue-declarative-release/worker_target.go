@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"fugue/internal/declarativerelease"
 )
@@ -30,6 +31,20 @@ func verifyWorkerInputs(args []string) error {
 	r, err := selectedRelease(plan, args[2])
 	if err != nil || r.WorkerTarget == nil || r.WorkerTarget.IdleSlotDigest == "" {
 		return errors.New("selected release is not a fixed Worker installation")
+	}
+	if strings.HasPrefix(r.IntentPath, fleetRoot) {
+		// A generated Worker is authorized by the fleet policy checkout,
+		// independent of the earlier immutable image commit. The plan and
+		// all of its execution guards must still be current at dispatch.
+		if err := verifyPlanCheckout(plan, ""); err != nil {
+			return err
+		}
+		head, err := exec.Command("git", "rev-parse", "HEAD").Output()
+		if err != nil || strings.TrimSpace(string(head)) != args[3] {
+			return errors.New("generated Worker requires the current main checkout")
+		}
+		_, err = checkedManifest(r)
+		return err
 	}
 	return checkWorkerInputs(plan.HeadSHA, args[3], r.ComponentID, r.IntentPath)
 }

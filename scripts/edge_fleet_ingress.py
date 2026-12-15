@@ -1,9 +1,10 @@
 """Compile the UDP part of an Edge capability release. All output goes through the component writer."""
 import copy
 
+from scripts import reconcile_front_probe_transport as transport
 from scripts.edge_fleet import (COMPONENT, NODE, GROUP, SLOT, PORTS, container, environment,
-                                front, handoff, managed_name, one, require, transport)
-from scripts.check_http3_ingress import check_binding
+                                front, handoff, managed_name, one, release_of, require, worker_on)
+from scripts.check_http3_ingress import check_binding, fixed_roots
 from scripts.http3_worker_access import verify_access
 
 
@@ -89,8 +90,24 @@ def render_listener(policy, v, previous=None):
            {"name": "FUGUE_HTTP3_ACTIVATION", "value": front.canonical(active)},
            {"name": "GOMEMLIMIT", "value": go_limit},
            {"name": "FUGUE_HTTP3_AUTHORITIES", "value": "worker"}]
+    pins = listener_pins(v)
+    mounts = ["/activation", "/tls", "/static"]
+    rotating = {}
     if v["binding"]:
         env.append({"name": "FUGUE_HTTP3_WORKER_TRANSPORT", "value": v["binding"]})
+        rotating = {slot: worker_on(v["local"], slot) for slot in PORTS}
+        pins["fixedWorkers"] = {
+            slot: {**release_of(pod, "edge", policy), "controller": owner(pod)["uid"],
+                   "uid": handoff.obj_uid(pod), "process": handoff.worker_process(pod)}
+            for slot, pod in rotating.items()}
+        roots = fixed_roots(active, rotating)
+        if roots["a"] != roots["b"]:
+            env.append({"name": "FUGUE_HTTP3_CERTIFICATE_LAYOUT", "value": "fixed"})
+            volumes.pop(1)
+            mounts.pop(1)
+            for slot, root_path in roots.items():
+                volumes.append({"name": "tls-" + slot, "hostPath": {"type": "DirectoryOrCreate", "path": root_path}})
+                mounts.append("/tls/" + slot)
     server = {"name": "http3", "image": "fugue-artifact://" + component, "imagePullPolicy": "IfNotPresent",
               "args": ["serve-http3"], "ports": [{"name": "quic", "containerPort": 8443, "protocol": "UDP"},
                                                 {"name": "health", "containerPort": 7834, "protocol": "TCP"}],
@@ -98,7 +115,7 @@ def render_listener(policy, v, previous=None):
               "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
                                   "readOnlyRootFilesystem": True},
               "volumeMounts": [{"name": vol["name"], "mountPath": mount, "readOnly": True}
-                               for vol, mount in zip(volumes, ["/activation", "/tls", "/static"])],
+                               for vol, mount in zip(volumes, mounts)],
               "readinessProbe": {"httpGet": {"path": "/readyz", "port": "health"}, "periodSeconds": 3,
                                  "timeoutSeconds": 2, "failureThreshold": 3},
               "livenessProbe": {"httpGet": {"path": "/livez", "port": "health"}, "periodSeconds": 10,
@@ -128,12 +145,12 @@ def render_listener(policy, v, previous=None):
     health = {"apiVersion": "v1", "kind": "Service", "metadata": {**metadata, "name": workload + "-health"},
               "spec": {"type": "ClusterIP", "internalTrafficPolicy": "Local", "selector": labels,
                        "ports": [{"name": "health", "protocol": "TCP", "port": 7834, "targetPort": 7834}]}}
-    policies = access(v, metadata, selector, previous)
+    policies = access(v, metadata, selector, previous, rotating)
     return {"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet",
-            "items": [ds, *policies, udp, health]}, listener_pins(v)
+            "items": [ds, *policies, udp, health]}, pins
 
 
-def access(v, metadata, selector, previous):
+def access(v, metadata, selector, previous, rotating=None):
     scope = {key: v["worker"]["metadata"]["labels"][key] for key in selector["matchLabels"]}
     scope[SLOT] = v["active"]["active_slot"]
     target = {"matchLabels": scope}
@@ -147,6 +164,15 @@ def access(v, metadata, selector, previous):
               "metadata": {**metadata, "name": metadata["name"] + "-worker"},
               "spec": {"podSelector": target, "policyTypes": ["Ingress"],
                        "ingress": [{"from": [{"podSelector": selector}], "ports": ports}]}}
+    if rotating:
+        # The immutable Worker release supplies ingress. Egress remains
+        # restricted to the two physical HTTPS host ports on this node.
+        rules = []
+        for slot, member in rotating.items():
+            labels = {k: member["metadata"]["labels"][k] for k in (*selector["matchLabels"], SLOT)}
+            rules.append({"to": [{"podSelector": {"matchLabels": labels}}, {"ipBlock": {"cidr": v["address"] + "/32"}}],
+                          "ports": [{"protocol": "TCP", "port": PORTS[slot][1]}]})
+        quic["spec"]["egress"] = rules
     if not previous:
         return [quic, worker]
     # Preserve all ingress grants in the immutable predecessor, in particular
@@ -154,9 +180,7 @@ def access(v, metadata, selector, previous):
     old = [copy.deepcopy(p) for p in previous["items"] if p["kind"] == "NetworkPolicy"]
     listener = one((p for p in old if p["metadata"]["name"] == metadata["name"]), "listener policy")
     require(listener["spec"]["podSelector"] == selector, "listener policy scope changed")
-    rules = listener["spec"]["egress"]
-    if egress not in rules:
-        rules.append(egress)
+    listener["spec"]["egress"] = quic["spec"]["egress"]
     return old
 
 

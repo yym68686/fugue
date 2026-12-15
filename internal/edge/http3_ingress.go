@@ -44,6 +44,7 @@ type http3Ingress struct {
 	target                              string
 	nodeIP                              netip.Addr
 	workerTransport                     string
+	perSlotCertificates                 bool
 	roots                               *x509.CertPool
 	// An empty staticDir preserves the single-authority mount contract.
 	staticDir                             string
@@ -200,8 +201,8 @@ func (g *http3Ingress) followSelectedActivation() error {
 // Match the public certificate actually served by this Worker. A directory
 // can contain old generations during renewal. Neither mtime nor filename
 // constitutes evidence that the Worker selected a given certificate.
-func (g *http3Ingress) matchingPair(name string, leaf []byte) (*tls.Certificate, error) {
-	if p := g.cached(name); p != nil && bytes.Equal(p.cert.Certificate[0], leaf) {
+func (g *http3Ingress) matchingPair(name string, leaf []byte, active edgegroupfront.ActivationState) (*tls.Certificate, error) {
+	if p := g.cached(name); p != nil && p.generation == active.Generation && bytes.Equal(p.cert.Certificate[0], leaf) {
 		return p.cert, nil
 	}
 	// Read the shared wildcard only when its leaf exactly matches the
@@ -226,7 +227,16 @@ func (g *http3Ingress) matchingPair(name string, leaf []byte) (*tls.Certificate,
 			}
 		}
 	}
-	root, err := os.OpenRoot(g.certDir)
+	// Resolve the directory from the same authenticated activation as the
+	// TLS probe. Never try the other slot if a certificate is unavailable.
+	dirName := g.certDir
+	if g.perSlotCertificates {
+		if active.ActiveSlot != "a" && active.ActiveSlot != "b" {
+			return nil, errors.New("unknown HTTP/3 certificate slot")
+		}
+		dirName = filepath.Join(dirName, active.ActiveSlot)
+	}
+	root, err := os.OpenRoot(dirName)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +386,7 @@ func (g *http3Ingress) check(ctx context.Context, name string) (err error) {
 		return errors.New("missing fresh route proof from selected Worker")
 	}
 	leaf := resp.TLS.PeerCertificates[0]
-	pair, err := g.matchingPair(name, leaf.Raw)
+	pair, err := g.matchingPair(name, leaf.Raw, expected)
 	if err != nil {
 		return err
 	}
@@ -549,6 +559,16 @@ func RunHTTP3Ingress(ctx context.Context) error {
 		return errors.New("HTTP/3 requires the declared live Worker")
 	}
 	g.workerTransport = os.Getenv("FUGUE_HTTP3_WORKER_TRANSPORT")
+	switch os.Getenv("FUGUE_HTTP3_CERTIFICATE_LAYOUT") {
+	case "":
+	case "fixed":
+		if g.staticDir == "" || g.workerTransport == "" {
+			return errors.New("per-slot certificates require Worker authorities and fixed rotation")
+		}
+		g.perSlotCertificates = true
+	default:
+		return errors.New("unrecognized HTTP/3 certificate layout")
+	}
 	g.nodeIP = ip
 	g.target = netip.AddrPortFrom(ip, edgegroupfront.FixedWorkerPorts(g.expected.ActiveSlot)[1]).String()
 	sock, err := net.ListenPacket("udp4", ":8443")

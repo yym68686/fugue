@@ -112,13 +112,13 @@ func TestFleetCannotTargetOtherComponentOrOtherWriter(t *testing.T) {
 	}
 }
 
-func TestFleetLaneSeesOnlyGlobalInputsAndTheExecutingJob(t *testing.T) {
-	base := "env: {T: shared}\njobs:\n  edge_fleet: {runs-on: runner}\n  auxiliary: {runs-on: second}\n"
+func TestFleetLaneSeesAllExecutingJobsAndGlobalInputs(t *testing.T) {
+	base := "env: {T: shared}\njobs:\n  edge_fleet: {runs-on: runner}\n  edge_fleet_external: {runs-on: hosted}\n  edge_fleet_finish: {runs-on: recovery}\n  auxiliary: {runs-on: second}\n"
 	expected, err := fleetLaneDigest([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []string{"shared", "runner", "second", "edge_fleet"} {
+	for _, change := range []string{"shared", "runner", "hosted", "recovery", "second", "edge_fleet"} {
 		next, err := fleetLaneDigest([]byte(strings.Replace(base, change, "other", 1)))
 		if change == "edge_fleet" {
 			if err == nil {

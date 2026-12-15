@@ -1,7 +1,6 @@
 """Free one idle fixed Worker slot for a verified declarative release."""
 import argparse
 import copy
-import datetime
 import hashlib
 import json
 import signal
@@ -20,6 +19,7 @@ from scripts import retire_front_hostport as parking
 from scripts import run_node_worker_handoff as handoff
 
 ANNOTATION = "transport.fugue.dev/idle-worker-replacement"
+INSTALLATION = "fugue.pro/idle-slot"
 PORTS = ((18080, 18443), (28080, 28443))
 require = handoff.require
 
@@ -368,10 +368,38 @@ def require_retired(c, ds, receipt):
             "retired controller no longer matches its exact single-node exclusion")
 
 
+def installation_bytes(c, proof):
+    component = proof["component"]
+    if not component.startswith("edge-worker-fleet-"):
+        path = Path("deploy/releases") / component / "idle-slot.json"
+        require(path.is_file() and not path.is_symlink(), "original installation declaration missing")
+        return path.read_bytes()
+    # Generated installations have no Git path. Recover the original bytes
+    # from the immutable forward record and bind them to the exact plan.
+    cluster = parking.Cluster(c)
+    pointer = cluster.get("configmap", "fugue-release-monitor-" + component)
+    state = json.loads(pointer["data"]["state.json"])
+    record = cluster.get("configmap", pointer["data"]["recordName"])
+    data = record["data"]
+    summary = json.loads(data["record.json"])
+    plan = json.loads(data["release-plan.json"])
+    release = handoff.one([r for r in plan["releases"] if r["component"] == component], "installed release")
+    ds = handoff.one([r for r in json.loads(data["forward.json"])["items"] if r["kind"] == "DaemonSet"], "installed Worker")
+    raw = ds["metadata"]["annotations"][INSTALLATION].encode()
+    require(record.get("immutable") is True and not record["metadata"].get("deletionTimestamp")
+            and not state.get("rollbackStatus") and state["consecutiveFailures"] == 0
+            and state["component"] == summary["component"] == component
+            and state["recordDigest"] == summary["recordDigest"]
+            and summary["configSha"] == proof["source"]
+            and plan["planDigest"] == summary["releasePlanDigest"] == proof["releasePlanDigest"]
+            and ds["metadata"]["name"] == c["old"]["controller"]
+            and release["workerTarget"]["idleSlotDigest"] == handoff.sha(raw),
+            "generated Worker no longer matches its verified installation")
+    return raw
+
+
 def previous_installation(c, proof):
-    path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
-    require(path.is_file() and not path.is_symlink(), "original installation declaration missing")
-    previous = json.loads(path.read_text())
+    previous = json.loads(installation_bytes(c, proof))
     # Only an archived, verified handoff may have changed activation since
     # this installation. The v1 declaration omitted the original A slot.
     pinned = ["namespace", "node", "group", "nodeUID"]
@@ -563,9 +591,9 @@ def require_unselected(c, pod, state, preparation, bindings, cluster, tool):
     require(meta["uid"] == proof["recordUID"] and meta["namespace"] == c["namespace"] and
             not meta.get("deletionTimestamp") and record.get("immutable") is True and not record.get("binaryData"),
             "installed Worker release record changed")
-    path = Path("deploy/releases") / proof["component"] / "idle-slot.json"
+    raw = installation_bytes(c, proof)
     witness = {key: proof[key] for key in ("component", "source", "imageDigest", "releasePlanDigest", "releaseDigest", "recordDigest")}
-    witness.update(controllerUID=c["old"]["controllerUID"], idleSlotDigest=handoff.sha(path.read_bytes()), data=record["data"])
+    witness.update(controllerUID=c["old"]["controllerUID"], idleSlotDigest=handoff.sha(raw), data=record["data"])
     subprocess.run([str(tool), "verify-idle-installation"], input=front.canonical(witness), text=True, check=True, timeout=12)
 
 

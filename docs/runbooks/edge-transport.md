@@ -21,6 +21,57 @@ connection. The Worker trusts the protocol header from loopback only and
 removes it before origin dispatch. A single TCP connection can carry multiple
 HTTP/2 streams. QUIC requests do not contribute TCP path quality samples.
 
+## Fleet feature versions and convergence
+
+The [fleet policy](../../deploy/environments/production/edge-fleet/policy.json)
+records the required feature versions, a verified image revision and digest,
+compatible releases per role, and public probe routes. Advance the generation
+when changing the policy. Use the exact artifact receipt from the successful
+component build. A release accepted for one role has no implicit compatibility
+with another role. An already compatible node keeps its working image.
+
+The main push through `ci.yml` validates and activates the policy and the
+reconciler together. The five-minute schedule can continue that version.
+The schedule cannot activate changed inputs. Each run inventories all Edge
+nodes and dispatches at most one transition. The status key is the physical
+Node UID. A hold, an offline node, a missing serving Service or resource
+pressure stops changes to that node. No capacity or DNS changes are implied.
+
+Read the job summary or inspect the current state on a control-plane reader.
+
+```sh
+kubectl -n fugue-system get configmap fugue-edge-fleet -o json |
+  jq '.data["state.json"] | fromjson | {generation,desiredFeatures,nodes,attempts}'
+```
+
+Use the first unmet condition for each node.
+
+| Observation | Next evidence |
+| --- | --- |
+| `worker_retained` | The serving Front reports drain progress. Wait for Guardian to archive the exact operation and record zero forced connections. Preserve the serving and probe selectors and both Worker processes. |
+| `drain_receipt_missing` | Match the node index, immutable journal, result, Front drain receipt and current processes. A zero gauge alone cannot release a slot. |
+| `standby_outdated` or `worker_outdated` | Check the isolated component plan and installed image against its immutable monitor record. Only a completely isolated standby can roll during a supported natural drain. |
+| `external_pending` | Check the hosted probe and finish job. A lost finish permits one read-only review after 30 minutes. Recovery can only restore the original, short-lived, exactly matched selector. |
+| `quic_draining`, `memory_pressure` or `announcement_active` | Wait for current session and memory evidence. An advertised listener requires an explicit discovery withdrawal and drain before replacement. |
+| `listener_ahead_of_policy` | Confirm the newer image receipt and advance compatibility or the target. Do not roll back a newer runtime automatically. |
+| `prepare_blocked` or `unresolved_attempt` | Compare the archived plan and the live monitor or Guardian operation. A changed input can rearm preparation. An uncertain write requires evidence of its outcome before another write. |
+| `announcement_pending` | Check listener readiness and the response decision below. Reinstalling an identical Worker cannot repair an expired route proof. |
+
+For a fixed pair, the original Front witnesses release of the inactive slot.
+The new Front takes the public selector first, followed by the probe selector
+only after independent verification. The UDP listener follows that exact
+transport. Where slots have separate Caddy storage, the listener mounts both
+certificate directories read-only and looks up the leaf from the authenticated
+active slot. Guardian verifies the stored installation and both route
+publications before switching Workers. Existing connections retain their
+original process.
+
+A verified node needs the selected releases and activation, the matching
+EndpointSlices, a fresh UDP readiness record and matching direct HTTP/2 and
+HTTP/3 application responses. The configured HTTP/2 health route must return
+the discovery header. The HTTP/3 response must omit it. The sample covers
+that route and node, not every tenant or every client network.
+
 ## HTTP/3 activation and withdrawal
 
 Keep TCP-only sites at their existing settings. A TLS-enabled Worker can

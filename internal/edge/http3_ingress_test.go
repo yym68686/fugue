@@ -94,10 +94,10 @@ func TestHTTP3IngressAuthority(t *testing.T) {
 	g := ingressFixture(t, host, cert, key)
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
 	mustNoErr(t, err)
-	if _, err := g.matchingPair(host, []byte("unselected")); err == nil {
+	if _, err := g.matchingPair(host, []byte("unselected"), g.expected); err == nil {
 		t.Fatal("authority accepted an unrelated Worker certificate")
 	}
-	match, err := g.matchingPair(host, pair.Certificate[0])
+	match, err := g.matchingPair(host, pair.Certificate[0], g.expected)
 	mustNoErr(t, err)
 	g.store(host, g.expected.Generation, &http3Proof{cert: match, until: time.Now().Add(time.Minute), generation: g.expected.Generation})
 	if _, err := g.certificate(&tls.ClientHelloInfo{ServerName: "other.example.test"}); err == nil {
@@ -357,4 +357,32 @@ func TestHTTP3DiscoveryTracksAdmissionWithoutEvictingConnections(t *testing.T) {
 	check(false)
 	held.finish()
 	checkFlowDrained(t, &g.flows)
+}
+
+func TestHTTP3IngressUsesOnlyProbedSlotCertificate(t *testing.T) {
+	const host = "service.example.test"
+	root := t.TempDir()
+	g := &http3Ingress{certDir: root, staticDir: t.TempDir(), perSlotCertificates: true}
+	leaves := make(map[string][]byte)
+	for _, slot := range []string{"a", "b"} {
+		cert, key := testCaddyTLSKeyPair(t, host)
+		fixture := ingressFixture(t, host, cert, key)
+		mustNoErr(t, os.Mkdir(filepath.Join(root, slot), 0700))
+		mustNoErr(t, os.Rename(fixture.certDir, filepath.Join(root, slot, host)))
+		pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
+		mustNoErr(t, err)
+		leaves[slot] = pair.Certificate[0]
+	}
+	for _, slot := range []string{"a", "b"} {
+		active := edgegroupfront.ActivationState{ActiveSlot: slot, Generation: 42}
+		for other, leaf := range leaves {
+			_, err := g.matchingPair(host, leaf, active)
+			if (err == nil) != (slot == other) {
+				t.Fatalf("selected slot %s with leaf from %s: %v", slot, other, err)
+			}
+		}
+	}
+	if _, err := g.matchingPair(host, leaves["a"], edgegroupfront.ActivationState{ActiveSlot: "../a"}); err == nil {
+		t.Fatal("accepted an invalid slot")
+	}
 }
