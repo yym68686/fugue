@@ -117,7 +117,7 @@ func (s *Service) verifyPromotedServingDuringCanonicalWait(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	if gate := s.evaluateSafeRolloutHandoffGate(ctx, app, release, s.safeRolloutPlanForApp(app).Gate, false); gate.Status == model.AppReleaseGateStatusFail {
+	if gate := s.releaseGateEvaluator().EvaluateHandoff(ctx, app, release, s.safeRolloutPlanForApp(app).Gate, false); gate.Status == model.AppReleaseGateStatusFail {
 		return fmt.Errorf("promoted release health probe failed")
 	}
 	proof, err := s.edgeBundleObserverForSafeRollout().WaitForSafeRolloutEdgeRouteBundle(ctx, app, release, 0, time.Now().UTC())

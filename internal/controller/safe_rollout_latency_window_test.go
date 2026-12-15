@@ -72,7 +72,8 @@ func TestSafeRolloutLatencyHistoryPreservesRecentGuards(t *testing.T) {
 			}
 			s := &Service{releaseGateMetricsQuerier: q}
 			state := &safeRolloutState{CandidateApp: model.App{ID: "app"}, Candidate: model.AppRelease{ID: "new", Role: model.AppReleaseRoleCandidate}, StableRelease: model.AppRelease{ID: "old", Role: model.AppReleaseRoleStable}}
-			gate := s.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
+			assessment := s.releaseGateEvaluator().EvaluateCanary(context.Background(), state.CandidateApp.ID, state.Candidate, state.StableRelease.ID, policy)
+			gate := assessment.Gate
 			testkit.Requiref(t, !(wantFailure == "" && gate.Status != model.AppReleaseGateStatusPass || wantFailure != "" && (gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure))), "wrong gate: %+v", gate)
 			testkit.Requiref(t, q.rawCalls == 2, "recent absolute/error queries were removed: %d", q.rawCalls)
 			testkit.Require(t, !((scenario == "recent_regression" || scenario == "default_unchanged") && len(q.windows) != 1), "history masked recent evidence or changed default", q.windows)

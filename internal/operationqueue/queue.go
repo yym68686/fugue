@@ -121,20 +121,26 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 		} else if changed {
 			continue
 		}
-		apps, err := loadAppsForPendingOperationClaim(repo, activeOps, lane)
+		var candidates []model.Operation
+		for _, op := range activeOps {
+			if missed[op.ID] || policy.LaneFor(op) != lane || snapshot.EvaluateTurn(op, now).Reason != policy.Ready {
+				continue
+			}
+			// A finishing worker or recovery can have persisted a retry
+			// before releasing the local reservation. Keep that owner until
+			// it exits. The Store still fences the actual write.
+			if !q.IsExecuting(op.ID) {
+				candidates = append(candidates, op)
+			}
+		}
+		apps, err := loadAppsForPendingOperationClaim(repo, candidates, lane)
 		if err != nil {
 			return model.Operation{}, false, fmt.Errorf("list apps: %w", err)
 		}
 		snapshot.SetApps(apps)
 
 		restartScan := false
-		for _, op := range activeOps {
-			if op.Status != model.OperationStatusPending || missed[op.ID] {
-				continue
-			}
-			if policy.LaneFor(op) != lane {
-				continue
-			}
+		for _, op := range candidates {
 			decision := snapshot.Evaluate(op, now)
 			app := snapshot.AppsByID[op.AppID]
 			if terminalReason := decision.Failure; terminalReason != "" {

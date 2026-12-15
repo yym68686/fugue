@@ -67,7 +67,9 @@ func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testi
 	}))
 	defer kubeServer.Close()
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
-	message := testkit.Must((&Service{}).managedPostgresPodSchedulingBlockMessage(context.Background(), client, namespace, clusterName))(t)
+	var waits rolloutPodWaits
+	block := testkit.Must((&Service{}).observePostgresScheduling(context.Background(), client, namespace, clusterName, &waits))(t)
+	message := block.detail
 	testkit.Requiref(t, !(!strings.Contains(message, clusterName+"-2-join") || !strings.Contains(message, "Insufficient memory")), "expected pending Pod and scheduler reason, got %q", message)
 }
 

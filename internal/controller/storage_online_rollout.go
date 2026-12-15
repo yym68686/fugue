@@ -12,7 +12,7 @@ import (
 // live claims still have that capability. Validate fresh PVC/PV observations
 // at the child-object write boundary, including candidate and rollback paths.
 func (p *storagePlacement) validateSameNodeOnlineRollout(app model.App, scheduling runtime.SchedulingConstraints, allowNewClaims bool) error {
-	if !appUsesOnlineDurableRolloutIntent(app) || !strings.EqualFold(strings.TrimSpace(zeroDowntimeAppStorageClass(app.Spec)), model.AppStorageClassFugueLonghornRWO) {
+	if !model.AppRolloutNeedsCurrentNode(app.Spec) || !strings.EqualFold(strings.TrimSpace(zeroDowntimeAppStorageClass(app.Spec)), model.AppStorageClassFugueLonghornRWO) {
 		return nil
 	}
 	node := strings.TrimSpace(scheduling.NodeSelector[kubeHostnameLabelKey])

@@ -432,7 +432,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	}
 
 	gatePolicy := s.safeRolloutPlanForApp(app).Gate
-	if gate := s.evaluateSafeRolloutHandoffGate(ctx, app, release, gatePolicy, false); gate.Status == model.AppReleaseGateStatusFail {
+	if gate := s.releaseGateEvaluator().EvaluateHandoff(ctx, app, release, gatePolicy, false); gate.Status == model.AppReleaseGateStatusFail {
 		return nil, fmt.Errorf("%w: promoted release health probe failed", errSafeCanonicalHandoffPending)
 	}
 	edgeSince := time.Now().UTC()

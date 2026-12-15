@@ -32,7 +32,7 @@ func sameRolloutSources(current, desired model.App) bool {
 }
 
 func rolloutIntentForManagedOperation(op model.Operation, currentApp, desiredApp model.App) string {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil || !appSupportsOnlineRolloutIntent(desiredApp) {
+	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil || model.OnlineRolloutPlacement(desiredApp.Spec) == model.NoStorageOverlap {
 		return ""
 	}
 	currentApp.Spec = deploymentWorkloadSpec(currentApp)

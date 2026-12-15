@@ -109,7 +109,13 @@ func cohortNumber(row map[string]any, key string) float64 {
 // Compare latency only for the same host, operation, method and streaming mode.
 // Every compared cohort needs the existing policy's sample minimum on BOTH
 // releases. Unmatched traffic remains subject to all absolute and error gates.
-func ReleaseGateLatencyCohortComparison(cohorts []ReleaseGateLatencyCohort, candidateID, stableID string, policy model.AppReleaseGatePolicy) (map[string]any, []string, []string) {
+type latencyComparison struct {
+	metrics  map[string]any
+	findings gateFindings
+	warnings []string
+}
+
+func compareLatencyCohorts(cohorts []ReleaseGateLatencyCohort, candidateID, stableID string, policy model.AppReleaseGatePolicy) latencyComparison {
 	type key struct {
 		host, path, method, model string
 		streaming                 bool
@@ -129,7 +135,8 @@ func ReleaseGateLatencyCohortComparison(cohorts []ReleaseGateLatencyCohort, cand
 	}
 	matched, unmatched, undersampled := 0.0, 0.0, 0.0
 	comparisons := []map[string]any{}
-	failures, warnings := []string{}, []string{}
+	var findings gateFindings
+	var warnings []string
 	for _, c := range cohorts {
 		if c.ReleaseID != candidateID {
 			continue
@@ -155,14 +162,14 @@ func ReleaseGateLatencyCohortComparison(cohorts []ReleaseGateLatencyCohort, cand
 			label += " model=" + c.Model
 		}
 		if b.P95TTFB > 0 && c.P95TTFB > b.P95TTFB*1.75+250 {
-			failures = append(failures, fmt.Sprintf("candidate p95 ttfb %.0fms is worse than stable %.0fms in cohort %s", c.P95TTFB, b.P95TTFB, label))
+			findings.failures = append(findings.failures, fmt.Sprintf("candidate p95 ttfb %.0fms is worse than stable %.0fms in cohort %s", c.P95TTFB, b.P95TTFB, label))
 		}
 		if !c.Streaming && b.P99Duration > 0 && c.P99Duration > b.P99Duration*1.75+1000 {
-			failures = append(failures, fmt.Sprintf("candidate p99 duration %.0fms is worse than stable %.0fms in cohort %s", c.P99Duration, b.P99Duration, label))
+			findings.failures = append(findings.failures, fmt.Sprintf("candidate p99 duration %.0fms is worse than stable %.0fms in cohort %s", c.P99Duration, b.P99Duration, label))
 		}
 	}
 	if matched < minimum {
-		failures = append(failures, fmt.Sprintf("matched latency cohort request count %.0f is below minimum %.0f", matched, minimum))
+		findings.deficits = append(findings.deficits, fmt.Sprintf("matched latency cohort request count %.0f is below minimum %.0f", matched, minimum))
 	}
 	if unmatched > 0 || undersampled > 0 {
 		warnings = append(warnings, fmt.Sprintf("comparative latency excludes %.0f unmatched and %.0f undersampled candidate requests; absolute gates still include all requests", unmatched, undersampled))
@@ -171,5 +178,42 @@ func ReleaseGateLatencyCohortComparison(cohorts []ReleaseGateLatencyCohort, cand
 	if policy.LatencyCohortModel {
 		metrics["model_dimension"] = true
 	}
-	return metrics, failures, warnings
+	return latencyComparison{metrics, findings, warnings}
+}
+
+// A sticky client can move its entire request cohort at a canary step. Keep
+// recent absolute/error checks in their original window and retain every
+// comparable recent regression. Only a pure sample deficit may consult the
+// separately configured, bounded history for these exact two release IDs.
+func compareLatencyWindows(ctx context.Context, q ReleaseGateLatencyCohortsQuerier, appID, candidateID, stableID string, policy model.AppReleaseGatePolicy, recentWindow time.Duration) (latencyComparison, error) {
+	seconds := policy.LatencyComparisonWindowSeconds
+	if seconds < 0 || seconds > 3600 || (seconds > 0 && time.Duration(seconds)*time.Second < recentWindow) {
+		return latencyComparison{}, fmt.Errorf("invalid latency comparison window")
+	}
+	query := q.QueryReleaseGateLatencyCohorts
+	if policy.LatencyCohortModel {
+		modelQuerier, ok := q.(ReleaseGateModelLatencyCohortsQuerier)
+		if !ok {
+			return latencyComparison{}, fmt.Errorf("model latency cohort correlation is unavailable")
+		}
+		query = modelQuerier.QueryReleaseGateModelLatencyCohorts
+	}
+	cohorts, err := query(ctx, appID, candidateID, stableID, recentWindow)
+	if err != nil {
+		return latencyComparison{}, err
+	}
+	recent := compareLatencyCohorts(cohorts, candidateID, stableID, policy)
+	recent.metrics["window_seconds"] = int(recentWindow.Seconds())
+	if seconds == 0 || time.Duration(seconds)*time.Second == recentWindow || !recent.findings.samplesOnly() {
+		return recent, nil
+	}
+	longer, err := query(ctx, appID, candidateID, stableID, time.Duration(seconds)*time.Second)
+	if err != nil {
+		return latencyComparison{}, err
+	}
+	extended := compareLatencyCohorts(longer, candidateID, stableID, policy)
+	extended.metrics["window_seconds"] = seconds
+	extended.metrics["recent_window"] = recent.metrics
+	extended.warnings = append(extended.warnings, fmt.Sprintf("recent matched latency samples insufficient; used configured %ds comparison history; recent absolute and error checks remain mandatory", seconds))
+	return extended, nil
 }

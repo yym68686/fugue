@@ -163,7 +163,7 @@ func buildNamespaceObject(namespace string) map[string]any {
 func appNeedsDrainAgentEventRecorder(app model.App, options RenderOptions) bool {
 	options = normalizeRenderOptions(options)
 	return appRuntimeDeploymentRequired(app) &&
-		appUsesStrictZeroDowntimeDrain(app) &&
+		deploymentRolloutPolicy(app).strictDrain &&
 		options.StrictDrain.ConnectionAwareEnabled()
 }
 
@@ -552,6 +552,7 @@ func buildAppDeploymentObject(namespace string, app model.App, labels map[string
 func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels map[string]string, scheduling SchedulingConstraints, postgresResources []postgresRuntimeResource, options RenderOptions) map[string]any {
 	scheduling = AppDeploymentScheduling(app.Spec, scheduling)
 	options = normalizeRenderOptions(options)
+	rollout := deploymentRolloutPolicy(app)
 	resourceName := RuntimeAppResourceNameWithOptions(app, options)
 	container := map[string]any{
 		"name":  sanitizeName(app.Name),
@@ -590,7 +591,7 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 	} else if len(app.Spec.Ports) > 0 {
 		container["readinessProbe"] = buildAppTCPReadinessProbe(app.Spec.Ports[0])
 	}
-	if appUsesStrictZeroDowntimeDrain(app) {
+	if rollout.strictDrain {
 		container["lifecycle"] = buildStrictZeroDowntimeDrainLifecycle(options.StrictDrain)
 	}
 	if env := mergedRuntimeEnv(app); len(env) > 0 {
@@ -690,11 +691,11 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 	if app.Spec.StorageUnmountOperationID != "" {
 		podSpec["readinessGates"] = []map[string]any{{"conditionType": FugueStorageUnmountReadyCondition}}
 	}
-	if appUsesStrictZeroDowntimeDrain(app) && options.StrictDrain.ConnectionAwareEnabled() {
+	if rollout.strictDrain && options.StrictDrain.ConnectionAwareEnabled() {
 		podSpec["shareProcessNamespace"] = true
 		initContainers = append([]map[string]any{buildStrictZeroDowntimeDrainAgentContainer(app, options.StrictDrain)}, initContainers...)
 	}
-	if grace := appTerminationGracePeriodSeconds(app, options.StrictDrain); grace > 0 {
+	if grace := rollout.terminationGrace(app.Spec.TerminationGracePeriodSeconds, options.StrictDrain); grace > 0 {
 		podSpec["terminationGracePeriodSeconds"] = grace
 	}
 	if len(sidecars) > 0 {
@@ -740,7 +741,7 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 	templateMetadata := map[string]any{
 		"labels": mergeStringMaps(labels, map[string]string{FugueLabelAppWorkload: resourceName}),
 	}
-	templateRolloutAnnotations := appRolloutAnnotations(app, options.StrictDrain)
+	templateRolloutAnnotations := rollout.templateAnnotations(options.StrictDrain)
 	if app.Spec.StorageUnmountOperationID != "" {
 		templateRolloutAnnotations = mergeStringMaps(templateRolloutAnnotations, map[string]string{FugueStorageUnmountOperationAnnotation: app.Spec.StorageUnmountOperationID})
 	}
@@ -752,14 +753,14 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 		"namespace": namespace,
 		"labels":    labels,
 	}
-	if rolloutAnnotations := deploymentRolloutAnnotations(app, options.StrictDrain); len(rolloutAnnotations) > 0 {
+	if rolloutAnnotations := rollout.deploymentAnnotations(app, options.StrictDrain); len(rolloutAnnotations) > 0 {
 		deploymentMetadata["annotations"] = rolloutAnnotations
 	}
 
 	deploymentSpec := map[string]any{
 		"replicas":                app.Spec.Replicas,
 		"progressDeadlineSeconds": appProgressDeadlineSeconds,
-		"strategy":                deploymentStrategy(app),
+		"strategy":                rollout.strategy(),
 		"selector": map[string]any{
 			"matchLabels": labels,
 		},
@@ -768,7 +769,7 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 			"spec":     podSpec,
 		},
 	}
-	if minReadySeconds := deploymentMinReadySeconds(app, options.StrictDrain); minReadySeconds > 0 {
+	if minReadySeconds := rollout.minReadySeconds(options.StrictDrain); minReadySeconds > 0 {
 		deploymentSpec["minReadySeconds"] = minReadySeconds
 	}
 
@@ -902,10 +903,8 @@ func appPortsCSV(ports []int) string {
 	return strings.Join(items, ",")
 }
 
-func appTerminationGracePeriodSeconds(app model.App, config StrictDrainConfig) int64 {
-	config = config.Normalize()
-	grace := app.Spec.TerminationGracePeriodSeconds
-	if appUsesStrictZeroDowntimeDrain(app) {
+func (rollout deploymentRollout) terminationGrace(grace int64, config StrictDrainConfig) int64 {
+	if rollout.strictDrain {
 		minGrace := config.TerminationGraceMinSeconds()
 		if grace < minGrace {
 			return minGrace
@@ -914,12 +913,11 @@ func appTerminationGracePeriodSeconds(app model.App, config StrictDrainConfig) i
 	return grace
 }
 
-func deploymentMinReadySeconds(app model.App, config StrictDrainConfig) int {
-	config = config.Normalize()
-	if app.Spec.Replicas <= 0 || !model.AppHasClusterService(app.Spec) {
+func (rollout deploymentRollout) minReadySeconds(config StrictDrainConfig) int {
+	if !rollout.serving {
 		return 0
 	}
-	if appUsesStrictZeroDowntimeDrain(app) {
+	if rollout.strictDrain {
 		return config.MinReadySeconds
 	}
 	return appServiceMinReadySeconds
@@ -2220,20 +2218,41 @@ func legacyComposeAppNameAliasLabels(app model.App) map[string]string {
 	return labels
 }
 
-func deploymentStrategy(app model.App) map[string]any {
-	if app.Spec.Replicas == 0 {
+// The Deployment and its template share one rendering decision. The
+// template deliberately excludes operation-specific rollout annotations so
+// an intent change alone cannot restart the workload.
+type deploymentRollout struct {
+	stopped        bool
+	serving        bool
+	durable        bool
+	exclusive      bool
+	onlineRequired bool
+	strictDrain    bool
+}
+
+func deploymentRolloutPolicy(app model.App) deploymentRollout {
+	spec := app.Spec
+	spec.Workspace = normalizeRuntimeAppWorkspaceSpec(app)
+	spec.PersistentStorage = normalizeRuntimeAppPersistentStorageSpec(app)
+	policy := deploymentRollout{
+		stopped:        spec.Replicas == 0,
+		serving:        spec.Replicas > 0 && model.AppHasClusterService(spec),
+		durable:        spec.Workspace != nil || spec.PersistentStorage != nil,
+		exclusive:      model.AppUsesExclusiveStorageWriter(app.Spec),
+		onlineRequired: model.AppZeroDowntimeRequired(app.Spec),
+	}
+	if policy.onlineRequired {
+		policy.strictDrain = !policy.durable || model.AppZeroDowntimeEnabled(spec) ||
+			spec.StorageUnmountOperationID != "" || model.AppHasOnlineRolloutIntent(spec)
+	}
+	return policy
+}
+
+func (rollout deploymentRollout) strategy() map[string]any {
+	if rollout.stopped {
 		return StoppedDeploymentStrategy()
 	}
-	if model.AppUsesExclusiveStorageWriter(app.Spec) {
-		return map[string]any{"type": "Recreate"}
-	}
-	if appRequiresZeroDowntimeRollout(app) {
-		return rollingUpdateDeploymentStrategy()
-	}
-	if appUsesOnlineDurableRolloutStrategy(app) {
-		return rollingUpdateDeploymentStrategy()
-	}
-	if appUsesDurableStorage(app) {
+	if rollout.exclusive || (rollout.durable && !rollout.onlineRequired) {
 		return map[string]any{"type": "Recreate"}
 	}
 	return rollingUpdateDeploymentStrategy()
@@ -2261,60 +2280,18 @@ func rollingUpdateDeploymentStrategy() map[string]any {
 	}
 }
 
-func appUsesOnlineDurableRolloutStrategy(app model.App) bool {
-	if model.AppUsesExclusiveStorageWriter(app.Spec) {
-		return false
+func (rollout deploymentRollout) deploymentAnnotations(app model.App, config StrictDrainConfig) map[string]string {
+	if !rollout.onlineRequired {
+		return rollout.templateAnnotations(config)
 	}
-	if (!model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) && !model.AppZeroDowntimeEnabled(app.Spec) && app.Spec.StorageUnmountOperationID == "") ||
-		!model.AppHasClusterService(app.Spec) ||
-		app.Spec.Replicas <= 0 {
-		return false
-	}
-	if workspace := normalizeRuntimeAppWorkspaceSpec(app); workspace != nil {
-		return model.AppWorkspaceSpecSupportsSameNodeOnlineRollout(workspace)
-	}
-	storage := normalizeRuntimeAppPersistentStorageSpec(app)
-	if storage == nil {
-		return false
-	}
-	if model.AppPersistentStorageSpecUsesSharedProjectRWX(storage) {
-		return true
-	}
-	return model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(storage)
-}
-
-func appUsesStrictZeroDowntimeDrain(app model.App) bool {
-	if model.AppUsesExclusiveStorageWriter(app.Spec) {
-		return false
-	}
-	if !model.AppHasClusterService(app.Spec) || app.Spec.Replicas <= 0 {
-		return false
-	}
-	if model.AppZeroDowntimeEnabled(app.Spec) || app.Spec.StorageUnmountOperationID != "" {
-		return true
-	}
-	if model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) {
-		return !appUsesDurableStorage(app) || appUsesOnlineDurableRolloutStrategy(app)
-	}
-	return normalizeRuntimeAppWorkspaceSpec(app) == nil && normalizeRuntimeAppPersistentStorageSpec(app) == nil
-}
-
-func deploymentRolloutAnnotations(app model.App, config StrictDrainConfig) map[string]string {
-	validatedOnlineRollout := appUsesValidatedOnlineRollout(app)
-	if !validatedOnlineRollout && !appRequiresZeroDowntimeRollout(app) {
-		return appRolloutAnnotations(app, config)
-	}
-	annotations := map[string]string{
-		"fugue.io/rollout-mode":    "rolling-restart",
-		"fugue.io/downtime-class":  "online-required",
-		"fugue.io/rollout-reason":  onlineDurableRolloutReason(app),
-		"fugue.io/rollout-surface": "tenant-app",
-	}
-	if validatedOnlineRollout || appRequiresZeroDowntimeRollout(app) {
-		annotations[FugueAnnotationZeroDowntimeRequired] = "true"
-		annotations[FugueAnnotationZeroDowntimeSource] = model.AppZeroDowntimeRequirementSource(app.Spec)
-	}
-	return mergeStringMaps(annotations, strictZeroDowntimeDrainAnnotations(app, config))
+	return mergeStringMaps(map[string]string{
+		"fugue.io/rollout-mode":             "rolling-restart",
+		"fugue.io/downtime-class":           "online-required",
+		"fugue.io/rollout-reason":           onlineDurableRolloutReason(app),
+		"fugue.io/rollout-surface":          "tenant-app",
+		FugueAnnotationZeroDowntimeRequired: "true",
+		FugueAnnotationZeroDowntimeSource:   model.AppZeroDowntimeRequirementSource(app.Spec),
+	}, rollout.drainAnnotations(config))
 }
 
 func onlineDurableRolloutReason(app model.App) string {
@@ -2339,47 +2316,24 @@ func onlineDurableRolloutReason(app model.App) string {
 	}
 }
 
-func appRequiresZeroDowntimeRollout(app model.App) bool {
-	return model.AppZeroDowntimeRequired(app.Spec) &&
-		model.AppHasClusterService(app.Spec) &&
-		app.Spec.Replicas > 0
-}
-
-func appUsesValidatedOnlineRollout(app model.App) bool {
-	if (!model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) && app.Spec.StorageUnmountOperationID == "") ||
-		!model.AppHasClusterService(app.Spec) ||
-		app.Spec.Replicas <= 0 {
-		return false
-	}
-	return !appUsesDurableStorage(app) || appUsesOnlineDurableRolloutStrategy(app)
-}
-
-func appRolloutAnnotations(app model.App, config StrictDrainConfig) map[string]string {
-	if appUsesDurableStorage(app) {
+func (rollout deploymentRollout) templateAnnotations(config StrictDrainConfig) map[string]string {
+	if rollout.durable {
 		return mergeStringMaps(map[string]string{
 			"fugue.io/rollout-mode":    "isolated-singleton",
 			"fugue.io/downtime-class":  "downtime-required",
 			"fugue.io/rollout-reason":  "single-writer-storage",
 			"fugue.io/rollout-surface": "tenant-app",
-		}, strictZeroDowntimeDrainAnnotations(app, config))
+		}, rollout.drainAnnotations(config))
 	}
 	return mergeStringMaps(map[string]string{
 		"fugue.io/rollout-mode":    "rolling-update",
 		"fugue.io/downtime-class":  "online-required",
 		"fugue.io/rollout-surface": "tenant-app",
-	}, strictZeroDowntimeDrainAnnotations(app, config))
+	}, rollout.drainAnnotations(config))
 }
 
-func appUsesDurableStorage(app model.App) bool {
-	if normalizeRuntimeAppWorkspaceSpec(app) != nil {
-		return true
-	}
-	return normalizeRuntimeAppPersistentStorageSpec(app) != nil
-}
-
-func strictZeroDowntimeDrainAnnotations(app model.App, config StrictDrainConfig) map[string]string {
-	config = config.Normalize()
-	if !appUsesStrictZeroDowntimeDrain(app) {
+func (rollout deploymentRollout) drainAnnotations(config StrictDrainConfig) map[string]string {
+	if !rollout.strictDrain {
 		return nil
 	}
 	annotations := map[string]string{

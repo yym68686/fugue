@@ -222,7 +222,7 @@ func (s *Service) managedRolloutIntentForDesiredState(
 	if intent := managedRolloutIntentForDesiredState(current, desired, currentScheduling, desiredScheduling); intent != "" {
 		return intent
 	}
-	if s == nil || !appSupportsOnlineRolloutIntent(desired) ||
+	if s == nil || model.OnlineRolloutPlacement(desired.Spec) == model.NoStorageOverlap ||
 		!managedSchedulingConstraintsEqual(currentScheduling, desiredScheduling) {
 		return ""
 	}
@@ -246,7 +246,7 @@ func (s *Service) managedRolloutIntentForDesiredState(
 	if currentChanged && !desiredChanged && currentKey != desiredKey {
 		return model.AppRolloutIntentOnlineEnvironmentUpdate
 	}
-	if appHasOnlineRolloutIntent(current) && currentKey == desiredKey {
+	if model.AppHasOnlineRolloutIntent(current.Spec) && currentKey == desiredKey {
 		return strings.TrimSpace(current.Spec.RolloutIntent)
 	}
 	return ""
@@ -731,7 +731,8 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 			if podErr != nil {
 				return model.App{}, fmt.Errorf("read live workload pods before unavailable recovery: %w", podErr)
 			}
-			podFailure = managedAppPodFailureMessage(pods, nil) != ""
+			failure, _ := managedAppPodProblems(pods, nil)
+			podFailure = failure != ""
 		}
 		deploymentReady := managedDeploymentStatusReady(deployment, liveReplicas)
 		failedCandidateRecovery := false
@@ -815,7 +816,7 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		guardAuxiliaryTemplateChanged,
 		verifiedLegacyKey,
 	)
-	if decision.PodTemplateChanged && zeroDowntimeRequiresSameNodePin(desired.Spec) {
+	if decision.PodTemplateChanged && model.AppStorageOverlap(desired.Spec) == model.SameNodeStorageOverlap {
 		nodeName, ok := s.currentReadyAppNodeForOnlineRolloutWithClient(ctx, client, current)
 		if !ok || strings.TrimSpace(desiredScheduling.NodeSelector[kubeHostnameLabelKey]) != nodeName {
 			return model.App{}, fmt.Errorf("the online RWO rollout is not pinned to the single current ready node")
@@ -902,12 +903,12 @@ func managedAppAllowsFailedCandidateReplacement(
 		!hasDeploymentFailureCondition(deployment.Status.Conditions) {
 		return false
 	}
-	return controllerAppSupportsConcurrentStorage(current) &&
-		controllerAppSupportsConcurrentStorage(desired)
+	return model.AppStorageOverlap(current) == model.ConcurrentStorage &&
+		model.AppStorageOverlap(desired) == model.ConcurrentStorage
 }
 
 func managedAppAuxiliaryTemplateChangeRequiresGuard(app model.App) bool {
-	return model.AppZeroDowntimeEnabled(app.Spec) || appHasOnlineRolloutIntent(app)
+	return model.AppZeroDowntimeEnabled(app.Spec) || model.AppHasOnlineRolloutIntent(app.Spec)
 }
 
 // recoverManagedAppPendingDeploySnapshot closes the narrow crash window where
@@ -1129,8 +1130,8 @@ func managedAppAllowsUnavailableRecovery(
 			!podFailure {
 		return false
 	}
-	return controllerAppSupportsConcurrentStorage(current) &&
-		controllerAppSupportsConcurrentStorage(desired)
+	return model.AppStorageOverlap(current) == model.ConcurrentStorage &&
+		model.AppStorageOverlap(desired) == model.ConcurrentStorage
 }
 
 func liveDeploymentStrategyMatchesDesired(live kubeDeployment, desired map[string]any) bool {
@@ -1304,7 +1305,7 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 		decision.Reason = "stop the app before changing its persistent storage writer policy"
 		return decision
 	}
-	if desiredApp.Spec.Replicas > 1 && model.AppHasClusterService(desiredApp.Spec) && !controllerAppSupportsConcurrentStorage(desiredApp.Spec) {
+	if desiredApp.Spec.Replicas > 1 && model.AppHasClusterService(desiredApp.Spec) && model.AppStorageOverlap(desiredApp.Spec) != model.ConcurrentStorage {
 		decision.Refused = true
 		decision.RequirementSource = model.AppZeroDowntimeRequirementSourceServiceDefault
 		decision.Reason = zeroDowntimeUnsupportedTopologyReason(desiredApp.Spec)
@@ -1326,7 +1327,7 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 			// Scale-to-zero is the explicit maintenance stop operation.
 			return decision
 		}
-		if desiredApp.Spec.Replicas > 1 && !controllerAppSupportsConcurrentStorage(desiredApp.Spec) {
+		if desiredApp.Spec.Replicas > 1 && model.AppStorageOverlap(desiredApp.Spec) != model.ConcurrentStorage {
 			decision.Refused = true
 			decision.Reason = zeroDowntimeUnsupportedTopologyReason(desiredApp.Spec)
 			return decision
@@ -1386,17 +1387,17 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 	if !decision.PodTemplateChanged {
 		return decision
 	}
-	if !appSupportsOnlineRolloutIntent(desiredApp) {
+	if model.OnlineRolloutPlacement(desiredApp.Spec) == model.NoStorageOverlap {
 		decision.Refused = true
 		decision.Reason = zeroDowntimeUnsupportedTopologyReason(desiredApp.Spec)
 		return decision
 	}
-	if !appHasOnlineRolloutIntent(desiredApp) {
+	if !model.AppHasOnlineRolloutIntent(desiredApp.Spec) {
 		decision.Refused = true
 		decision.Reason = "the requested restart has no validated online rollout plan"
 		return decision
 	}
-	if zeroDowntimeRequiresSameNodePin(desiredApp.Spec) &&
+	if model.AppStorageOverlap(desiredApp.Spec) == model.SameNodeStorageOverlap &&
 		strings.TrimSpace(desiredScheduling.NodeSelector[kubeHostnameLabelKey]) == "" {
 		decision.Refused = true
 		decision.Reason = "the online RWO rollout has no validated current-node placement"
@@ -1415,23 +1416,6 @@ func zeroDowntimeDeploymentStrategyIsSafe(deployment map[string]any) bool {
 		return false
 	}
 	return kubeIntOrStringPositive(rolling["maxSurge"])
-}
-
-func zeroDowntimeRequiresSameNodePin(spec model.AppSpec) bool {
-	if spec.Workspace != nil {
-		return model.AppWorkspaceSpecSupportsSameNodeOnlineRollout(spec.Workspace)
-	}
-	return model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec.PersistentStorage)
-}
-
-func controllerAppSupportsConcurrentStorage(spec model.AppSpec) bool {
-	if spec.Workspace != nil {
-		return false
-	}
-	if spec.PersistentStorage == nil {
-		return true
-	}
-	return model.AppPersistentStorageSpecUsesSharedProjectRWX(spec.PersistentStorage)
 }
 
 func zeroDowntimeRequirementSourceForOperation(currentApp, desiredApp model.App) string {

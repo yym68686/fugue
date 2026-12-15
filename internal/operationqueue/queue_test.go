@@ -257,3 +257,62 @@ func TestSkippedLockDoesNotSpinOrStarveAnotherApp(t *testing.T) {
 		t.Fatalf("claim unrelated app after lock contention: got %q, %t, %v", op.ID, ok, err)
 	}
 }
+
+func TestClaimCannotStealRecoveryOrConsumeItsRetry(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	resumed := pending("resume", "first", model.OperationTypeDeploy)
+	resumed.OperationWait = model.NewOperationWait(model.WaitCanonicalHandoff, model.OperationStatusPending, now)
+	another := pending("unrelated", "second", model.OperationTypeDeploy)
+	repo := &testRepository{ops: []model.Operation{resumed, another}}
+	var q Queue
+	release, ok := q.ReserveRecovery(resumed.ID)
+	if !ok {
+		t.Fatal("could not reserve abandoned attempt")
+	}
+	clock := func() time.Time { return now }
+	now = *resumed.RetryAt
+	claimed, ok, err := q.Claim(repo, ForegroundActivate, clock, nil)
+	if err != nil || !ok || claimed.ID != another.ID || len(repo.writes) != 1 {
+		t.Fatalf("overwrote recovery ownership or blocked unrelated work: claimed=%s writes=%v err=%v", claimed.ID, repo.writes, err)
+	}
+	q.FinishAttempt(claimed)
+	release()
+	claimed, ok, err = q.Claim(repo, ForegroundActivate, clock, nil)
+	if err != nil || !ok || claimed.ID != resumed.ID {
+		t.Fatalf("expected original operation after recovery released: claimed=%s err=%v", claimed.ID, err)
+	}
+	release()
+	if !q.IsExecuting(resumed.ID) {
+		t.Fatal("late recovery reply cleared newer worker")
+	}
+}
+
+type countedReads struct {
+	*testRepository
+	direct, project int
+}
+
+func (r *countedReads) ListAppsMetadataByIDs(ids []string) ([]model.App, error) {
+	r.direct++
+	return r.testRepository.ListAppsMetadataByIDs(ids)
+}
+func (r *countedReads) ListAppsMetadataByProjectIDs(ids []string) ([]model.App, error) {
+	r.project++
+	return r.testRepository.ListAppsMetadataByProjectIDs(ids)
+}
+
+func TestClaimPostponesDependencyReadsUntilOperationCanRun(t *testing.T) {
+	now := time.Now().UTC()
+	op := pending("deferred", "service", model.OperationTypeDeploy)
+	op.OperationWait = model.NewOperationWait(model.WaitTrafficConfirmation, model.OperationStatusPending, now)
+	repo := &countedReads{testRepository: &testRepository{ops: []model.Operation{op}, apps: []model.App{{ID: op.AppID, ProjectID: "project"}}}}
+	var q Queue
+	clock := func() time.Time { return now }
+	if _, ok, err := q.Claim(repo, ForegroundActivate, clock, nil); ok || err != nil || repo.direct != 0 || repo.project != 0 || len(repo.writes) > 0 {
+		t.Fatalf("waiting operation triggered reads or writes: direct=%d project=%d writes=%v err=%v", repo.direct, repo.project, repo.writes, err)
+	}
+	now = *op.RetryAt
+	if claimed, ok, err := q.Claim(repo, ForegroundActivate, clock, nil); !ok || err != nil || claimed.ID != op.ID || repo.direct != 1 || repo.project != 0 {
+		t.Fatalf("simple deployment should only read its own app: direct=%d project=%d writes=%v err=%v", repo.direct, repo.project, repo.writes, err)
+	}
+}

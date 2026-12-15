@@ -76,46 +76,67 @@ func (e ReleaseGateEvaluator) NormalizePolicy(raw *model.AppReleaseGatePolicy) m
 	return policy
 }
 
-func (e ReleaseGateEvaluator) Evaluate(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy) model.AppReleaseGateResult {
-	gate := model.AppReleaseGateResult{
-		Status:      model.AppReleaseGateStatusPass,
-		ReleaseID:   release.ID,
-		Role:        release.Role,
-		Evidence:    []string{},
-		Warnings:    []string{},
-		Failures:    []string{},
-		Metrics:     map[string]any{},
-		EvaluatedAt: e.now(),
-	}
+func gateWindow(policy model.AppReleaseGatePolicy) time.Duration {
 	window := time.Duration(policy.WindowSeconds) * time.Second
 	if window <= 0 {
-		window = DefaultAppReleaseGateWindow
+		return DefaultAppReleaseGateWindow
 	}
-	gate.Window = window.String()
-	if e.MetricsQuerier != nil {
-		if metrics, err := e.MetricsQuerier.QueryReleaseGateMetrics(ctx, app.ID, release.ID, release.Role, window); err == nil {
-			gate.Metrics = metrics
-			gate.Evidence = append(gate.Evidence, ReleaseGateMetricEvidence(metrics)...)
-			gate.Failures = append(gate.Failures, ReleaseGateMetricFailures(metrics, policy)...)
-		} else {
-			gate.Warnings = append(gate.Warnings, "passive release metrics unavailable: "+err.Error())
-		}
-	} else {
-		gate.Warnings = append(gate.Warnings, "passive release metrics unavailable: metrics querier is not configured")
+	return window
+}
+
+func (e ReleaseGateEvaluator) activeGate(ctx context.Context, release model.AppRelease, probes []model.AppReleaseProbe, window time.Duration) model.AppReleaseGateResult {
+	gate := model.AppReleaseGateResult{
+		Status: model.AppReleaseGateStatusPass, ReleaseID: release.ID, Role: release.Role,
+		Window: window.String(), Evidence: []string{}, Warnings: []string{}, Failures: []string{},
+		Metrics: map[string]any{}, EvaluatedAt: e.now(),
 	}
-	if len(policy.Probes) > 0 {
-		probeResults := e.RunProbes(ctx, release, policy.Probes)
-		gate.ProbeResults = probeResults
-		for _, result := range probeResults {
+	if len(probes) > 0 {
+		gate.ProbeResults = e.RunProbes(ctx, release, probes)
+		for _, result := range gate.ProbeResults {
 			if result.Status == model.AppReleaseGateStatusFail {
 				gate.Failures = append(gate.Failures, fmt.Sprintf("probe %s failed: %s", firstNonEmpty(result.Name, result.Path), result.Error))
+				gate.Status = model.AppReleaseGateStatusFail
 			}
 		}
 	}
+	return gate
+}
+
+func (e ReleaseGateEvaluator) Evaluate(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy) model.AppReleaseGateResult {
+	window := gateWindow(policy)
+	gate := e.activeGate(ctx, release, policy.Probes, window)
+	e.addPassiveChecks(ctx, &gate, app.ID, window, policy, "passive release metrics unavailable")
+	return gate
+}
+
+// EvaluateHandoff verifies the serving release after publication. Traffic
+// quality gated promotion; retirement has separate identity and drain proofs.
+func (e ReleaseGateEvaluator) EvaluateHandoff(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy, includeTrafficMetrics bool) model.AppReleaseGateResult {
+	window := min(gateWindow(policy), time.Minute)
+	gate := e.activeGate(ctx, release, policy.Probes, window)
+	if includeTrafficMetrics {
+		policy.MinCandidateRequests = 0
+		e.addPassiveChecks(ctx, &gate, app.ID, window, policy, "short-window passive release metrics unavailable")
+	}
+	return gate
+}
+
+func (e ReleaseGateEvaluator) addPassiveChecks(ctx context.Context, gate *model.AppReleaseGateResult, appID string, window time.Duration, policy model.AppReleaseGatePolicy, unavailable string) {
+	if e.MetricsQuerier == nil {
+		gate.Warnings = append(gate.Warnings, unavailable+": metrics querier is not configured")
+		return
+	}
+	metrics, err := e.MetricsQuerier.QueryReleaseGateMetrics(ctx, appID, gate.ReleaseID, gate.Role, window)
+	if err != nil {
+		gate.Warnings = append(gate.Warnings, unavailable+": "+err.Error())
+		return
+	}
+	gate.Metrics = metrics
+	gate.Evidence = append(gate.Evidence, ReleaseGateMetricEvidence(metrics)...)
+	gate.Failures = append(gate.Failures, metricFindings(metrics, policy).messages()...)
 	if len(gate.Failures) > 0 {
 		gate.Status = model.AppReleaseGateStatusFail
 	}
-	return gate
 }
 
 func (e ReleaseGateEvaluator) RunProbes(ctx context.Context, release model.AppRelease, probes []model.AppReleaseProbe) []model.AppReleaseProbeResult {
@@ -248,24 +269,39 @@ func ReleaseGateMetricEvidence(metrics map[string]any) []string {
 	)}
 }
 
-func ReleaseGateMetricFailures(metrics map[string]any, policy model.AppReleaseGatePolicy) []string {
-	failures := []string{}
+// Findings are classified where each check runs. Strings are for display
+// only. A deficit cannot downgrade a probe, query, or threshold failure.
+type gateFindings struct {
+	deficits []string
+	failures []string
+}
+
+func (f gateFindings) messages() []string {
+	return append(f.deficits, f.failures...)
+}
+
+func (f gateFindings) samplesOnly() bool {
+	return len(f.deficits) > 0 && len(f.failures) == 0
+}
+
+func metricFindings(metrics map[string]any, policy model.AppReleaseGatePolicy) gateFindings {
+	var findings gateFindings
 	if policy.MinCandidateRequests > 0 && FloatMetric(metrics, "request_count") < float64(policy.MinCandidateRequests) {
-		failures = append(failures, fmt.Sprintf("release request count %.0f is below minimum %d", FloatMetric(metrics, "request_count"), policy.MinCandidateRequests))
+		findings.deficits = append(findings.deficits, fmt.Sprintf("release request count %.0f is below minimum %d", FloatMetric(metrics, "request_count"), policy.MinCandidateRequests))
 	}
 	if policy.Max5xxRate > 0 && FloatMetric(metrics, "error_5xx_rate") > policy.Max5xxRate {
-		failures = append(failures, fmt.Sprintf("5xx rate %.4f exceeds %.4f", FloatMetric(metrics, "error_5xx_rate"), policy.Max5xxRate))
+		findings.failures = append(findings.failures, fmt.Sprintf("5xx rate %.4f exceeds %.4f", FloatMetric(metrics, "error_5xx_rate"), policy.Max5xxRate))
 	}
 	if policy.MaxEdgeUpstreamErrorRate > 0 && FloatMetric(metrics, "edge_upstream_error_rate") > policy.MaxEdgeUpstreamErrorRate {
-		failures = append(failures, fmt.Sprintf("edge upstream error rate %.4f exceeds %.4f", FloatMetric(metrics, "edge_upstream_error_rate"), policy.MaxEdgeUpstreamErrorRate))
+		findings.failures = append(findings.failures, fmt.Sprintf("edge upstream error rate %.4f exceeds %.4f", FloatMetric(metrics, "edge_upstream_error_rate"), policy.MaxEdgeUpstreamErrorRate))
 	}
 	if policy.MaxP95TTFBMilliseconds > 0 && FloatMetric(metrics, "p95_ttfb_ms") > float64(policy.MaxP95TTFBMilliseconds) {
-		failures = append(failures, fmt.Sprintf("p95 ttfb %.0fms exceeds %dms", FloatMetric(metrics, "p95_ttfb_ms"), policy.MaxP95TTFBMilliseconds))
+		findings.failures = append(findings.failures, fmt.Sprintf("p95 ttfb %.0fms exceeds %dms", FloatMetric(metrics, "p95_ttfb_ms"), policy.MaxP95TTFBMilliseconds))
 	}
 	if policy.MaxP99DurationMilliseconds > 0 && FloatMetric(metrics, "p99_duration_ms") > float64(policy.MaxP99DurationMilliseconds) {
-		failures = append(failures, fmt.Sprintf("p99 duration %.0fms exceeds %dms", FloatMetric(metrics, "p99_duration_ms"), policy.MaxP99DurationMilliseconds))
+		findings.failures = append(findings.failures, fmt.Sprintf("p99 duration %.0fms exceeds %dms", FloatMetric(metrics, "p99_duration_ms"), policy.MaxP99DurationMilliseconds))
 	}
-	return failures
+	return findings
 }
 
 func BuildReleaseGateComparisonMetrics(candidateMetrics, stableMetrics map[string]any) map[string]any {

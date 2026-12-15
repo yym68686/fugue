@@ -19,7 +19,7 @@ func (s *Service) onlineDurableRolloutScheduling(
 		// preference. Volume placement/single-writer checks still run separately.
 		return base
 	}
-	if !appUsesOnlineDurableRolloutIntent(desiredApp) {
+	if !model.AppRolloutNeedsCurrentNode(desiredApp.Spec) {
 		return base
 	}
 
@@ -46,42 +46,6 @@ func (s *Service) onlineDurableRolloutScheduling(
 	}
 	out.NodeSelector[kubeHostnameLabelKey] = nodeName
 	return out
-}
-
-func appUsesOnlineDurableRolloutIntent(app model.App) bool {
-	if !appHasOnlineRolloutIntent(app) {
-		return false
-	}
-	return appWorkspaceRequiresSameNodeOnlineRollout(app.Spec.Workspace) ||
-		appPersistentStorageRequiresSameNodeOnlineRollout(app.Spec.PersistentStorage)
-}
-
-func appHasOnlineRolloutIntent(app model.App) bool {
-	return appSupportsOnlineRolloutIntent(app) && model.IsOnlineRolloutIntent(app.Spec.RolloutIntent)
-}
-
-func appSupportsOnlineRolloutIntent(app model.App) bool {
-	if !model.AppHasClusterService(app.Spec) || app.Spec.Replicas <= 0 {
-		return false
-	}
-	if app.Spec.Workspace != nil {
-		return model.AppWorkspaceSpecSupportsSameNodeOnlineRollout(app.Spec.Workspace)
-	}
-	if app.Spec.PersistentStorage != nil {
-		if model.AppPersistentStorageSpecUsesSharedProjectRWX(app.Spec.PersistentStorage) {
-			return true
-		}
-		return model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(app.Spec.PersistentStorage)
-	}
-	return true
-}
-
-func appWorkspaceRequiresSameNodeOnlineRollout(spec *model.AppWorkspaceSpec) bool {
-	return model.AppWorkspaceSpecSupportsSameNodeOnlineRollout(spec)
-}
-
-func appPersistentStorageRequiresSameNodeOnlineRollout(spec *model.AppPersistentStorageSpec) bool {
-	return model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec)
 }
 
 func (s *Service) currentReadyAppNodeForOnlineRollout(ctx context.Context, app model.App) (string, bool) {

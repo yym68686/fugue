@@ -275,12 +275,13 @@ func (s *Service) completeSafeZeroDowntimeRollout(ctx context.Context, op model.
 				observedCanaryTraffic = false
 				break
 			}
-			gate = s.evaluateSafeRolloutCandidateCanaryGate(ctx, state, plan.Gate)
+			assessment := s.releaseGateEvaluator().EvaluateCanary(ctx, state.CandidateApp.ID, state.Candidate, state.StableRelease.ID, plan.Gate)
+			gate = assessment.Gate
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if gate.Status == model.AppReleaseGateStatusFail {
-				if safeRolloutCanaryGateOnlySampleDeficit(gate, plan.Gate) && safeRolloutHasLaterCanaryStep(plan.CanarySteps, index) {
+				if assessment.MayCollectMoreSamples(plan.CanarySteps, index) {
 					s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "canary_gate", model.ReleaseStepStatusSkipped, fmt.Sprintf("candidate canary gate inconclusive at %d%%; continuing to next canary weight", weight), state.Candidate.ID, map[string]any{
 						"candidate_weight": weight,
 						"gate":             gate,
@@ -328,7 +329,7 @@ func (s *Service) completeSafeZeroDowntimeRollout(ctx context.Context, op model.
 		finalPolicy.MinCandidateRequests = 0
 	}
 	if observedCanaryTraffic {
-		gate = s.evaluateSafeRolloutCandidateCanaryGate(ctx, state, finalPolicy)
+		gate = s.releaseGateEvaluator().EvaluateCanary(ctx, state.CandidateApp.ID, state.Candidate, state.StableRelease.ID, finalPolicy).Gate
 	} else {
 		gate = s.releaseGateEvaluator().Evaluate(ctx, state.CandidateApp, state.Candidate, finalPolicy)
 	}
@@ -664,7 +665,7 @@ func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, o
 	if state == nil || !state.Enabled {
 		return true
 	}
-	gate := s.evaluateSafeRolloutHandoffGate(ctx, state.CandidateApp, state.Candidate, s.safeRolloutPlanForApp(state.CandidateApp).Gate, includeTrafficMetrics)
+	gate := s.releaseGateEvaluator().EvaluateHandoff(ctx, state.CandidateApp, state.Candidate, s.safeRolloutPlanForApp(state.CandidateApp).Gate, includeTrafficMetrics)
 	status := model.ReleaseStepStatusCompleted
 	summary := "candidate retire gate passed"
 	if gate.Status == model.AppReleaseGateStatusFail {
@@ -683,153 +684,6 @@ func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, o
 		return false
 	}
 	return true
-}
-
-// Traffic quality gates promotion. After publication, handoff and retirement
-// still require active probes and their own traffic, readiness and drain proofs.
-func (s *Service) evaluateSafeRolloutHandoffGate(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy, includeTrafficMetrics bool) model.AppReleaseGateResult {
-	evaluator := s.releaseGateEvaluator()
-	window := time.Duration(policy.WindowSeconds) * time.Second
-	if window <= 0 || window > time.Minute {
-		window = time.Minute
-	}
-	gate := model.AppReleaseGateResult{
-		Status:      model.AppReleaseGateStatusPass,
-		ReleaseID:   release.ID,
-		Role:        release.Role,
-		Window:      window.String(),
-		Evidence:    []string{},
-		Warnings:    []string{},
-		Failures:    []string{},
-		Metrics:     map[string]any{},
-		EvaluatedAt: time.Now().UTC(),
-	}
-	if len(policy.Probes) > 0 {
-		gate.ProbeResults = evaluator.RunProbes(ctx, release, policy.Probes)
-		for _, result := range gate.ProbeResults {
-			if result.Status == model.AppReleaseGateStatusFail {
-				gate.Failures = append(gate.Failures, fmt.Sprintf("probe %s failed: %s", firstNonEmptyString(result.Name, result.Path), result.Error))
-			}
-		}
-	}
-	if includeTrafficMetrics && s.releaseGateMetricsQuerier != nil {
-		if metrics, err := s.releaseGateMetricsQuerier.QueryReleaseGateMetrics(ctx, app.ID, release.ID, release.Role, window); err == nil {
-			passivePolicy := policy
-			passivePolicy.MinCandidateRequests = 0
-			gate.Metrics = metrics
-			gate.Evidence = append(gate.Evidence, releaseflow.ReleaseGateMetricEvidence(metrics)...)
-			gate.Failures = append(gate.Failures, releaseflow.ReleaseGateMetricFailures(metrics, passivePolicy)...)
-		} else {
-			gate.Warnings = append(gate.Warnings, "short-window passive release metrics unavailable: "+err.Error())
-		}
-	} else if includeTrafficMetrics {
-		gate.Warnings = append(gate.Warnings, "short-window passive release metrics unavailable: metrics querier is not configured")
-	}
-	if len(gate.Failures) > 0 {
-		gate.Status = model.AppReleaseGateStatusFail
-	}
-	return gate
-}
-
-func (s *Service) evaluateSafeRolloutCandidateCanaryGate(ctx context.Context, state *safeRolloutState, policy model.AppReleaseGatePolicy) model.AppReleaseGateResult {
-	window := time.Duration(policy.WindowSeconds) * time.Second
-	if window <= 0 {
-		window = releaseflow.DefaultAppReleaseGateWindow
-	}
-
-	evaluator := s.releaseGateEvaluator()
-	gate := model.AppReleaseGateResult{
-		Status:      model.AppReleaseGateStatusPass,
-		ReleaseID:   state.Candidate.ID,
-		Role:        state.Candidate.Role,
-		Window:      window.String(),
-		Evidence:    []string{},
-		Warnings:    []string{},
-		Failures:    []string{},
-		Metrics:     map[string]any{},
-		EvaluatedAt: time.Now().UTC(),
-	}
-	if len(policy.Probes) > 0 {
-		gate.ProbeResults = evaluator.RunProbes(ctx, state.Candidate, policy.Probes)
-		for _, result := range gate.ProbeResults {
-			if result.Status == model.AppReleaseGateStatusFail {
-				gate.Failures = append(gate.Failures, fmt.Sprintf("probe %s failed: %s", firstNonEmptyString(result.Name, result.Path), result.Error))
-			}
-		}
-	}
-	if s.releaseGateMetricsQuerier == nil {
-		gate.Warnings = append(gate.Warnings, "comparative release metrics unavailable: metrics querier is not configured")
-		gate.Failures = append(gate.Failures, "comparative release metrics unavailable: metrics querier is not configured")
-		gate.Status = model.AppReleaseGateStatusFail
-		return gate
-	}
-
-	candidateMetrics, err := s.querySafeRolloutReleaseComparisonMetrics(ctx, state.CandidateApp.ID, state.Candidate.ID, state.Candidate.Role, window)
-	if err != nil {
-		gate.Warnings = append(gate.Warnings, "comparative candidate release metrics unavailable: "+err.Error())
-		gate.Failures = append(gate.Failures, "comparative candidate release metrics unavailable: "+err.Error())
-		gate.Status = model.AppReleaseGateStatusFail
-		return gate
-	}
-	gate.Metrics = candidateMetrics
-	gate.Evidence = append(gate.Evidence, releaseflow.ReleaseGateMetricEvidence(candidateMetrics)...)
-	gate.Failures = append(gate.Failures, releaseflow.ReleaseGateMetricFailures(candidateMetrics, policy)...)
-
-	stableMetrics, err := s.querySafeRolloutStableComparisonMetrics(ctx, state, window)
-	if err != nil {
-		gate.Warnings = append(gate.Warnings, "comparative stable release metrics unavailable: "+err.Error())
-		gate.Failures = append(gate.Failures, "comparative stable release metrics unavailable: "+err.Error())
-		gate.Status = model.AppReleaseGateStatusFail
-		return gate
-	}
-	comparison := releaseflow.BuildReleaseGateComparisonMetrics(candidateMetrics, stableMetrics)
-	if querier, ok := s.releaseGateMetricsQuerier.(releaseflow.ReleaseGateLatencyCohortsQuerier); ok {
-		cohortMetrics, failures, warnings, err := safeRolloutLatencyComparison(ctx, querier, state, policy, window)
-		if err != nil {
-			gate.Failures = append(gate.Failures, "comparative latency cohorts unavailable: "+err.Error())
-			gate.Status = model.AppReleaseGateStatusFail
-			return gate
-		}
-		comparison["latency_comparison"] = cohortMetrics
-		comparison["latency_cohorts_evaluated"] = true
-		gate.Failures = append(gate.Failures, failures...)
-		gate.Warnings = append(gate.Warnings, warnings...)
-		gate.Evidence = append(gate.Evidence, fmt.Sprintf("matched latency cohorts=%d candidate_requests=%.0f", len(cohortMetrics["cohorts"].([]map[string]any)), releaseflow.FloatMetric(cohortMetrics, "matched_candidate_requests")))
-	} else if policy.LatencyCohortModel {
-		gate.Failures = append(gate.Failures, "model latency cohort correlation is unavailable")
-	}
-	if gate.Metrics == nil {
-		gate.Metrics = map[string]any{}
-	}
-	gate.Metrics["stable_request_count"] = releaseflow.FloatMetric(stableMetrics, "request_count")
-	gate.Metrics["stable_error_5xx_rate"] = releaseflow.FloatMetric(stableMetrics, "error_5xx_rate")
-	gate.Metrics["stable_edge_upstream_error_rate"] = releaseflow.FloatMetric(stableMetrics, "edge_upstream_error_rate")
-	gate.Metrics["stable_status_2xx_rate"] = releaseflow.FloatMetric(stableMetrics, "status_2xx_rate")
-	gate.Metrics["stable_status_4xx_rate"] = releaseflow.FloatMetric(stableMetrics, "status_4xx_rate")
-	gate.Metrics["stable_p95_ttfb_ms"] = releaseflow.FloatMetric(stableMetrics, "p95_ttfb_ms")
-	gate.Metrics["stable_p99_duration_ms"] = releaseflow.FloatMetric(stableMetrics, "p99_duration_ms")
-	gate.Metrics["comparison"] = comparison
-	gate.Evidence = append(gate.Evidence, releaseflow.ReleaseGateComparisonEvidence(comparison)...)
-	gate.Failures = append(gate.Failures, releaseflow.ReleaseGateComparisonFailures(comparison, policy)...)
-	if len(gate.Failures) > 0 {
-		gate.Status = model.AppReleaseGateStatusFail
-	}
-	return gate
-}
-
-func (s *Service) querySafeRolloutStableComparisonMetrics(ctx context.Context, state *safeRolloutState, window time.Duration) (map[string]any, error) {
-	return s.querySafeRolloutReleaseComparisonMetrics(ctx, state.CandidateApp.ID, state.StableRelease.ID, model.AppReleaseRoleStable, window)
-}
-
-func (s *Service) querySafeRolloutReleaseComparisonMetrics(ctx context.Context, appID, releaseID, releaseRole string, window time.Duration) (map[string]any, error) {
-	if rawQuerier, ok := s.releaseGateMetricsQuerier.(releaseflow.ReleaseGateRawMetricsQuerier); ok {
-		if metrics, err := rawQuerier.QueryReleaseGateRawMetrics(ctx, appID, releaseID, releaseRole, window); err == nil {
-			return metrics, nil
-		} else {
-			return nil, err
-		}
-	}
-	return s.releaseGateMetricsQuerier.QueryReleaseGateMetrics(ctx, appID, releaseID, releaseRole, window)
 }
 
 func (s *Service) finalizeSafeZeroDowntimePreviousRetire(ctx context.Context, op model.Operation, state *safeRolloutState) {
@@ -1392,48 +1246,6 @@ func safeRolloutCanarySteps(canary model.AppRolloutCanarySpec) []int {
 	}
 	sort.Ints(steps)
 	return steps
-}
-
-func safeRolloutHasLaterCanaryStep(steps []int, index int) bool {
-	for nextIndex, weight := range steps {
-		if nextIndex <= index {
-			continue
-		}
-		if weight > 0 && weight < 100 {
-			return true
-		}
-	}
-	return false
-}
-
-func safeRolloutCanaryGateOnlySampleDeficit(gate model.AppReleaseGateResult, policy model.AppReleaseGatePolicy) bool {
-	if policy.MinCandidateRequests <= 0 {
-		return false
-	}
-	minimum := float64(policy.MinCandidateRequests)
-	sampleDeficit := releaseflow.FloatMetric(gate.Metrics, "request_count") < minimum
-	if comparison, ok := gate.Metrics["comparison"].(map[string]any); ok && releaseflow.BoolMetric(comparison, "latency_cohorts_evaluated") {
-		if cohorts, ok := comparison["latency_comparison"].(map[string]any); ok && cohorts["mode"] == "matched_latency_cohorts" {
-			// Splitting requests into comparable operations can leave too few
-			// matched samples even when the total count meets the minimum. It
-			// remains inconclusive, subject to the same later-canary-step guard;
-			// it cannot authorize the final transition to 100%.
-			sampleDeficit = sampleDeficit || releaseflow.FloatMetric(cohorts, "matched_candidate_requests") < minimum
-		}
-	}
-	if !sampleDeficit {
-		return false
-	}
-	if len(gate.Failures) == 0 {
-		return false
-	}
-	for _, failure := range gate.Failures {
-		if (strings.HasPrefix(failure, "release request count ") || strings.HasPrefix(failure, "matched latency cohort request count ")) && strings.Contains(failure, "below minimum") {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func (s *Service) sleepSafeRolloutObservation(ctx context.Context, delay time.Duration) error {

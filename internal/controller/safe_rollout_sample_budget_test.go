@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fugue/internal/model"
+	"fugue/internal/releaseflow"
 	"fugue/internal/testkit"
 	"testing"
 )
@@ -16,35 +18,47 @@ func TestCanarySmallSampleRemainsInconclusiveUnlessAbsoluteGateFails(t *testing.
 		}
 		svc := &Service{releaseGateMetricsQuerier: releaseMetricsByIDQuerier{metrics: map[string]map[string]any{"candidate": candidate, "stable": {"request_count": 200, "status_2xx_rate": .85, "has_status_class_counts": true}}}}
 		state := &safeRolloutState{Candidate: model.AppRelease{ID: "candidate"}, StableRelease: model.AppRelease{ID: "stable"}}
-		gate := svc.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
-		testkit.Requiref(t, !(gate.Status != model.AppReleaseGateStatusFail || safeRolloutCanaryGateOnlySampleDeficit(gate, policy) == hardFailure), "hardFailure=%v: wrong canary classification: %+v", hardFailure, gate)
+		assessment := svc.releaseGateEvaluator().EvaluateCanary(context.Background(), state.CandidateApp.ID, state.Candidate, state.StableRelease.ID, policy)
+		gate := assessment.Gate
+		testkit.Equal(t, gate.Status, model.AppReleaseGateStatusFail, "initial sample must not pass")
+		testkit.Equal(t, assessment.MayCollectMoreSamples([]int{25, 50, 100}, 0), !hardFailure, "only an isolated sample deficit may advance")
 	}
 }
 
 func TestMatchedSampleDeficitNeverBypassesFailuresOrFinalPromotion(t *testing.T) {
-	policy := model.AppReleaseGatePolicy{MinCandidateRequests: 20}
-	for _, scenario := range []string{"deficit", "absolute_error", "relative_error", "stable_missing", "query_failure", "no_verified_cohorts", "enough_samples"} {
+	policy := model.AppReleaseGatePolicy{MinCandidateRequests: 20, Max5xxRate: 0.2}
+	for _, scenario := range []string{"deficit", "absolute_error", "relative_error", "stable_missing", "query_failure", "enough_samples"} {
 		t.Run(scenario, func(t *testing.T) {
-			cohorts := map[string]any{"mode": "matched_latency_cohorts", "matched_candidate_requests": 0.0}
-			comparison := map[string]any{"latency_cohorts_evaluated": true, "latency_comparison": cohorts}
-			gate := model.AppReleaseGateResult{Status: model.AppReleaseGateStatusFail, Metrics: map[string]any{"request_count": 35.0, "comparison": comparison}, Failures: []string{"matched latency cohort request count 0 is below minimum 20"}}
+			candidate := map[string]any{"request_count": 35.}
+			stable := map[string]any{"request_count": 50.}
+			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{"new": candidate, "old": stable}}}
 			switch scenario {
 			case "absolute_error":
-				gate.Failures = append(gate.Failures, "5xx rate 0.1000 exceeds 0.0100")
+				candidate["error_5xx_rate"] = 0.3
 			case "relative_error":
-				gate.Failures = append(gate.Failures, "candidate p95 ttfb is worse than stable in cohort POST /events")
+				candidate["error_5xx_rate"] = 0.1
 			case "stable_missing":
-				gate.Failures = append(gate.Failures, "stable baseline request count 0 is below minimum 1 for comparative release gate")
+				stable["request_count"] = 0.
 			case "query_failure":
-				gate.Failures = append(gate.Failures, "comparative latency cohorts unavailable")
-			case "no_verified_cohorts":
-				comparison["latency_cohorts_evaluated"] = false
+				q.err = errors.New("matched latency cohort request count 0 is below minimum 20")
 			case "enough_samples":
-				cohorts["matched_candidate_requests"] = 20.0
+				q.cohorts = []releaseflow.ReleaseGateLatencyCohort{{ReleaseID: "new", Requests: 35}, {ReleaseID: "old", Requests: 50}}
 			}
-			inconclusive := safeRolloutCanaryGateOnlySampleDeficit(gate, policy)
-			testkit.Requiref(t, inconclusive == (scenario == "deficit"), "incorrect sample classification: %+v", gate)
-			testkit.Require(t, !(inconclusive && (!safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 2) || safeRolloutHasLaterCanaryStep([]int{1, 5, 25, 50, 100}, 3))), "sample deficit must allow 25->50, never 50->100")
+			e := releaseflow.ReleaseGateEvaluator{MetricsQuerier: q}
+			check := e.EvaluateCanary(context.Background(), "app", model.AppRelease{ID: "new"}, "old", policy)
+			if (check.Gate.Status == model.AppReleaseGateStatusPass) != (scenario == "enough_samples") {
+				t.Fatalf("unexpected gate status: %+v", check.Gate)
+			}
+			for i := range check.Gate.Failures {
+				check.Gate.Failures[i] = "诊断信息已翻译"
+			}
+			steps := []int{25, 50, 100}
+			if check.MayCollectMoreSamples(steps, 0) != (scenario == "deficit") {
+				t.Fatalf("incorrect decision after diagnostic change: %+v", check.Gate)
+			}
+			if check.MayCollectMoreSamples(steps, 1) || check.MayCollectMoreSamples(steps, 2) {
+				t.Fatal("a sample deficit must never permit a transition to 100%")
+			}
 		})
 	}
 }

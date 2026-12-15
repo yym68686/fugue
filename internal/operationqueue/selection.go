@@ -2,16 +2,16 @@ package operationqueue
 
 import (
 	"fmt"
-
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/policy"
 )
 
-func pendingDeployAppIDsForLane(ops []model.Operation, lane Lane) map[string]struct{} {
-	appIDs := make(map[string]struct{})
+func pendingDeployments(ops []model.Operation, lane Lane) map[string][]model.Operation {
+	byApp := make(map[string][]model.Operation)
 	for _, op := range ops {
 		if op.Status != model.OperationStatusPending {
 			continue
@@ -23,9 +23,9 @@ func pendingDeployAppIDsForLane(ops []model.Operation, lane Lane) map[string]str
 		if appID == "" {
 			continue
 		}
-		appIDs[appID] = struct{}{}
+		byApp[appID] = append(byApp[appID], op)
 	}
-	return appIDs
+	return byApp
 }
 
 func mergePendingOperationApps(directApps, projectApps []model.App) []model.App {
@@ -52,29 +52,34 @@ func mergePendingOperationApps(directApps, projectApps []model.App) []model.App 
 }
 
 func loadAppsForPendingOperationClaim(repo Repository, activeOps []model.Operation, lane Lane) ([]model.App, error) {
-	deployAppIDs := pendingDeployAppIDsForLane(activeOps, lane)
-	if len(deployAppIDs) == 0 {
+	deployments := pendingDeployments(activeOps, lane)
+	if len(deployments) == 0 {
 		return nil, nil
 	}
 
-	directApps, err := repo.ListAppsMetadataByIDs(sortedStringKeys(deployAppIDs))
+	directApps, err := repo.ListAppsMetadataByIDs(slices.Sorted(maps.Keys(deployments)))
 	if err != nil {
 		return nil, fmt.Errorf("list pending deploy apps: %w", err)
 	}
 
-	return WithDependencyApps(repo, activeOps, lane, directApps)
+	return withDeploymentDependencies(repo, deployments, directApps)
 }
 
 // WithDependencyApps expands the pending deployments in the selected lane.
 // Direct metadata is already scoped by the caller. Keep the same ordering
 // when an app is present both directly and through a project lookup.
-func WithDependencyApps(repo interface {
+func WithDependencyApps(repo projectReader, activeOps []model.Operation, lane Lane, apps []model.App) ([]model.App, error) {
+	return withDeploymentDependencies(repo, pendingDeployments(activeOps, lane), apps)
+}
+
+type projectReader interface {
 	ListAppsMetadataByProjectIDs([]string) ([]model.App, error)
-}, activeOps []model.Operation, lane Lane, apps []model.App) ([]model.App, error) {
-	ids := pendingDeployAppIDsForLane(activeOps, lane)
+}
+
+func withDeploymentDependencies(repo projectReader, deployments map[string][]model.Operation, apps []model.App) ([]model.App, error) {
 	var directApps, other []model.App
 	for _, app := range apps {
-		if _, ok := ids[app.ID]; ok {
+		if _, ok := deployments[app.ID]; ok {
 			directApps = append(directApps, app)
 		} else {
 			other = append(other, app)
@@ -86,31 +91,20 @@ func WithDependencyApps(repo interface {
 		if projectID == "" {
 			continue
 		}
-		projectIDs[projectID] = struct{}{}
+		for _, op := range deployments[app.ID] {
+			if policy.NeedsProject(op, app) {
+				projectIDs[projectID] = struct{}{}
+				break
+			}
+		}
 	}
 	if len(projectIDs) == 0 {
 		return apps, nil
 	}
 
-	projectApps, err := repo.ListAppsMetadataByProjectIDs(sortedStringKeys(projectIDs))
+	projectApps, err := repo.ListAppsMetadataByProjectIDs(slices.Sorted(maps.Keys(projectIDs)))
 	if err != nil {
 		return nil, fmt.Errorf("list pending deploy project apps: %w", err)
 	}
 	return mergePendingOperationApps(directApps, append(projectApps, other...)), nil
-}
-
-func sortedStringKeys(values map[string]struct{}) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(values))
-	for value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed == "" {
-			continue
-		}
-		out = append(out, trimmed)
-	}
-	sort.Strings(out)
-	return out
 }

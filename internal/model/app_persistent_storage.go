@@ -84,6 +84,53 @@ func AppUsesExclusiveStorageWriter(spec AppSpec) bool {
 	return spec.PersistentStorage != nil && spec.PersistentStorage.WriterPolicy == AppStorageWriterPolicyExclusive
 }
 
+// StorageOverlap describes the topology the declared volumes can support.
+// It never authorizes capacity or substitutes for live attachment and fencing
+// checks. In particular, a same-node mount cannot allow an extra replica.
+type StorageOverlap uint8
+
+const (
+	NoStorageOverlap StorageOverlap = iota
+	SameNodeStorageOverlap
+	ConcurrentStorage
+)
+
+func AppStorageOverlap(spec AppSpec) StorageOverlap {
+	if AppUsesExclusiveStorageWriter(spec) {
+		return NoStorageOverlap
+	}
+	if spec.Workspace != nil {
+		if AppWorkspaceSpecSupportsSameNodeOnlineRollout(spec.Workspace) {
+			return SameNodeStorageOverlap
+		}
+		return NoStorageOverlap
+	}
+	if spec.PersistentStorage == nil || AppPersistentStorageSpecUsesSharedProjectRWX(spec.PersistentStorage) {
+		return ConcurrentStorage
+	}
+	if AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec.PersistentStorage) {
+		return SameNodeStorageOverlap
+	}
+	return NoStorageOverlap
+}
+
+// OnlineRolloutPlacement applies only to a running service. An explicit
+// rollout intent is checked separately when validating a concrete operation.
+func OnlineRolloutPlacement(spec AppSpec) StorageOverlap {
+	if !AppZeroDowntimeRequired(spec) {
+		return NoStorageOverlap
+	}
+	return AppStorageOverlap(spec)
+}
+
+func AppHasOnlineRolloutIntent(spec AppSpec) bool {
+	return IsOnlineRolloutIntent(spec.RolloutIntent) && OnlineRolloutPlacement(spec) != NoStorageOverlap
+}
+
+func AppRolloutNeedsCurrentNode(spec AppSpec) bool {
+	return IsOnlineRolloutIntent(spec.RolloutIntent) && OnlineRolloutPlacement(spec) == SameNodeStorageOverlap
+}
+
 // AppAutomaticResizeRequiresInPlace prevents unscheduled Pod replacement when
 // the mounted storage has no explicit, supported overlap policy.
 func AppAutomaticResizeRequiresInPlace(spec AppSpec) bool {

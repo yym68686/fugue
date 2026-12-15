@@ -99,15 +99,16 @@ func TestSafeRolloutMatchedLatencyRetainsAbsoluteErrorsAndEvidenceFailures(t *te
 			}
 			s := &Service{releaseGateMetricsQuerier: q}
 			state := &safeRolloutState{CandidateApp: model.App{ID: "app"}, Candidate: model.AppRelease{ID: "new", Role: model.AppReleaseRoleCandidate}, StableRelease: model.AppRelease{ID: "old", Role: model.AppReleaseRoleStable}}
-			gate := s.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
+			assessment := s.releaseGateEvaluator().EvaluateCanary(context.Background(), state.CandidateApp.ID, state.Candidate, state.StableRelease.ID, policy)
+			gate := assessment.Gate
 			testkit.Requiref(t, !(q.calls != 1 || q.rawCalls != 2), "wrong evidence queries: %+v", q)
 			if wantFailure == "" {
 				testkit.Requiref(t, gate.Status == model.AppReleaseGateStatusPass, "traffic-mix false regression: %+v", gate)
 			} else if gate.Status != model.AppReleaseGateStatusFail || !strings.Contains(strings.Join(gate.Failures, ";"), wantFailure) {
 				t.Fatalf("missing failure %s: %+v", wantFailure, gate)
 			}
-			testkit.Require(t, !(scenario == "candidate_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy)), "low-weight sample deficit cannot use existing bounded next step", gate)
-			testkit.Require(t, !(scenario == "matched_sample_deficit" && !safeRolloutCanaryGateOnlySampleDeficit(gate, policy)), "matched sample deficit cannot use an existing later canary step", gate)
+			testkit.Require(t, !(scenario == "candidate_sample_deficit" && !assessment.MayCollectMoreSamples([]int{25, 50, 100}, 0)), "low-weight sample deficit cannot use existing bounded next step", gate)
+			testkit.Require(t, !(scenario == "matched_sample_deficit" && !assessment.MayCollectMoreSamples([]int{25, 50, 100}, 0)), "matched sample deficit cannot use an existing later canary step", gate)
 		})
 	}
 }

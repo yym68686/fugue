@@ -17,37 +17,9 @@ import (
 )
 
 const (
-	managedAppEvictedPodRetention        = 24 * time.Hour
-	managedAppEvictedPodBatchLimit       = 8
-	managedAppSchedulingBlockGracePeriod = 30 * time.Second
+	managedAppEvictedPodRetention  = 24 * time.Hour
+	managedAppEvictedPodBatchLimit = 8
 )
-
-type rolloutSchedulingBlockTracker struct {
-	firstObservedAt time.Time
-}
-
-func (tracker *rolloutSchedulingBlockTracker) observe(now time.Time, message string) error {
-	message = strings.TrimSpace(message)
-	if message == "" {
-		tracker.firstObservedAt = time.Time{}
-		return nil
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	if tracker.firstObservedAt.IsZero() || now.Before(tracker.firstObservedAt) {
-		tracker.firstObservedAt = now
-		return nil
-	}
-	if now.Sub(tracker.firstObservedAt) < managedAppSchedulingBlockGracePeriod {
-		return nil
-	}
-	return fmt.Errorf(
-		"rollout scheduling blocked for %s: %s",
-		managedAppSchedulingBlockGracePeriod,
-		message,
-	)
-}
 
 func (s *Service) rolloutObservationTime() time.Time {
 	if s != nil && s.now != nil {
@@ -159,8 +131,7 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 	}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	lastMessage := ""
-	schedulingBlock := rolloutSchedulingBlockTracker{}
-	volumeBlock := rolloutVolumeBlockTracker{}
+	var waits rolloutPodWaits
 	startup := candidateStartupObservation{}
 	waitForNextSignal := func(targets []kubeWatchTarget) error {
 		if err := client.waitForAnyObjectEvent(waitCtx, targets, interval); err != nil {
@@ -186,8 +157,7 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 			return err
 		}
 		watchTargets := rolloutWatchTargets(namespace, expectedName, deployment, found)
-		blockingMessage := ""
-		volumePod, volumeMessage := "", ""
+		var observed []kubePod
 		if found && app.Spec.Replicas > 0 && deploymentTargetsExpectedRollout(deployment, expectedReleaseKey, expectedImage) {
 			podSnapshot, err := client.listPodSnapshotBySelector(waitCtx, namespace, managedAppRevisionPodLabelSelector(app, revision))
 			pods := podSnapshot.Items
@@ -202,7 +172,7 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 				ready = ready && candidateStartupPodsReady(pods, deployment, app.Spec.Replicas)
 			}
 			if len(pods) > 0 {
-				volumePod, volumeMessage = deploymentVolumeBlockMessage(waitCtx, client, namespace, pods, deployment, s.rolloutObservationTime())
+				observed = pods
 				failureMessage, err := s.candidateStartupFailureMessage(waitCtx, app, operationID, deployment, pods, &startup)
 				if err != nil {
 					return err
@@ -214,20 +184,14 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 					}
 					return &rolloutFailure{phase: "pod_failure", cause: fmt.Errorf("candidate revision %s/%s rollout failed: %s", namespace, expectedName, failureMessage)}
 				}
-				if blockingMessage = deploymentTemplatePodSchedulingBlockMessage(pods, deployment); blockingMessage != "" {
-					message = blockingMessage
-				}
 			}
 		}
-		if err := volumeBlock.observe(s.rolloutObservationTime(), volumePod, volumeMessage); err != nil {
-			s.captureKubernetesEventsEvidence(waitCtx, client, app, operationID, namespace, "Pod", volumeBlock.podName)
-			return &rolloutFailure{phase: "pod_failure", cause: err}
+		block, err := s.observeRolloutPodBlocks(waitCtx, client, app, operationID, deployment, observed, &waits)
+		if err != nil {
+			return fmt.Errorf("candidate revision %s/%s rollout failed: %w", namespace, expectedName, err)
 		}
-		if volumeMessage != "" {
-			message = volumeMessage
-		}
-		if err := schedulingBlock.observe(s.rolloutObservationTime(), blockingMessage); err != nil {
-			return &rolloutFailure{phase: "scheduling_blocked", cause: fmt.Errorf("candidate revision %s/%s rollout failed: %w", namespace, expectedName, err)}
+		if block.kind != "" {
+			ready, message = false, block.detail
 		}
 		if ready {
 			return nil
@@ -281,8 +245,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 		return &rolloutFailure{phase: "backing_service_wait", cause: fmt.Errorf("resolve backing service rollout targets for %s/%s: %w", namespace, name, err)}
 	}
 	lastMessage := ""
-	schedulingBlock := rolloutSchedulingBlockTracker{}
-	volumeBlock := rolloutVolumeBlockTracker{}
+	var waits rolloutPodWaits
 	waitForNextSignal := func(targets []kubeWatchTarget) error {
 		if err := client.waitForAnyObjectEvent(waitCtx, targets, interval); err != nil {
 			if lastMessage != "" {
@@ -315,7 +278,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 				message = schedulingMessage
 			}
 		}
-		if ready && expectedDeploymentFound && appUsesOnlineDurableRolloutIntent(app) {
+		if ready && expectedDeploymentFound && model.AppRolloutNeedsCurrentNode(app.Spec) {
 			if policyReady, policyMessage := deploymentRolloutPolicyReady(deployment, found, expectedDeployment); !policyReady {
 				ready = false
 				message = policyMessage
@@ -328,9 +291,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 		}
 		watchTargets = append(watchTargets, managedAppRolloutWatchTargets(namespace, managedAppName, managed, foundManagedApp)...)
 		managedReady, managedMessage := managedAppRuntimeSchedulingReady(managed, foundManagedApp, app, scheduling, expectedManagedAppSpecHash)
-		blockingMessage := ""
-		volumePod, volumeMessage := "", ""
-		var scaledPods []kubePod
+		var currentSnapshot kubePodList
 		if found && app.Spec.Replicas > 0 && deploymentTargetsExpectedRollout(deployment, expectedReleaseKey, expectedImage) {
 			podSnapshot, err := client.listPodSnapshotBySelector(waitCtx, namespace, managedAppPodLabelSelector(app))
 			pods := podSnapshot.Items
@@ -344,16 +305,13 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 				watchTargets = append(watchTargets, managedAppPodRolloutWatchTargets(namespace, app, podSnapshot.Metadata.ResourceVersion)...)
 			}
 			if len(pods) > 0 {
-				volumePod, volumeMessage = deploymentVolumeBlockMessage(waitCtx, client, namespace, pods, deployment, s.rolloutObservationTime())
+				currentSnapshot = podSnapshot
 				if failureMessage := deploymentTemplatePodFailureMessage(pods, deployment); failureMessage != "" {
 					primaryEvidenceID := s.captureDeploymentRolloutFailureEvidence(waitCtx, client, app, operationID, namespace, deployment, pods, failureMessage)
 					if strings.TrimSpace(primaryEvidenceID) != "" {
 						failureMessage = fmt.Sprintf("%s (primary_evidence_id=%s)", failureMessage, primaryEvidenceID)
 					}
 					return &rolloutFailure{phase: "pod_failure", cause: fmt.Errorf("managed app %s/%s rollout failed: %s", namespace, managedAppName, failureMessage)}
-				}
-				if blockingMessage = deploymentTemplatePodSchedulingBlockMessage(pods, deployment); blockingMessage != "" {
-					message = blockingMessage
 				}
 				if len(restore) > 0 && foundManagedApp && expectedManagedAppSpecHash != "" && runtime.ManagedAppSpecHash(managed.Spec) == expectedManagedAppSpecHash {
 					changed, restoreErr := s.restoreScaleResources(waitCtx, client, op, app, deployment, pods, restore, scheduling)
@@ -364,26 +322,22 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 					case restoreErr != nil:
 						return fmt.Errorf("restore scaled app resources: %w", restoreErr)
 					case changed:
+						waits = nil
 						continue
-					default:
-						scaledPods = pods
 					}
-				}
-				if handoff, _ := ctx.Value(rolloutCapacityHandoffKey{}).(*rolloutCapacityHandoff); ready && handoff != nil && !handoff.done &&
-					expectedReleaseKey != "" && expectedImage != "" && blockingMessage == "" && volumeMessage == "" {
-					handoff.try(waitCtx, client, namespace, deployment, podSnapshot)
 				}
 			}
 		}
-		if err := volumeBlock.observe(s.rolloutObservationTime(), volumePod, volumeMessage); err != nil {
-			s.captureKubernetesEventsEvidence(waitCtx, client, app, operationID, namespace, "Pod", volumeBlock.podName)
-			return &rolloutFailure{phase: "pod_failure", cause: err}
+		block, err := s.observeRolloutPodBlocks(waitCtx, client, app, operationID, deployment, currentSnapshot.Items, &waits)
+		if err != nil {
+			return fmt.Errorf("managed app %s/%s rollout failed: %w", namespace, managedAppName, err)
 		}
-		if volumeMessage != "" {
-			message = volumeMessage
+		if block.kind != "" {
+			ready, message = false, block.detail
 		}
-		if err := schedulingBlock.observe(s.rolloutObservationTime(), blockingMessage); err != nil {
-			return &rolloutFailure{phase: "scheduling_blocked", cause: fmt.Errorf("managed app %s/%s rollout failed: %w", namespace, managedAppName, err)}
+		if handoff, _ := ctx.Value(rolloutCapacityHandoffKey{}).(*rolloutCapacityHandoff); ready && handoff != nil && !handoff.done &&
+			expectedReleaseKey != "" && expectedImage != "" && len(currentSnapshot.Items) > 0 {
+			handoff.try(waitCtx, client, namespace, deployment, currentSnapshot)
 		}
 		if app.Spec.Replicas > 0 && len(backingServices) > 0 {
 			backingServicesReady, backingServiceMessage, backingServiceWatchTargets, err := s.managedBackingServicesRolloutReady(waitCtx, client, namespace, app, backingServices)
@@ -402,7 +356,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 			}
 		}
 		if ready && len(restore) > 0 {
-			ready, message = observedPodsMatchTemplate(scaledPods, app, deployment, app.Spec.Replicas)
+			ready, message = observedPodsMatchTemplate(currentSnapshot.Items, app, deployment, app.Spec.Replicas)
 		} else if ready && expectedReleaseKey != "" {
 			templatePodsReady, templatePodsMessage, err := deploymentReadyPodsMatchTemplate(waitCtx, client, namespace, app, deployment, app.Spec.Replicas)
 			if err != nil {
@@ -759,7 +713,8 @@ func managedPostgresPodFailureMessage(pods []kubePod) string {
 		}
 		active = append(active, filtered)
 	}
-	return managedAppPodFailureMessage(active, nil)
+	failure, _ := managedAppPodProblems(active, nil)
+	return failure
 }
 
 func managedBackingServiceClusterRolloutReady(clusterName string, cluster kubeCloudNativePGCluster, found bool) (bool, string) {
@@ -980,7 +935,7 @@ func managedAppEvictedPodTerminalAt(pod kubePod) (time.Time, bool) {
 	for _, condition := range pod.Status.Conditions {
 		if !strings.EqualFold(strings.TrimSpace(condition.Type), "DisruptionTarget") ||
 			!strings.EqualFold(strings.TrimSpace(condition.Status), "True") ||
-			condition.LastTransitionTime.IsZero() {
+			condition.LastTransitionTime.IsZero() || condition.LastTransitionTime.Before(pod.Metadata.CreationTimestamp) {
 			continue
 		}
 		if condition.LastTransitionTime.After(latest) {
@@ -990,16 +945,9 @@ func managedAppEvictedPodTerminalAt(pod kubePod) (time.Time, bool) {
 	if !latest.IsZero() {
 		return latest.UTC(), true
 	}
-	// Older kubelets can reject a pod under DiskPressure before emitting the
-	// DisruptionTarget condition. In that narrow shape, startTime is effectively
-	// the terminal timestamp because it is within a few seconds of creation.
-	startDelay := pod.ObservedStartTime.Sub(pod.Metadata.CreationTimestamp)
-	if pod.ObservedStartTime.IsZero() || pod.Metadata.CreationTimestamp.IsZero() ||
-		startDelay < 0 || startDelay > 10*time.Second ||
-		!strings.Contains(strings.ToLower(strings.TrimSpace(pod.Status.Message)), "diskpressure") {
-		return time.Time{}, false
-	}
-	return pod.ObservedStartTime.UTC(), true
+	// Admission or start time cannot establish how long the pod has been
+	// terminal. Leave unproven pods to normal Kubernetes garbage collection.
+	return time.Time{}, false
 }
 
 func (s *Service) cleanupStrandedPodsBySelector(ctx context.Context, client *kubeClient, namespace, selector, resourceLabel string) error {
@@ -1464,16 +1412,15 @@ func deploymentTemplatePodFailureMessage(pods []kubePod, deployment kubeDeployme
 	return ""
 }
 
-func deploymentTemplatePodSchedulingBlockMessage(pods []kubePod, deployment kubeDeployment) string {
-	for _, pod := range pods {
-		if !podHasDeploymentTemplateIdentity(pod, deployment) {
-			continue
-		}
-		if summary := summarizeManagedAppPodSchedulingBlock(pod); summary != "" {
-			return summary
-		}
+func (s *Service) observeRolloutPodBlocks(ctx context.Context, client *kubeClient, app model.App, operationID string, deployment kubeDeployment, pods []kubePod, waits *rolloutPodWaits) (podBlock, error) {
+	namespace := runtime.NamespaceForTenant(app.TenantID)
+	now := s.rolloutObservationTime()
+	blocks := deploymentPodBlocks(ctx, client, namespace, pods, deployment, now)
+	block, err := waits.observe(now, blocks)
+	if err != nil && block.kind == volumeBlock {
+		s.captureKubernetesEventsEvidence(ctx, client, app, operationID, namespace, "Pod", block.name)
 	}
-	return ""
+	return block, err
 }
 
 func podHasDeploymentTemplateIdentity(pod kubePod, deployment kubeDeployment) bool {

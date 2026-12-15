@@ -304,7 +304,7 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 			managedSnapshot := app
 			var useStoredBaseline bool
 			app, useStoredBaseline = selectManagedAppDesiredApp(managedSnapshot, storedApp, false)
-			if useStoredBaseline && appHasOnlineRolloutIntent(managedSnapshot) {
+			if useStoredBaseline && model.AppHasOnlineRolloutIntent(managedSnapshot.Spec) {
 				s.recordManagedAppOnlineRolloutSnapshotRejected(ctx, managedSnapshot, storedApp)
 			}
 			syncStoredManagedAppSnapshot = useStoredBaseline
@@ -847,7 +847,7 @@ func (s *Service) preserveManagedAppServingDeploymentTemplate(
 		!managedDeploymentAuxiliaryTemplateChanged(live, expected) {
 		return objects
 	}
-	if (appHasOnlineRolloutIntent(app) || model.AppZeroDowntimeEnabled(app.Spec)) &&
+	if (model.AppHasOnlineRolloutIntent(app.Spec) || model.AppZeroDowntimeEnabled(app.Spec)) &&
 		!managedDeploymentDrainAgentImageOnlyChanged(live, expected) {
 		return objects
 	}
@@ -995,7 +995,7 @@ func managedAppCloudNativePGApplyContext(ctx context.Context, app model.App, for
 	if forceWrite || forceExistingCloudNativePGWrites(ctx) {
 		return withoutSkipExistingCloudNativePGWrites(ctx)
 	}
-	if appHasOnlineRolloutIntent(app) {
+	if model.AppHasOnlineRolloutIntent(app.Spec) {
 		return withSkipExistingCloudNativePGWrites(ctx)
 	}
 	return ctx
@@ -1135,7 +1135,7 @@ func compareRolloutInputs(path string, left, right any) rolloutComparison {
 }
 
 func compareManagedRolloutSnapshot(snapshot, stored model.App) rolloutComparison {
-	if !appHasOnlineRolloutIntent(snapshot) && snapshot.Spec.StorageUnmountOperationID == "" {
+	if !model.AppHasOnlineRolloutIntent(snapshot.Spec) && snapshot.Spec.StorageUnmountOperationID == "" {
 		return rolloutComparison{path: "Spec.RolloutIntent"}
 	}
 	snapshot.Spec = rolloutWorkloadSpec(snapshot)
@@ -1974,14 +1974,13 @@ func buildManagedAppStatus(managed runtime.ManagedAppObject, app model.App, depl
 		}
 	}
 	if allowPodFailure {
-		podFailureMessage = managedAppPodFailureMessage(pods, podFailureCutoff)
-		podSchedulingBlockMessage = managedAppPodSchedulingBlockMessage(pods, podFailureCutoff)
+		podFailureMessage, podSchedulingBlockMessage = managedAppPodProblems(pods, podFailureCutoff)
 	} else if deployment.Status.Replicas == 0 {
 		// A stale pending-release marker must not hide a live failure when the
 		// Deployment has no registered replicas. This is the fail-closed
 		// recovery path for long-lived CrashLoopBackOff pods left behind by a
 		// failed rollout; the old cutoff remains in force for healthy replicas.
-		podFailureMessage = managedAppPodFailureMessage(pods, nil)
+		podFailureMessage, _ = managedAppPodProblems(pods, nil)
 	}
 
 	switch {
@@ -2257,7 +2256,7 @@ func parseManagedAppStatusTimestamp(raw string) *time.Time {
 	return &parsed
 }
 
-func managedAppPodFailureMessage(pods []kubePod, notBefore *time.Time) string {
+func managedAppPodProblems(pods []kubePod, notBefore *time.Time) (failure, waiting string) {
 	for _, pod := range pods {
 		if notBefore != nil && pod.Metadata.CreationTimestamp.Before(notBefore.UTC().Add(-5*time.Second)) {
 			continue
@@ -2266,53 +2265,29 @@ func managedAppPodFailureMessage(pods []kubePod, notBefore *time.Time) string {
 			continue
 		}
 		if summary := summarizeManagedAppPodFailure(pod); summary != "" {
-			return summary
+			return summary, ""
+		}
+		if waiting == "" {
+			if block, ok := podSchedulingBlock(pod); ok {
+				waiting = block.detail
+			}
 		}
 	}
-	return ""
+	return "", waiting
 }
 
-func managedAppPodSchedulingBlockMessage(pods []kubePod, notBefore *time.Time) string {
-	for _, pod := range pods {
-		if notBefore != nil && pod.Metadata.CreationTimestamp.Before(notBefore.UTC().Add(-5*time.Second)) {
-			continue
-		}
-		if strings.TrimSpace(pod.Metadata.DeletionTimestamp) != "" {
-			continue
-		}
-		if summary := summarizeManagedAppPodSchedulingBlock(pod); summary != "" {
-			return summary
-		}
-	}
-	return ""
-}
-
-func summarizeManagedAppPodSchedulingBlock(pod kubePod) string {
+func podSummarySubject(pod kubePod) string {
 	prefix := "pod " + strings.TrimSpace(pod.Metadata.Name)
 	if node := strings.TrimSpace(pod.Spec.NodeName); node != "" {
 		prefix += " on node " + node
 	}
-	for _, condition := range pod.Status.Conditions {
-		if !strings.EqualFold(strings.TrimSpace(condition.Type), "PodScheduled") ||
-			!strings.EqualFold(strings.TrimSpace(condition.Status), "False") ||
-			!strings.EqualFold(strings.TrimSpace(condition.Reason), "Unschedulable") {
-			continue
-		}
-		return summarizeManagedAppProgressLine(prefix, strings.TrimSpace(condition.Reason), strings.TrimSpace(condition.Message))
-	}
-	return ""
+	return prefix
 }
 
 func summarizeManagedAppPodFailure(pod kubePod) string {
-	prefix := "pod " + strings.TrimSpace(pod.Metadata.Name)
-	if node := strings.TrimSpace(pod.Spec.NodeName); node != "" {
-		prefix += " on node " + node
-	}
+	prefix := podSummarySubject(pod)
 	if reason := strings.TrimSpace(pod.Status.Reason); isFailingManagedAppPodReason(reason) {
 		return summarizeManagedAppFailureLine(prefix, reason, strings.TrimSpace(pod.Status.Message))
-	}
-	if summary := summarizeManagedAppPodConditionFailure(prefix, pod.Status.Conditions); summary != "" {
-		return summary
 	}
 
 	for _, status := range pod.Status.InitContainerStatuses {
@@ -2442,54 +2417,6 @@ func isFailingManagedAppPodReason(reason string) bool {
 	default:
 		return false
 	}
-}
-
-func summarizeManagedAppPodConditionFailure(prefix string, conditions []kubePodCondition) string {
-	for _, condition := range conditions {
-		if !isFailingManagedAppPodCondition(condition) {
-			continue
-		}
-		reason := strings.TrimSpace(condition.Reason)
-		if reason == "" {
-			reason = strings.TrimSpace(condition.Type)
-		}
-		return summarizeManagedAppFailureLine(prefix, reason, strings.TrimSpace(condition.Message))
-	}
-	return ""
-}
-
-func isFailingManagedAppPodCondition(condition kubePodCondition) bool {
-	if !strings.EqualFold(strings.TrimSpace(condition.Status), "False") {
-		return false
-	}
-	reason := strings.ToLower(strings.TrimSpace(condition.Reason))
-	if !strings.EqualFold(strings.TrimSpace(condition.Type), "PodScheduled") {
-		return false
-	}
-	// FailedScheduling is often temporary while the scheduler waits for capacity.
-	if reason == "unschedulable" {
-		return false
-	}
-	message := strings.ToLower(strings.TrimSpace(condition.Message))
-	if message == "" {
-		return false
-	}
-	for _, marker := range []string{
-		"volume node affinity conflict",
-		"unbound immediate persistentvolumeclaims",
-		"persistentvolumeclaim",
-		"disk-pressure",
-		"didn't tolerate",
-		"did not tolerate",
-		"untolerated taint",
-		"had taint",
-		"node affinity",
-	} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 func isFailingManagedAppWaitingReason(reason string) bool {
@@ -2759,8 +2686,8 @@ func postgresAvailabilityMessage(deployment runtime.ManagedBackingServiceDeploym
 		if pod.Metadata.DeletionTimestamp != "" || managedPostgresPodFinished(pod) || !coldClusterOwnsPod(cluster, pod) {
 			continue
 		}
-		if reason := summarizeManagedAppPodSchedulingBlock(pod); reason != "" {
-			return reason + ". " + message
+		if block, ok := podSchedulingBlock(pod); ok {
+			return block.detail + ". " + message
 		}
 	}
 	return message

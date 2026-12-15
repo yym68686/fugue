@@ -134,6 +134,18 @@ func (s Snapshot) SupersededByDeletion(op model.Operation) bool {
 // Evaluate is shared by workers and read-only explanations. The caller selects
 // the lane and scopes visibility. Only a locked Store transition grants ownership.
 func (s Snapshot) Evaluate(op model.Operation, now time.Time) Decision {
+	if turn := s.EvaluateTurn(op, now); turn.Reason != Ready {
+		return turn
+	}
+	if app, ok := s.AppsByID[op.AppID]; ok && op.Type == model.OperationTypeDeploy {
+		return s.EvaluateDependencies(op, app, now)
+	}
+	return Decision{}
+}
+
+// EvaluateTurn needs no project metadata. Check the persisted retry deadline
+// and every lane's ownership before loading deployment dependencies.
+func (s Snapshot) EvaluateTurn(op model.Operation, now time.Time) Decision {
 	if op.Status != model.OperationStatusPending {
 		return Decision{Reason: Unknown}
 	}
@@ -149,9 +161,6 @@ func (s Snapshot) Evaluate(op model.Operation, now time.Time) Decision {
 	}
 	if turn.occupied || turn.first.ID != op.ID {
 		return Decision{Reason: AppBusy}
-	}
-	if app, ok := s.AppsByID[op.AppID]; ok && op.Type == model.OperationTypeDeploy {
-		return s.EvaluateDependencies(op, app, now)
 	}
 	return Decision{}
 }

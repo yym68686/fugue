@@ -295,22 +295,16 @@ func TestDeploymentTemplatePodFailureMessageIgnoresUnschedulableTemplatePod(t *t
 	pod.Status.Phase = "Pending"
 	pod.Status.Conditions = []kubePodCondition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "0/6 nodes are available: 1 Insufficient cpu, 5 Preemption is not helpful for scheduling."}}
 	testkit.Equal(t, deploymentTemplatePodFailureMessage([]kubePod{pod}, deployment), "", "expected unschedulable pod to wait instead of failing rollout, got")
-	if got := deploymentTemplatePodSchedulingBlockMessage([]kubePod{pod}, deployment); !strings.Contains(got, "Insufficient cpu") {
-		t.Fatalf("expected unschedulable pod scheduling message, got %q", got)
+	blocks := deploymentPodBlocks(context.Background(), nil, "tenant-demo", []kubePod{pod}, deployment, time.Now())
+	if len(blocks) != 1 || blocks[0].kind != schedulingBlock || !strings.Contains(blocks[0].detail, "Insufficient cpu") {
+		t.Fatalf("expected unschedulable pod scheduling message, got %+v", blocks)
 	}
-}
-
-func TestRolloutSchedulingBlockTrackerFailsAfterGracePeriodAndResets(t *testing.T) {
-	t.Parallel()
-	startedAt := time.Date(2026, 9, 1, 17, 0, 0, 0, time.UTC)
-	tracker := rolloutSchedulingBlockTracker{}
-	message := "pod demo-pending is unschedulable: 0/7 nodes are available: 1 Insufficient cpu"
-	mustNoErr(t, tracker.observe(startedAt, message))
-	mustNoErr(t, tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod-time.Millisecond), message))
-	err := tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod), message)
-	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "rollout scheduling blocked for 30s") || !strings.Contains(err.Error(), "Insufficient cpu")), "expected actionable scheduling timeout, got %v", err)
-	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), ""))
-	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), message))
+	pod.Status.Conditions[0].Reason = "Pending"
+	pod.Status.Conditions[0].Message = "unbound immediate PersistentVolumeClaims, node affinity conflict"
+	failure, waiting := managedAppPodProblems([]kubePod{pod}, nil)
+	if failure != "" || waiting != "" {
+		t.Fatalf("unstructured hint affected disposition: %q, %q", failure, waiting)
+	}
 }
 
 func TestRestoreFailedManagedAppRolloutUsesDurablePreviousSpec(t *testing.T) {
@@ -351,6 +345,11 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 	pendingPod := readyTemplatePod("demo-pending", deployment, kubeResourceRequirements{})
 	pendingPod.Status.Phase = "Pending"
 	pendingPod.Status.Conditions = []kubePodCondition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "0/7 nodes are available: 1 Insufficient cpu, 6 Preemption is not helpful for scheduling."}}
+	raw, err := json.Marshal(pendingPod)
+	mustNoErr(t, err)
+	var wire map[string]any
+	mustNoErr(t, json.Unmarshal(raw, &wire))
+	wire["metadata"].(map[string]any)["uid"] = "pending-uid"
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 2
@@ -363,7 +362,7 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 		case managedAppAPIPath(namespace, managedAppName):
 			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(managedApp), "encode managed app")
 		case "/api/v1/namespaces/" + namespace + "/pods":
-			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{pendingPod}}), "encode pods")
+			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []any{wire}}), "encode pods")
 		default:
 			http.NotFound(w, r)
 		}
@@ -382,7 +381,7 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 			return startedAt.Add(time.Duration(observations.Add(1)-1) * managedAppSchedulingBlockGracePeriod)
 		},
 	}
-	err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{})
+	err = svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "rollout scheduling blocked for 30s") || !strings.Contains(err.Error(), "Insufficient cpu")), "expected persistent surge scheduling failure, got %v", err)
 }
 
@@ -1336,7 +1335,7 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 	missingTerminalProof.Metadata.CreationTimestamp = now.Add(-72 * time.Hour)
 	missingTerminalProof.ObservedStartTime = missingTerminalProof.Metadata.CreationTimestamp.Add(-time.Second)
 	missingTerminalProof.Status.Message = "Pod was rejected: The node had condition: [DiskPressure]."
-	wantUID := map[string]string{"old": "uid-old", "rejected": "uid-rejected"}
+	wantUID := map[string]string{"old": "uid-old"}
 	deleted := make(map[string]bool)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete || !strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/"+namespace+"/pods/") {
@@ -1365,7 +1364,7 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 	pods := []kubePod{old, rejected, recent, nonEvicted, wrongOwner, wrongApp, missingUID, terminating, missingTerminalProof}
 	mustNoErr(t, service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods))
-	testkit.Requiref(t, !(len(deleted) != len(wantUID) || !deleted["old"] || !deleted["rejected"]), "expected only proven old evicted pods to be deleted, got %+v", deleted)
+	testkit.Requiref(t, len(deleted) == len(wantUID) && deleted["old"], "expected only proven old evicted pods to be deleted, got %+v", deleted)
 }
 
 func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *testing.T) {

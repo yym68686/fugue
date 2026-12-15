@@ -31,7 +31,8 @@ func TestModelLatencyCohortsNeverCompareDifferentOrUnknownModels(t *testing.T) {
 			case "regression":
 				rows[1].P95TTFB = 10000
 			}
-			metrics, failures, _ := ReleaseGateLatencyCohortComparison(rows, "new", "old", policy)
+			result := compareLatencyCohorts(rows, "new", "old", policy)
+			metrics, failures := result.metrics, result.findings.messages()
 			if scenario == "same_model" {
 				testkit.Require(t, !(len(failures) != 0 || FloatMetric(metrics, "matched_candidate_requests") != 40), metrics, failures)
 			} else if scenario == "regression" {

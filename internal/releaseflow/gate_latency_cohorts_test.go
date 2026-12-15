@@ -50,7 +50,8 @@ func TestLatencyCohortsSeparateTrafficMixAndPreserveRegressionChecks(t *testing.
 				cohorts = []ReleaseGateLatencyCohort{baseline[4]}
 				wantFailure = true
 			}
-			m, failures, warnings := ReleaseGateLatencyCohortComparison(cohorts, "new", "old", policy)
+			result := compareLatencyCohorts(cohorts, "new", "old", policy)
+			m, failures, warnings := result.metrics, result.findings.messages(), result.warnings
 			testkit.Requiref(t, (len(failures) > 0) == wantFailure, "unexpected failures: %v", failures)
 			testkit.Require(t, !(len(warnings) == 0 || FloatMetric(m, "unmatched_candidate_requests") < 8), "unmatched requests silently omitted", m, warnings)
 		})
@@ -59,7 +60,7 @@ func TestLatencyCohortsSeparateTrafficMixAndPreserveRegressionChecks(t *testing.
 	if failures := ReleaseGateComparisonFailures(comparison, policy); len(failures) != 1 || !strings.Contains(failures[0], "5xx") {
 		t.Fatal("cohorts bypassed error checks or repeated mixed latency", failures)
 	}
-	if failures := ReleaseGateMetricFailures(map[string]any{"request_count": 100., "p95_ttfb_ms": 61000.}, policy); !releaseflowStringsContain(failures, "p95 ttfb") {
+	if failures := metricFindings(map[string]any{"request_count": 100., "p95_ttfb_ms": 61000.}, policy).messages(); !releaseflowStringsContain(failures, "p95 ttfb") {
 		t.Fatal("absolute latency guard disappeared", failures)
 	}
 }

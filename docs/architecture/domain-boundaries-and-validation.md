@@ -300,6 +300,33 @@ and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate
 them by writer and transaction, keeping auth, fencing and billing behavior.
 
+## Application lifecycle decisions
+
+Use the operation ID, attempt start, desired revision and current physical
+identities to reconstruct a rollout. The relevant transition determines which
+owner can advance it.
+
+| Observed condition | Owner and permitted action | What changes the result |
+| --- | --- | --- |
+| A retry deadline has not arrived, another operation owns the app, or recovery holds the attempt | `operationqueue` checks the turn across all lanes before reading project dependencies. No new attempt is created. | The original deadline, a released reservation or a changed operation snapshot. The store rechecks the write under lock. |
+| A scheduled rollout cannot start | The controller tracks the scheduling or volume block by Pod UID and cause. A new Pod, recovery, missing evidence or a clock rewind resets the corresponding observation. | The same current Pod remains blocked for 30 seconds of scheduler evidence or two minutes of fresh attach or mount evidence. This fails the rollout attempt. It never authorizes a migration. |
+| Container exit, termination or node loss | The workload controller may restart within the declared lifecycle. A disconnected node leaves execution unknown. | Proven termination and valid storage ownership allow an ordinary replacement within the declared replica count. Migration or failover requires an authorized destination and the applicable fencing evidence. With no safe target, stay blocked. |
+| A candidate lacks traffic samples | `releaseflow.EvaluateCanary` owns probes, comparative gates and sample classification. Only a pure deficit may use another configured partial weight. | New samples and a passing final check. A query error, hard regression or failed probe cannot be overridden by a deficit. |
+| A promoted version is serving while the predecessor drains | The same operation resumes from its candidate and promotion receipts. Handoff checks remain separate from pre-promotion quality checks. | Fresh serving, route, health, identity and natural drain evidence. Never infer drain from elapsed time or a lost reply. |
+| Process interruption | `operationexecution.OnInterruption` distinguishes read-only observation, journal resume, eligible requeue and blocked attempts. | Verify the original identity, current policy and committed effects before continuing. Unknown ownership cannot complete an operation. |
+
+`model.AppStorageOverlap` describes declared storage capability. The renderer
+uses it for the same policy the controller checks at admission. The controller
+still checks actual claims, node placement, access modes and attachments. A
+same-node overlap does not allow an additional running replica beyond the
+authorized rollout policy. Neither an attempted operation nor a queue record
+establishes billable consumption.
+
+Run the queue, storage and sample checks locally with
+`go test ./internal/operationqueue/... ./internal/model ./internal/releaseflow`.
+The PostgreSQL suite also covers recovery after promotion and the transition
+from an inconclusive partial weight to the final gate.
+
 ## Shadow Go verification
 
 `make prepush-shadow` reports the proposed Go test/build scope for the working

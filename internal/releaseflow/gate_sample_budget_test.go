@@ -14,7 +14,7 @@ func TestComparisonDefersBelowConfiguredSampleFloor(t *testing.T) {
 	if got := ReleaseGateComparisonFailures(comparison, policy); len(got) != 0 {
 		t.Fatalf("undersampled ratios classified as regressions: %v", got)
 	}
-	if got := ReleaseGateMetricFailures(candidate, policy); len(got) != 1 || !releaseflowStringsContain(got, "request count 3 is below minimum 20") {
+	if got := metricFindings(candidate, policy).messages(); len(got) != 1 || !releaseflowStringsContain(got, "request count 3 is below minimum 20") {
 		t.Fatalf("sample deficit was not preserved: %v", got)
 	}
 	candidate["request_count"] = 20
@@ -26,7 +26,7 @@ func TestComparisonDefersBelowConfiguredSampleFloor(t *testing.T) {
 func TestSampleDeficitDoesNotSuppressAbsoluteFailures(t *testing.T) {
 	policy := model.AppReleaseGatePolicy{MinCandidateRequests: 20, Max5xxRate: .01, MaxEdgeUpstreamErrorRate: .005, MaxP95TTFBMilliseconds: 2000}
 	metrics := map[string]any{"request_count": 3, "error_5xx_rate": 1.0 / 3, "edge_upstream_error_rate": 1.0 / 3, "p95_ttfb_ms": 3000}
-	got := ReleaseGateMetricFailures(metrics, policy)
+	got := metricFindings(metrics, policy).messages()
 	for _, want := range []string{"below minimum", "5xx rate", "upstream error rate", "p95 ttfb"} {
 		testkit.Requiref(t, releaseflowStringsContain(got, want), "absolute failure %q was not preserved: %v", want, got)
 	}

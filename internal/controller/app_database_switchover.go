@@ -1760,7 +1760,7 @@ func (s *Service) waitForManagedPostgresReplicaOnRuntime(
 	defer ticker.Stop()
 
 	lastMessage := ""
-	schedulingBlockTracker := rolloutSchedulingBlockTracker{}
+	var waits rolloutPodWaits
 	for {
 		if strings.TrimSpace(operationID) != "" {
 			if err := s.ensureOperationStillActive(operationID); err != nil {
@@ -1796,13 +1796,15 @@ func (s *Service) waitForManagedPostgresReplicaOnRuntime(
 			}
 			lastMessage = fmt.Sprintf("waiting for a standby on runtime %s for cluster %s", targetRuntimeID, clusterName)
 		}
-		if found {
-			message, err := s.managedPostgresPodSchedulingBlockMessage(waitCtx, client, namespace, clusterName)
+		if !found {
+			waits = nil
+		} else {
+			block, err := s.observePostgresScheduling(waitCtx, client, namespace, clusterName, &waits)
 			if err != nil {
 				return "", fmt.Errorf("inspect managed postgres scheduling for cluster %s: %w", clusterName, err)
 			}
-			if err := schedulingBlockTracker.observe(s.rolloutObservationTime(), message); err != nil {
-				return "", err
+			if block.kind != "" {
+				lastMessage = block.detail
 			}
 		}
 
@@ -1834,7 +1836,7 @@ func (s *Service) waitForManagedPostgresReplicaOnNode(
 	defer ticker.Stop()
 
 	lastMessage := ""
-	schedulingBlockTracker := rolloutSchedulingBlockTracker{}
+	var waits rolloutPodWaits
 	for {
 		if strings.TrimSpace(operationID) != "" {
 			if err := s.ensureOperationStillActive(operationID); err != nil {
@@ -1884,13 +1886,15 @@ func (s *Service) waitForManagedPostgresReplicaOnNode(
 				lastMessage = fmt.Sprintf("waiting for a standby on node %s for cluster %s", targetNodeName, clusterName)
 			}
 		}
-		if found {
-			message, err := s.managedPostgresPodSchedulingBlockMessage(waitCtx, client, namespace, clusterName)
+		if !found {
+			waits = nil
+		} else {
+			block, err := s.observePostgresScheduling(waitCtx, client, namespace, clusterName, &waits)
 			if err != nil {
 				return "", fmt.Errorf("inspect managed postgres scheduling for cluster %s: %w", clusterName, err)
 			}
-			if err := schedulingBlockTracker.observe(s.rolloutObservationTime(), message); err != nil {
-				return "", err
+			if block.kind != "" {
+				lastMessage = block.detail
 			}
 		}
 
@@ -1905,23 +1909,21 @@ func (s *Service) waitForManagedPostgresReplicaOnNode(
 	}
 }
 
-func (s *Service) managedPostgresPodSchedulingBlockMessage(ctx context.Context, client *kubeClient, namespace, clusterName string) (string, error) {
-	if client == nil || strings.TrimSpace(clusterName) == "" {
-		return "", nil
-	}
+func (s *Service) observePostgresScheduling(ctx context.Context, client *kubeClient, namespace, clusterName string, waits *rolloutPodWaits) (podBlock, error) {
 	pods, err := client.listPodsBySelector(ctx, namespace, fmt.Sprintf(managedPostgresPodSelectorTemplate, clusterName))
 	if err != nil {
-		return "", err
+		return podBlock{}, err
 	}
+	var blocks []podBlock
 	for _, pod := range pods {
 		if managedPostgresPodFinished(pod) {
 			continue
 		}
-		if reason := summarizeManagedAppPodSchedulingBlock(pod); reason != "" {
-			return reason, nil
+		if block, ok := podSchedulingBlock(pod); ok {
+			blocks = append(blocks, block)
 		}
 	}
-	return "", nil
+	return waits.observe(s.rolloutObservationTime(), blocks)
 }
 
 func (s *Service) waitForManagedPostgresReplicationCatchup(
