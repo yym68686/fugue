@@ -21,8 +21,8 @@
   "guardian": {
     "deployment": "fugue-release-guardian",
     "proberDeployment": "fugue-release-canary-prober",
-    "source": "406d9481cdfefdcbe31586586d8ddde3faf9ec85",
-    "imageDigest": "sha256:984de1625eaeb87a06ff3bc41db64e488cdf5f61a569e7969382cfb819427092"
+    "source": "ca54927d96ac4258505eef7dc0b081bf23132d0c",
+    "imageDigest": "sha256:0a645bbac65402d49dae9d4d0816164e063e1ac36d15e0f16c5ebc2031cef608"
   },
   "expected": {
     "schema": "edge-front-group-activation/v1",
@@ -39,13 +39,13 @@
     "updated_at": "2026-12-13T22:44:13.847650318Z"
   },
   "candidate": {
-    "daemonSet": "fugue-edge-worker-us-managed-fixed-b",
-    "component": "edge-worker-us-managed-fixed-b",
-    "source": "91a50361f00c2434351cba13b28e18b305bd2376",
-    "imageDigest": "sha256:ffe7afc6f62f921f532ea436cd419f9d3bc595b34bb0a72922cd4e9bc963c1b1",
+    "daemonSet": "fugue-edge-worker-us-managed-ready-b",
+    "component": "edge-worker-us-managed-ready-b",
+    "source": "25a6daac431a28989b9a2c3354d1155c01c57bac",
+    "imageDigest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec",
     "slot": "b",
-    "bundleGeneration": "edgegroupbundle_7ce8e536b9f6ab20dcac934c3f75d84ddda3f28ba47e027581e70fc4cd55a6c0.p75442.r185",
-    "releaseDigest": "sha256:ce1670af6b60d79387e76814a6b49e39d7e57f0cdea57f259fa780d447e41d91"
+    "bundleGeneration": "edgegroupbundle_2fe6dc9e0631fe0b71fac65c1b3677a31c90c202035968aac334aff8a8c1c430.p75722.r185",
+    "releaseDigest": "sha256:f1057defc82334e7d2b9852aaef7e7e819668c23fe203e7f5f83f2cf5de7d2bd"
   },
   "probe": {
     "host": "edge-observe-canary-0731-1333.fugue.pro",
