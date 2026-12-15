@@ -393,6 +393,21 @@ def read_drain_metrics(selected):
     return values
 
 
+def require_worker_release_node(config, node):
+    # A Ready node may still be held for maintenance or recovery. Only
+    # Guardian can authorize the write after rechecking the live policy.
+    meta = node["metadata"]
+    labels = meta.get("labels", {})
+    require(meta.get("name") == config["node"] and obj_uid(node) == config["nodeUID"] and
+            labels.get("fugue.io/edge-group-id") == config["group"] and labels.get("fugue.io/role.edge") == "true",
+            "target Node does not match the declared identity")
+    require(participation.ANNOTATION not in meta.get("annotations", {}),
+            "target Node has an Edge release hold")
+    require(not meta.get("deletionTimestamp") and not node.get("spec", {}).get("unschedulable") and
+            labels.get("fugue.io/schedulable") != "false" and labels.get("fugue.io/edge-enrollment-phase") != "preparing"
+            and participation.node_ready(node), "target Node is unavailable")
+
+
 def require_drain_mode(config, selected, container):
     declared = config.get("drainMode")
     modes = [entry.get("value") for entry in container["env"] if entry["name"] == "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]
@@ -593,13 +608,9 @@ class ActiveCluster:
         cfg = self.config
         if cfg.get("evidenceProtocol"):
             pilot = front.read("get", "node", cfg["node"], "-o", "json")
-            labels = pilot["metadata"].get("labels", {})
-            require(obj_uid(pilot) == cfg["nodeUID"] and not pilot["metadata"].get("deletionTimestamp")
-                    and labels.get("fugue.io/edge-group-id") == cfg["group"] and labels.get("fugue.io/role.edge") == "true",
-                    "target Node does not match the declared identity")
         else:
             pilot = self.roster()[cfg["node"]]
-        require(participation.node_ready(pilot), "target Node is unavailable")
+        require_worker_release_node(cfg, pilot)
         public = cfg["front"]
         svc = self.read_service(dict(public, node=cfg["node"]))
         selected, bound = self.service_front(svc, cfg["node"])

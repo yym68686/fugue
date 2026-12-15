@@ -122,6 +122,16 @@ not evict running streams.
 
 ## Independent handoff with a retained Worker
 
+The handoff checks the target's release hold before qualifying the two
+listeners. An installed idle slot and a Ready node can still be on hold.
+Guardian checks the policy again under the release leases.
+
+The node journal pins both running Edge and Caddy container IDs for
+each Worker. A restart before observation is allowed if the current
+processes are ready and the declared and running Edge image digests match
+the release. A different container ID invalidates the observation, even
+when the Pod UID and image remain unchanged.
+
 An `independent_canary_v1` plan retains the previous Worker. Guardian
 checks both serving listeners before each drain observation. It projects
 the original verified cutover time once, so even a legacy Front receives

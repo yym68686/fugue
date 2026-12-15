@@ -107,6 +107,47 @@ func TestBoundedDrainRejectsAnotherIngressButNotAnUnselectedFront(t *testing.T) 
 
 func localPointer[T any](in T) *T { return &in }
 
+func TestNodeWorkerHandoffBindsTheCurrentProcessAfterEarlierRestarts(t *testing.T) {
+	ctx := context.Background()
+	a, client, journal := nodeWorkerRuntimeFixture(t)
+	pods := client.CoreV1().Pods(a.config.Namespace)
+	for _, name := range []string{"prior", "next"} {
+		pod := testkit.Must(pods.Get(ctx, name, metav1.GetOptions{}))(t)
+		for i := range pod.Status.ContainerStatuses {
+			pod.Status.ContainerStatuses[i].RestartCount = 2
+		}
+		testkit.NoErr(t, testkit.Err(pods.UpdateStatus(ctx, pod, metav1.UpdateOptions{})))
+	}
+	current, err := a.observeNodeWorkerRuntime(ctx, journal, true, true)
+	if err != nil {
+		t.Fatalf("healthy, pinned Worker processes were rejected after earlier restarts: %v", err)
+	}
+	for _, worker := range []nodeWorkerProcess{current.prior, current.next} {
+		for _, test := range []struct {
+			name   string
+			change func(*corev1.ContainerStatus)
+		}{
+			{"runtime image changed", func(s *corev1.ContainerStatus) {
+				s.ImageID = "example.test/worker@sha256:" + strings.Repeat("f", 64)
+			}},
+			{"new process after observation", func(s *corev1.ContainerStatus) {
+				s.RestartCount++
+				s.ContainerID = "containerd://replacement"
+			}},
+			{"not ready", func(s *corev1.ContainerStatus) { s.Ready = false }},
+			{"no running process", func(s *corev1.ContainerStatus) { s.State.Running = nil }},
+		} {
+			t.Run(worker.pod.Name+"/"+test.name, func(t *testing.T) {
+				pod := worker.pod.DeepCopy()
+				test.change(&pod.Status.ContainerStatuses[0])
+				testkit.NoErr(t, testkit.Err(pods.UpdateStatus(ctx, pod, metav1.UpdateOptions{})))
+				testkit.WantErr(t, testkit.Err(a.observeNodeWorkerRuntime(ctx, journal, true, true)), "accepted drift in the pinned Worker")
+				testkit.NoErr(t, testkit.Err(pods.UpdateStatus(ctx, worker.pod.DeepCopy(), metav1.UpdateOptions{})))
+			})
+		}
+	}
+}
+
 func TestIndependentRuntimeRejectsDriftInFullPublicSelectorAndPhysicalOwner(t *testing.T) {
 	ctx := context.Background()
 	test := func(t *testing.T, mutate func(*fake.Clientset, nodeWorkerRuntime) error) {

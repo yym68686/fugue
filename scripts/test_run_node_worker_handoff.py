@@ -456,6 +456,22 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_healthy_but_held_target_does_not_start_independent_qualification(self):
+        cfg = independent_declaration()
+        cfg["guardian"]["proberDeployment"] = "independent-prober"
+        cluster = driver.ActiveCluster(driver.validate(cfg))
+        node = {"metadata": {"name": cfg["node"], "uid": cfg["nodeUID"],
+                             "labels": {"fugue.io/edge-group-id": cfg["group"], "fugue.io/role.edge": "true"}},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+        with patch.object(driver.front, "read", return_value=node), patch.object(cluster, "read_service") as read_service:
+            for hold in ('{"reason":"maintenance"}', "invalid", ""):
+                node["metadata"]["annotations"] = {driver.participation.ANNOTATION: hold}
+                with self.subTest(hold=hold), self.assertRaisesRegex(ValueError, "release hold"):
+                    cluster.exact_actors()
+            read_service.assert_not_called()
+        del node["metadata"]["annotations"]
+        driver.require_worker_release_node(cfg, node)
+
     def test_independent_qualification_before_claim(self):
         config = independent_declaration()
         config['guardian']['proberDeployment'] = 'independent-prober'

@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"reflect"
 	"strconv"
-	"strings"
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model/edgecohort"
@@ -494,26 +493,31 @@ func observeNodeWorkerProcess(pods []corev1.Pod, front corev1.Pod, wantedUID str
 		repairHostActivationMount(*owner, "edge", false) != repairHostActivationMount(front, "edge-front", true) {
 		return out, errors.New("host listener does not belong to the exact Worker release and activation mount")
 	}
+	// The journal pins the current Edge and Caddy container IDs. Historical
+	// restarts precede that observation and do not change the image digest.
+	edge, err := readyRepairContainer(*owner, front.Namespace, "edge")
+	if err != nil {
+		return out, err
+	}
 	var declared string
 	for _, c := range owner.Spec.Containers {
-		if c.Name == "edge" && strings.HasSuffix(c.Image, "@"+pin.WorkerImageDigest) {
-			declared = c.Image
+		if c.Name == "edge" {
+			declared = imageDigest(c.Image)
 		}
 	}
-	if declared == "" || containerRuntimeDigest(*owner, "edge") != pin.WorkerImageDigest {
+	if declared == "" || declared != pin.WorkerImageDigest || imageDigest(edge.ImageID) != declared {
 		return out, errors.New("declared and actual Worker image digests must match the release")
 	}
-	e, err := repairPodProcess(*owner, front.Namespace, "edge")
-	c, caddyErr := repairPodProcess(*owner, front.Namespace, "caddy")
-	if err != nil || caddyErr != nil {
-		return out, errors.Join(err, caddyErr)
+	caddyID, err := repairPodProcess(*owner, front.Namespace, "caddy")
+	if err != nil {
+		return out, err
 	}
 	ip, err := netip.ParseAddr(owner.Status.PodIP)
 	if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" || ip == host.Unmap() || owner.Spec.HostNetwork {
 		return out, errors.New("Worker has no isolated Pod listener")
 	}
 	return nodeWorkerProcess{
-		pod: *owner, edgeID: e, caddyID: c,
+		pod: *owner, edgeID: edge.ContainerID, caddyID: caddyID,
 		target: netip.AddrPortFrom(host, port).String(),
 		probe:  netip.AddrPortFrom(ip, port),
 	}, nil

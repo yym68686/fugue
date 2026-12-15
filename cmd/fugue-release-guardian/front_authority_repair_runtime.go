@@ -228,16 +228,25 @@ func repairNodeReady(node corev1.Node) bool {
 }
 
 func repairPodProcess(pod corev1.Pod, namespace, name string) (string, error) {
+	status, err := readyRepairContainer(pod, namespace, name)
+	if err != nil {
+		return "", err
+	}
+	return status.ContainerID, nil
+}
+
+func readyRepairContainer(pod corev1.Pod, namespace, name string) (*corev1.ContainerStatus, error) {
 	address, err := netip.ParseAddr(pod.Status.PodIP)
 	if err == nil && address.IsValid() && !address.IsUnspecified() && !address.IsMulticast() && !address.IsLoopback() && address.Zone() == "" &&
 		pod.Namespace == namespace && pod.DeletionTimestamp == nil && frontRepairIdentity(string(pod.UID)) && pod.Status.Phase == corev1.PodRunning && podReady(pod.Status.Conditions) {
-		for _, container := range pod.Status.ContainerStatuses {
+		for i := range pod.Status.ContainerStatuses {
+			container := &pod.Status.ContainerStatuses[i]
 			if container.Name == name && container.Ready && container.State.Running != nil && frontRepairIdentity(container.ContainerID) {
-				return container.ContainerID, nil
+				return container, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("Edge repair cannot prove the ready Pod process %s/%s", pod.Name, name)
+	return nil, fmt.Errorf("Edge repair cannot prove the ready Pod process %s/%s", pod.Name, name)
 }
 
 func repairHealthEndpoint(ip string, port int, suffix string) string {
