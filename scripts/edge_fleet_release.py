@@ -71,6 +71,13 @@ def declaration(policy, v):
                            previous, v["versions"].get("http3"))
 
 
+def resource_identity(item):
+    # Match ResourceIdentity.key in the production writer. Keep duplicates
+    # visible so the writer rejects conflicting declarations.
+    meta = item["metadata"]
+    return item["apiVersion"], item["kind"], meta.get("namespace", ""), meta["name"]
+
+
 def component_files(policy, v, component, workload, health, manifest, guard, previous, prior, *, targets=None):
     require(bool(previous) == bool(prior), "ambiguous predecessor")
     revision = prior["revision"] if prior else ""
@@ -84,6 +91,7 @@ def component_files(policy, v, component, workload, health, manifest, guard, pre
         intent["unreadyFrontGuardDigest"] = digest((front.canonical(guard) + "\n").encode())
     authorization = {"commit": os.environ["GITHUB_SHA"], "policyDigest": digest(POLICY.read_bytes()),
                      "component": component, "node": v["node"], "nodeUID": v["nodeUID"], "group": v["group"]}
+    manifest = {**manifest, "items": sorted(manifest["items"], key=resource_identity)}
     inputs = {"authorization.json": authorization, "intent.json": intent,
               "resources.json": manifest, "guard.json": guard}
     raw = {name: (front.canonical(doc) + "\n").encode() for name, doc in inputs.items()}

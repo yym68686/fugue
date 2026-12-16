@@ -37,7 +37,7 @@ func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, stor
 		if err != nil || !metrics.matched {
 			return true, "", err
 		}
-		if !metrics.completed && !metrics.due(*d, a.now()) {
+		if !metrics.completed && !metrics.due(d.Grant, a.now()) {
 			return true, "", nil
 		}
 	}
@@ -57,23 +57,12 @@ func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, stor
 		return true, "", err
 	}
 	if !d.Recorded() {
-		if metrics.natural && !metrics.completed {
-			if err := a.checkGracefulPredecessor(ctx, *d, r, metrics.remaining); err != nil {
-				return true, "", err
-			}
-		}
 		if err := a.proveNodeWorkerDrainServing(ctx, d.Journal, d.Result.Activation, r, false); err != nil {
 			return true, "", err
 		}
 		if !metrics.completed {
-			// Consume a natural-only migration request before dispatch. A lost
-			// reply or a restarted controller must never trigger another reload.
-			authorized := a.now().UTC()
-			if err := store.RenewRetainedDrain(ctx, *d, authorized); err != nil {
+			if err := store.RenewRetainedDrain(ctx, *d, a.now()); err != nil {
 				return true, "", err
-			}
-			if metrics.natural {
-				return true, "requested_graceful_drain", a.requestGracefulDrain(ctx, *d, r, authorized)
 			}
 			return true, "authorized_retained_deadline", nil
 		}
@@ -153,12 +142,11 @@ type nodeWorkerDrainMetrics struct {
 	remaining, forced           uint64
 }
 
-func (m nodeWorkerDrainMetrics) due(d releaseguardian.RetainedDrain, now time.Time) bool {
-	if !m.matched || m.completed || m.remaining == 0 || m.forced != 0 ||
-		now.Before(d.Grant.Deadline) || !now.After(d.Grant.HealthyAt) {
+func (m nodeWorkerDrainMetrics) due(grant edgegroupfront.WorkerDrainGrant, now time.Time) bool {
+	if !m.matched || m.natural || m.completed || m.remaining == 0 || m.forced != 0 {
 		return false
 	}
-	return !m.natural || gracefulDrainRequested(d)
+	return !now.Before(grant.Deadline) && now.After(grant.HealthyAt)
 }
 
 func observeNodeWorkerDrain(ctx context.Context, addr string, grant edgegroupfront.WorkerDrainGrant) (nodeWorkerDrainMetrics, error) {

@@ -223,7 +223,7 @@ class FleetPolicy(unittest.TestCase):
         v, p = view(), policy()
         workload = {"container": "http3"}
         def declare(guard, previous=None, prior=None):
-            return release.component_files(p, v, "edge-client-http3-test", workload, [], {}, guard, previous, prior)
+            return release.component_files(p, v, "edge-client-http3-test", workload, [], {"items": []}, guard, previous, prior)
         with patch.dict(os.environ, GITHUB_SHA="a" * 40):
             _, d, files = declare({"node": "a"})
             self.assertEqual(d, declare({"node": "a"})[1])
@@ -236,6 +236,25 @@ class FleetPolicy(unittest.TestCase):
             self.assertEqual(json.loads(files["intent.json"])["expectedPreviousImageDigest"], version("b")["digest"])
             self.assertEqual(next(iter(json.loads(files["components.json"])["components"]))["manifestPath"],
                              str(successor / "resources.json"))
+
+    def test_compiled_release_orders_resources_before_hashing(self):
+        service = {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "front", "namespace": "test"}}
+        policy_a = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+                    "metadata": {"name": "a", "namespace": "test"}}
+        policy_b = {**policy_a, "metadata": {"name": "b", "namespace": "test"}}
+        ordered = [policy_a, policy_b, service]
+
+        def compile_front(items):
+            return release.component_files(policy(), view(), "edge-client-test", {"container": "edge-front"},
+                                           [], {"items": items}, {}, {"intentGeneration": 7}, version("b"))
+
+        with patch.dict(os.environ, GITHUB_SHA="a" * 40):
+            _, directory, files = compile_front([service, policy_b, policy_a])
+            self.assertEqual(json.loads(files["resources.json"])["items"], ordered)
+            self.assertEqual(directory, compile_front(ordered)[1])
+            _, duplicate, repeated = compile_front([service, policy_a, policy_a])
+            self.assertNotEqual(directory, duplicate)
+            self.assertEqual(json.loads(repeated["resources.json"])["items"], [policy_a, policy_a, service])
 
     def test_persist_never_overwrites_a_changed_declaration(self):
         with tempfile.TemporaryDirectory() as temp:

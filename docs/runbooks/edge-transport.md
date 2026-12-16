@@ -242,15 +242,6 @@ connections and an archived receipt with zero forced connections
 satisfies this declaration. Do not use this Front for retirement or
 the legacy deadline witness.
 
-For a previously selected natural-only Front, a release may explicitly set
-`FUGUE_RELEASE_GUARDIAN_GRACEFUL_DRAIN_JOURNAL` to one sealed journal digest.
-After the same deadline and checks, Guardian consumes the single attempt
-with the grant update, then asks the isolated predecessor's Caddy to reload
-its unchanged listener under the activation lock and an ETag precondition.
-WebSockets may reconnect. Running HTTP streams can continue. A lost reply
-does not trigger another reload. Keep the guard until the original Front
-measures quiet completion. Remove the declaration after migration.
-
 For a fixed/v1 Front with two static listeners, omit `fixedRotation`.
 Guardian verifies both static image pins against the observed Front and
 the exact journal before accepting a node-only release. Both fixed port
