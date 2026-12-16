@@ -11,6 +11,7 @@ from unittest.mock import patch
 from scripts import edge_fleet as fleet
 from scripts import edge_fleet_ingress as ingress
 from scripts import edge_fleet_release as release
+from scripts import edge_fleet_worker as worker
 from scripts import reconcile_edge_fleet as loop
 
 
@@ -41,6 +42,29 @@ def view():
 
 def capabilities():
     return {"fixedRotation": True, "workerAuthorities": True, "followsActivation": True, "discoveryWorker": True}
+
+
+class WorkerHealth(unittest.TestCase):
+    def test_isolated_rotation_uses_local_observer_without_rewriting_the_receipt(self):
+        prior = {"workload": {"namespace": "test", "name": "before"},
+                 "health": [{"name": "before", "type": "daemonset"},
+                            {"name": "before", "type": "pod-http", "path": "/livez",
+                             "port": "health", "expected": "live"}]}
+        api = {"kind": "Deployment", "name": "observer", "namespace": "test", "container": "server"}
+        registry = {"components": [{"id": "api", "workload": api}]}
+        with patch.object(Path, "read_bytes", return_value=json.dumps(registry).encode()):
+            health = worker.isolated_health(prior, "next")
+        self.assertEqual(health, [{"type": "daemonset", "name": "next"},
+                                  {**prior["health"][1], "name": "next",
+                                   "sourceWorkload": "observer", "sourceContainer": "server"}])
+        self.assertNotIn("sourceWorkload", prior["health"][1])
+        self.assertEqual(prior["health"][0]["name"], "before")
+        prior["workload"]["namespace"] = "other"
+        with patch.object(Path, "read_bytes", return_value=json.dumps(registry).encode()):
+            with self.assertRaisesRegex(ValueError, "local Deployment"):
+                worker.isolated_health(prior, "next")
+        prior["health"][1].update(sourceWorkload="existing", sourceContainer="observer")
+        self.assertEqual(worker.isolated_health(prior, "next")[1]["sourceWorkload"], "existing")
 
 
 class FleetPolicy(unittest.TestCase):

@@ -143,6 +143,23 @@ def guard_for(policy, v, info, template_release):
     return cfg
 
 
+def isolated_health(previous, name):
+    """Historical receipts can predate isolation and use the runner's network."""
+    health = copy.deepcopy(previous["health"])
+    for check in health:
+        require(check["name"] == previous["workload"]["name"], "foreign health check")
+        check["name"] = name
+        if check["type"] != "pod-http" or "sourceWorkload" in check:
+            continue
+        registry = json.loads(Path("deploy/releases/components.json").read_bytes())
+        api = one((entry["workload"] for entry in registry["components"] if entry["id"] == "api"),
+                  "Worker health observer")
+        require(api["kind"] == "Deployment" and api["namespace"] == previous["workload"]["namespace"],
+                "Worker health observer must be a local Deployment")
+        check.update(sourceWorkload=api["name"], sourceContainer=api["container"])
+    return health
+
+
 def render(v, cfg, previous, forward):
     """Keep the enrolled workload contract and move only slot-owned fields."""
     manifest = copy.deepcopy(forward)
@@ -223,11 +240,7 @@ def render(v, cfg, previous, forward):
                           "ports": [{"protocol": "TCP", "port": p} for p in allowed]})
     idle.ready_scope(cfg, manifest)
     workload = {**previous["workload"], "name": name, "fieldManager": name}
-    health = copy.deepcopy(previous["health"])
-    for check in health:
-        require(check["name"] == previous["workload"]["name"], "foreign health check")
-        check["name"] = name
-    return workload, health, manifest, targets
+    return workload, isolated_health(previous, name), manifest, targets
 
 
 def require_distinct(v, candidate):
