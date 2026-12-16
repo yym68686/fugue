@@ -227,7 +227,11 @@ func TestColdSourceFenceWaitsForPostmasterOnlyOnLiveSource(t *testing.T) {
 os.environ['PGDATA']='/fixture'
 urllib.request.urlopen=lambda *a,**kw:io.BytesIO(b'cnpg_collector_fencing_on 1\n')
 subprocess.run=lambda *a,**kw:subprocess.CompletedProcess(a,%d)
-builtins.open=lambda *a,**kw:sys.exit(42)
+# Stop only the probe's first data read. Exception reporters may read
+# other files while producing a traceback, even after a fatal status.
+def open(path,*args,**kwargs):
+ if path=='/fixture/PG_VERSION':sys.exit(42)
+ return builtins.open(path,*args,**kwargs)
 `, tc.code)
 			out, err := exec.CommandContext(t.Context(), "python3", "-B", "-c", stub+coldProbeProgram, tc.mode, "/fixture").CombinedOutput()
 			var exit *exec.ExitError
