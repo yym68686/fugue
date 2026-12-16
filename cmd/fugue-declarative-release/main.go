@@ -827,7 +827,7 @@ func loadLKGManifest(release declarativerelease.PlanRelease) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return previous.Forward, nil
+		return fleetFrontRollback(release, previous.Forward)
 	}
 	manifestPath, err := historicalComponentManifestPath(release.ExpectedPreviousConfigSHA, release.ComponentID)
 	if err != nil {

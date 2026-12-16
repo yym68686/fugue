@@ -6,6 +6,7 @@ from scripts import check_unselected_front_roll as standby
 from scripts import edge_fleet_release as release
 from scripts import http3_worker_access as isolation
 from scripts import reconcile_front_probe_transport as transport
+from scripts import reconcile_passive_asn_front_policy as diagnostic_policy
 from scripts import replace_front_executor as replacement
 from scripts import retire_front_hostport as parking
 from scripts import verify_diagnostic_candidate as enrollment
@@ -66,6 +67,25 @@ def set_env(server, values):
             found["value"] = value
 
 
+def retain_diagnostic_selector(ds, manifest, policies, node):
+    # Independent policy reconciliation can tighten the selector after
+    # the last image release. Never reintroduce the wider historical scope.
+    name = ds["metadata"]["name"] + "-asn-observation"
+    owned = [o for o in manifest["items"] if o["kind"] == "NetworkPolicy" and o["metadata"]["name"] == name]
+    if not owned:
+        return
+    prior = one(owned, "diagnostic policy")
+    live = one((p for p in policies if p["metadata"]["name"] == name), "live diagnostic policy")
+    require(not live["metadata"].get("deletionTimestamp") and live["metadata"]["namespace"] == ds["metadata"]["namespace"]
+            and live["metadata"].get("uid") and live["spec"]["podSelector"] == ds["spec"]["selector"],
+            "diagnostic policy does not match the Front controller")
+    # Only retain a restriction that already applies. No live selector
+    # changes here, so there is no old vs new Pod membership to evaluate.
+    if prior["spec"] != live["spec"]:
+        diagnostic_policy.policy_change(prior["spec"], live["spec"], [], ds["metadata"]["namespace"], node)
+        prior["spec"]["podSelector"] = copy.deepcopy(ds["spec"]["selector"])
+
+
 def render(policy, v, previous, old, ds, probe, policies, retained=None):
     ref = owner(old)
     meta = ds["metadata"]
@@ -90,6 +110,8 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
     manifest = copy.deepcopy(previous)
     desired = one((item for item in manifest["items"] if item["kind"] == "DaemonSet"), "standby controller")
     require(desired["metadata"]["name"] == meta["name"], "changed standby identity")
+    require(desired["spec"]["selector"] == ds["spec"]["selector"], "standby controller selector changed")
+    retain_diagnostic_selector(ds, manifest, policies, v["node"])
     pod = desired["spec"]["template"]
     server = container(pod, "edge-front")
     # Fleet transitions require the Front's default deadline handling. Only

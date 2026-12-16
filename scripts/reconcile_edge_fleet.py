@@ -32,7 +32,8 @@ INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.p
           "scripts/observe_front_node_conntrack.py", "scripts/verify_diagnostic_candidate.py", "scripts/stage_front_serving_transport.py",
           "scripts/handoff_front_serving_transport.py", "scripts/prepare_passive_asn_server_diagnostics.py",
           "scripts/prepare_observation_worker_diagnostic_wiring.py", "scripts/retire_edge_workloads.py",
-          "scripts/passive_asn_backend_policy.py", "deploy/releases/observation-identity", "deploy/releases/edge-groups.json",
+          "scripts/reconcile_passive_asn_front_policy.py", "scripts/passive_asn_backend_policy.py",
+          "deploy/releases/observation-identity", "deploy/releases/edge-groups.json",
           "deploy/releases/edge-worker-*/idle-slot.json", "deploy/environments/production/edge-workload-retire/config.json",
           "deploy/releases/guardian/resources.json", "internal/releaseguardian", "internal/edgegroupfront",
           "go.mod", "go.sum"]

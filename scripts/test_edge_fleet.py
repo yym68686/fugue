@@ -270,6 +270,20 @@ class FleetPolicy(unittest.TestCase):
 
 
 class FleetTransitions(unittest.TestCase):
+    def test_standby_preserves_existing_node_constraint_and_rejects_rule_drift(self):
+        narrow = {"matchLabels": {"component": "ingress", fleet.NODE: "node-a"}}
+        ds = {"metadata": {"name": "ingress", "namespace": "system"}, "spec": {"selector": narrow}}
+        meta = {"namespace": "system", "name": "ingress-asn-observation", "uid": "policy"}
+        live = {"kind": "NetworkPolicy", "metadata": meta, "spec": {"podSelector": narrow, "policyTypes": ["Ingress"]}}
+        wide = {"matchLabels": {"component": "ingress"}}
+        previous = {**live, "spec": {"podSelector": wide, "policyTypes": ["Ingress"]}}
+        manifest = {"items": [previous]}
+        loop.fronts.retain_diagnostic_selector(ds, manifest, [live], "node-a")
+        self.assertEqual(previous["spec"], live["spec"])
+        for change in ({"policyTypes": ["Egress"]}, {"podSelector": wide}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                loop.fronts.retain_diagnostic_selector(ds, manifest, [{**live, "spec": {**live["spec"], **change}}], "node-a")
+
     def test_drain_protects_both_selectors_and_worker_even_with_a_ready_standby(self):
         caps = {**capabilities(), "fixedRotation": False, "followsActivation": False, "discoveryWorker": False}
         guard = {"natural": True, "remaining": 1, "completed": False}

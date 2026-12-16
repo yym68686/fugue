@@ -199,6 +199,71 @@ func unchangedFrontAccount(path string, previous []byte) error {
 	return nil
 }
 
+// A separately reconciled diagnostic policy may already be narrowed to
+// the immutable DaemonSet selector. Carry that restriction into rollback
+// only when the sole difference is the exact placement label. Never copy
+// other policy fields or change the verified predecessor record.
+func fleetFrontRollback(r declarativerelease.PlanRelease, previous []byte) ([]byte, error) {
+	if r.Workload.Container != "edge-front" {
+		return previous, nil
+	}
+	set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(previous))
+	if err != nil {
+		return nil, err
+	}
+	controller, err := set.PredecessorPrimary(r.Workload)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range set.Items {
+		meta := mapField(item, "metadata")
+		if item["kind"] != "NetworkPolicy" || meta["name"] != r.Workload.Name+"-asn-observation" {
+			continue
+		}
+		forward, err := os.ReadFile(r.ManifestPath)
+		if err != nil {
+			return nil, err
+		}
+		identity := declarativerelease.ResourceIdentity{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy",
+			Namespace: r.Workload.Namespace, Name: r.Workload.Name + "-asn-observation"}
+		desired, err := declarativerelease.ResourceSetItem(forward, identity)
+		if err != nil {
+			return nil, err
+		}
+		prior, next := mapField(item, "spec"), mapField(desired, "spec")
+		if reflect.DeepEqual(prior, next) {
+			return previous, nil
+		}
+		if err := retainFrontNodeSelector(mapField(controller, "spec"), prior, next); err != nil {
+			return nil, err
+		}
+		return declarativerelease.CanonicalJSON(set)
+	}
+	return previous, nil
+}
+
+func retainFrontNodeSelector(controller, prior, next map[string]any) error {
+	const label = "fugue.io/edge-node"
+	template := mapField(controller, "template")
+	node := mapStringField(mapField(template, "spec"), "nodeSelector")["kubernetes.io/hostname"]
+	selector := mapField(controller, "selector")
+	match := mapField(selector, "matchLabels")
+	oldSelector := mapField(prior, "podSelector")
+	old := mapField(oldSelector, "matchLabels")
+	if node == "" || match[label] != node || mapStringField(mapField(template, "metadata"), "labels")[label] != node ||
+		len(selector) != 1 || len(oldSelector) != 1 || len(old) == 0 || len(match) != len(old)+1 {
+		return errors.New("Front diagnostic policy must retain its exact node placement")
+	}
+	if _, found := old[label]; found {
+		return errors.New("Front diagnostic policy already pins a node")
+	}
+	old[label] = node
+	if !reflect.DeepEqual(oldSelector, selector) || !reflect.DeepEqual(prior, next) {
+		return errors.New("Front diagnostic policy differs beyond its node selector")
+	}
+	return nil
+}
+
 // The monitor stores the verified plan's intent fields. Recover only those
 // fields and verify their canonical digest before binding a successor.
 func previousFleetIntent(r declarativerelease.PlanRelease) (declarativerelease.Intent, error) {

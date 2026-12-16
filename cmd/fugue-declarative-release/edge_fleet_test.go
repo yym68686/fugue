@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -145,6 +146,37 @@ func TestFleetCannotChangeStandbyAccount(t *testing.T) {
 		}
 		if err := unchangedFrontAccount(path, []byte(before)); (err == nil) != (key == "prior") {
 			t.Fatalf("Front account validation for %v: %v", key, err)
+		}
+	}
+}
+
+func TestFleetRollbackKeepsOnlyVerifiedFrontPlacement(t *testing.T) {
+	const controller = `{"selector":{"matchLabels":{"component":"ingress","fugue.io/edge-node":"node-a"}},"template":{"metadata":{"labels":{"fugue.io/edge-node":"node-a"}},"spec":{"nodeSelector":{"kubernetes.io/hostname":"node-a"}}}}`
+	const old = `{"podSelector":{"matchLabels":{"component":"ingress"}},"policyTypes":["Ingress"]}`
+	const pinned = `{"podSelector":{"matchLabels":{"component":"ingress","fugue.io/edge-node":"node-a"}},"policyTypes":["Ingress"]}`
+	decode := func(raw string) map[string]any {
+		t.Helper()
+		value, err := decodeJSONObject([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	prior := decode(old)
+	if err := retainFrontNodeSelector(decode(controller), prior, decode(pinned)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(prior, decode(pinned)) {
+		t.Fatal("rollback would restore a wider diagnostic policy")
+	}
+	for name, changed := range map[string]string{
+		"rules":     strings.Replace(pinned, "Ingress", "Egress", 1),
+		"placement": strings.Replace(pinned, "node-a", "node-b", 1),
+		"wider":     old,
+		"workload":  strings.Replace(pinned, "ingress", "foreign", 1),
+	} {
+		if err := retainFrontNodeSelector(decode(controller), decode(old), decode(changed)); err == nil {
+			t.Errorf("accepted %s drift", name)
 		}
 	}
 }
