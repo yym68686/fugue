@@ -253,9 +253,7 @@ package, including declared source readers. Compare the result with the
 compiled Go test binaries. Unknown ownership, shared inputs or disagreement
 select the full batch. The database setup, migration, access and restart
 checks still run for a reduced batch. With no graph consumer, keep the
-queue integration tests. Only a pure declaration independently classified
-by the planner and fixture compiler can omit the database job. The join
-still requires the hosted repository checks. A tag can reuse only the matching
+queue integration tests. A tag can reuse only the matching
 successful full step from the latest successful attempt of the same main
 push. Local `make test-postgres` always runs the complete batch.
 
