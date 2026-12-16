@@ -224,7 +224,7 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 	if observed.OriginRequestWrite > 0 {
 		summary["origin_request_write_ms"] = durationMilliseconds(observed.OriginRequestWrite)
 	}
-	if errText := logSafeValue(observed.OriginRequestWriteErr); errText != "-" {
+	if errText := logSafeValue(errString(observed.OriginRequestWriteErr)); errText != "-" {
 		summary["origin_request_write_error"] = errText
 	}
 	if wait := originResponseHeaderWait(observed); wait > 0 {

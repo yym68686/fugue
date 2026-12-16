@@ -459,7 +459,7 @@ type edgeProxyObservation struct {
 	OriginWroteHeaders      bool
 	OriginWroteRequest      bool
 	OriginRequestWrite      time.Duration
-	OriginRequestWriteErr   string
+	OriginRequestWriteErr   error
 	OriginTTFB              time.Duration
 	OriginTotal             time.Duration
 	ResponseWrite           time.Duration
@@ -3031,7 +3031,7 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 					observed.OriginWroteRequest = true
 					observed.OriginRequestWrite = time.Since(started)
 					if info.Err != nil {
-						observed.OriginRequestWriteErr = info.Err.Error()
+						observed.OriginRequestWriteErr = info.Err
 					}
 				})
 			},
@@ -3082,13 +3082,13 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 			if resp != nil && observed.OriginTTFB <= 0 {
 				observed.OriginTTFB = observed.Upstream
 			}
-			vipSucceeded := err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+			vipResponse := err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
 				directTarget.IsValid() && observed.OriginGotConn && !observed.OriginConnectionReused &&
-				observed.OriginWroteRequest && observed.OriginRequestWriteErr == "" && observed.OriginRemoteAddr == directTarget.String()
-			if vipSucceeded || (vipDialFailed && !observed.OriginGotConn) {
+				observed.OriginRemoteAddr == directTarget.String()
+			if vipResponse || (vipDialFailed && !observed.OriginGotConn) {
 				upstream := selectedOriginUpstream(observed.Route, observed.ReleaseID)
 				observed.OriginDispatch = routeproof.OriginDispatchIdentity(observed.Route, upstream)
-				observed.OriginDispatchDialFailed = !vipSucceeded
+				observed.OriginDispatchDialFailed = vipDialFailed
 			}
 		})
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != nil {
@@ -5335,7 +5335,7 @@ func (s *Service) logProxyObservation(observed edgeProxyObservation) {
 		observed.OriginWroteHeaders,
 		observed.OriginWroteRequest,
 		observed.OriginRequestWrite.Milliseconds(),
-		logSafeValue(observed.OriginRequestWriteErr),
+		logSafeValue(errString(observed.OriginRequestWriteErr)),
 		originWait.Milliseconds(),
 		observed.OriginTTFB.Milliseconds(),
 		observed.OriginTotal.Milliseconds(),

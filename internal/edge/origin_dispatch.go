@@ -25,8 +25,14 @@ func (s *Service) recordOriginDispatch(obs edgeProxyObservation) {
 		obs.OriginResponseBodyErrorKind != "" || obs.ResponseWriteErrorKind != "" {
 		return
 	}
-	confirmed := !obs.OriginDispatchDialFailed && obs.StatusCode >= 200 && obs.StatusCode < 300
-	if !confirmed && (!obs.OriginDispatchDialFailed || obs.StatusCode < 500) {
+	// RoundTrip may return response headers before httptrace reports the
+	// request write. Only the final snapshot can join both observations.
+	confirmed := !obs.OriginDispatchDialFailed
+	if confirmed {
+		if !obs.OriginWroteRequest || obs.OriginRequestWriteErr != nil || obs.StatusCode < 200 || obs.StatusCode >= 300 {
+			return
+		}
+	} else if obs.StatusCode < 500 {
 		return
 	}
 	// Use the time when the request started, not when a long-lived stream

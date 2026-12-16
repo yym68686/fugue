@@ -2,14 +2,17 @@ package edge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"strings"
 	"testing"
@@ -125,6 +128,77 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 	}
 }
 
+func TestOriginDispatchJoinsWriteAndResponseEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		writeBeforeResponse bool
+		missingWrite        bool
+		writeErr            error
+		reused              bool
+		wrongAddress        bool
+		originStatus        int
+		wantProof           bool
+	}{
+		{name: "write then response", writeBeforeResponse: true, wantProof: true},
+		{name: "response then write", wantProof: true},
+		{name: "no write receipt", missingWrite: true},
+		{name: "late write failed", writeErr: io.ErrClosedPipe},
+		{name: "failed write with empty message", writeBeforeResponse: true, writeErr: errors.New("")},
+		{name: "connection was reused", reused: true},
+		{name: "different address", wrongAddress: true},
+		{name: "origin rejected the request", originStatus: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			route := vipTestRoute("192.0.2.21", 8000, now)
+			upstream := route.Upstreams[0]
+			s := &Service{RouteBundleSource: vipTestConfig()}
+			observed := &edgeProxyObservation{
+				ReceivedAt: now, BundleVersion: "live", Route: route,
+				ReleaseID: upstream.ReleaseID, ReleaseRole: upstream.Role, TrafficWeight: upstream.Weight,
+				OriginGotConn: true, OriginConnectionReused: tc.reused,
+				OriginRemoteAddr: "192.0.2.21:8000",
+			}
+			if tc.wrongAddress {
+				observed.OriginRemoteAddr = "192.0.2.22:8000"
+			}
+
+			// A real transport may return the response while its write goroutine
+			// is still reporting completion. Deliver each event explicitly.
+			var trace *httptrace.ClientTrace
+			write := httptrace.WroteRequestInfo{Err: tc.writeErr}
+			base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				trace = httptrace.ContextClientTrace(req.Context())
+				if tc.writeBeforeResponse {
+					trace.WroteRequest(write)
+				}
+				status := tc.originStatus
+				if status == 0 {
+					status = http.StatusOK
+				}
+				return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+			})
+			transport := edgeProxyTransport{service: s, serviceDial: true, observation: observed, base: base}
+			req := httptest.NewRequest(http.MethodPost, route.UpstreamURL, strings.NewReader("sample"))
+			response, err := transport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.writeBeforeResponse && !tc.missingWrite {
+				trace.WroteRequest(write)
+			}
+			response.Body.Close()
+			completed := observed.originTraceSnapshot()
+			completed.StatusCode = http.StatusOK
+			s.recordOriginDispatch(completed)
+			key := originDispatchCacheKey("live", routeproof.OriginDispatchIdentity(route, upstream))
+			if got := s.originDispatches[key].confirmed; got != tc.wantProof {
+				t.Fatalf("dispatch confirmed = %t, want %t", got, tc.wantProof)
+			}
+		})
+	}
+}
+
 func TestOriginDispatchDoesNotReinstateAnOlderSuccess(t *testing.T) {
 	s := &Service{}
 	id := "sha256:" + strings.Repeat("a", 64)
@@ -133,6 +207,7 @@ func TestOriginDispatchDoesNotReinstateAnOlderSuccess(t *testing.T) {
 	key := originDispatchCacheKey("first", id)
 	obs.ReceivedAt, obs.StatusCode, obs.OriginDispatchDialFailed = now.Add(-time.Second), http.StatusBadGateway, true
 	s.recordOriginDispatch(obs)
+	obs.OriginWroteRequest = true
 	obs.ReceivedAt, obs.StatusCode, obs.OriginDispatchDialFailed = now.Add(-2*time.Second), http.StatusOK, false
 	s.recordOriginDispatch(obs)
 	if got := s.originDispatches[key]; got.confirmed || !got.at.Equal(now.Add(-time.Second)) {
