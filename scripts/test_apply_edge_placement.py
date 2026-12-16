@@ -61,6 +61,9 @@ class PlacementTests(unittest.TestCase):
         for light in (True, False):
             s = snapshot(light)
             placement.check_policy(target(), s, light)
+            with self.assertRaises(ValueError):
+                placement.check_policy(dict(target(), runtime="pinned"), dict(s, runtime_id="other"), light)
+            placement.check_policy(dict(target(), runtime="pinned"), dict(s, runtime_id="pinned"), light)
             for field in ("allow_dns", "effective_dns", "allow_app_runtime", "effective_builds",
                           "effective_shared_pool", "effective_lightweight_edge", "allow_edge"):
                 broken = copy.deepcopy(s)

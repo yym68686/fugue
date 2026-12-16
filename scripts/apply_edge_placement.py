@@ -26,7 +26,9 @@ def validate(intent):
             "invalid Edge placement intent")
     require(re.fullmatch(r"[a-z0-9][-a-z0-9.]{0,251}[a-z0-9]", intent["dnsZone"]), "invalid DNS zone")
     for target in intent["nodes"]:
-        require(set(target) == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
+        if "runtime" in target:
+            require(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target["runtime"]), "invalid runtime")
+        require(set(target) - {"runtime"} == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
                                 "fromLightweight"}
                 and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight", "fromLightweight"))
                 and all(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target[k])
@@ -61,6 +63,8 @@ def check_roles(target, policy, prefix, light):
 def check_policy(target, status, light, *, permit_cached=False):
     require(status["node_name"] == target["node"] and status["machine_id"] == target["machine"],
             "machine identity changed")
+    if "runtime" in target:
+        require(status.get("runtime_id") == target["runtime"], "runtime identity changed")
     require(status["ready"] and status["node_schedulable"] and not status.get("disk_pressure") and
             not status.get("reconcile_error") and type(light) is bool, "node not ready")
     policy = status["policy"]

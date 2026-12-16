@@ -76,8 +76,7 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 				done <- err
 			}()
 			if name != "still held" {
-				waitForProducedPublicationAdvisoryWait(t, ctx, s.db, pid, true)
-				waitForProducedPublicationAdvisoryWait(t, ctx, s.db, pid, false)
+				waitForPublicationRetry(t, ctx, s.db, pid)
 				mustNoErr(t, holder.Commit())
 			}
 			err = <-done
@@ -101,19 +100,33 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 	}
 }
 
-func waitForProducedPublicationAdvisoryWait(t *testing.T, ctx context.Context, db *sql.DB, holder int, want bool) {
+// pg_stat_activity can transiently stop reporting wait_event even while
+// the same transaction is still waiting. Observe two different transactions
+// queued for the exact advisory lock. A pooled backend may serve both.
+func waitForPublicationRetry(t *testing.T, ctx context.Context, db *sql.DB, holder int) {
 	t.Helper()
-	ticker := time.NewTicker(2 * time.Millisecond)
+	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
+	var first string
 	for {
-		var waiting bool
-		mustNoErr(t, db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')`, holder).Scan(&waiting))
-		if waiting == want {
+		var xid string
+		err := db.QueryRowContext(ctx, `WITH locks AS MATERIALIZED (
+   SELECT * FROM pg_locks WHERE locktype='advisory'
+  ) SELECT waiter.virtualtransaction FROM locks owner JOIN locks waiter
+  USING (database, classid, objid, objsubid)
+  WHERE owner.pid=$1 AND owner.granted AND NOT waiter.granted`, holder).Scan(&xid)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			t.Fatal("read publication lock waiters", err)
+		case first == "":
+			first = xid
+		case first != xid:
 			return
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("advisory wait state did not appear", want, ctx.Err())
+			t.Fatal("publication retry did not acquire a distinct transaction", first, ctx.Err())
 		case <-ticker.C:
 		}
 	}
