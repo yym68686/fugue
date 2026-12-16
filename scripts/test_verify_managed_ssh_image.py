@@ -72,9 +72,13 @@ class ManagedSSHImageTest(unittest.TestCase):
         }
         ready = threading.Barrier(3, timeout=5)
 
-        def execute(command, timeout, env=None):
+        stages = {"/root/sshcontrol.test": "local gateway", "/root/sshnode.test": "direct runtime",
+                  "./internal/sshkube": "native SSH client"}
+
+        def execute(command, timeout, env=None, *, stage):
             ready.wait()
             case, = witnesses.keys() & set(command)
+            self.assertEqual(stage, stages[case])
             if case == "./internal/sshkube":
                 self.assertEqual(env["FUGUE_SSH_TEST_KUBECONFIG"], "isolated-config")
                 self.assertEqual(env["FUGUE_SSH_TEST_HELPER"], "helper")

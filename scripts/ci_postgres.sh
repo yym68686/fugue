@@ -15,7 +15,8 @@ start_ci_postgres() {
   address=$(docker port "$ci_postgres_id" 5432/tcp)
   [[ "$address" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || return 1
   port=${BASH_REMATCH[1]}
-  CI_POSTGRES="postgres://postgres:fugue-ci-fixture@127.0.0.1:$port"
+  # Use the full URI scheme required by both import fence clients.
+  CI_POSTGRES="postgresql://postgres:fugue-ci-fixture@127.0.0.1:$port"
   export FUGUE_STORE_TEST_POSTGRES="$CI_POSTGRES/fugue_test?sslmode=disable"
   for ((attempt = 0; attempt < 60; attempt++)); do
     if psql "$FUGUE_STORE_TEST_POSTGRES" -Xqw -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; then

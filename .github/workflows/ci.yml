@@ -1604,7 +1604,7 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/{backup_worker_credentials.go,backup_worker_credentials_test.go} scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff,verify_backup_inventory_worker_recovery,test_verify_backup_inventory_worker_recovery,verify_backup_inventory_active_rollout,test_verify_backup_inventory_active_rollout}.py; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- scripts/ci_postgres.sh Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/{backup_worker_credentials.go,backup_worker_credentials_test.go} scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff,verify_backup_inventory_worker_recovery,test_verify_backup_inventory_worker_recovery,verify_backup_inventory_active_rollout,test_verify_backup_inventory_active_rollout}.py; then exit 0; fi
           source scripts/ci_postgres.sh
           start_ci_postgres
           export INVENTORY_FIXTURE_ADMIN_URL="$CI_POSTGRES/postgres?sslmode=disable"
@@ -1654,7 +1654,7 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- internal/dbimportworker internal/appdbimport internal/appmanageddb cmd/fugue-database-import-worker Dockerfile.database-import-worker deploy/releases/database-import-worker scripts/apply_database_import_handoff.py scripts/test_apply_database_import_handoff.py scripts/provision_database_import_worker.py scripts/test_provision_database_import_worker.py scripts/verify_database_import_standby.py scripts/test_verify_database_import_standby.py .github/workflows/ci.yml; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- scripts/ci_postgres.sh internal/dbimportworker internal/appdbimport internal/appmanageddb cmd/fugue-database-import-worker Dockerfile.database-import-worker deploy/releases/database-import-worker scripts/apply_database_import_handoff.py scripts/test_apply_database_import_handoff.py scripts/provision_database_import_worker.py scripts/test_provision_database_import_worker.py scripts/verify_database_import_standby.py scripts/test_verify_database_import_standby.py .github/workflows/ci.yml; then exit 0; fi
           source scripts/ci_postgres.sh
           start_ci_postgres
           export IMPORT_FIXTURE_ADMIN_URL="$CI_POSTGRES/fugue_test?sslmode=disable"

@@ -28,8 +28,8 @@ def policy_manifest(raw):
     return source.replace(old, '            - name: CALICO_IPV4POOL_CIDR\n              value: "10.244.0.0/16"')
 
 
-def run(command, timeout=180, env=None):
-    stage=' '.join(command[:2])
+def run(command, timeout=180, env=None, *, stage=None):
+    stage = stage or ' '.join(command[:2])
     started=time.monotonic()
     print('managed SSH verification starting: '+stage+'; timeout='+str(timeout)+'s',file=sys.stderr,flush=True)
     process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True)
@@ -51,7 +51,7 @@ def run(command, timeout=180, env=None):
     print('managed SSH verification finished: '+stage+'; exit='+str(process.returncode)+'; elapsed='+str(round(time.monotonic()-started,2))+'s',file=sys.stderr,flush=True)
     if process.returncode:
         sys.stderr.buffer.write(stdout[-12000:] + stderr[-12000:])
-        raise RuntimeError("managed SSH artifact verification command failed")
+        raise RuntimeError("managed SSH artifact verification command failed: " + stage)
     return stdout
 
 
@@ -155,9 +155,9 @@ def verify_isolated_sessions(node, image, helper_digest, kubeconfig, helper):
     native = ["go", "test", "./internal/sshkube", "-run", "^TestManagedSSHIsolatedKubernetes$", "-count=1", "-v"]
     native_env = dict(os.environ, FUGUE_SSH_TEST_KUBECONFIG=str(kubeconfig), FUGUE_SSH_TEST_HELPER=str(helper))
     with ThreadPoolExecutor(max_workers=3) as sessions:
-        gateway = sessions.submit(run, local, timeout=260)
-        runtime = sessions.submit(run, direct, timeout=150)
-        client = sessions.submit(run, native, timeout=180, env=native_env)
+        gateway = sessions.submit(run, local, timeout=260, stage="local gateway")
+        runtime = sessions.submit(run, direct, timeout=150, stage="direct runtime")
+        client = sessions.submit(run, native, timeout=180, env=native_env, stage="native SSH client")
         validate_local_candidate(gateway.result())
         validate_direct_acceptance(runtime.result())
         validate_native_acceptance(client.result())
@@ -191,7 +191,7 @@ def verify(image, source):
         # Calico start. The native client still runs with the host toolchain.
         binaries = build.submit(run, ["go", "test", "-c", "-o", str(work),
                                       "./internal/sshcontrol", "./internal/sshnode"],
-                                timeout=300, env=environment)
+                                timeout=300, env=environment, stage="compile node tests")
         run(["docker", "run", "--rm", "--entrypoint", "/usr/local/bin/fugue-ssh-node", image, "-h"], timeout=30)
         kind_config = work/"kind.json"
         kind_config.write_text(json.dumps({"kind":"Cluster", "apiVersion":"kind.x-k8s.io/v1alpha4", "nodes":[{"role":"control-plane"}], "networking":{"disableDefaultCNI":True, "podSubnet":"10.244.0.0/16"}}))
