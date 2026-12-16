@@ -48,6 +48,7 @@ Use the first unmet condition for each node.
 
 | Observation | Next evidence |
 | --- | --- |
+| `front_draining` | The previous Front still owns TCP sessions. Keep both selectors on the verified replacement and defer Worker rotation. Reconcile the isolated standby with process-only startup and liveness checks once the kernel inventory is empty. |
 | `worker_retained` | The serving Front reports drain progress. Check the verified drain start, deadline and remaining sockets. Require Guardian’s immutable receipt with the actual forced count. Preserve the serving and probe selectors and both Worker processes. |
 | `drain_receipt_missing` | Match the node index, immutable journal, result, Front drain receipt and current processes. A zero gauge alone cannot release a slot. |
 | `standby_outdated` or `worker_outdated` | Check the isolated component plan and installed image against its immutable monitor record. Only a completely isolated standby can roll during a supported natural drain. |

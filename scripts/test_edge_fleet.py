@@ -270,6 +270,60 @@ class FleetPolicy(unittest.TestCase):
 
 
 class FleetTransitions(unittest.TestCase):
+    def test_standby_health_checks_are_independent_of_old_worker_authority(self):
+        server = {"name": "edge-front", "readinessProbe": {"httpGet": {"path": "/readyz", "port": "health"}}}
+        pod = {"spec": {"containers": [server]}}
+        for field in ("startupProbe", "livenessProbe"):
+            server[field] = {"httpGet": {"path": "/healthz", "port": "health"}, "failureThreshold": 6}
+        self.assertFalse(loop.fronts.process_probes(pod))
+        for _ in range(2):
+            loop.fronts.separate_liveness(server)
+            self.assertTrue(loop.fronts.process_probes(pod))
+            self.assertEqual(server["readinessProbe"]["httpGet"]["path"], "/readyz")
+            self.assertEqual(server["livenessProbe"]["failureThreshold"], 6)
+        server["livenessProbe"]["httpGet"]["port"] = "other"
+        self.assertFalse(loop.fronts.process_probes(pod))
+        with self.assertRaisesRegex(ValueError, "process probe"):
+            loop.fronts.separate_liveness(server)
+
+    def test_static_standby_is_drained_before_rotation_and_repaired_after_cutover(self):
+        v = view()
+        p = {**policy(), "rollout": {}}
+        binding = {"name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT", "value": '{"schema":"fugue.worker-transport-fixed/v1"}'}
+        pod = {"metadata": {"name": "old"}, "spec": {"containers": [{"name": "edge-front", "env": [binding]}]}}
+        ready = {"ready": True, "compatible": False}
+        inventory = "sl local_address rem_address st\n0: 00000000:0050 00000000:0000 0A\n" \
+                    "sl local_address rem_address st\n0: 00000000:01BB 00000000:0000 0A\n"
+        with (patch.object(loop, "status", return_value={}), patch.object(loop, "listener_status", return_value="{}"),
+              patch.object(loop, "ready_for", return_value=True), patch.object(loop, "remaining", return_value=None) as guard,
+              patch.object(loop, "public_state", return_value={"altSvc": fleet.ANNOUNCEMENT}),
+              patch.object(loop.fronts, "probe_state", return_value={"follows": True}),
+              patch.object(loop.fronts, "standby_front", return_value=pod),
+              patch.object(loop.fronts, "candidate", return_value=ready),
+              patch.object(loop.workers, "slot_state", return_value={"slot": "b", "present": True, "compatible": True}),
+              patch.object(loop.workers, "natural", return_value=False),
+              patch.object(loop.paths, "missing", return_value=None),
+              patch.object(loop.front, "read_text") as read):
+            caps = {**capabilities(), "discoveryWorker": False}
+            read.return_value = inventory + "1: 00000000:01BB 0100007F:0001 01\n"
+            row = loop.decide(p, v, caps, {}, None)
+            self.assertEqual((row["next"], row["sessions"]), ("wait_for_front_idle", 1))
+            read.return_value = "sl local_address rem_address st"
+            with self.assertRaisesRegex(ValueError, "complete TCP"):
+                loop.decide(p, v, caps, {}, None)
+            read.return_value = inventory
+            self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "release_front")
+            ready["ready"] = False
+            self.assertEqual(loop.decide(p, v, capabilities(), {}, None)["next"], "release_front")
+            guard.return_value = {"completed": True}
+            self.assertEqual(loop.decide(p, v, capabilities(), {}, None)["next"], "wait_for_guardian_archive")
+            guard.return_value = None
+            binding["value"] = json.dumps({"schema": fleet.FIXED})
+            read.reset_mock()
+            self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "handoff_worker")
+            self.assertEqual(loop.decide(p, v, capabilities(), {}, None)["next"], "observe")
+            read.assert_not_called()
+
     def test_standby_preserves_existing_node_constraint_and_rejects_rule_drift(self):
         narrow = {"matchLabels": {"component": "ingress", fleet.NODE: "node-a"}}
         ds = {"metadata": {"name": "ingress", "namespace": "system"}, "spec": {"selector": narrow}}

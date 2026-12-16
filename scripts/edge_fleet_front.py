@@ -86,6 +86,49 @@ def retain_diagnostic_selector(ds, manifest, policies, node):
         prior["spec"]["podSelector"] = copy.deepcopy(ds["spec"]["selector"])
 
 
+def separate_liveness(server):
+    # A retired Front may have a stale Worker binding while its established
+    # sockets are still serving. Only readiness depends on that binding.
+    for field in ("startupProbe", "livenessProbe"):
+        http = server[field]["httpGet"]
+        require(http.get("port") == "health" and http.get("path") in ("/healthz", "/livez"),
+                "unexpected Front process probe")
+        http["path"] = "/livez"
+    admission = server["readinessProbe"]["httpGet"]
+    require(admission.get("path") == "/readyz" and admission.get("port") == "health", "missing Front admission probe")
+
+
+def process_probes(pod):
+    server = container(pod, "edge-front")
+    for field in ("startupProbe", "livenessProbe", "readinessProbe"):
+        http = server.get(field, {}).get("httpGet", {})
+        path = "/readyz" if field == "readinessProbe" else "/livez"
+        if http.get("path") != path or http.get("port") != "health":
+            return False
+    return True
+
+
+def static_standby(pod):
+    # Static bindings cannot follow a recycled Worker slot. A subsequent
+    # activation can turn an otherwise healthy old process into a crash loop.
+    if not pod:
+        return False
+    binding = environment(pod, "edge-front").get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT")
+    return json.loads(binding or "{}").get("schema") == "fugue.worker-transport-fixed/v1"
+
+
+def sessions(v, pod):
+    # This read only schedules work. The writer independently proves both
+    # selectors, isolation, process identity and zero sessions before acting.
+    raw = front.read_text("-n", v["namespace"], "exec", pod["metadata"]["name"], "-c", "edge-front",
+                          "--", "cat", "/proc/net/tcp", "/proc/net/tcp6", activation_exec=True, timeout=16)
+    require(len(raw) < 2 << 20, "old Front kernel TCP inventory is not bounded")
+    count = parking.retirable_tcp(raw)
+    if not count:
+        standby.check_sessions(raw, 0)
+    return count
+
+
 def render(policy, v, previous, old, ds, probe, policies, retained=None):
     ref = owner(old)
     meta = ds["metadata"]
@@ -114,6 +157,7 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
     retain_diagnostic_selector(ds, manifest, policies, v["node"])
     pod = desired["spec"]["template"]
     server = container(pod, "edge-front")
+    separate_liveness(server)
     # Fleet transitions require the Front's default deadline handling. Only
     # the idle template changes. Never mutate a selected natural-only Front.
     server["env"] = [e for e in server["env"] if e["name"] != "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]

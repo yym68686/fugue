@@ -163,7 +163,7 @@ def transport_action(caps, probe, standby, slot, guard):
         if not caps["fixedRotation"]:
             return "probe_diverged", "check_probe_baseline"
         return "probe_outdated", "follow_probe"
-    if not caps["fixedRotation"] and slot["present"] and standby and not standby["compatible"]:
+    if slot["present"] and standby and not standby["compatible"]:
         # A retained drain may coexist only with a completely isolated rollout.
         if not guard or (guard.get("natural") and not guard.get("completed")):
             return "standby_outdated", "release_front"
@@ -211,20 +211,26 @@ def decide(policy, v, caps, old, probe):
     if "rollout" in policy:
         probe_info = fronts.probe_state(v)
         facts["probe"] = probe_info
-        if not all(caps.values()) or not probe_info["follows"]:
+        pod = fronts.standby_front(v) if probe_info["follows"] else None
+        # After the selectors move, the previous Front may still be serving
+        # established sockets. Finish retiring a static pair before rotation.
+        retire_static = caps["fixedRotation"] and fronts.static_standby(pod)
+        if not all(caps.values()) or not probe_info["follows"] or retire_static:
             guard = remaining(v)
             if guard:
                 guard["natural"] = workers.natural(v)
                 facts["guard"] = guard
-            standby = pod = None
-            if not caps["fixedRotation"]:
-                pod = fronts.standby_front(v)
-                if pod:
-                    standby = fronts.candidate(policy, v, pod)
-                    facts["standby"] = standby
+            standby = None
+            if pod and (not caps["fixedRotation"] or retire_static):
+                standby = fronts.candidate(policy, v, pod)
+                facts["standby"] = standby
             slot = workers.slot_state(policy, v, history=not guard and not caps["discoveryWorker"])
             facts["idleSlot"] = slot
             reason, action = transport_action(caps, probe_info, standby, slot, guard)
+            if action == "release_front":
+                count = fronts.sessions(v, pod)
+                if count:
+                    return {**facts, "reason": "front_draining", "sessions": count, "next": "wait_for_front_idle"}
             if action in SELECTORS:
                 pending = fronts.pending_admission(v["tcp"] if action == "follow_probe" else pod)
                 if pending:
@@ -381,7 +387,7 @@ def release_observed(policy, v, row, attempt, tool):
             return False
     elif action == "release_front":
         pod = fronts.standby_front(v)
-        if not pod or not fronts.ready(pod):
+        if not pod or not fronts.ready(pod) or not fronts.process_probes(pod):
             return False
         info = fronts.candidate(policy, v, pod)
         version = info["version"]
