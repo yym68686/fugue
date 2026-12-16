@@ -6,7 +6,7 @@ config=${1:?worker observation release declaration required}
 stem=$(jq -er '.release | strings | select(test("^fugue-worker-metrics-[a-z0-9]{1,10}$"))' "$config")
 [[ "${config##*/}" == "worker-direct-observation-${stem#fugue-worker-metrics-}.json" ]]
 revision=$(jq -er '.relayRevision | strings | select(test("^[a-f0-9]{40}$"))' "$config")
-state=$(jq -er '.state | strings | select(.=="compare" or .=="paused")' "$config")
+state=$(jq -er '.state | strings | select(.=="compare" or .=="paused" or .=="serving")' "$config")
 jq -e '.schema == "fugue-worker-observation/v1" and
   ((del(.comparisonAttempt, .edge) | keys) == ["relayRevision", "release", "schema", "state", "values"]) and
   (if has("edge") then
@@ -117,6 +117,13 @@ fi
 if ! deny get "nodes/$node" --subresource=proxy || ! deny list nodes || ! deny -n "$ns" get secrets; then
   echo "A broader grant already applies to this relay service account." >&2
   exit 1
+fi
+
+if [[ "$state" == serving ]]; then
+  # The direct pair is the only collector now. Never re-enroll or pause it.
+  bash scripts/verify_worker_direct_observation.sh "$config" --preflight
+  python3 -B -m scripts.worker_relay_placement "$config"
+  exit 0
 fi
 
 # Do not let a queued declaration install a different image from another run.

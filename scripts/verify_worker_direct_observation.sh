@@ -69,33 +69,40 @@ query_true() {
   expr=$(jq -nr --arg query "$1" '$query|@uri')
   kube get --raw "$proxy?query=$expr" | jq -e '.status=="success" and (.data.result|length)==1 and (.data.result[0].value[1]|tonumber)>0' >/dev/null
 }
-config_and_targets="${proxy%/query}/targets"
-legacy_attempts=1
-# The preflight is read-only: allow a brief upstream outage to clear before
-# touching the candidate. Keep final verification single-shot to leave enough
-# time for fenced withdrawal inside the production job budget.
-if [[ "$mode" == --preflight ]]; then legacy_attempts=5; fi
-legacy_healthy=false
-for ((attempt=1; attempt<=legacy_attempts; attempt++)); do
-  if legacy=$(kube get --raw "$config_and_targets?state=active" |
-      jq -ce --arg node "$node" -f scripts/worker_direct_observation_legacy.jq); then
-    if jq -e 'length==2 and all(.[]; .outcome=="ok")' <<<"$legacy" >/dev/null; then
-      legacy_healthy=true
-      break
-    fi
-  else
-    legacy='{"outcome":"targets_unavailable"}'
+if [[ "$(jq -er .state "$config")" == serving ]]; then
+  if [[ "$mode" == --preflight ]]; then
+    echo "Worker, scraper and private receiver verified for the serving relay."
+    exit 0
   fi
-  if (( attempt < legacy_attempts )); then sleep 12; fi
-done
-if ! "$legacy_healthy"; then
-  printf 'Legacy worker comparator status: %s\n' "$legacy" >&2
-  echo "Both healthy legacy comparators are required for the selected worker." >&2
-  exit 1
-fi
-if [[ "$mode" == --preflight ]]; then
-  echo "Worker and scraper incarnations, private receiver and both legacy comparators verified."
-  exit 0
+else
+  config_and_targets="${proxy%/query}/targets"
+  legacy_attempts=1
+  # The preflight is read-only: allow a brief upstream outage to clear before
+  # touching the candidate. Keep final verification single-shot to leave enough
+  # time for fenced withdrawal inside the production job budget.
+  if [[ "$mode" == --preflight ]]; then legacy_attempts=5; fi
+  legacy_healthy=false
+  for ((attempt=1; attempt<=legacy_attempts; attempt++)); do
+    if legacy=$(kube get --raw "$config_and_targets?state=active" |
+        jq -ce --arg node "$node" -f scripts/worker_direct_observation_legacy.jq); then
+      if jq -e 'length==2 and all(.[]; .outcome=="ok")' <<<"$legacy" >/dev/null; then
+        legacy_healthy=true
+        break
+      fi
+    else
+      legacy='{"outcome":"targets_unavailable"}'
+    fi
+    if (( attempt < legacy_attempts )); then sleep 12; fi
+  done
+  if ! "$legacy_healthy"; then
+    printf 'Legacy worker comparator status: %s\n' "$legacy" >&2
+    echo "Both healthy legacy comparators are required for the selected worker." >&2
+    exit 1
+  fi
+  if [[ "$mode" == --preflight ]]; then
+    echo "Worker and scraper incarnations, private receiver and both legacy comparators verified."
+    exit 0
+  fi
 fi
 for role in relay scraper; do
   case "$role" in relay) host=$node; pinned=$image ;; scraper) host=$scraper; pinned=$scraper_image ;; esac
@@ -134,7 +141,7 @@ while (( SECONDS < deadline )); do
      query_true "count(timestamp(container_memory_working_set_bytes{job=\"fugue-kubernetes-cadvisor-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)>0" &&
      full_worker_received; then
     kube get node "$node" "$scraper" -o json | verify_nodes
-    echo "Worker $node has fresh kubelet and cAdvisor samples from private mTLS; legacy targets remain configured."
+    echo "Worker $node has fresh kubelet and cAdvisor samples from private mTLS."
     exit 0
   fi
   if (( SECONDS < deadline )); then sleep 5; fi

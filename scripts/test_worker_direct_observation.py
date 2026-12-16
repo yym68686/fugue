@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+from scripts import worker_relay_placement as placement
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,6 +109,50 @@ class WorkerObservationTest(unittest.TestCase):
     def run_stage(self, config):
         self.config.write_text(json.dumps(config))
         return subprocess.run(["bash", "scripts/stage_worker_direct_observation.sh", str(self.config)], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=25)
+
+    def test_promoted_pair_only_changes_exact_placement(self):
+        config = dict(FIXTURE, state="serving", edge={"tenant": "tenant_fixture"})
+        relay = config["values"]["relay"]
+        pod = {
+            "nodeSelector": {"kubernetes.io/hostname": relay["node"], "fugue.io/tenant-id": "tenant_fixture"},
+            "serviceAccountName": PREFIX + "-kubelet", "automountServiceAccountToken": False,
+            "containers": [{"name": "relay", "image": relay["image"], "args": ["--kubelet-only"]}],
+            "tolerations": [dict(key="fugue.io/tenant", operator="Equal", value="tenant_fixture", effect="NoSchedule")],
+        }
+        live = {
+            "metadata": {"name": PREFIX + "-relay", "uid": "abc", "resourceVersion": "42", "generation": 1,
+                         "annotations": {"fugue.pro/worker-observation-release": RELEASE},
+                         "managedFields": [{"manager": MANAGER, "operation": "Apply"}]},
+            "spec": {"strategy": {"type": "Recreate"}, "replicas": 1, "template": {"spec": pod}},
+            "status": dict(observedGeneration=1, readyReplicas=1, availableReplicas=1, updatedReplicas=1),
+        }
+        desired = placement.candidate(config, live)
+        after = dict(live, spec=desired)
+        self.assertIsNone(placement.candidate(config, after))
+        with mock.patch.object(placement.scrape, "run", return_value=json.dumps(after)) as run:
+            placement.patch(live, desired, dry=True)
+            args = run.call_args.args[0]
+            self.assertIn("--dry-run=server", args)
+            ops = json.loads(args[args.index("-p") + 1])
+            self.assertEqual([(op["op"], op["path"]) for op in ops],
+                             [("test", "/metadata/uid"), ("test", "/metadata/resourceVersion"),
+                              ("replace", "/spec/template/spec/tolerations")])
+            self.assertEqual([op["value"] for op in ops[:2]], ["abc", "42"])
+        self.assertEqual(len(pod["tolerations"]), 1)
+        for change in ({"serviceAccountName": "wrong"}, {"nodeSelector": {}}, {"tolerations": []},
+                       {"containers": [dict(pod["containers"][0], image="other")]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                spec = dict(live["spec"], template={"spec": pod | change})
+                placement.candidate(config, dict(live, spec=spec))
+
+    def test_serving_requires_both_promotions_of_current_incarnation(self):
+        config = dict(FIXTURE, state="serving", edge={"tenant": "tenant_fixture"})
+        nodes = {"fixture-worker": FIXTURE["values"]["relay"]["kubeletNodeUID"]}
+        for kube, cad in [(nodes, {}), ({"fixture-worker": "replaced"}, nodes)]:
+            with mock.patch.object(placement.scrape, "kubelet_direct_nodes", return_value=(kube, {})), \
+                 mock.patch.object(placement.scrape, "cadvisor_direct_nodes", return_value=cad), \
+                 mock.patch.object(placement.scrape, "run", side_effect=AssertionError), self.assertRaises(ValueError):
+                placement.check_direct(config, {})
 
     def test_pause_is_fenced_and_idempotent(self):
         self.state.write_text(json.dumps({ROLE: resource("role"), RELAY: resource("relay"), SCRAPER: resource("scraper")}))

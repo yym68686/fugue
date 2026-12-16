@@ -23,7 +23,7 @@ standby_fixture=scripts/log_receiver_standby_objects.jq
 standby_tests=scripts/test_log_receiver_standby.py
 stage_worker=scripts/stage_worker_direct_observation.sh
 verify_worker=scripts/verify_worker_direct_observation.sh
-worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
+worker_support=( scripts/worker_relay_placement.py scripts/reconcile_prometheus_scrape_policy.py "$dir/scrape-policy.json" "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
                  scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py
                  scripts/worker_direct_observation_targets.jq scripts/worker_direct_observation_legacy.jq scripts/worker_direct_observation_nodes.jq
                  scripts/worker_direct_observation_placement.jq scripts/worker_direct_observation_stopped.jq )
@@ -104,18 +104,19 @@ if "$run_workers"; then
   # At most one new comparison; an already-paused predecessor can be
   # reconciled first in the same push without reopening its credential grant.
   [[ ${#candidates[@]} == 1 || ${#candidates[@]} == 2 ]]
-  paused=() compare=()
+  paused=() compare=() serving=()
   for config in "${candidates[@]}"; do
     case "$(jq -er .state "$config")" in
       paused) paused+=("$config") ;;
       compare) compare+=("$config") ;;
+      serving) serving+=("$config") ;;
       *) exit 1 ;;
     esac
   done
   [[ ${#paused[@]} -le 1 && ${#compare[@]} -le 1 ]]
   git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${candidates[@]}" "${worker_support[@]}"
   python3 -B -m unittest scripts.test_worker_direct_observation
-  for config in ${paused[@]+"${paused[@]}"} ${compare[@]+"${compare[@]}"}; do
+  for config in ${paused[@]+"${paused[@]}"} ${compare[@]+"${compare[@]}"} ${serving[@]+"${serving[@]}"}; do
     git fetch origin main
     git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${candidates[@]}" "${worker_support[@]}"
     bash "$stage_worker" "$config"
