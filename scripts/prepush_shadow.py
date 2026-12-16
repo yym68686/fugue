@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -185,11 +186,40 @@ def full(reason):
     }
 
 
-def select(paths, packages, root, *, repository_tests=(), application_source_tests=None):
+def application_source_changed(paths):
+    return any(path.startswith(("internal/", "cmd/")) and path.endswith(".go")
+               and not path.endswith("_test.go") and "testdata" not in path.split("/")[:-1]
+               for path in paths)
+
+
+def guard_command(guards, packages):
+    names = sorted(re.escape(guards[package]) for package in packages)
+    return ["go", "test", "-count=1", "-run", "^(" + "|".join(names) + ")$", *sorted(packages)]
+
+
+def check_source_guards(base):
+    # These tests inspect source files. A package may separately need real SQL.
+    if application_source_changed(git_paths(base)):
+        guards = APPLICATION_SOURCE_TEST_CONSUMERS
+        subprocess.run(guard_command(guards, guards.keys()), check=True, cwd=prepush.ROOT)
+
+
+@dataclass(frozen=True)
+class GoImpact:
+    labels: dict[str, str]
+    owners: set[str]
+    runtime_edits: set[str]
+    compiled: set[str]
+    test_packages: set[str]
+    implicit_tests: set[str]
+
+
+def go_impact(paths, packages, root, *, repository_tests=()):
+    """Resolve all changed owners in one graph before applying job-specific test filters."""
     if not paths:
-        return full("no diff to classify")
+        raise ValueError("no diff to classify")
     if not packages or any(p.get("Incomplete") or p.get("Error") or p.get("DepsErrors") for p in packages):
-        return full("Go package graph is unavailable or incomplete")
+        raise ValueError("Go package graph is unavailable or incomplete")
 
     owners = defaultdict(set)
     labels = {}
@@ -230,11 +260,9 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
     runtime_edits, test_edits = set(), set()
     for path in paths:
         if not owners[path]:
-            return full(f"{path} has no owner in the current Go graph")
+            raise ValueError(f"{path} has no owner in the current Go graph")
         for name, is_source in owners[path]:
             (runtime_edits if is_source else test_edits).add(name)
-    if len(runtime_edits | test_edits) > 1:
-        return full("change touches multiple package owners")
 
     compiled = set(runtime_edits)
     queue = deque(runtime_edits)
@@ -246,13 +274,7 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
     tests = compiled | test_edits
     for name in compiled:
         tests.update(reverse_test[name])
-    available_labels = set(labels.values())
     implicit_tests = set(repository_tests)
-    source_guards = {}
-    if any(path.startswith(("internal/", "cmd/")) and path.endswith(".go")
-           and not path.endswith("_test.go") and "testdata" not in path.split("/")[:-1]
-           for path in paths):
-        source_guards = application_source_tests or {}
     implicit_tests.update(SOURCE_READERS[path] for path in paths if path in SOURCE_READERS)
     if any(path.startswith(EDGE_GROUP_SOURCE_PREFIXES) and path.endswith(".go") and not path.endswith("_test.go")
            for path in paths):
@@ -267,12 +289,28 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
         TEST_BINARY_CONSUMERS[labels[name]]
         for name in tests if labels[name] in TEST_BINARY_CONSUMERS
     )
-    if (implicit_tests | source_guards.keys()) - available_labels:
+    if implicit_tests - set(labels.values()):
+        raise ValueError("declared implicit test consumer is missing from the Go graph")
+    return GoImpact(labels, runtime_edits | test_edits, runtime_edits, compiled,
+                    {labels[name] for name in tests}, implicit_tests)
+
+
+def select(paths, packages, root, *, repository_tests=(), application_source_tests=None):
+    try:
+        impact = go_impact(paths, packages, root, repository_tests=repository_tests)
+    except ValueError as error:
+        return full(str(error))
+    if len(impact.owners) > 1:
+        return full("change touches multiple package owners")
+    source_guards = {}
+    if application_source_changed(paths):
+        source_guards = application_source_tests or {}
+    if source_guards.keys() - set(impact.labels.values()):
         return full("declared implicit test consumer is missing from the Go graph")
-    test_packages = {labels[name] for name in tests}
+    runtime_edits, labels = impact.runtime_edits, impact.labels
     # A normal dependency or a separate implicit edge retains the full suite.
-    uncached_suites = implicit_tests | (test_packages & source_guards.keys())
-    test_packages -= uncached_suites
+    uncached_suites = impact.implicit_tests | (impact.test_packages & source_guards.keys())
+    test_packages = impact.test_packages - uncached_suites
     package_filters = {}
     if runtime_edits:
         source = labels[next(iter(runtime_edits))]
@@ -286,15 +324,13 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
         test_commands.append(["go", "test", "-count=1", *sorted(uncached_suites)])
     guard_packages = source_guards.keys() - uncached_suites
     if guard_packages:
-        names = sorted(re.escape(source_guards[package]) for package in guard_packages)
-        pattern = "^(" + "|".join(names) + ")$"
-        test_commands.append(["go", "test", "-count=1", "-run", pattern, *sorted(guard_packages)])
+        test_commands.append(guard_command(source_guards, guard_packages))
     return {
         "scope": "dependency-closure" if runtime_edits else "test-only",
         "reason": "one package owner; Go imports and declared test inputs resolved",
         "goRuntimeOwner": labels[next(iter(runtime_edits))] if runtime_edits else None,
         "goTests": test_commands,
-        "goBuilds": commands_for("build", {labels[name] for name in compiled}),
+        "goBuilds": commands_for("build", {labels[name] for name in impact.compiled}),
     }
 
 

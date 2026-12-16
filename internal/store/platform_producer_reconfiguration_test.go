@@ -12,7 +12,6 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 	"net/url"
 	"os"
 	"reflect"
@@ -147,13 +146,13 @@ func TestProducerReconfigurationSimultaneousPostgres(t *testing.T) {
 	testSimultaneousProducerReconfiguration(t, address)
 }
 
-func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixture {
+func reconfigurationStore(t *testing.T, address string) *Store {
 	t.Helper()
 	if address == "" {
 		address = os.Getenv("FUGUE_TEST_DATABASE_URL")
-		if address == "" {
-			address = testpostgres.Database(t, "")
-		}
+	}
+	if address == "" {
+		return newStoreTestDatabase(t, "")
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
@@ -167,10 +166,9 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 		base.Close()
 	})
 	address = postgresIntegrationURLWithSearchPath(t, address, schema)
-	s := New(address)
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
-	s = &Store{db: db, databaseURL: address}
+	s := &Store{db: db, databaseURL: address}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
@@ -182,10 +180,16 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		testkit.NoErr(t, migrate(ctx, address))
 	}
-	s.ConfigurePlatformArtifactSigning(celldns.Keys())
+	t.Cleanup(func() { _ = s.Close() })
 	mustNoErr(t, s.Init())
+	return s
+}
+
+func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixture {
+	t.Helper()
+	s := reconfigurationStore(t, address)
+	s.ConfigurePlatformArtifactSigning(celldns.Keys())
 	prepareCompilerInputTestSchema(t, s)
-	t.Cleanup(func() { s.db.Close() })
 	compiled := celldns.Request(t)
 	var staticSource, projectionSource model.PlatformArtifact
 	var inputs []platformconfig.CompileResult

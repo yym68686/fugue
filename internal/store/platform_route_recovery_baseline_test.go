@@ -146,7 +146,9 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	got, err := PreviewAPIRouteRecovery(ctx, db, keys, false)
 	testkit.Requiref(t, !(err != nil || got.Binding != want || got.At.IsZero() || got.Schedule.Declarations != 1 || got.Schedule.Due != 1 || !platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest)), "unexpected baseline: %+v, %v", got, err)
 	testkit.ErrIs(t, testkit.Err(checkpointpg.ReadProjection(ctx, db, public, got.At)), checkpointpg.ErrProjectionUnavailable, "preview or signer installed a projection")
-	projection, err := offlinerecovery.VerifyRouteProjection(public, time.Now(), want, signed.Body, signed.Signature)
+	// Both the signer and the reader use the transaction clock. The host
+	// clock can lag the isolated database and reject a valid projection.
+	projection, err := offlinerecovery.VerifyRouteProjection(public, got.At, want, signed.Body, signed.Signature)
 	testkit.Requiref(t, !(err != nil || projection.Binding != want || len(projection.RouteHolds) != 1 || len(projection.RouteKeys) != 1 || projection.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) || projection.IssuedAt.After(got.At)), "unexpected signed projection: %+v, %v", projection, err)
 	authorize := func(envelope SignedRouteRecoveryProjection) error {
 		_, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence, envelope)

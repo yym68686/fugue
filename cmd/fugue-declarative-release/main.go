@@ -48,7 +48,7 @@ func run(args []string, output io.Writer) error {
 
 func runContext(ctx context.Context, args []string, output io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
+		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|candidate|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 	switch args[0] {
 	case "fleet-lane":
@@ -63,7 +63,7 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return verifyWorkerInputs(args)
 	case "emit-delivery":
 		return runEmitDelivery(args, output)
-	case "build":
+	case "candidate", "build":
 		return runBuild(args, output)
 	case "receipt":
 		return runReceipt(args, output)
@@ -92,7 +92,7 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 	case "adopt-committed-monitor":
 		return runAdoptCommittedMonitorContext(ctx, args, output)
 	default:
-		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
+		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|candidate|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 }
 
@@ -638,16 +638,26 @@ func runEmitGitHubOutput(args []string) error {
 		Include []matrixEntry `json:"include"`
 	}
 	value := matrix{Include: make([]matrixEntry, 0, len(plan.Releases))}
+	candidates := matrix{Include: make([]matrixEntry, 0, len(plan.Releases))}
+	inputs := make(map[string]declarativerelease.Artifact)
 	edgeControl := matrix{Include: make([]matrixEntry, 0, 1)}
 	edgeClient := matrix{Include: make([]matrixEntry, 0, 1)}
 	edgeWorker := matrix{Include: make([]matrixEntry, 0, 1)}
 	components := make([]string, 0, len(plan.Releases))
 	for _, release := range plan.Releases {
 		repositoryDigest := sha256.Sum256([]byte(release.Artifact.Repository))
-		value.Include = append(value.Include, matrixEntry{
-			Component: release.ComponentID,
-			BuildLane: fmt.Sprintf("%x", repositoryDigest[:8]),
-		})
+		build := matrixEntry{Component: release.ComponentID, BuildLane: fmt.Sprintf("%x", repositoryDigest[:8])}
+		value.Include = append(value.Include, build)
+		// One tag has one producer. Each component still gets its own receipt.
+		artifact := release.Artifact
+		if prior, found := inputs[build.BuildLane]; found {
+			if prior.Repository != artifact.Repository || prior.Dockerfile != artifact.Dockerfile || prior.Context != artifact.Context {
+				return fmt.Errorf("conflicting image inputs for build lane %s", build.BuildLane)
+			}
+		} else {
+			inputs[build.BuildLane] = artifact
+			candidates.Include = append(candidates.Include, build)
+		}
 		entry := matrixEntry{Component: release.ComponentID, Concurrency: release.Concurrency}
 		switch {
 		case strings.HasPrefix(release.ComponentID, "edge-client-"):
@@ -660,6 +670,10 @@ func runEmitGitHubOutput(args []string) error {
 		components = append(components, release.ComponentID)
 	}
 	encoded, err := declarativerelease.CanonicalJSON(value)
+	if err != nil {
+		return err
+	}
+	candidateJSON, err := declarativerelease.CanonicalJSON(candidates)
 	if err != nil {
 		return err
 	}
@@ -689,8 +703,8 @@ func runEmitGitHubOutput(args []string) error {
 	}
 	_, writeErr := fmt.Fprintf(
 		file,
-		"release_count=%d\nrelease_matrix=%s\nrelease_components=%s\nedge_client_count=%d\nedge_client_matrix=%s\nedge_control_count=%d\nedge_control_matrix=%s\nedge_worker_count=%d\nedge_worker_matrix=%s\n",
-		len(plan.Releases), encoded, componentJSON, len(edgeClient.Include), edgeClientJSON, len(edgeControl.Include), edgeControlJSON, len(edgeWorker.Include), edgeWorkerJSON,
+		"release_count=%d\nrelease_matrix=%s\ncandidate_matrix=%s\nrelease_components=%s\nedge_client_count=%d\nedge_client_matrix=%s\nedge_control_count=%d\nedge_control_matrix=%s\nedge_worker_count=%d\nedge_worker_matrix=%s\n",
+		len(plan.Releases), encoded, candidateJSON, componentJSON, len(edgeClient.Include), edgeClientJSON, len(edgeControl.Include), edgeControlJSON, len(edgeWorker.Include), edgeWorkerJSON,
 	)
 	closeErr := file.Close()
 	if writeErr != nil {

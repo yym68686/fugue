@@ -6,6 +6,8 @@ prepush_tls_issuer_rehearsal() {
   base="$BASE_SHA"
   if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
   if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/{components.json,tls-issuer} internal/{model,store/contract,tlscertificate,tlsissuer,tlsissuance} internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+  source scripts/ci_postgres.sh
+  start_ci_postgres
   for arch in amd64 arm64; do
     dependencies="$(GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go list -deps ./cmd/fugue-tls-issuer)"
     if grep -Fxq fugue/internal/store <<< "$dependencies"; then

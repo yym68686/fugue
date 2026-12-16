@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -141,6 +142,27 @@ def validate_local_candidate(output):
         raise ValueError("deployed local node candidate did not execute")
 
 
+def verify_isolated_sessions(node, image, helper_digest, kubeconfig, helper):
+    # Each case creates its own namespace, pod and ephemeral listener. The
+    # outage is injected into the direct client's transport, never the cluster.
+    local = ["docker", "exec", "-e", "FUGUE_SSH_TEST_KUBECONFIG=/root/ssh-kubeconfig.json",
+             "-e", "FUGUE_SSH_TEST_IMAGE="+image, "-e", "FUGUE_SSH_TEST_HELPER_DIGEST="+helper_digest,
+             "-e", "FUGUE_SSH_TEST_LOCAL_NODE=required", node, "/root/sshcontrol.test",
+             "-test.run", "^TestCandidatePublicationIsolatedKubernetes$", "-test.v", "-test.timeout=4m"]
+    direct = ["docker", "exec", "-e", "FUGUE_SSH_NODE_LAB_HELPER=/root/fugue-ssh-helper",
+              node, "/root/sshnode.test", "-test.run", "^TestNodeSSHIsolatedContainerd$",
+              "-test.v", "-test.timeout=140s"]
+    native = ["go", "test", "./internal/sshkube", "-run", "^TestManagedSSHIsolatedKubernetes$", "-count=1", "-v"]
+    native_env = dict(os.environ, FUGUE_SSH_TEST_KUBECONFIG=str(kubeconfig), FUGUE_SSH_TEST_HELPER=str(helper))
+    with ThreadPoolExecutor(max_workers=3) as sessions:
+        gateway = sessions.submit(run, local, timeout=260)
+        runtime = sessions.submit(run, direct, timeout=150)
+        client = sessions.submit(run, native, timeout=180, env=native_env)
+        validate_local_candidate(gateway.result())
+        validate_direct_acceptance(runtime.result())
+        validate_native_acceptance(client.result())
+
+
 def verify(image, source):
     if not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", image) or not re.fullmatch(r"[a-f0-9]{40}", source):
         raise ValueError("digest-addressed image and exact source commit required")
@@ -154,7 +176,7 @@ def verify(image, source):
     node = cluster+"-control-plane"
     kind = ["go", "run", "sigs.k8s.io/kind@v0.30.0"]
     started = time.time()
-    with tempfile.TemporaryDirectory(prefix="fugue-ssh-artifact-") as directory:
+    with tempfile.TemporaryDirectory(prefix="fugue-ssh-artifact-") as directory, ThreadPoolExecutor(max_workers=1) as build:
         work = Path(directory)
         helper = work/"fugue-ssh-helper"
         helper.write_bytes(run(["docker", "run", "--rm", "--entrypoint", "cat", image, "/usr/local/bin/fugue-ssh-helper"]))
@@ -165,10 +187,11 @@ def verify(image, source):
             raise ValueError("helper digest receipt differs from installed helper")
         kubeconfig = work/"kubeconfig"
         environment = dict(os.environ, GOOS="linux", GOARCH=architecture, CGO_ENABLED="0")
-        binary = work/"sshcontrol.test"
-        run(["go", "test", "-c", "-o", str(binary), "./internal/sshcontrol"], timeout=300, env=environment)
-        node_binary = work/"sshnode.test"
-        run(["go", "test", "-c", "-o", str(node_binary), "./internal/sshnode"], timeout=300, env=environment)
+        # Compile the two node programs in one Go invocation while kind and
+        # Calico start. The native client still runs with the host toolchain.
+        binaries = build.submit(run, ["go", "test", "-c", "-o", str(work),
+                                      "./internal/sshcontrol", "./internal/sshnode"],
+                                timeout=300, env=environment)
         run(["docker", "run", "--rm", "--entrypoint", "/usr/local/bin/fugue-ssh-node", image, "-h"], timeout=30)
         kind_config = work/"kind.json"
         kind_config.write_text(json.dumps({"kind":"Cluster", "apiVersion":"kind.x-k8s.io/v1alpha4", "nodes":[{"role":"control-plane"}], "networking":{"disableDefaultCNI":True, "podSubnet":"10.244.0.0/16"}}))
@@ -193,7 +216,9 @@ def verify(image, source):
             internal_path.write_text(json.dumps(internal))
             internal_path.chmod(0o600)
             run(["docker", "cp", str(internal_path), node+":/root/ssh-kubeconfig.json"])
-            run(["docker", "cp", str(binary), node+":/root/sshcontrol.test"])
+            binaries.result()
+            for filename in ("sshcontrol.test", "sshnode.test", "fugue-ssh-helper"):
+                run(["docker", "cp", str(work/filename), node+":/root/"+filename])
             result = run(["docker", "exec", "-e", "FUGUE_SSH_TEST_KUBECONFIG=/root/ssh-kubeconfig.json", "-e", "FUGUE_SSH_TEST_IMAGE="+image, "-e", "FUGUE_SSH_TEST_HELPER_DIGEST="+helper_digest, "-e", "FUGUE_SSH_TEST_NETWORK_POLICY=required", node, "/root/sshcontrol.test", "-test.run", "^TestCandidatePublicationIsolatedKubernetes$", "-test.v", "-test.timeout=4m"], timeout=260)
             if b"--- PASS: TestCandidatePublicationIsolatedKubernetes" not in result or b"enforcing network policy verified" not in result:
                 raise ValueError("candidate integration was skipped or did not verify")
@@ -201,18 +226,7 @@ def verify(image, source):
             # K3s pathname used by the production renderer.
             run(["docker", "exec", node, "mkdir", "-p", "/run/k3s/containerd"])
             run(["docker", "exec", node, "ln", "-s", "/run/containerd/containerd.sock", "/run/k3s/containerd/containerd.sock"])
-            local = run(["docker", "exec", "-e", "FUGUE_SSH_TEST_KUBECONFIG=/root/ssh-kubeconfig.json",
-                         "-e", "FUGUE_SSH_TEST_IMAGE="+image, "-e", "FUGUE_SSH_TEST_HELPER_DIGEST="+helper_digest,
-                         "-e", "FUGUE_SSH_TEST_LOCAL_NODE=required", node, "/root/sshcontrol.test", "-test.run",
-                         "^TestCandidatePublicationIsolatedKubernetes$", "-test.v", "-test.timeout=4m"], timeout=260)
-            validate_local_candidate(local)
-            native_env = dict(os.environ, FUGUE_SSH_TEST_KUBECONFIG=str(kubeconfig), FUGUE_SSH_TEST_HELPER=str(helper))
-            native = run(["go", "test", "./internal/sshkube", "-run", "^TestManagedSSHIsolatedKubernetes$", "-count=1", "-v"], timeout=180, env=native_env)
-            validate_native_acceptance(native)
-            run(["docker", "cp", str(node_binary), node+":/root/sshnode.test"])
-            run(["docker", "cp", str(helper), node+":/root/fugue-ssh-helper"])
-            direct = run(["docker", "exec", "-e", "FUGUE_SSH_NODE_LAB_HELPER=/root/fugue-ssh-helper", node, "/root/sshnode.test", "-test.run", "^TestNodeSSHIsolatedContainerd$", "-test.v", "-test.timeout=140s"], timeout=150)
-            validate_direct_acceptance(direct)
+            verify_isolated_sessions(node, image, helper_digest, kubeconfig, helper)
             return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny", "direct-runtime-api-outage-60s", "local-node-socket-api-outage-60s"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
         except Exception:
             for command in [["docker", "exec", node, "ctr", "-n", "k8s.io", "images", "list"], ["kubectl", "--kubeconfig", str(kubeconfig), "get", "pods", "-A", "-o", "wide"]]:

@@ -27,6 +27,9 @@ done <<< "$selected"
 if [[ -n "${2:-}" ]]; then
   scripts/emit_traffic_safety_changed.sh "$tmp/paths" "$2" "$base" "$head"
   "$tmp/release" emit-github-output "$tmp/plan" "$2"
+  if grep -Eq '^(cmd/fugue-declarative-release/(build|main)(_test)?\.go|internal/declarativerelease/|scripts/(check_release_plan\.sh|verify_registry_image\.py)$|\.github/workflows/ci\.yml$|go\.(mod|sum)$)' "$tmp/paths"; then
+    echo "verify_candidate=true" >>"$2"
+  fi
   # Independent checks can start before the fixture compiler. Use the same
   # conservative scope as prepush, including for a missing push base.
   python3 -B - "${1:-}" >>"$2" <<'PYTHON'

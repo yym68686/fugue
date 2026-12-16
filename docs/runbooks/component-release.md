@@ -22,7 +22,7 @@ comparison must include deletions and the exact component intents.
 
 The hosted plan job checks release declarations and source constraints. For a
 nonempty production plan the trusted runner reads the live management mode,
-predecessor and referenced resources before regression tests and image builds.
+predecessor and referenced resources in parallel with tests and unpublished builds.
 Each preflight report describes one component. A passing preflight grants no
 write authority. Preparation still verifies the artifact and rendered resources,
 including field ownership. The writer rechecks live state under its lease.
@@ -216,21 +216,34 @@ FUGUE_TEST_NODE_WORKER_REAL_FRONT=1 go test -count=1 ./cmd/fugue-release-guardia
 
 ## Verification cost
 
-The release plan and main-branch preflight precede three hosted jobs.
-`repository_checks` compiles the fixtures, runs `make prepush` and checks the
-runtime contracts. `postgres_regressions` runs independently on a disposable
-PostgreSQL instance. Both jobs must succeed before `prepush` can evaluate
-the checked release plan and run ownership and recovery rehearsals. These
-rehearsals have their own database. Each component build waits for `prepush`.
-Keep the PostgreSQL job in the dependency chain even for a declaration-only
-push. Its selector skips the test step when no database inputs changed.
-Skipping the whole job can also skip downstream builds despite a successful
-`prepush`. Check the selected build and deployment against the release plan.
+After `release_plan`, hosted repository checks, PostgreSQL selection, static
+Edge checks and any unpublished component builds run alongside the main
+preflight. An empty plan still checks the exact SHA and release count on a
+hosted runner. A nonempty plan uses the production runner to read management
+mode and the live predecessor. Independent maintenance declarations keep
+their own selectors and checks.
 
-The third job, `static_edge_checks`, runs the race tests and Windows CLI
-build alongside the repository and PostgreSQL jobs. On a main push,
-`static_edge_observability` builds and uploads the standalone Linux archives
-only after both `prepush` and the independent checks succeed.
+`prepush` requires all three check jobs and, on main, a successful preflight.
+It rechecks the immutable plan and runs the selected ownership and recovery
+rehearsals. Keep selection inside the check jobs so a skipped ancestor cannot
+suppress a required deployment. A selected SQL rehearsal gets a fresh
+loopback-only PostgreSQL instance and tears it down on exit.
+
+`component-candidate` exports one OCI layout per image repository with read-only
+workflow permissions. It binds the revision and plan digest in the image.
+`component-build` waits for both the candidates and `prepush`, checks the
+same-run layout, config and layer digests, and serializes publication per
+repository and revision. A pre-existing tag must verify against the same
+digest. Each component needs a separate registry verification receipt.
+Never retag a different candidate to resolve a mismatch. Inspect the plan,
+candidate metadata and published index first. Deployment still checks the
+live predecessor and the actual result.
+
+Static Edge archives require both `prepush` and `static_edge_checks`. Managed
+SSH acceptance compiles its node test programs while the disposable cluster
+starts. Network isolation must pass before the independent gateway, direct
+runtime and native client scenarios run together. All three results remain
+mandatory, including the full outage and connection continuity checks.
 
 A clean commit containing only eligible release and production JSON files
 compiles the release validators and skips the static Edge checks and archive.
@@ -255,14 +268,30 @@ separate receipts. Run `make release-check PREPUSH_BASE_REF=origin/main`
 against a clean committed change before publishing. Verify the selected
 component list and independent operations against the intended outcome.
 
-For Go changes, combine the runtime and test dependencies of every changed
-package, including declared source readers. Compare the result with the
-compiled Go test binaries. Unknown ownership, shared inputs or disagreement
-select the full batch. The database setup, migration, access and restart
-checks still run for a reduced batch. With no graph consumer, keep the
-queue integration tests. A tag can reuse only the matching
+The PostgreSQL selector accepts regular Markdown documentation, recognized
+Fleet scripts and independent deployment data alongside owned Go changes.
+`prepush_shadow.go_impact` resolves all owners, actual imports and implicit
+test inputs in one graph. The repository job runs named source ownership
+checks independently. PostgreSQL compares the affected packages with
+`go list -test` and runs each selected SQL package in full. With no linked
+consumer, it keeps the operation queue integration tests. Setup, migration,
+access and restart checks still run in either case. Shared state, schema,
+transaction or harness changes, deletions, unknown inputs and missing or
+contradictory dependency evidence take the full path.
+
+Read the selection step before investigating a registry or SQL failure.
+Independent inputs skip the database entirely. A tag can reuse only a
 successful full step from the latest successful attempt of the same main
-push. Local `make test-postgres` always runs the complete batch.
+push with matching base, revision, Go version, runner image, platform and
+pinned database image. Selection needs no registry access. An unavailable
+receipt runs the tests. Local `make test-postgres` always uses the full batch.
+
+For timing comparisons, separate single-component changes from releases
+spanning multiple components. Keep no-release changes separate. Measure
+workflow time from creation to completion and queue time from job creation
+to start. Report sample counts with P90, exclude reruns and report failures
+separately. For rollout latency, use the first verified live observation for
+the exact revision. A job completion timestamp gives only an upper bound.
 
 The planner, fixture compiler and database job cache builds using the module
 files and the corresponding build script. Record cache hits separately

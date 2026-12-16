@@ -12,7 +12,7 @@ class PostgresRegressionsTest(unittest.TestCase):
     def setUp(self):
         self.repo = "example/service"
         self.sha = "a" * 40
-        self.inputs = [self.sha, "b" * 40, ["ubuntu", "1", "Linux", "X64"], "go-version", "image-id"]
+        self.inputs = [self.sha, "b" * 40, ["ubuntu", "1", "Linux", "X64"], "go-version", "fixture@sha256:" + "c" * 64]
         self.name = step_name(*self.inputs)
         self.workflow = dict(repository={"full_name": self.repo}, path=".github/workflows/ci.yml",
                              head_branch="main", event="push", head_sha=self.sha, status="completed",
@@ -65,10 +65,10 @@ class PostgresRegressionsTest(unittest.TestCase):
         ]:
             with self.subTest(ref=ref, reuse=reuse), tempfile.NamedTemporaryFile() as result:
                 env = dict(GITHUB_SHA=self.sha, GITHUB_REPOSITORY=self.repo, GITHUB_EVENT_NAME="push",
-                           GITHUB_REF_TYPE=ref, GITHUB_OUTPUT=result.name, POSTGRES_CONTAINER="test",
+                           GITHUB_REF_TYPE=ref, GITHUB_OUTPUT=result.name, POSTGRES_IMAGE=self.inputs[4],
                            ImageOS="ubuntu", ImageVersion="1", RUNNER_OS="Linux", RUNNER_ARCH="X64")
-                with patch.dict(os.environ, env), patch("scripts.select_postgres_regressions.output",
-                                                       side_effect=self.inputs[3:] + responses):
+                with patch.dict(os.environ, env), patch("subprocess.run"), patch("scripts.select_postgres_regressions.output",
+                                                       side_effect=[self.inputs[3]] + responses):
                     main(self.inputs[1])
                 outputs = result.read().decode().splitlines()
                 self.assertIn(f"name={self.name}", outputs)
@@ -98,8 +98,8 @@ class PostgresScopeTests(unittest.TestCase):
             ({}, suites, True),
         ]:
             with self.subTest(changes=changes), tempfile.NamedTemporaryFile() as out:
-                env = dict(GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=out.name, GITHUB_SHA="a"*40)
-                with (patch.dict(os.environ, env),
+                env = dict(GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=out.name, GITHUB_SHA="a"*40, POSTGRES_IMAGE="fixture")
+                with (patch.dict(os.environ, env), patch("subprocess.run"),
                       patch("scripts.select_production_maintenance.changed_paths", return_value=changes),
                       patch("scripts.select_postgres_regressions.scoped_suites", return_value=selected),
                       patch("scripts.select_postgres_regressions.select") as full):
@@ -113,12 +113,58 @@ class PostgresScopeTests(unittest.TestCase):
         self.assertTrue(postgres_input("openapi/openapi.yaml"))
         self.assertFalse(postgres_input("docs/guide.md"))
         for path in ("internal/store/x.go", "internal/model/x.go", "internal/schemamigrate/x.sql",
-                     "internal/controller/x.go", "internal/operationqueue/x.go", "scripts/prepush.py"):
+                     "internal/controller/x.go", "internal/operationqueue/x.go", "internal/operationexecution/x.go",
+                     "internal/workspacetransferschema/x.go", "scripts/prepush.py"):
             self.assertTrue(postgres_input(path))
-            self.assertEqual(local_edits({path:"M"}), [])
+            self.assertIsNone(local_edits({path:"M"}))
         for changes in ({"internal/worker/a.go":"D"}, {"internal/worker/a.go":"M","internal/store/b.go":"M"},
                         {"internal/worker/a.go":"M","other/input":"A"}):
-            self.assertEqual(local_edits(changes), [])
+            self.assertIsNone(local_edits(changes))
+
+    def test_mixed_inputs_require_proven_independence(self):
+        from pathlib import Path
+        from scripts import prepush, script_tests
+        from scripts.select_postgres_regressions import local_edits
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(prepush, "ROOT", Path(temp).resolve()):
+            document = "docs/notes.md"
+            script = "scripts/check_status.py"
+            go = "internal/client/status.go"
+            for name in (document, script):
+                path = prepush.ROOT / name
+                path.parent.mkdir()
+                path.write_text("")
+            changes = {document: "M", script: "A", go: "M"}
+            with patch.object(script_tests, "affected", return_value=script_tests.FLEET):
+                self.assertEqual(local_edits(changes), [go])
+                self.assertEqual(local_edits({document: "M", script: "M"}), [])
+                self.assertIsNone(local_edits({**changes, document: "D"}))
+                self.assertIsNone(local_edits({**changes, "internal/store/query.go": "M"}))
+                self.assertIsNone(local_edits({**changes, "scripts/ci_postgres.sh": "A"}))
+            with patch.object(script_tests, "affected", return_value=["scripts.test_unknown"]):
+                self.assertIsNone(local_edits(changes))
+            (prepush.ROOT / document).unlink()
+            (prepush.ROOT / document).symlink_to(prepush.ROOT / script)
+            self.assertIsNone(local_edits({document: "M", go: "M"}))
+
+    def test_unaffected_and_scoped_jobs_do_not_pull_for_reuse(self):
+        with tempfile.NamedTemporaryFile() as out:
+            env = dict(GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=out.name, GITHUB_SHA="a"*40)
+            with (patch.dict(os.environ, env),
+                  patch("scripts.select_production_maintenance.changed_paths", return_value={"README.md": "M"}),
+                  patch("subprocess.run") as run):
+                main("b"*40, ["./internal/store"])
+            run.assert_not_called()
+            self.assertEqual(out.read(), b"unaffected=true\n")
+
+    def test_mutable_postgres_cannot_reuse_or_publish_a_full_result(self):
+        with tempfile.NamedTemporaryFile() as out:
+            env = dict(GITHUB_REF_TYPE="tag", GITHUB_SHA="a"*40, GITHUB_REPOSITORY="example/project",
+                       GITHUB_OUTPUT=out.name, POSTGRES_IMAGE="postgres:17")
+            with patch.dict(os.environ, env), patch("subprocess.run") as run:
+                main("b"*40)
+            run.assert_not_called()
+            self.assertEqual(out.read(), b"")
 
     def test_binary_graph_checks_test_imports_and_requires_agreement(self):
         from scripts import prepush, prepush_shadow
@@ -130,7 +176,7 @@ class PostgresScopeTests(unittest.TestCase):
         suites=["./internal/reader","./internal/independent"]
         binaries={"example/internal/reader.test":{"example/internal/worker"}, "example/internal/independent.test":set()}
         with patch.object(prepush_shadow,"REPOSITORY_TEST_CONSUMERS",set()), \
-             patch.object(prepush_shadow,"APPLICATION_SOURCE_TEST_CONSUMERS",{}):
+             patch.object(prepush_shadow,"APPLICATION_SOURCE_TEST_CONSUMERS",{"./internal/independent": "TestStaticBoundary"}):
             def selected():
                 return affected_suites(["internal/worker/changed.go"], suites, graph, binaries)
             self.assertEqual(selected(), suites[:1])

@@ -1,4 +1,5 @@
 import copy
+import threading
 import unittest
 import json
 import sys
@@ -58,6 +59,35 @@ class ManagedSSHImageTest(unittest.TestCase):
         for incomplete in (b"", passed, runtime):
             with self.assertRaises(ValueError):
                 artifact.validate_local_candidate(incomplete)
+
+    def test_parallel_sessions_require_all_three_isolated_witnesses(self):
+        witnesses = {
+            "/root/sshcontrol.test": (b"--- PASS: TestCandidatePublicationIsolatedKubernetes\n"
+                                      b"real node agent and credential-isolated gateway executed through the private Unix socket"),
+            "/root/sshnode.test": (b"--- PASS: TestNodeSSHIsolatedContainerd\n"
+                                   b"verified existing SSH I/O across 60 seconds of unavailable API reads, "
+                                   b"denied new exec, and revoked old SSH during outage\nnode-local Unix mTLS transport verified"),
+            "./internal/sshkube": (b"--- PASS: TestManagedSSHIsolatedKubernetes\n"
+                                   b"native detached bootstrap and cross-session Unix socket verified"),
+        }
+        ready = threading.Barrier(3, timeout=5)
+
+        def execute(command, timeout, env=None):
+            ready.wait()
+            case, = witnesses.keys() & set(command)
+            if case == "./internal/sshkube":
+                self.assertEqual(env["FUGUE_SSH_TEST_KUBECONFIG"], "isolated-config")
+                self.assertEqual(env["FUGUE_SSH_TEST_HELPER"], "helper")
+            return b"--- SKIP" if case == skipped else witnesses[case]
+
+        for skipped in (None, *witnesses):
+            with self.subTest(skipped=skipped), mock.patch.object(artifact, "run", side_effect=execute):
+                args = ("node", "image", "digest", "isolated-config", "helper")
+                if skipped is None:
+                    artifact.verify_isolated_sessions(*args)
+                else:
+                    with self.assertRaises(ValueError):
+                        artifact.verify_isolated_sessions(*args)
 
     def test_timeout_cleans_descendants_holding_output_pipes(self):
         started=time.monotonic()

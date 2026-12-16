@@ -376,7 +376,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"backup_maintenance_writer_handoff", "cell_inventory_enrollment", "cell_inventory_plan", "cell_member_enrollment",
 		"cell_producer_plan", "cell_producer_reconfiguration", "cell_producer_shadow", "cell_route_promotion",
 		"cell_route_promotion_plan", "cell_trust", "cell_trust_plan", "cluster_dns_reconcile",
-		"cnpg_backup_count_retention", "cnpg_candidate_artifact", "compiler_input_storage", "component-build",
+		"cnpg_backup_count_retention", "cnpg_candidate_artifact", "compiler_input_storage", "component-build", "component-candidate",
 		"control_plane_cpu", "database_import_handoff_observation", "database_import_writer_handoff", "deploy_edge_client",
 		"deploy_edge_control", "deploy_edge_worker", "diagnostic_packages", "diagnostics_configuration",
 		"diagnostics_package_activation", "dns_authority_promotion", "dns_authority_promotion_plan", "dns_authority_stage",
@@ -511,19 +511,42 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	}
 	repo, pg, join := readGate("repository_checks"), readGate("postgres_regressions"), readGate("prepush")
 	staticChecks := readGate("static_edge_checks")
-	const preflightGuard = "${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}"
-	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg, "static_edge_checks": staticChecks} {
-		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != preflightGuard {
-			t.Fatalf("%s must run after a successful main preflight even for a declaration-only change. A skipped ancestor suppresses component builds", name)
+	testkit.ContainsAll(t, yamlMappingValue(t, preflight, "runs-on").Value, "needs.release_plan.outputs.release_count == '0'", "ubuntu-latest", "self-hosted", "control-plane")
+	candidate := readGate("component-candidate")
+	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg, "static_edge_checks": staticChecks, "component-candidate": candidate} {
+		if !reflect.DeepEqual(g.Needs, []string{"release_plan"}) {
+			t.Fatalf("%s must start from the immutable plan independently of production runner availability", name)
+		}
+		if name != "component-candidate" && g.If != "" {
+			t.Fatalf("%s must stay successful even with zero releases", name)
 		}
 	}
-	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "repository_checks", "postgres_regressions"}) ||
-		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}" {
-		t.Fatal("prepush must require successful regression selection even when no database suite is affected")
+	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "release_preflight", "repository_checks", "postgres_regressions", "static_edge_checks"}) ||
+		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}" {
+		t.Fatal("prepush must require successful regression selection and a successful main preflight")
 	}
-	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
-		t.Fatal("build must wait for all release checks")
+	if !reflect.DeepEqual(candidate.Permissions, map[string]string{"contents": "read", "actions": "read"}) || candidate.Steps[0].With["persist-credentials"] != "false" {
+		t.Fatal("speculative builds must have only read access")
 	}
+	early := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "component-candidate")))(t))
+	testkit.ContainsAll(t, early, "needs.release_plan.outputs.candidate_matrix", "needs.release_plan.outputs.release_count != '0'", "fugue-candidate-${{ matrix.build_lane }}-${{ github.sha }}", "./cmd/fugue-declarative-release candidate")
+	testkit.NotContainsAny(t, early, "--push", "docker/login-action", "secrets.", "environment:", "self-hosted")
+	publish := readGate("component-build")
+	if !reflect.DeepEqual(publish.Needs, []string{"prepush", "component-candidate"}) || publish.Permissions["packages"] != "write" {
+		t.Fatal("publishing needs a candidate and all release checks")
+	}
+	testkit.ContainsAll(t, publish.If, "needs.prepush.result == 'success'", "needs.component-candidate.result == 'success'")
+	publication := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "component-build")))(t))
+	testkit.ContainsAll(t, publication, "fugue-candidate-${{ matrix.build_lane }}-${{ github.sha }}", "group: fugue-build-${{ matrix.build_lane }}-${{ github.sha }}", "queue: max", "cancel-in-progress: false")
+	for _, job := range []string{"postgres_regressions", "prepush"} {
+		for _, key := range yamlMappingKeys(t, yamlMappingValue(t, jobs, job)) {
+			if key == "services" {
+				t.Fatalf("%s starts services before selecting tests", job)
+			}
+		}
+	}
+	repositorySteps := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "repository_checks")))(t))
+	testkit.ContainsAll(t, repositorySteps, "check_source_guards", "needs.release_plan.outputs.verify_candidate", "FUGUE_TEST_OCI_CANDIDATE", "TestCandidateRoundTrip")
 	compileIndex, gateIndex := -1, -1
 	for i, s := range repo.Steps {
 		if s.If != "" {
@@ -575,7 +598,7 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		if s.ID == "pg_tests" && s.If == "" && strings.Contains(s.Run, "test_postgres_store.sh --select-ci") {
 			selection = i
 		}
-		if s.Run == "make test-postgres" && s.If == "steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')" {
+		if strings.Contains(s.Run, "start_ci_postgres") && strings.HasSuffix(strings.TrimSpace(s.Run), "make test-postgres") && s.If == "steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')" {
 			regression = i
 		}
 	}
@@ -1000,7 +1023,7 @@ func checkConfigurationAndDiagnostics(t *testing.T, jobs *yaml.Node, source stri
 
 func checkReleaseExecutionAndRecovery(t *testing.T, source string) {
 	t.Helper()
-	testkit.ContainsAll(t, source, "bash scripts/check_release_plan.sh", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
+	testkit.ContainsAll(t, source, "bash scripts/check_release_plan.sh", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
 	testkit.NotContainsAny(t, source, "deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output")
 	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)
 	testkit.NotContainsAny(t, string(cliRaw), `"emit-monitor-output"`, `case "monitor":`)

@@ -492,26 +492,55 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 func TestEmitGitHubOutputUsesCanonicalSingleComponentMatrix(t *testing.T) {
 	content := emitGitHubOutputForComponent(t, "api", "fugue-production-api", "ghcr.io/example/fugue-api")
 	apiLane := sha256.Sum256([]byte("ghcr.io/example/fugue-api"))
-	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"api\"}]}\nrelease_components=[\"api\"]\nedge_client_count=0\nedge_client_matrix={\"include\":[]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", apiLane[:8])
+	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"api\"}]}\ncandidate_matrix={\"include\":[{\"build_lane\":\"%[1]x\",\"component\":\"api\"}]}\nrelease_components=[\"api\"]\nedge_client_count=0\nedge_client_matrix={\"include\":[]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", apiLane[:8])
 	testkit.Requiref(t, string(content) == want, "unexpected GitHub output:\n%s", content)
 }
 
 func TestEmitGitHubOutputRoutesDataDefinedEdgeClient(t *testing.T) {
 	content := emitGitHubOutputForComponent(t, "edge-client-gamma", "fugue-production-edge-client-gamma", "ghcr.io/example/fugue-edge")
 	edgeLane := sha256.Sum256([]byte("ghcr.io/example/fugue-edge"))
-	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"edge-client-gamma\"}]}\nrelease_components=[\"edge-client-gamma\"]\nedge_client_count=1\nedge_client_matrix={\"include\":[{\"component\":\"edge-client-gamma\",\"concurrency\":\"fugue-production-edge-client-gamma\"}]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", edgeLane[:8])
+	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"edge-client-gamma\"}]}\ncandidate_matrix={\"include\":[{\"build_lane\":\"%[1]x\",\"component\":\"edge-client-gamma\"}]}\nrelease_components=[\"edge-client-gamma\"]\nedge_client_count=1\nedge_client_matrix={\"include\":[{\"component\":\"edge-client-gamma\",\"concurrency\":\"fugue-production-edge-client-gamma\"}]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", edgeLane[:8])
 	testkit.Requiref(t, string(content) == want, "unexpected Edge client GitHub output:\n%s", content)
 }
 
 func emitGitHubOutputForComponent(t *testing.T, component, concurrency, repository string) []byte {
 	t.Helper()
-	plan := declarativerelease.Plan{
+	plan := testReleaseMatrixPlan(component, concurrency, repository)
+	return testkit.Must(matrixOutput(t, plan))(t)
+}
+
+func TestSharedImageHasOneCandidateAndIndependentReceipts(t *testing.T) {
+	plan := testReleaseMatrixPlan("component-a", "group-a", "ghcr.io/example/shared")
+	plan.Releases[0].Artifact.Dockerfile = "Dockerfile"
+	plan.Releases[0].Artifact.BuildPackage = "./cmd/first"
+	second := plan.Releases[0]
+	second.ComponentID = "component-b"
+	second.Concurrency = "group-b"
+	second.Artifact.BuildPackage = "./cmd/second"
+	plan.Releases = append(plan.Releases, second)
+	raw := testkit.Must(matrixOutput(t, plan))(t)
+	lines := strings.Split(string(raw), "\n")
+	testkit.ContainsAll(t, lines[1], "component-a", "component-b")
+	testkit.ContainsAll(t, lines[2], "candidate_matrix", "component-a")
+	testkit.NotContainsAny(t, lines[2], "component-b")
+	plan.Releases[1].Artifact.Dockerfile = "Dockerfile.other"
+	if _, err := matrixOutput(t, plan); err == nil {
+		t.Fatal("one immutable tag accepted two different Dockerfiles")
+	}
+}
+
+func testReleaseMatrixPlan(component, concurrency, repository string) declarativerelease.Plan {
+	return declarativerelease.Plan{
 		APIVersion: declarativerelease.IntentAPIVersion, Kind: "ProductionReleasePlan",
 		BaseSHA: "1111111111111111111111111111111111111111", HeadSHA: "2222222222222222222222222222222222222222",
 		Releases: []declarativerelease.PlanRelease{
 			{ComponentID: component, IntentDigest: "sha256:" + strings.Repeat("a", 64), IntentGeneration: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: strings.Repeat("1", 40), ExpectedPreviousManifestSHA: strings.Repeat("1", 40), ExpectedPreviousOCIRevision: strings.Repeat("1", 40), ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("b", 64), Concurrency: concurrency, Artifact: declarativerelease.Artifact{Repository: repository}, Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative", Replicas: 2, RolloutMode: "rolling"}},
 		},
 	}
+}
+
+func matrixOutput(t *testing.T, plan declarativerelease.Plan) ([]byte, error) {
+	t.Helper()
 	unsigned := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytes(unsigned)
 	root := t.TempDir()
@@ -519,9 +548,11 @@ func emitGitHubOutputForComponent(t *testing.T, component, concurrency, reposito
 	outputPath := filepath.Join(root, "github-output")
 	writeAbsoluteJSON(t, planPath, plan)
 	testkit.NoErr(t, os.WriteFile(outputPath, nil, 0o600))
-	testkit.NoErr(t, runEmitGitHubOutput([]string{"emit-github-output", planPath, outputPath}))
+	if err := runEmitGitHubOutput([]string{"emit-github-output", planPath, outputPath}); err != nil {
+		return nil, err
+	}
 	content := testkit.Must(os.ReadFile(outputPath))(t)
-	return content
+	return content, nil
 }
 
 func writeJSON(t *testing.T, name string, value any) {

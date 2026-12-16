@@ -25,10 +25,15 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 	t.Helper()
 	dsn := os.Getenv("FUGUE_TEST_DATABASE_URL")
 	if dsn == "" {
-		// Tests formerly exercised only with the legacy integration harness
-		// also run with the disposable template used by make test-postgres.
+		// make test-postgres has already applied the production migrations
+		// and zero-temp guard. The whole database is private to this test.
 		dsn = testpostgres.Database(t, "")
+		db := testkit.Must(sql.Open("pgx", dsn))(t)
+		t.Cleanup(func() { _ = db.Close() })
+		return db, dsn, "public"
 	}
+	// The standalone harness supplies a shared database. It still needs
+	// a private schema and a real installation for each test.
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
 	base := testkit.Must(sql.Open("pgx", dsn))(t)

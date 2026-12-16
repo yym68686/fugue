@@ -7,12 +7,20 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"net/url"
 	"testing"
 )
 
 func prepareCompilerInputTestSchema(t *testing.T, s *Store) {
 	t.Helper()
 	if s.db == nil {
+		return
+	}
+	// Only the standalone harness builds a private search_path. The
+	// disposable database template already includes these migrations.
+	address := testkit.Must(url.Parse(s.databaseURL))(t)
+	if !address.Query().Has("search_path") {
+		enforceCompilerInputHistoryTestPhase(t, s)
 		return
 	}
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateBoundedContent, schemamigrate.MigrateCompilerInputArchive, schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {

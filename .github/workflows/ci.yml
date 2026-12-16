@@ -12,6 +12,7 @@ permissions:
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
+  POSTGRES_IMAGE: mirror.gcr.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
   FUGUE_RUNNER_WORKSPACE_REPAIR: |
     import os, pathlib, stat, sys, uuid
     workspace, temporary = map(pathlib.Path, sys.argv[1:3])
@@ -901,8 +902,6 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with: {go-version-file: go.mod}
       - name: Select SSH front artifact changes without changing public ingress
         id: selected
         env:
@@ -914,8 +913,16 @@ jobs:
           if ! git diff --quiet "$base" HEAD -- Dockerfile.ssh-front cmd/fugue-ssh-front internal/sshfront internal/tcpproxy internal/config internal/bundleauth internal/model scripts/verify_ssh_front_image.py scripts/test_verify_ssh_front_image.py scripts/verify_ssh_front_transport.py scripts/verify_managed_ssh_image.py scripts/test_verify_managed_ssh_image.py go.mod go.sum ':!*_test.go'; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.selected.outputs.changed == 'true'
+        with: {go-version-file: go.mod}
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
         if: steps.selected.outputs.changed == 'true'
+        with: &ci-buildkit
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
         if: steps.selected.outputs.changed == 'true'
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
@@ -1035,8 +1042,6 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with: {go-version-file: go.mod}
       - name: Select managed SSH artifact changes without activating serving configuration
         id: selected
         env:
@@ -1048,8 +1053,12 @@ jobs:
           if ! git diff --quiet "$base" HEAD -- Dockerfile.managed-ssh cmd/fugue-managed-ssh cmd/fugue-ssh-helper cmd/fugue-ssh-node internal/managedssh internal/sshexecutor internal/sshkube internal/sshnode internal/sshcontrol internal/sshdeployment internal/sshidentity internal/model scripts/verify_managed_ssh_image.py scripts/test_verify_managed_ssh_image.py go.mod go.sum ':!*_test.go'; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.selected.outputs.changed == 'true'
+        with: {go-version-file: go.mod}
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
         if: steps.selected.outputs.changed == 'true'
+        with: *ci-buildkit
       - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
         if: steps.selected.outputs.changed == 'true'
         with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}'}
@@ -1123,6 +1132,8 @@ jobs:
     permissions: {contents: read}
     outputs:
       release_count: ${{ steps.release.outputs.release_count }}
+      candidate_matrix: ${{ steps.release.outputs.candidate_matrix }}
+      verify_candidate: ${{ steps.release.outputs.verify_candidate }}
       traffic_safety_changed: ${{ steps.release.outputs.traffic_safety_changed }}
       declaration_only: ${{ steps.release.outputs.declaration_only }}
     steps:
@@ -1161,17 +1172,20 @@ jobs:
   release_preflight:
     needs: release_plan
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    # Even an empty plan must produce a successful, SHA-bound ancestor.
+    runs-on: ${{ fromJSON(needs.release_plan.outputs.release_count == '0' && '["ubuntu-latest"]' || '["self-hosted","linux","x64","fugue","control-plane"]') }}
     environment: production
     timeout-minutes: 15
     permissions: {actions: read, contents: read}
     steps:
       - name: Inspect generated metadata before checkout
+        if: needs.release_plan.outputs.release_count != '0'
         working-directory: ${{ runner.temp }}
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', clean: false, persist-credentials: false}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: needs.release_plan.outputs.release_count != '0'
         with: {go-version-file: go.mod, cache: false}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -1196,8 +1210,7 @@ jobs:
           retention-days: 30
 
   repository_checks:
-    needs: [release_plan, release_preflight]
-    if: &after-preflight ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
+    needs: [release_plan]
     runs-on: ubuntu-latest
     permissions: {contents: read}
     outputs:
@@ -1247,6 +1260,20 @@ jobs:
           PREPUSH_TIMEOUT_SECONDS: "360"
           PREPUSH_MAX_ELAPSED_SECONDS: "360"
         run: make prepush
+      - name: Check source ownership independently of PostgreSQL
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then BASE_SHA=HEAD^; fi
+          python3 -B -c 'import sys; from scripts.prepush_shadow import check_source_guards; check_source_guards(sys.argv[1])' "$BASE_SHA"
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
+        if: needs.release_plan.outputs.verify_candidate == 'true'
+        with: *ci-buildkit
+      - name: Verify the candidate digest through an isolated registry
+        if: needs.release_plan.outputs.verify_candidate == 'true'
+        env:
+          FUGUE_TEST_OCI_CANDIDATE: "1"
+        run: go test -count=1 -run '^TestCandidateRoundTrip$' -v ./cmd/fugue-declarative-release
       - name: Rehearse PostgreSQL fast drain on the pinned production operator
         timeout-minutes: 8
         env:
@@ -1275,17 +1302,16 @@ jobs:
         run: bash scripts/rehearse_passive_asn_kubernetes.sh
 
   static_edge_checks:
-    needs: [release_plan, release_preflight]
-    if: *after-preflight
+    needs: [release_plan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        if: &static-check-scope needs.release_plan.outputs.declaration_only != 'true'
+        if: needs.release_plan.outputs.declaration_only != 'true'
         with: {persist-credentials: false}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        if: *static-check-scope
+        if: needs.release_plan.outputs.declaration_only != 'true'
         with:
           go-version: '1.26.3'
           cache-dependency-path: |
@@ -1293,7 +1319,7 @@ jobs:
             go.sum
             scripts/test_static_edge_observability.sh
       - name: Verify independent serving and bounded observations
-        if: *static-check-scope
+        if: needs.release_plan.outputs.declaration_only != 'true'
         run: make test-static-edge-observability
 
   static_edge_observability:
@@ -1322,25 +1348,11 @@ jobs:
           retention-days: 30
 
   postgres_regressions:
-    needs: [release_plan, release_preflight]
+    needs: [release_plan]
     # A skipped ancestor suppresses builds even when prepush accepts it.
     # The selector below skips only the test step for unaffected changes.
-    if: *after-preflight
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
-    services: &test-postgres
-      postgres:
-        image: mirror.gcr.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: fugue-ci-fixture
-          POSTGRES_DB: fugue_test
-        ports:
-          - 5432/tcp
-        options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=3g
-          --health-cmd "pg_isready -U postgres -d fugue_test"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - *verification-checkout
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
@@ -1350,18 +1362,10 @@ jobs:
             go.mod
             go.sum
             scripts/test_postgres_store.sh
-      - &postgres-client
-        name: Ensure psql is available for isolated rehearsals
-        run: |
-          if ! command -v psql >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql-client
-          fi
       - name: Select store-backed PostgreSQL regressions
         id: pg_tests
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           GH_TOKEN: ${{ github.ref_type == 'tag' && github.token || '' }}
         run: |
           set -euo pipefail
@@ -1375,15 +1379,17 @@ jobs:
         env:
           BASE_SHA: ${{ steps.pg_tests.outputs.base }}
           AFFECTED_PG_SUITES: ${{ steps.pg_tests.outputs.suites }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
-        run: make test-postgres
+        run: |
+          set -euo pipefail
+          source scripts/ci_postgres.sh
+          start_ci_postgres
+          make test-postgres
 
   prepush:
-    needs: [release_plan, repository_checks, postgres_regressions]
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}
+    needs: [release_plan, release_preflight, repository_checks, postgres_regressions, static_edge_checks]
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
-    services: *test-postgres
     outputs:
       release_count: ${{ steps.release.outputs.release_count }}
       release_matrix: ${{ steps.release.outputs.release_matrix }}
@@ -1427,7 +1433,6 @@ jobs:
     steps:
       - *verification-checkout
       - *verification-go
-      - *postgres-client
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: fugue-production-release-plan-${{ github.sha }}
@@ -1510,7 +1515,6 @@ jobs:
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         env:
           BASE_SHA: ${{ github.event.before }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: |
           set -euo pipefail
           declaration=deploy/releases/observation-worker/signed-heartbeat-retention-handoff.json
@@ -1518,6 +1522,8 @@ jobs:
           if ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration" && [[ -f "$declaration" ]]; then
             test "$(git rev-parse HEAD^)" = "$BASE_SHA"
             test "$(git diff --name-only "$BASE_SHA" HEAD)" = "$declaration"
+            source scripts/ci_postgres.sh
+            start_ci_postgres
             python3 -m unittest scripts.test_apply_observation_heartbeat_retention_handoff scripts.test_verify_observation_rollback_floor
             go test ./internal/observationstorage -run '^TestHeartbeatRetentionPostgresResumesWithSignedBoundary$' -count=1 -v
             echo 'selected=true' >> "$GITHUB_OUTPUT"
@@ -1594,13 +1600,15 @@ jobs:
         timeout-minutes: 8
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          INVENTORY_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_inventory?sslmode=disable
         run: |
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
           if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/{backup_worker_credentials.go,backup_worker_credentials_test.go} scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff,verify_backup_inventory_worker_recovery,test_verify_backup_inventory_worker_recovery,verify_backup_inventory_active_rollout,test_verify_backup_inventory_active_rollout}.py; then exit 0; fi
+          source scripts/ci_postgres.sh
+          start_ci_postgres
+          export INVENTORY_FIXTURE_ADMIN_URL="$CI_POSTGRES/postgres?sslmode=disable"
+          export FUGUE_STORE_TEST_POSTGRES="$CI_POSTGRES/fugue_test_inventory?sslmode=disable"
           psql "$INVENTORY_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_inventory'
           FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
           psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
@@ -1636,24 +1644,22 @@ jobs:
         timeout-minutes: 12
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          BACKUP_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_execution?sslmode=disable
-          FUGUE_BACKUP_EXECUTION_HANDOFF_TEST_DSN: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_execution_handoff?sslmode=disable
-          FUGUE_BACKUP_MAINTENANCE_TEST_DSN: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_maintenance?sslmode=disable
         run: bash scripts/rehearse_backup_execution_ci.sh
       - name: Rehearse database import writer fencing and build the standalone worker
         id: database_import_worker_rehearsal
         timeout-minutes: 15
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          IMPORT_FIXTURE_ADMIN_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
-          FUGUE_IMPORT_FENCE_TEST_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_fence?sslmode=disable
-          FUGUE_IMPORT_STANDBY_TEST_DSN: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_standby?sslmode=disable
         run: |
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
           if git diff --quiet "$base" HEAD -- internal/dbimportworker internal/appdbimport internal/appmanageddb cmd/fugue-database-import-worker Dockerfile.database-import-worker deploy/releases/database-import-worker scripts/apply_database_import_handoff.py scripts/test_apply_database_import_handoff.py scripts/provision_database_import_worker.py scripts/test_provision_database_import_worker.py scripts/verify_database_import_standby.py scripts/test_verify_database_import_standby.py .github/workflows/ci.yml; then exit 0; fi
+          source scripts/ci_postgres.sh
+          start_ci_postgres
+          export IMPORT_FIXTURE_ADMIN_URL="$CI_POSTGRES/fugue_test?sslmode=disable"
+          export FUGUE_IMPORT_FENCE_TEST_DATABASE_URL="$CI_POSTGRES/fugue_test_import_fence?sslmode=disable"
+          export FUGUE_IMPORT_STANDBY_TEST_DSN="$CI_POSTGRES/fugue_test_import_standby?sslmode=disable"
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_import_standby'
           python3 -B -m unittest scripts.test_provision_database_import_worker scripts.test_verify_database_import_standby scripts.test_apply_database_import_handoff
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c "DROP DATABASE fugue_test_import_standby"
@@ -1668,7 +1674,6 @@ jobs:
         timeout-minutes: 15
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: bash scripts/ci_steps.sh prepush_tls_issuer_rehearsal
       - name: Admit a standalone application mail handoff
         id: app_mail_reconcile_handoff
@@ -4484,14 +4489,54 @@ jobs:
           python3 scripts/reconcile_workload_memory.py deploy/environments/production/workload-memory/policy.json
           python3 scripts/reconcile_workload_memory.py deploy/environments/production/workload-memory/policy.json --apply
 
+  component-candidate:
+    needs: [release_plan]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_plan.outputs.release_count != '0' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.release_plan.outputs.candidate_matrix) }}
+    runs-on: ubuntu-latest
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Checkout exact release commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with: *ci-buildkit
+      - name: Download the immutable release plan
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: fugue-production-release-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/fugue-release-plan
+      - name: Build an unpublished OCI candidate for this repository
+        env:
+          COMPONENT: ${{ matrix.component }}
+          PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
+        run: go run -trimpath ./cmd/fugue-declarative-release candidate "$PLAN" "$COMPONENT" "$RUNNER_TEMP/candidate"
+      - name: Save the candidate for this workflow run
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-candidate-${{ matrix.build_lane }}-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   component-build:
-    needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.release_count != '0' }}
+    needs: [prepush, component-candidate]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-candidate.result == 'success' && needs.prepush.outputs.release_count != '0' }}
     concurrency:
-      # GitHub keeps only one pending run per concurrency group. Include the
-      # component so shared GHCR repositories cannot cancel each other's
-      # immutable receipt producers.
-      group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}
+      # One writer per immutable tag. Every component still needs its receipt.
+      group: fugue-build-${{ matrix.build_lane }}-${{ github.sha }}
+      queue: max
       cancel-in-progress: false
     strategy:
       fail-fast: false
@@ -4507,17 +4552,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Setup Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
       - name: Login to GHCR
         uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
         with:
@@ -4529,7 +4568,12 @@ jobs:
         with:
           name: fugue-production-release-plan-${{ github.sha }}
           path: ${{ runner.temp }}/fugue-release-plan
-      - name: Build and verify exactly one immutable component image
+      - name: Download the same-run unpublished candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: fugue-candidate-${{ matrix.build_lane }}-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate
+      - name: Publish and independently verify the planned image
         env:
           COMPONENT: ${{ matrix.component }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
@@ -4540,7 +4584,7 @@ jobs:
         run: |
           set -euo pipefail
           go build -trimpath -o "${RELEASE_TOOL}" ./cmd/fugue-declarative-release
-          "${RELEASE_TOOL}" build "${PLAN}" "${COMPONENT}" "${RECEIPT}"
+          "${RELEASE_TOOL}" build "${PLAN}" "${COMPONENT}" "$RUNNER_TEMP/candidate" "${RECEIPT}"
       - name: Upload the canonical component artifact receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
