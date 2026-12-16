@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-backend-admission/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-20",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-21",
   "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
   "backends": [
     {
@@ -72,7 +72,7 @@
         "name": "fugue-edge-front-public-b-primary-quality",
         "uid": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
         "container": "edge-front",
-        "image": "ghcr.io/yym68686/fugue-edge@sha256:ebcb94fe3598eb341031f055d93530baaa59b3f72b7471ef6fff332f3fbba13a",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe",
         "role": "front"
       },
       "selector": {
@@ -188,12 +188,12 @@
     }
   ],
   "rotation": {
-    "component": "edge-client-dns-us-e",
-    "name": "fugue-dns-us-e",
-    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:f84e8bec0c02573cb0e819723cc9af600b465ccb706ebdbd974c43a67ffbeab9",
-    "revision": "b93538a01862ed3ba12de8928af3eda90b696b07",
-    "receiptDigest": "sha256:c3f3aaebe20dd2f3ece196fdd9d96744991a1105595d63304dea92b06add4449",
-    "planDigest": "sha256:02ade61e9d67efce818217a23ff681446a2aac0ee9561311d4a944f14396d441",
-    "generation": 42
+    "component": "edge-client-front-public-b-primary-quality",
+    "name": "fugue-edge-front-public-b-primary-quality",
+    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:ebcb94fe3598eb341031f055d93530baaa59b3f72b7471ef6fff332f3fbba13a",
+    "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
+    "receiptDigest": "sha256:c703dfc4e46f7fa6f51745036357550c34f2bbefd916bc4b78a37b3bfa4162a9",
+    "planDigest": "sha256:e2a097b7090c1045f9a7b37c584a65034313cacfa61b198f82e335ff76d800ad",
+    "generation": 13
   }
 }

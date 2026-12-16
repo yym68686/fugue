@@ -22,5 +22,6 @@
   {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-18"},
   {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-19"},
   {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-20"},
+  {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-standby-21"},
   {"component":"observation-identity","name":"fugue-observation-identity-bindings-r1-worker-v2-compare-4"}
 ]
