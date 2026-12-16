@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 5,
+  "generation": 6,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -20,6 +20,10 @@
       {
         "revision": "7a62d56f98a333297d5b73d45d341a023cd2901f",
         "digest": "sha256:f0ff09fda2f71f1c979b0dde796863ac10f98f1565a01ced5b12f7f1e21de6dd"
+      },
+      {
+        "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
+        "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
       }
     ],
     "http3": [
@@ -30,23 +34,23 @@
       {
         "revision": "20fe0b117fd495083e774fd751d334d9c4c29199",
         "digest": "sha256:2a7d8f857b52cb61b2cd617520a7b31e07ab23f9b3510aaaab447d9b5f02c1c8"
+      },
+      {
+        "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
+        "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
       }
     ],
     "worker": [
       {
-        "revision": "25a6daac431a28989b9a2c3354d1155c01c57bac",
-        "digest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec"
-      },
-      {
-        "revision": "3c258c637e1b43a98207366d754a77a3399ca7cb",
-        "digest": "sha256:cd379720c78e26b01546e92f15c356dfc848cc12c603a37ba83af216a3158b57"
+        "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
+        "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
       }
     ]
   },
   "target": {
     "repository": "ghcr.io/yym68686/fugue-edge",
-    "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
-    "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
+    "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
+    "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
   },
   "rollout": {
     "routes": [
