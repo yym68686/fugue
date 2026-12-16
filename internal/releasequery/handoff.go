@@ -3,6 +3,7 @@
 package releasequery
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/releaseguardian"
+	"k8s.io/client-go/kubernetes"
 )
 
 // The Actions transcript has no independent authority to attest to selection.
@@ -59,7 +61,9 @@ func readHandoff(raw []byte, revision string) (Explanation, error) {
 	if report.Submitted != "" && report.Submitted != s.JournalDigest {
 		return Explanation{}, errors.New("readback is for a different Worker journal")
 	}
-	return handoffProgress(*s, revision)
+	v, err := handoffProgress(*s, revision)
+	v.Attempt.DeclarationDigest = report.Declaration
+	return v, err
 }
 
 func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Explanation, error) {
@@ -88,6 +92,16 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 	if r := s.Result; r != nil {
 		a.Outcome = r.Outcome
 		v.ObservedRevision = r.Activation.WorkerSourceCommit
+		v.ObservedGeneration = r.Activation.Generation
+		var err error
+		if v.handoffResult, err = json.Marshal(r); err != nil {
+			return Explanation{}, err
+		}
+		if s.FrontDrain != nil {
+			if v.handoffDrain, err = json.Marshal(s.FrontDrain); err != nil {
+				return Explanation{}, err
+			}
+		}
 		switch r.Outcome {
 		case "verified":
 			a.CommitState = "committed"
@@ -113,4 +127,53 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 		{"traffic", "unverified", "verify business requests for the selected Worker revision separately from canary requests"}}
 	v.describeProgress()
 	return v, nil
+}
+
+// ReadGuardian uses only a caller-supplied client and the recorded submission.
+// There is no search for a substitute if this exact operation is missing.
+func (v Explanation) ReadGuardian(ctx context.Context, client kubernetes.Interface, namespace string) (Explanation, error) {
+	a := v.Attempt
+	if v.EvidenceSource != "github_actions_node_worker_handoff" || a.Group == "" || a.RecordDigest == "" || a.DeclarationDigest == "" {
+		return Explanation{}, errors.New("the run did not retain a bound Worker journal")
+	}
+	store, err := releaseguardian.NewAuthorityStore(client, namespace)
+	if err != nil {
+		return Explanation{}, err
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	status, err := store.ReadNodeWorkerSubmissionStatus(readCtx, a.Group, a.Revision, a.DeclarationDigest)
+	if err != nil {
+		return Explanation{}, err
+	}
+	return v.GuardianReadback(status)
+}
+
+// GuardianReadback checks a later lookup against the original Actions
+// submission. It never replaces the historical observation.
+func (v Explanation) GuardianReadback(status releaseguardian.NodeWorkerStatus) (Explanation, error) {
+	a := v.Attempt
+	if v.EvidenceSource != "github_actions_node_worker_handoff" || a.Group == "" || a.RecordDigest == "" ||
+		status.Journal == nil || status.JournalDigest != a.RecordDigest || status.Journal.Recipient.Group != a.Group {
+		return Explanation{}, errors.New("Guardian readback does not identify the recorded Worker journal")
+	}
+	if err := status.ValidateSubmission(a.Revision, a.DeclarationDigest); err != nil {
+		return Explanation{}, err
+	}
+	current, err := handoffProgress(status, a.Revision)
+	if err != nil {
+		return Explanation{}, err
+	}
+	if a.PlanDigest != "" && a.PlanDigest != current.Attempt.PlanDigest {
+		return Explanation{}, errors.New("Guardian plan differs from the recorded submission")
+	}
+	if v.handoffResult != nil && !bytes.Equal(v.handoffResult, current.handoffResult) {
+		return Explanation{}, errors.New("Guardian result differs from its recorded terminal outcome")
+	}
+	if v.handoffDrain != nil && !bytes.Equal(v.handoffDrain, current.handoffDrain) {
+		return Explanation{}, errors.New("Guardian drain differs from its recorded receipt")
+	}
+	current.Attempt.DeclarationDigest = a.DeclarationDigest
+	current.EvidenceSource = "guardian_submission_readback"
+	return current, nil
 }

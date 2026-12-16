@@ -32,6 +32,7 @@ type Overview struct {
 	PlanDigest string        `json:"planDigest,omitempty"`
 	Operations []string      `json:"operations"`
 	Targets    []Explanation `json:"targets"`
+	Fleet      *FleetReport  `json:"fleet,omitempty"`
 	Failures   []JobFailure  `json:"failures,omitempty"`
 	Gaps       []string      `json:"gaps,omitempty"`
 }
@@ -107,6 +108,11 @@ func (repo ActionsRepo) Overview(parent context.Context, id string) (Overview, e
 			}
 			out.Failures = append(out.Failures, f)
 		}
+	}
+	if fleet, gap := repo.fleetReport(ctx, run, id, dir); gap != "" {
+		out.Gaps = append(out.Gaps, gap)
+	} else {
+		out.Fleet = fleet
 	}
 	if handoff {
 		targets = append(targets, "node-worker-handoff")

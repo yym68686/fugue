@@ -680,10 +680,12 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                     "scripts/test_prepush_replay.py", "scripts/prepush_shadow_fixture.py",
                     "scripts/prepush_shadow_contract.py",
                     "scripts/test_prepush_shadow_contract.py", "scripts/prepush_local.py",
-                    "scripts/test_prepush_local.py", "Makefile"} for name in paths):
+                    "scripts/test_prepush_local.py", "scripts/select_postgres_regressions.py",
+                    "scripts/test_select_postgres_regressions.py", "scripts/test_postgres_store.sh",
+                    "scripts/production_synthetic_ci_build.sh", "Makefile"} for name in paths):
         non_go_tasks["prepush-selection-tests"] = [sys.executable, "-m", "unittest",
             "scripts.test_prepush", "scripts.test_prepush_shadow", "scripts.test_prepush_replay",
-            "scripts.test_prepush_shadow_contract", "scripts.test_prepush_local"]
+            "scripts.test_prepush_shadow_contract", "scripts.test_prepush_local", "scripts.test_select_postgres_regressions"]
     if any(name in {".github/workflows/ci.yml", "scripts/select_production_maintenance.py",
                     "scripts/test_select_production_maintenance.py", "scripts/select_dns_configuration.py",
                     "scripts/release_operations.py", "scripts/test_release_operations.py",

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"unicode"
@@ -10,14 +11,18 @@ import (
 )
 
 func (c *CLI) newExplainCommand() *cobra.Command {
-	var runID, repo string
+	var runID, repo, guardianNamespace string
 	cmd := &cobra.Command{
 		Use:     "explain [component|node-worker-handoff] --run <run-id>",
 		Short:   "Explain platform releases and independent handoffs from GitHub Actions evidence",
-		Long:    "Read the selected run's latest attempt with the authenticated GitHub CLI (gh). The result records what happened at release time. Check live traffic separately. For tenant deployments use fugue operation explain.",
+		Long:    "Read the selected run's latest attempt with the authenticated GitHub CLI (gh). The result records what happened at release time. Pass --guardian-namespace for an explicit read of that same Worker submission using the current kubeconfig. Check live traffic separately. For tenant deployments use fugue operation explain.",
 		Example: "  fugue explain --run 123456789\n  fugue explain node-worker-handoff --run 123456789\n  fugue explain api --run 123456789\n  fugue explain api --run 123456789 --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			compare := cmd.Flags().Changed("guardian-namespace")
+			if compare && (len(args) != 1 || args[0] != "node-worker-handoff" || strings.TrimSpace(guardianNamespace) == "") {
+				return errors.New("--guardian-namespace requires node-worker-handoff, --run and a control-plane namespace")
+			}
 			if len(args) == 0 {
 				overview, err := releasequery.ActionsRepo(repo).Overview(cmd.Context(), runID)
 				if err != nil {
@@ -26,6 +31,16 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 				if c.root.Redact {
 					for idx := range overview.Targets {
 						redactReleaseExplanation(&overview.Targets[idx])
+					}
+					if overview.Fleet != nil {
+						for i := range overview.Fleet.Nodes {
+							n := &overview.Fleet.Nodes[i]
+							n.Node = redactDiagnosticString(n.Node)
+							n.Group = redactDiagnosticString(n.Group)
+							n.NodeUID = redactDiagnosticString(n.NodeUID)
+							n.AltSvc = redactDiagnosticString(n.AltSvc)
+							n.Detail = redactDiagnosticString(n.Detail)
+						}
 					}
 					for idx := range overview.Failures {
 						f := &overview.Failures[idx]
@@ -38,15 +53,37 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !compare {
+				if c.root.Redact {
+					redactReleaseExplanation(&view)
+				}
+				return c.renderJSONOr(view, func() error { return c.writeReleaseExplanation(runID, view) })
+			}
+			client, err := diagnosticKubernetesClient("", "")
+			if err != nil {
+				return err
+			}
+			current, err := view.ReadGuardian(cmd.Context(), client, guardianNamespace)
+			if err != nil {
+				return err
+			}
 			if c.root.Redact {
 				redactReleaseExplanation(&view)
+				redactReleaseExplanation(&current)
 			}
-			return c.renderJSONOr(view, func() error { return c.writeReleaseExplanation(runID, view) })
+			comparison := map[string]releasequery.Explanation{"atRelease": view, "guardianReadback": current}
+			return c.renderJSONOr(comparison, func() error {
+				if err := c.writeReleaseExplanation(runID, view); err != nil {
+					return err
+				}
+				return c.writeReleaseExplanation(runID, current)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&runID, "run", "", "GitHub Actions run ID from the release workflow URL")
 	_ = cmd.MarkFlagRequired("run")
 	cmd.Flags().StringVar(&repo, "repo", cliReleaseRepo(), "GitHub repository in OWNER/REPO form")
+	cmd.Flags().StringVar(&guardianNamespace, "guardian-namespace", "", "Also read the recorded Worker submission in this Kubernetes namespace using the current context")
 	return cmd
 }
 
@@ -81,6 +118,10 @@ func (c *CLI) writeReleaseExplanation(runID string, view releasequery.Explanatio
 			w.KV(stage.Name, stage.State+" ("+stage.Evidence+")")
 		}
 		w.KVNonEmpty("buildReceiptDigest", view.BuildReceipt)
+		if a.Component == "node-worker-handoff" {
+			w.KVNonEmpty("journalDigest", releaseLine(a.RecordDigest))
+			w.KVNonEmpty("declarationDigest", releaseLine(a.DeclarationDigest))
+		}
 		w.KVNonEmpty("reasonCode", releaseLine(a.ReasonCode))
 		w.KVNonEmpty("reason", releaseLine(a.Reason))
 		w.KVNonEmpty("next", releaseLine(a.Next))
@@ -96,6 +137,7 @@ func (c *CLI) writeReleaseExplanation(runID string, view releasequery.Explanatio
 		w.KVNonEmpty("guardianStatus.state", releaseLine(state))
 		w.KVNonEmpty("currentMonitor.configSha", releaseLine(monitorSHA))
 		w.KVNonEmpty("observedRevision", releaseLine(view.ObservedRevision))
+		w.KVIf(view.ObservedGeneration > 0, "observedGeneration", strconv.FormatUint(view.ObservedGeneration, 10))
 		w.KVNonEmpty("monitorError", releaseLine(view.MonitorError))
 	})
 }
@@ -119,6 +161,26 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 		}
 		for _, failure := range v.Failures {
 			w.KVs("workflowFailure", releaseLine(failure.Job), "step", releaseLine(failure.Step), "completedAt", releaseLine(failure.CompletedAt))
+		}
+		if f := v.Fleet; f != nil {
+			w.KVs("fleetSource", f.Source, "engineRevision", f.EngineRevision, "policyGeneration", strconv.FormatInt(f.Generation, 10))
+			for _, n := range f.Nodes {
+				w.KVs("node", releaseLine(n.Node), "uid", releaseLine(n.NodeUID), "group", releaseLine(n.Group), "reason", n.Reason, "next", n.Next, "changedAt", n.ChangedAt)
+				w.KVNonEmpty("detail", releaseLine(n.Detail))
+				if n.Action != "" {
+					if n.ReviewOnly {
+						w.KVs("reviewedAction", n.Action, "originalRun", n.OriginalRun, "phase", n.Phase)
+					} else {
+						w.KVs("action", n.Action, "phase", n.Phase)
+					}
+					w.KVNonEmpty("actionObservedAt", releaseLine(n.ActionObservedAt))
+				}
+				w.KVIf(n.Activation > 0, "activation", strconv.FormatUint(n.Activation, 10))
+				w.KVNonEmpty("workerRevision", n.WorkerRevision)
+				w.KV("publicProbe", n.PublicProbe)
+				w.KVNonEmpty("witnessAt", n.WitnessAt)
+				w.KVNonEmpty("altSvc", releaseLine(n.AltSvc))
+			}
 		}
 		for _, gap := range v.Gaps {
 			w.KV("unverified", releaseLine(gap))

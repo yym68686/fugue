@@ -226,10 +226,10 @@ type actionsRun struct {
 	Attempt            int
 	Status, Conclusion string
 	Jobs               []struct {
-		Name, Conclusion string
-		DatabaseID       int64
-		CompletedAt      string
-		Steps            []struct{ Name, Conclusion string }
+		Name, Conclusion       string
+		DatabaseID             int64
+		StartedAt, CompletedAt string
+		Steps                  []struct{ Name, Conclusion string }
 	}
 }
 

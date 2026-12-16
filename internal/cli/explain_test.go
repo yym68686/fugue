@@ -55,6 +55,9 @@ func TestExplainRequiresExactRunAndComponent(t *testing.T) {
 		want string
 	}{
 		{[]string{"worker"}, "required flag"},
+		{[]string{"--run", "73", "--guardian-namespace", "ns"}, "requires node-worker-handoff"},
+		{[]string{"worker", "--run", "73", "--guardian-namespace", "ns"}, "requires node-worker-handoff"},
+		{[]string{"node-worker-handoff", "--run", "73", "--guardian-namespace="}, "requires node-worker-handoff"},
 		{[]string{"worker", "--run", "0"}, "numeric Actions run ID"},
 		{[]string{"worker", "--run", "73/job/4"}, "numeric Actions run ID"},
 		{[]string{"../worker", "--run", "73"}, "component identity"},
@@ -91,4 +94,35 @@ esac
 	out, _ := mustRunCLI(t, "explain", "--repo", "example/release", "--run", "72")
 	testkit.ContainsAll(t, out, "attempt=3", "conclusion=failure", "workflowFailure=independent", "step=build token=[redacted]", "plannedOperation=dns_transport", "unverified=node-worker-handoff evidence unavailable")
 	testkit.NotContainsAny(t, out, "private-value", "commitState=committed")
+}
+
+func TestExplainFleetUsesFinishEvidenceAndRedactsFailure(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REV", strings.Repeat("a", 40))
+	t.Setenv("DIGEST", "sha256:"+strings.Repeat("b", 64))
+	stub := `#!/bin/sh
+set -eu
+case "$2" in
+view)
+printf '{"headSha":"%s","attempt":2,"status":"completed","conclusion":"failure","jobs":[{"name":"edge_fleet","conclusion":"success"},{"name":"edge_fleet_finish","conclusion":"failure"}]}' "$REV" ;;
+download)
+test "$5" = edge-fleet-finish-98-2 || exit 1
+mkdir -p "$7"
+printf '{"schema":"fugue.edge-fleet-status/v1","commit":"%s","generation":1,"engineDigest":"%s","policyDigest":"%s","attempts":{},"nodes":{"uid":{"nodeUID":"uid","node":"edge-a","group":"west","reason":"observation_failed","next":"check_evidence","changedAt":"2026-01-02T00:00:00Z","detail":"endpoint token=private-value"}}}' "$REV" "$DIGEST" "$DIGEST" >"$7/observations.json" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := mustRunCLI(t, "explain", "--run", "98")
+	testkit.ContainsAll(t, out, "node=edge-a", "reason=observation_failed", "next=check_evidence", "detail=endpoint token=[redacted]", "publicProbe=unverified")
+	testkit.NotContainsAny(t, out, "private-value")
+	out, _ = mustRunCLI(t, "explain", "--run", "98", "--json")
+	var overview releasequery.Overview
+	if json.Unmarshal([]byte(out), &overview) != nil || overview.Fleet == nil || len(overview.Fleet.Nodes) != 1 || strings.Contains(out, "private-value") {
+		t.Fatalf("unexpected report %s", out)
+	}
 }

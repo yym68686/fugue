@@ -15,7 +15,7 @@ FULL_INPUTS = ("internal/store/", "internal/testpostgres/", "internal/schemamigr
 
 
 def local_edits(changes):
-    """Only single-owner Go changes plus explicit release data can be scoped."""
+    """Only owned Go inputs and regular release data can enter dependency selection."""
     from scripts import prepush
     sources = []
     for path, status in changes.items():
@@ -26,32 +26,38 @@ def local_edits(changes):
         if not path.startswith(("internal/", "cmd/")) or not path.endswith(".go"):
             return []
         sources.append(path)
-    if len({path.rpartition("/")[0] for path in sources}) != 1:
-        return []
     return sources
 
 
 def affected_suites(sources, suites, graph, compiled):
     """Require both reverse-import coverage and Go's real test binary graph."""
     from scripts import prepush, prepush_shadow as deps
-    selection = deps.select(sources, graph, prepush.ROOT,
-                            repository_tests=deps.REPOSITORY_TEST_CONSUMERS,
-                            application_source_tests=deps.APPLICATION_SOURCE_TEST_CONSUMERS)
-    if selection["scope"] == "full":
-        return suites
-    # Discard test-name filters. A selected package runs all of its tests.
-    tests = deps.test_scopes(selection["goTests"])
-    owners = {pkg["ImportPath"] for pkg in graph if pkg.get("Dir") == str((prepush.ROOT / sources[0]).parent)}
-    if len(owners) != 1:
-        return suites
-    # Include test-only imports and refuse partial or ambiguous graph results.
-    main = owners.pop()
-    module = main.removesuffix(sources[0].rpartition("/")[0]).rstrip("/")
-    if not module or module == main:
-        return suites
+    by_directory = {}
+    for path in sources:
+        by_directory.setdefault(path.rpartition("/")[0], []).append(path)
+    tests = set()
+    owners = set()
+    for directory, paths in by_directory.items():
+        selection = deps.select(paths, graph, prepush.ROOT,
+                                repository_tests=deps.REPOSITORY_TEST_CONSUMERS,
+                                application_source_tests=deps.APPLICATION_SOURCE_TEST_CONSUMERS)
+        if selection["scope"] == "full":
+            return suites
+        # Discard test-name filters. A selected package runs all its tests.
+        tests.update(deps.test_scopes(selection["goTests"]))
+        matches = {pkg["ImportPath"] for pkg in graph if pkg["Dir"] == str(prepush.ROOT / directory)}
+        if len(matches) != 1:
+            return suites
+        owners.update(matches)
+
+    # Resolve each test binary from the same checkout, including any test-only
+    # imports. Missing owners and disagreement always widen the whole batch.
+    packages = {pkg["Dir"]: pkg["ImportPath"] for pkg in graph}
     for suite in suites:
-        binary = module + suite[1:] + ".test"
-        if binary not in compiled or (main in compiled[binary] and suite not in tests):
+        target = packages.get(str(prepush.ROOT / suite))
+        if not target or target + ".test" not in compiled:
+            return suites
+        if owners.intersection(compiled[target + ".test"]) and suite not in tests:
             return suites
     return [suite for suite in suites if suite in tests]
 
@@ -89,7 +95,7 @@ def verified_run(read, repository, revision, name):
             continue
         jobs = read(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
         for job in jobs["jobs"]:
-            if (job["name"] == "prepush" and job["head_sha"] == revision and job["conclusion"] == "success"
+            if (job["name"] == "postgres_regressions" and job["head_sha"] == revision and job["conclusion"] == "success"
                     and any(step["name"] == name and step["conclusion"] == "success" for step in job["steps"])):
                 return run["id"]
     return None

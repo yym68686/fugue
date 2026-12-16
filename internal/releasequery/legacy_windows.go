@@ -3,6 +3,8 @@ package releasequery
 import (
 	"context"
 	"errors"
+
+	"k8s.io/client-go/kubernetes"
 )
 
 // Historical Guardian bundles require the Unix-only rollout validator. A
@@ -18,5 +20,9 @@ func (v *Explanation) verifyGuardian(_ map[string][]byte) bool {
 }
 
 func (ActionsRepo) explainHandoff(_ context.Context, _ actionsRun, _, _, _ string) (Explanation, error) {
+	return Explanation{}, errors.New("use macOS or Linux to verify the Guardian handoff")
+}
+
+func (Explanation) ReadGuardian(context.Context, kubernetes.Interface, string) (Explanation, error) {
 	return Explanation{}, errors.New("use macOS or Linux to verify the Guardian handoff")
 }

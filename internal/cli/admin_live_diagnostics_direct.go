@@ -30,13 +30,13 @@ type directPlatformDiagnosticClient struct {
 	releaseInstance string
 }
 
-func newDirectPlatformDiagnosticClient(opts platformDiagnosticCommandOptions) (*directPlatformDiagnosticClient, error) {
+func diagnosticKubernetesClient(kubeconfig, kubeContext string) (kubernetes.Interface, error) {
 	loading := clientcmd.NewDefaultClientConfigLoadingRules()
-	if value := strings.TrimSpace(opts.kubeconfig); value != "" {
+	if value := strings.TrimSpace(kubeconfig); value != "" {
 		loading.ExplicitPath = value
 	}
 	overrides := &clientcmd.ConfigOverrides{}
-	if value := strings.TrimSpace(opts.kubeContext); value != "" {
+	if value := strings.TrimSpace(kubeContext); value != "" {
 		overrides.CurrentContext = value
 	}
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loading, overrides).ClientConfig()
@@ -46,6 +46,14 @@ func newDirectPlatformDiagnosticClient(opts platformDiagnosticCommandOptions) (*
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes diagnostic client: %w", err)
+	}
+	return client, nil
+}
+
+func newDirectPlatformDiagnosticClient(opts platformDiagnosticCommandOptions) (*directPlatformDiagnosticClient, error) {
+	client, err := diagnosticKubernetesClient(opts.kubeconfig, opts.kubeContext)
+	if err != nil {
+		return nil, err
 	}
 	controlNS := strings.TrimSpace(opts.controlNS)
 	if controlNS == "" {

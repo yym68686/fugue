@@ -1119,7 +1119,7 @@ jobs:
 
   static_edge_observability:
     needs: prepush
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && needs.prepush.outputs.declaration_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: {contents: read}
@@ -1218,14 +1218,94 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  prepush:
+  repository_checks:
     needs: [release_plan, release_preflight]
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
+    if: &after-preflight ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    services:
+    permissions: {contents: read}
+    outputs:
+      declaration_only: ${{ steps.fixture_build.outputs.declaration_only }}
+    steps:
+      - &verification-checkout
+        name: Checkout exact source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &verification-go
+        name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          # A planner-only cache never includes the full test dependency graph.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            scripts/production_synthetic_ci_build.sh
+      - name: Setup Helm for bounded prepush
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v4.2.0
+      - name: Validate the inactive origin VIP admission foundation
+        run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
+      - name: Compile tests and declared fixtures
+        id: fixture_build
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: bash scripts/production_synthetic_ci_build.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.fixture_build.outputs.cold == 'true'
+        with: {name: cold-fixture, path: '${{ runner.temp }}/cold.test', if-no-files-found: error}
+      - run: go test ./cmd/fugue-origin-vip-trust
+      - name: Check retry deadlines and PostgreSQL test selection
+        run: |
+          go test -count=1 ./internal/store ./internal/operationqueue -run '^Test(RequeueWaitUsesDurableTransitionTime|RetryBackoffAndDurableAttemptIdentity)$'
+          python3 -B -m unittest scripts.test_select_postgres_regressions
+      - name: Check fleet policy, recovery and public Edge proof
+        run: |
+          python3 -B -m unittest scripts.test_edge_fleet scripts.test_check_http3_ingress scripts.test_http3_worker_access
+          go test ./cmd/fugue-edge-fleet-probe
+      - name: Run the repository prepush contract
+        env:
+          PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          PREPUSH_RECEIPT: ${{ runner.temp }}/fugue-prepush-receipt.json
+          PREPUSH_TIMEOUT_SECONDS: "360"
+          PREPUSH_MAX_ELAPSED_SECONDS: "360"
+        run: make prepush
+      - name: Rehearse PostgreSQL fast drain on the pinned production operator
+        timeout-minutes: 8
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: bash scripts/ci_steps.sh prepush_postgres_fast_drain
+      - name: Verify Workers against the pinned production runtime
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          tools_dir="$(mktemp -d "$RUNNER_TEMP/fugue-workers-tools.XXXXXX")"
+          npm install --prefix "$tools_dir" --no-audit --no-fund --save-exact workerd@1.20261108.1 esbuild@0.28.2
+          FUGUE_TEST_WORKERS_NODE_MODULES="$tools_dir/node_modules" go test ./internal/sourceimport -run '^TestWorkersRuntime$' -count=1 -v
+      - name: Verify build memory measurement on disposable containers
+        timeout-minutes: 6
+        env:
+          FUGUE_TEST_BUILDER_MEMORY_CONTAINER: "1"
+        run: go test ./internal/sourceimport -run '^TestBuilderMemory(ContainerContract|NestedDockerContract)$' -count=1 -v
+      - name: Verify isolated Passive ASN diagnostic identity changes
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: bash scripts/check_passive_asn_diagnostic_identity.sh
+      - name: Rehearse Passive ASN trust and enrollment with real Kubernetes
+        timeout-minutes: 5
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: bash scripts/rehearse_passive_asn_kubernetes.sh
+
+  postgres_regressions:
+    needs: [release_plan, release_preflight]
+    if: *after-preflight
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read}
+    services: &test-postgres
       postgres:
         image: postgres:17
         env:
@@ -1238,9 +1318,53 @@ jobs:
           --tmpfs /var/lib/postgresql/data:rw,size=3g
           --health-cmd "pg_isready -U postgres -d fugue_test"
           --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - *verification-checkout
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            scripts/test_postgres_store.sh
+      - &postgres-client
+        name: Ensure psql is available for isolated rehearsals
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Select store-backed PostgreSQL regressions
+        id: pg_tests
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          GH_TOKEN: ${{ github.ref_type == 'tag' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          bash scripts/test_postgres_store.sh --select-ci "$base"
+      - name: ${{ steps.pg_tests.outputs.name || 'Run store-backed regressions on disposable PostgreSQL' }}
+        if: steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')
+        timeout-minutes: 50
+        env:
+          BASE_SHA: ${{ steps.pg_tests.outputs.base }}
+          AFFECTED_PG_SUITES: ${{ steps.pg_tests.outputs.suites }}
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: make test-postgres
+
+  prepush:
+    needs: [release_plan, repository_checks, postgres_regressions]
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read}
+    services: *test-postgres
     outputs:
       release_count: ${{ steps.release.outputs.release_count }}
       release_matrix: ${{ steps.release.outputs.release_matrix }}
+      declaration_only: ${{ needs.repository_checks.outputs.declaration_only }}
       release_components: ${{ steps.release.outputs.release_components }}
       automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
       api_release_identity_observation: ${{ steps.api_release_identity_observation.outputs.selected }}
@@ -1278,19 +1402,9 @@ jobs:
       storage_audit_worker_rehearsed: ${{ steps.storage_audit_worker_rehearsal.outputs.verified }}
       storage_audit_activation: ${{ steps.storage_audit_activation.outputs.verified }}
     steps:
-      - name: Checkout exact source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
-      - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          # A planner-only cache never includes the full test dependency graph.
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            scripts/production_synthetic_ci_build.sh
+      - *verification-checkout
+      - *verification-go
+      - *postgres-client
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: fugue-production-release-plan-${{ github.sha }}
@@ -1298,37 +1412,6 @@ jobs:
       - name: Read checked plan for component selection
         id: release
         run: go run ./cmd/fugue-declarative-release emit-github-output "$RUNNER_TEMP/fugue-production-release-plan.json" "$GITHUB_OUTPUT"
-      - name: Setup Helm for bounded prepush
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
-        with:
-          version: v4.2.0
-      - name: Validate the inactive origin VIP admission foundation
-        run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
-      - name: Compile tests and declared fixtures
-        id: fixture_build
-        timeout-minutes: 10
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: bash scripts/production_synthetic_ci_build.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.fixture_build.outputs.cold == 'true'
-        with: {name: cold-fixture, path: '${{ runner.temp }}/cold.test', if-no-files-found: error}
-      - run: go test ./cmd/fugue-origin-vip-trust
-      - name: Check retry deadlines and PostgreSQL test selection
-        run: |
-          go test -count=1 ./internal/store ./internal/operationqueue -run '^Test(RequeueWaitUsesDurableTransitionTime|RetryBackoffAndDurableAttemptIdentity)$'
-          python3 -B -m unittest scripts.test_select_postgres_regressions
-      - name: Check fleet policy, recovery and public Edge proof
-        run: |
-          python3 -B -m unittest scripts.test_edge_fleet scripts.test_check_http3_ingress scripts.test_http3_worker_access
-          go test ./cmd/fugue-edge-fleet-probe
-      - name: Run the repository prepush contract
-        env:
-          PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          PREPUSH_RECEIPT: ${{ runner.temp }}/fugue-prepush-receipt.json
-          PREPUSH_TIMEOUT_SECONDS: "360"
-          PREPUSH_MAX_ELAPSED_SECONDS: "360"
-        run: make prepush
       - name: Admit only an explicit observation writer transition
         id: observation_writer_handoff
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -1471,32 +1554,6 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           test "$(git diff --name-only "$BASE_SHA" HEAD --)" = "$declaration"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
-      - name: Select store-backed PostgreSQL regressions
-        id: pg_tests
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          GH_TOKEN: ${{ github.ref_type == 'tag' && github.token || '' }}
-        run: |
-          set -euo pipefail
-          base="$BASE_SHA"
-          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          bash scripts/test_postgres_store.sh --select-ci "$base"
-      - name: ${{ steps.pg_tests.outputs.name || 'Run store-backed regressions on disposable PostgreSQL' }}
-        if: steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')
-        timeout-minutes: 50
-        env:
-          BASE_SHA: ${{ steps.pg_tests.outputs.base }}
-          AFFECTED_PG_SUITES: ${{ steps.pg_tests.outputs.suites }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
-        run: |
-          set -euo pipefail
-          if ! command -v psql >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql-client
-          fi
-          make test-postgres
       - name: Admit an explicit backup inventory ownership transfer
         id: backup_inventory_writer_handoff
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -1650,32 +1707,6 @@ jobs:
           if [[ -f "$config" ]] && ! git diff --quiet "$base" HEAD -- "$config"; then
             echo 'selected=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Rehearse PostgreSQL fast drain on the pinned production operator
-        timeout-minutes: 8
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: bash scripts/ci_steps.sh prepush_postgres_fast_drain
-      - name: Verify Workers against the pinned production runtime
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          tools_dir="$(mktemp -d "$RUNNER_TEMP/fugue-workers-tools.XXXXXX")"
-          npm install --prefix "$tools_dir" --no-audit --no-fund --save-exact workerd@1.20261108.1 esbuild@0.28.2
-          FUGUE_TEST_WORKERS_NODE_MODULES="$tools_dir/node_modules" go test ./internal/sourceimport -run '^TestWorkersRuntime$' -count=1 -v
-      - name: Verify build memory measurement on disposable containers
-        timeout-minutes: 6
-        env:
-          FUGUE_TEST_BUILDER_MEMORY_CONTAINER: "1"
-        run: go test ./internal/sourceimport -run '^TestBuilderMemory(ContainerContract|NestedDockerContract)$' -count=1 -v
-      - name: Verify isolated Passive ASN diagnostic identity changes
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: bash scripts/check_passive_asn_diagnostic_identity.sh
-      - name: Rehearse Passive ASN trust and enrollment with real Kubernetes
-        timeout-minutes: 5
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: bash scripts/rehearse_passive_asn_kubernetes.sh
       - name: Admit only a declaration for Guardian route preview database reads
         id: guardian_route_preview_database
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

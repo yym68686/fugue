@@ -69,6 +69,34 @@ Do not resubmit an unchanged blocked plan. An interrupted group transition can
 adopt a monitor only after read-only reconciliation proves the exact switch and
 the writer rechecks the same candidate, plan, artifact and live state under lease.
 
+### Node evidence and later drain receipts
+
+The run overview also shows one row per physical Edge node. Check the node
+UID as well as the group. The engine revision identifies the reconciliation
+policy in force. It can predate the workflow revision. `changedAt` records the
+last change in the node decision. `witnessAt` records the actual public sample.
+`observed_in_job` means the paired HTTP/2 and HTTP/3 sample falls within the
+job interval. `historical` identifies a reused witness. A planned action has
+no verified outcome yet. A later selector check reads the finish artifact.
+A read-only review names the original run that changed the selector.
+Old reports without an attempt identity can only supply observations.
+
+When a handoff reports a pending drain, an operator with read access to
+Guardian records can check the same submission. Only an explicit
+`--guardian-namespace` loads the current Kubernetes context. Use the cluster
+that owns the release. The query reads the submission, journal and receipts.
+
+```sh
+fugue explain node-worker-handoff --run "$RUN_ID" --guardian-namespace "$CONTROL_NAMESPACE"
+```
+
+Compare `atRelease` and `guardianReadback`. A readback must match the original
+journal, declaration, plan and any recorded terminal result or drain.
+`observedGeneration` comes from the actual activation receipt, including
+after rollback. A later drain receipt can settle the remaining connections
+even after the public Worker has changed again. Use the selected revision's
+request evidence to verify subsequent traffic.
+
 ## Worker scope and recovery
 
 An A/B transition binds a group. A node-local marker blocks group writes. For a
@@ -106,20 +134,31 @@ observation and makes no claim about current service.
 
 ## Verification cost
 
-A clean commit containing only regular JSON declarations outside Go package
-trees compiles the release validators instead of every binary. The contract,
-preflight, declared fixture and independent safety checks still run. Unknown
-inputs, symlinks, deletes, dirty checkouts and tags take the full compile path.
-The PostgreSQL suite keeps its setup, migration, ownership and restart checks.
-For a single Go owner it compares test imports, explicit source readers and
-the compiled test binary graph before reducing the final package batch. Any
-disagreement selects the full batch. A tag can only reuse a matching full
-success. Local `make test-postgres` always runs the complete batch.
+The release plan and main-branch preflight precede two hosted jobs.
+`repository_checks` compiles the fixtures, runs `make prepush` and checks the
+runtime contracts. `postgres_regressions` runs independently on a disposable
+PostgreSQL instance. Both jobs must succeed before `prepush` can evaluate
+the checked release plan and run ownership and recovery rehearsals. These
+rehearsals have their own database. Each component build waits for `prepush`.
 
-The hosted planner and prepush job cache their own Go builds. Both use
-the module files and their respective build script. Record cache hits
-separately from test results. The disposable PostgreSQL service uses a
-bounded 3 GiB memory filesystem for database copies. Each fixture retains
+A clean commit containing only eligible release and production JSON files
+compiles the release validators. The same check skips the standalone static
+Edge archive for that revision. The release plan, preflight, declared fixtures
+and safety checks still run. Mixed inputs, symlinks, deletes, dirty checkouts
+and tags use full compilation, including the independent Windows CLI build.
+
+For Go changes, combine the runtime and test dependencies of every changed
+package, including declared source readers. Compare the result with the
+compiled Go test binaries. Unknown ownership, shared inputs or disagreement
+select the full batch. The database setup, migration, access and restart
+checks still run for a reduced batch. A tag can reuse only the matching
+successful full step from the latest successful attempt of the same main
+push. Local `make test-postgres` always runs the complete batch.
+
+The planner, fixture compiler and database job cache builds using the module
+files and the corresponding build script. Record cache hits separately
+from test results. Each disposable PostgreSQL service uses a bounded 3 GiB
+memory filesystem. Each fixture retains
 its own database or schema. Cold migration and Kubernetes recovery
 rehearsals keep their separate storage. A local targeted run can exercise
 recovery with the regular test template. For example, after provisioning

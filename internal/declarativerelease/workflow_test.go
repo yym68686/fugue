@@ -312,9 +312,9 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"observability_configuration", "observation_sample_retention_handoff", "observation_worker_recovery_observation", "observation_writer_handoff",
 		"origin_vip_admission_foundation", "origin_vip_authority_trust", "passive_asn_comparison_trial", "passive_asn_front_account_prestage",
 		"passive_asn_input_observation", "physical_dns_plan", "physical_dns_reconfiguration", "platform_wildcard_renewal",
-		"postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_volume_recovery",
+		"postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_regressions", "postgres_volume_recovery",
 		"prepush", "producer_publication_renewal", "production_maintenance_plan", "quality_evidence_retention_handoff",
-		"release_plan", "release_preflight", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
+		"release_plan", "release_preflight", "repository_checks", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
 		"static_edge_observability", "storage_audit_activation", "storage_policy", "tls_issuance_policy",
 		"tls_issuer_writer_handoff", "traffic_safety_stage0", "worker_standby_observation", "workload_memory_policy",
 	}
@@ -381,7 +381,6 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		}
 	}
 	testkit.Requiref(t, fixtureDownloads == 1, "expected one conditional same-run download, got %d", fixtureDownloads)
-	prepush := yamlMappingValue(t, jobs, "prepush")
 	preflight := yamlMappingValue(t, jobs, "release_preflight")
 	if yamlMappingValue(t, preflight, "needs").Value != "release_plan" || yamlMappingValue(t, yamlMappingValue(t, jobs, "release_plan"), "runs-on").Value != "ubuntu-latest" {
 		t.Fatal("static plan must precede the trusted preflight")
@@ -392,27 +391,80 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	preflightSteps, err := yaml.Marshal(yamlMappingValue(t, preflight, "steps"))
 	mustNoErr(t, err)
 	testkit.ContainsAll(t, string(preflightSteps), "needs.release_plan.outputs.release_count", ".headSha == $sha", "length | tostring", `if [[ "$RELEASE_COUNT" == 0 ]]; then exit 0; fi`, `preflight "$plan" "$GITHUB_SHA"`, "always() && needs.release_plan.outputs.release_count != '0'")
-	testkit.ContainsAll(t, yamlMappingValue(t, prepush, "if").Value, "needs.release_plan.result == 'success'", "needs.release_preflight.result == 'success'")
+	type step struct {
+		ID, Run, If string
+		Continue    bool `yaml:"continue-on-error"`
+	}
+	type gate struct {
+		Needs       []string
+		Runner      string `yaml:"runs-on"`
+		If          string
+		Environment any
+		Steps       []step
+		Outputs     map[string]string
+		Continue    bool `yaml:"continue-on-error"`
+	}
+	// Decode the job including shared YAML aliases. Both validations depend
+	// on the same upstream evidence and can run on independent hosted runners.
+	readGate := func(name string) gate {
+		t.Helper()
+		var g gate
+		mustNoErr(t, yamlMappingValue(t, jobs, name).Decode(&g))
+		if g.Runner != "ubuntu-latest" || g.Environment != nil || g.Continue {
+			t.Fatalf("%s must be a required, isolated hosted job", name)
+		}
+		for _, s := range g.Steps {
+			if s.Continue {
+				t.Fatalf("%s ignores a failed step %s", name, s.ID)
+			}
+		}
+		return g
+	}
+	repo, pg, join := readGate("repository_checks"), readGate("postgres_regressions"), readGate("prepush")
+	const preflightGuard = "${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}"
+	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg} {
+		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != preflightGuard {
+			t.Fatalf("%s must require the exact plan and main preflight before verification", name)
+		}
+	}
+	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "repository_checks", "postgres_regressions"}) ||
+		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}" {
+		t.Fatal("an absent, skipped or unsuccessful check must prevent release")
+	}
 	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
 		t.Fatal("build must wait for all release checks")
 	}
-	var compileIndex, gateIndex = -1, -1
-	for i, step := range yamlMappingValue(t, prepush, "steps").Content {
-		for k := 0; k+1 < len(step.Content); k += 2 {
-			if step.Content[k].Value != "run" {
-				continue
-			}
-			switch step.Content[k+1].Value {
-			case "bash scripts/production_synthetic_ci_build.sh":
-				compileIndex = i
-			case "make prepush":
-				gateIndex = i
-			}
+	compileIndex, gateIndex := -1, -1
+	for i, s := range repo.Steps {
+		if s.If != "" {
+			continue
+		}
+		if s.ID == "fixture_build" && s.Run == "bash scripts/production_synthetic_ci_build.sh" {
+			compileIndex = i
+		}
+		if s.Run == "make prepush" {
+			gateIndex = i
 		}
 	}
-	testkit.Require(t, !(compileIndex < 0 || gateIndex <= compileIndex), "Go dependency download and fixture compilation must stay outside the bounded prepush check")
-	// scripts.test_prepush runs the actual preparation script against
-	// clean, uncertain and mixed inputs, including the full fallback.
+	if compileIndex < 0 || gateIndex <= compileIndex {
+		t.Fatal("compile the declared fixtures before the bounded repository check")
+	}
+	if repo.Outputs["declaration_only"] != "${{ steps.fixture_build.outputs.declaration_only }}" || join.Outputs["declaration_only"] != "${{ needs.repository_checks.outputs.declaration_only }}" ||
+		yamlMappingValue(t, yamlMappingValue(t, jobs, "static_edge_observability"), "if").Value != "github.event_name != 'schedule' && needs.prepush.outputs.declaration_only != 'true'" {
+		t.Fatal("only the fixture compiler's confirmed declaration scope may skip the independent static build")
+	}
+	selection, regression := -1, -1
+	for i, s := range pg.Steps {
+		if s.ID == "pg_tests" && s.If == "" && strings.Contains(s.Run, "test_postgres_store.sh --select-ci") {
+			selection = i
+		}
+		if s.Run == "make test-postgres" && s.If == "steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')" {
+			regression = i
+		}
+	}
+	if selection < 0 || regression <= selection {
+		t.Fatal("database tests must run after selection unless unaffected or reused on an exact tag")
+	}
 }
 
 func checkPreviewAndObservation(t *testing.T, jobs *yaml.Node) {

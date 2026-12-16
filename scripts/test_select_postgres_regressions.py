@@ -18,7 +18,7 @@ class PostgresRegressionsTest(unittest.TestCase):
                              head_branch="main", event="push", head_sha=self.sha, status="completed",
                              conclusion="success", id=20, run_attempt=2)
         self.step = dict(name=self.name, conclusion="success")
-        self.job = dict(name="prepush", head_sha=self.sha, conclusion="success", steps=[self.step])
+        self.job = dict(name="postgres_regressions", head_sha=self.sha, conclusion="success", steps=[self.step])
 
     def verified(self):
         def read(path):
@@ -35,7 +35,7 @@ class PostgresRegressionsTest(unittest.TestCase):
         for record, fields in [
             (self.workflow, dict(repository={"full_name": "other/service"}, path="other.yml", head_branch="release",
                                  head_sha="c" * 40, event="pull_request", status="in_progress", conclusion="failure")),
-            (self.job, dict(name="build", head_sha="d" * 40, conclusion="failure", steps=[])),
+            (self.job, dict(name="prepush", head_sha="d" * 40, conclusion="failure", steps=[])),
             (self.step, dict(name="different suite", conclusion="skipped")),
         ]:
             for field, value in fields.items():
@@ -91,7 +91,7 @@ class PostgresScopeTests(unittest.TestCase):
                      "internal/controller/x.go", "internal/operationqueue/x.go", "scripts/prepush.py"):
             self.assertTrue(postgres_input(path))
             self.assertEqual(local_edits({path:"M"}), [])
-        for changes in ({"internal/worker/a.go":"D"}, {"internal/worker/a.go":"M","cmd/worker/b.go":"M"},
+        for changes in ({"internal/worker/a.go":"D"}, {"internal/worker/a.go":"M","internal/store/b.go":"M"},
                         {"internal/worker/a.go":"M","other/input":"A"}):
             self.assertEqual(local_edits(changes), [])
 
@@ -113,3 +113,37 @@ class PostgresScopeTests(unittest.TestCase):
             self.assertEqual(selected(), suites)
             del binaries["example/internal/independent.test"]
             self.assertEqual(selected(), suites)
+
+    def test_multi_package_union_preserves_indirect_test_only_and_implicit_inputs(self):
+        from scripts import prepush, prepush_shadow
+        from scripts.select_postgres_regressions import affected_suites, local_edits
+
+        def package(name, **facts):
+            return dict(Dir=str(prepush.ROOT / "internal" / name), ImportPath="example/internal/" + name, **facts)
+
+        graph = [
+            package("worker", GoFiles=["changed.go"]),
+            package("relay", Imports=["example/internal/worker"]),
+            package("reader", XTestImports=["example/internal/relay"]),
+            package("policy", GoFiles=["policy.go"]),
+            package("consumer", Imports=["example/internal/policy"]),
+            package("contract"), package("independent"),
+        ]
+        suites = ["./internal/consumer", "./internal/contract", "./internal/reader", "./internal/independent"]
+        binaries = {
+            "example/internal/reader.test": {"example/internal/worker", "example/internal/relay"},
+            "example/internal/consumer.test": {"example/internal/policy"},
+            "example/internal/contract.test": set(),
+            "example/internal/independent.test": set(),
+        }
+        edits = {"internal/worker/changed.go": "A", "internal/policy/policy.go": "M"}
+        with patch.object(prepush_shadow, "REPOSITORY_TEST_CONSUMERS", {"./internal/contract"}), \
+             patch.object(prepush_shadow, "APPLICATION_SOURCE_TEST_CONSUMERS", {}):
+            def selected(changes):
+                return affected_suites(local_edits(changes), suites, graph, binaries)
+
+            self.assertEqual(selected(edits), suites[:3])
+            self.assertEqual(selected(dict(reversed(list(edits.items())))), suites[:3])
+            self.assertEqual(selected({**edits, "internal/other/unknown.go": "A"}), suites)
+            binaries["example/internal/independent.test"].add("example/internal/policy")
+            self.assertEqual(selected(edits), suites, "an extra test import for the second owner must force full regression")

@@ -10,6 +10,9 @@ PYTHON
 then
   echo 'Declaration-only change. Compiling release validators and declared fixtures.'
   go test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run '^$'
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo 'declaration_only=true' >> "$GITHUB_OUTPUT"
+  fi
 else
   go mod download
   go test ./... -run '^$'

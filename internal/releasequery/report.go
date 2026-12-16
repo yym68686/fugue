@@ -9,38 +9,42 @@ import (
 )
 
 type Attempt struct {
-	Component        string `json:"component"`
-	Group            string `json:"group,omitempty"`
-	Revision         string `json:"revision,omitempty"`
-	IntentGeneration int    `json:"intentGeneration,omitempty"`
-	Generation       int64  `json:"desiredGeneration,omitempty"`
-	RecordDigest     string `json:"recordDigest,omitempty"`
-	PlanDigest       string `json:"executionPlanDigest,omitempty"`
-	Predecessor      string `json:"predecessor,omitempty"`
-	Receipt          string `json:"receiptDigest,omitempty"`
-	Outcome          string `json:"outcome"`
-	CommitState      string `json:"commitState"`
-	ReasonCode       string `json:"reasonCode,omitempty"`
-	Reason           string `json:"reason,omitempty"`
-	Next             string `json:"next,omitempty"`
-	ObservedAt       string `json:"observedAt,omitempty"`
+	Component         string `json:"component"`
+	Group             string `json:"group,omitempty"`
+	Revision          string `json:"revision,omitempty"`
+	IntentGeneration  int    `json:"intentGeneration,omitempty"`
+	Generation        int64  `json:"desiredGeneration,omitempty"`
+	RecordDigest      string `json:"recordDigest,omitempty"`
+	DeclarationDigest string `json:"declarationDigest,omitempty"`
+	PlanDigest        string `json:"executionPlanDigest,omitempty"`
+	Predecessor       string `json:"predecessor,omitempty"`
+	Receipt           string `json:"receiptDigest,omitempty"`
+	Outcome           string `json:"outcome"`
+	CommitState       string `json:"commitState"`
+	ReasonCode        string `json:"reasonCode,omitempty"`
+	Reason            string `json:"reason,omitempty"`
+	Next              string `json:"next,omitempty"`
+	ObservedAt        string `json:"observedAt,omitempty"`
 }
 
 type Explanation struct {
-	guardianConfirmed bool
-	buildPackage      string
-	LastConfirmed     string         `json:"lastConfirmed,omitempty"`
-	Category          string         `json:"category,omitempty"`
-	EvidenceSource    string         `json:"evidenceSource,omitempty"`
-	Stages            []Stage        `json:"stages"`
-	FirstUnmet        string         `json:"firstUnmet,omitempty"`
-	BuildReceipt      string         `json:"buildReceiptDigest,omitempty"`
-	Attempt           Attempt        `json:"attempt"`
-	InitialAttempt    *Attempt       `json:"initialAttempt,omitempty"`
-	ObservedRevision  string         `json:"observedRevision,omitempty"`
-	Monitor           map[string]any `json:"currentMonitor,omitempty"`
-	MonitorError      string         `json:"monitorError,omitempty"`
-	Status            map[string]any `json:"guardianStatus,omitempty"`
+	handoffResult      []byte
+	handoffDrain       []byte
+	guardianConfirmed  bool
+	buildPackage       string
+	LastConfirmed      string         `json:"lastConfirmed,omitempty"`
+	Category           string         `json:"category,omitempty"`
+	EvidenceSource     string         `json:"evidenceSource,omitempty"`
+	Stages             []Stage        `json:"stages"`
+	FirstUnmet         string         `json:"firstUnmet,omitempty"`
+	BuildReceipt       string         `json:"buildReceiptDigest,omitempty"`
+	Attempt            Attempt        `json:"attempt"`
+	InitialAttempt     *Attempt       `json:"initialAttempt,omitempty"`
+	ObservedGeneration uint64         `json:"observedGeneration,omitempty"`
+	ObservedRevision   string         `json:"observedRevision,omitempty"`
+	Monitor            map[string]any `json:"currentMonitor,omitempty"`
+	MonitorError       string         `json:"monitorError,omitempty"`
+	Status             map[string]any `json:"guardianStatus,omitempty"`
 }
 
 // Direct interprets the receipt for one component. The live monitor and the

@@ -51,25 +51,29 @@ class DeploymentCompilationTests(unittest.TestCase):
         command.chmod(0o755)
         record = self.root.parent / "commands"
         record.write_text("")
-        env = dict(os.environ, PYTHONPATH=str(self.source), GITHUB_EVENT_NAME="pull_request",
+        selection = self.root.parent / "output"
+        selection.write_text("")
+        env = dict(os.environ, PYTHONPATH=str(self.source), GITHUB_EVENT_NAME="pull_request", GITHUB_OUTPUT=str(selection),
                    BASE_SHA=self.base, PATH=str(command.parent) + os.pathsep + os.environ["PATH"],
                    BUILDS=str(record))
         subprocess.run(["bash", str(self.source / "scripts/production_synthetic_ci_build.sh")],
                        check=True, cwd=self.root, env=env, capture_output=True)
-        return record.read_text().splitlines()
+        return record.read_text().splitlines(), selection.read_text().splitlines()
 
     def test_hosted_preparation_and_prepush_use_the_same_conservative_scope(self):
         self.intent.write_text('{"generation":2}')
         self.commit()
         self.assertTrue(prepush.declaration_only(self.base))
-        self.assertEqual(self.preparation(), ["test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run ^$"])
+        release_only = ["test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run ^$"]
+        full = (["mod download", "test ./... -run ^$"], [])
+        self.assertEqual(self.preparation(), (release_only, ["declaration_only=true"]))
         self.assertFalse(prepush.declaration_only("HEAD~2"), "deletions cannot be omitted")
         with mock.patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag"}):
-            self.assertFalse(prepush.declaration_only(self.base))
+            self.assertEqual(self.preparation(), full)
         self.old.write_text("package example")
         self.assertFalse(prepush.declaration_only(self.base), "uncommitted file")
         self.commit()
-        self.assertEqual(self.preparation(), ["mod download", "test ./... -run ^$"])
+        self.assertEqual(self.preparation(), full)
 
     def test_embeds_symlinks_unknown_and_empty_changes_fall_back(self):
         self.assertFalse(prepush.declaration_only(self.base))
