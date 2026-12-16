@@ -56,6 +56,19 @@ class DiagnosticSelectionTest(unittest.TestCase):
         with self.assertRaisesRegex(guard.ProvisionError, "changed"):
             self.verify()
 
+    def test_declared_rotation_can_wait_for_a_verified_predecessor_but_never_select_it(self):
+        old = dict(self.binding, image="registry.example/dns@sha256:" + "3" * 64)
+        self.install([old])
+        current = ("monitor", "22", self.data, self.record, self.execution)
+        with patch.object(guard, "verified_record", return_value=current):
+            self.assertEqual(guard.released_image(self.binding), old["image"])
+            with self.assertRaisesRegex(guard.ProvisionError, "unique"):
+                guard.mounted_admission(self.cluster, self.binding)
+            with self.assertRaisesRegex(guard.ProvisionError, "unique"):
+                guard.released_image(dict(self.binding, uid="other"))
+            with patch.dict(self.record, forwardManifestDigest="stale"), self.assertRaisesRegex(guard.ProvisionError, "manifest"):
+                guard.released_image(self.binding)
+
     def test_stale_image_uid_or_duplicate_in_valid_release_cannot_authorize_selection(self):
         for rows in ([], [dict(self.binding, image=self.image)], [dict(self.binding, uid="stale")],
                      [dict(self.binding, serviceAccountUID="replaced")], [self.binding, self.binding]):

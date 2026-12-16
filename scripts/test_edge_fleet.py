@@ -328,13 +328,22 @@ class FleetTransitions(unittest.TestCase):
                   patch.object(loop.fronts, "standby_front", return_value=pod),
                   patch.object(loop.fronts, "candidate", return_value={"ready": True, "compatible": True}),
                   patch.object(loop.workers, "slot_state", return_value={"present": True, "compatible": True}),
-                  patch.object(loop.fronts.enrollment, "candidate_binding", return_value=(pending, {}, "helper"))):
+                  patch.object(loop.fronts.enrollment, "candidate_binding", return_value=(pending, {}, "helper")),
+                  patch.object(loop.fronts.enrollment, "released_image", return_value=pending["image"]) as released):
                 row = loop.decide({"rollout": {}}, v, caps, {}, None)
                 self.assertEqual(row["reason"], "diagnostic_image_pending")
                 self.assertNotIn(row["next"], loop.ACTIONS)
                 self.assertEqual(row["admission"]["installed"], newer)
+                released.assert_not_called()
                 with patch.dict(pending, image=newer):
+                    waiting = loop.decide({"rollout": {}}, v, caps, {}, None)
+                    self.assertEqual(waiting["next"], "wait_for_issuer_rotation")
+                    self.assertEqual(waiting["admission"]["released"], released.return_value)
+                    released.return_value = newer
                     self.assertEqual(loop.decide({"rollout": {}}, v, caps, {}, None)["next"], action)
+                    released.side_effect = loop.fronts.enrollment.ProvisionError("identity changed")
+                    with self.assertRaisesRegex(ValueError, "identity changed"):
+                        loop.decide({"rollout": {}}, v, caps, {}, None)
 
     def test_vacant_slot_requires_the_specific_retained_overlap_and_drain_receipts(self):
         caps = {**capabilities(), "fixedRotation": False, "discoveryWorker": False}

@@ -10,7 +10,7 @@ issuer = admission.issuer
 ProvisionError = admission.ProvisionError
 
 
-def mounted_admission(cluster, binding):
+def issuer_release(cluster):
     component = issuer.standby.COMPONENT
     pointer, version, data, record, execution = verified_record(cluster, component)
     receipt = json.loads(data["artifact-receipt.json"])
@@ -25,13 +25,34 @@ def mounted_admission(cluster, binding):
     manifest = json.loads(data["forward.json"])
     name = admission.mounted_binding(manifest)
     expected = admission.resource_index(manifest)["ConfigMap", name]
+    return pointer, version, identity, name, expected
+
+
+def admitted_image(config, binding):
+    rows = json.loads(config["data"]["bindings.json"])["bindings"]
+    matched = [row for row in rows if row["name"] == binding["name"] or row["uid"] == binding["uid"]]
+    if len(matched) != 1 or {**matched[0], "image": binding["image"]} != binding:
+        raise ProvisionError("candidate lacks a unique current issuer binding")
+    image = matched[0].get("image")
+    if (not isinstance(image, str) or not admission.PINNED_IMAGE.fullmatch(image)
+            or image.split("@")[0] != binding["image"].split("@")[0]):
+        raise ProvisionError("candidate lacks a unique current issuer binding")
+    return image
+
+
+def released_image(binding):
+    """Observe the last verified issuer release for scheduling only."""
+    _, _, _, _, expected = issuer_release(issuer.standby.Cluster())
+    return admitted_image(expected, binding)
+
+
+def mounted_admission(cluster, binding):
+    pointer, version, identity, name, expected = issuer_release(cluster)
     config = cluster.get("configmap", name)
     if (config.get("immutable") is not True or config.get("binaryData") or not config["metadata"].get("uid")
             or config["metadata"].get("deletionTimestamp") or config["data"] != expected["data"]):
         raise ProvisionError("deployed diagnostic binding differs from the immutable release")
-    rows = json.loads(config["data"]["bindings.json"])["bindings"]
-    matched = [row for row in rows if row["name"] == binding["name"] or row["uid"] == binding["uid"]]
-    if matched != [binding]:
+    if admitted_image(config, binding) != binding["image"]:
         raise ProvisionError("candidate lacks a unique current issuer binding")
 
     def bound_template(template, _):

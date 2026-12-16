@@ -150,13 +150,18 @@ def pending_admission(pod):
     """
     if not diagnostic(pod):
         return None
+    image = container(pod, "edge-front")["image"]
     try:
         binding, _, _ = enrollment.candidate_binding(pod, "front")
+        status = {"workload": binding["name"], "installed": image, "declared": binding["image"]}
+        if binding["image"] != image:
+            return status
+        # Another main push can see the declaration while its issuer job is still pending.
+        released = enrollment.released_image(binding)
+        if released != image:
+            return {**status, "released": released}
     except enrollment.ProvisionError as exc:
-        raise ValueError("diagnostic Front declaration is invalid") from exc
-    image = container(pod, "edge-front")["image"]
-    if binding["image"] != image:
-        return {"workload": binding["name"], "installed": image, "declared": binding["image"]}
+        raise ValueError("invalid diagnostic Front admission evidence: " + str(exc)) from exc
     return None
 
 
