@@ -21,31 +21,31 @@
   "guardian": {
     "deployment": "fugue-release-guardian",
     "proberDeployment": "fugue-release-canary-prober",
-    "source": "ca54927d96ac4258505eef7dc0b081bf23132d0c",
-    "imageDigest": "sha256:0a645bbac65402d49dae9d4d0816164e063e1ac36d15e0f16c5ebc2031cef608"
+    "source": "2d37e4f00fa1e1463761c838813f289c9de97956",
+    "imageDigest": "sha256:c6679b6dabc3863f834ac0087692b02d1e36b65463f0c88ee899f04df9683545"
   },
   "expected": {
     "schema": "edge-front-group-activation/v1",
     "edge_group_id": "edge-group-country-us",
-    "generation": 915,
+    "generation": 917,
     "active_slot": "a",
     "previous_slot": "b",
-    "bundle_generation": "edgegroupbundle_95b6d5273d77e9000f19ecc934d898b447694d6d85c48d4c38d9df39339be746.p75146.r185",
-    "worker_source_commit": "031887bcd74d79072562d9ba176168cde4aa76d7",
-    "worker_image_digest": "sha256:b14e0defe0f4e90cbaaf76f3e995830f382d6783ef3bb5ad01dba115ac51c3d4",
+    "bundle_generation": "edgegroupbundle_72e5467c93d91160dbfffdffb815cd8372f771835a407a985d8a43a615a01956.p75859.r185",
+    "worker_source_commit": "3c258c637e1b43a98207366d754a77a3399ca7cb",
+    "worker_image_digest": "sha256:cd379720c78e26b01546e92f15c356dfc848cc12c603a37ba83af216a3158b57",
     "authority": "edge-control",
     "operation": "promote",
-    "reason": "advance fixed Worker using journal sha256:1cb8d980a68206d0b0497e565165ba8788e0b5b2c67229d179c23ae846f24069",
-    "updated_at": "2026-12-13T22:44:13.847650318Z"
+    "reason": "advance fixed Worker using journal sha256:bdbe027ef1c2f46b47bbe370c50dac61baa58526e6d5fbd059e8af84148575ed",
+    "updated_at": "2026-12-15T23:16:36.29389024Z"
   },
   "candidate": {
-    "daemonSet": "fugue-edge-worker-us-managed-ready-b",
-    "component": "edge-worker-us-managed-ready-b",
-    "source": "25a6daac431a28989b9a2c3354d1155c01c57bac",
-    "imageDigest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec",
+    "daemonSet": "fugue-edge-worker-us-managed-adaptive-b",
+    "component": "edge-worker-us-managed-adaptive-b",
+    "source": "97992c8399134e97dc61bb374d3fddc28118a5ad",
+    "imageDigest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3",
     "slot": "b",
-    "bundleGeneration": "edgegroupbundle_2fe6dc9e0631fe0b71fac65c1b3677a31c90c202035968aac334aff8a8c1c430.p75722.r185",
-    "releaseDigest": "sha256:f1057defc82334e7d2b9852aaef7e7e819668c23fe203e7f5f83f2cf5de7d2bd"
+    "bundleGeneration": "edgegroupbundle_7a9c763d91cc41bbec408162f82811c66f93667f17ee8bc386ce0c56d80d431c.p76024.r185",
+    "releaseDigest": "sha256:b4109060ce48f639aed8f0baa869ad302536c73454ff392bcfaf89315d65d42c"
   },
   "probe": {
     "host": "edge-observe-canary-0731-1333.fugue.pro",
