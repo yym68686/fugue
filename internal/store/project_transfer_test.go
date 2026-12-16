@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/testkit"
@@ -55,9 +56,12 @@ func TestAdminProjectTransferPostgres(t *testing.T) {
 	snap := testkit.Must(s.LoadProjectTransfer(ctx, op))(t)
 	testkit.Require(t, len(snap.Apps) == 2 && snap.Services[0].ID == db.ID, "missing project resources")
 	stale := op
-	timestamp := op.StartedAt.Add(-1)
+	// Claims may retain nanoseconds in memory. Use the closest distinct
+	// durable timestamp, even if the claim falls between microsecond ticks.
+	timestamp := op.StartedAt.Truncate(time.Microsecond).Add(-time.Microsecond)
 	stale.StartedAt = &timestamp
-	testkit.Require(t, errors.Is(s.CommitProjectTransfer(ctx, stale), ErrConflict), "stale attempt could commit")
+	err = s.CommitProjectTransfer(ctx, stale)
+	testkit.Requiref(t, errors.Is(err, ErrConflict), "wanted a stale attempt conflict, got %v", err)
 	testkit.NoErr(t, s.CommitProjectTransfer(ctx, op))
 	testkit.Require(t, errors.Is(s.CommitProjectTransfer(ctx, op), ErrConflict), "replayed ownership change")
 	testkit.Require(t, testkit.Must(s.GetProject(project.ID))(t).TenantID == dst.ID, "project owner mismatch")
