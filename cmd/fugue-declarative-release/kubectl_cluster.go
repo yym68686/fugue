@@ -1173,7 +1173,7 @@ func (cluster *kubectlCluster) applyResourceWithOwnershipConvergence(ctx context
 		if evidenceErr := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, applyErr); evidenceErr != nil {
 			return errors.Join(applyErr, evidenceErr)
 		}
-		if dryRun {
+		if dryRun && !slices.Contains(allowed, tolerationsPath) {
 			return nil
 		}
 		if retirementWitness != nil && stringValue(mapField(desired, "metadata")["resourceVersion"]) != stringValue(mapField(live, "metadata")["resourceVersion"]) {
@@ -1197,10 +1197,17 @@ func (cluster *kubectlCluster) applyResourceWithOwnershipConvergence(ctx context
 		if encodeErr != nil {
 			return encodeErr
 		}
-		if _, patchErr := cluster.kubectlRun(ctx, nil, "patch", strings.ToLower(identity.Kind), identity.Name,
+		patchArgs := []string{"patch", strings.ToLower(identity.Kind), identity.Name,
 			"--namespace", identity.Namespace, "--type=json", "--field-manager", release.Workload.FieldManager,
-			"--patch", string(encodedPatch), "--output", "json"); patchErr != nil {
-			return fmt.Errorf("transfer exact scalar ownership: %w", patchErr)
+			"--patch", string(encodedPatch), "--output", "json"}
+		if dryRun {
+			patchArgs = append(patchArgs, "--dry-run=server")
+		}
+		if _, patchErr := cluster.kubectlRun(ctx, nil, patchArgs...); patchErr != nil {
+			return fmt.Errorf("transfer reviewed field ownership: %w", patchErr)
+		}
+		if dryRun {
+			return nil
 		}
 		freshRaw, getErr := cluster.getResource(ctx, identity)
 		if getErr != nil || resourceAbsent(freshRaw) {
@@ -1419,6 +1426,9 @@ func ownershipConvergencePointers(release declarativerelease.PlanRelease, identi
 	}
 	if release.Workload.APIVersion == identity.APIVersion && release.Workload.Kind == identity.Kind &&
 		release.Workload.Namespace == identity.Namespace && release.Workload.Name == identity.Name {
+		if dedicatedEdgePlacement(desired) {
+			add(tolerationsPath)
+		}
 		addDeclaredContainerEnvValuePointers(desired, "container", release.Workload.Container, add)
 		addDeclaredContainerResourceQuantityPointers(desired, release.Workload.Container, []string{"cpu", "memory", "ephemeral-storage"}, add)
 	}
@@ -1599,6 +1609,58 @@ func addDeclaredContainerEnvValuePointers(desired map[string]any, containerType,
 	}
 }
 
+const tolerationsPath = "/spec/template/spec/tolerations"
+
+func placementSpec(resource map[string]any) map[string]any {
+	return mapField(mapField(mapField(resource, "spec"), "template"), "spec")
+}
+
+// Tolerations are atomic in Kubernetes. The only supported legacy transition
+// preserves tenant isolation and adds one exact Edge NoSchedule toleration.
+func dedicatedEdgePlacement(resource map[string]any) bool {
+	if resource["kind"] != "Deployment" || resource["apiVersion"] != "apps/v1" {
+		return false
+	}
+	spec := placementSpec(resource)
+	return mapField(spec, "nodeSelector")["fugue.io/role.edge"] == "true" &&
+		digestJSON(spec["tolerations"]) == digestJSON([]any{
+			map[string]any{"key": "fugue.io/tenant", "operator": "Exists", "effect": "NoSchedule"},
+			map[string]any{"key": "fugue.io/dedicated", "operator": "Equal", "value": "edge", "effect": "NoSchedule"},
+		})
+}
+
+func verifyPlacementTransfer(desired, live map[string]any, manager string, conflict emergencySSAConflict) error {
+	dm, lm := mapField(desired, "metadata"), mapField(live, "metadata")
+	if manager == "" || conflict.manager != "before-first-apply" || !dedicatedEdgePlacement(desired) ||
+		dm["resourceVersion"] != lm["resourceVersion"] || dm["name"] != lm["name"] || dm["namespace"] != lm["namespace"] ||
+		live["apiVersion"] != desired["apiVersion"] || live["kind"] != desired["kind"] ||
+		digestJSON(placementSpec(live)["nodeSelector"]) != digestJSON(placementSpec(desired)["nodeSelector"]) ||
+		digestJSON(placementSpec(live)["tolerations"]) != digestJSON(anySlice(placementSpec(desired)["tolerations"])[:1]) {
+		return errors.New("dedicated placement differs from the exact reviewed tenant-only predecessor")
+	}
+	// A legacy manager alone is insufficient. Require the active manager to
+	// already co-own this list via Apply and reject every unrelated writer.
+	var current, legacy bool
+	for _, entry := range anySlice(lm["managedFields"]) {
+		m, _ := entry.(map[string]any)
+		if stringValue(m["subresource"]) != "" || !managedFieldsEntryOwnsPointers(mapField(m, "fieldsV1"), []string{tolerationsPath}, true) {
+			continue
+		}
+		switch {
+		case m["manager"] == manager && m["operation"] == "Apply":
+			current = true
+		case m["manager"] == conflict.manager && m["operation"] == "Update":
+			legacy = true
+		default:
+			return errors.New("unexpected placement field owner")
+		}
+	}
+	if !current || !legacy {
+		return errors.New("missing shared placement ownership witness")
+	}
+	return nil
+}
+
 func validateEmergencyOwnershipConflictEvidence(desired, live map[string]any, allowed []string, declarativeManager string, applyErr error) error {
 	desiredMetadata, liveMetadata := mapField(desired, "metadata"), mapField(live, "metadata")
 	desiredUID, liveUID := stringValue(desiredMetadata["uid"]), stringValue(liveMetadata["uid"])
@@ -1624,6 +1686,16 @@ func validateEmergencyOwnershipConflictEvidence(desired, live map[string]any, al
 		legacyScalarOwnership := legacyScalarOwnershipManagers[conflict.manager]
 		if pointer == "" || (!emergencyOwnershipManager(conflict.manager) && !legacyScalarOwnership && !ownDeclarativeUpdate) {
 			return fmt.Errorf("emergency ownership conflict %s:%s is outside the exact allowlist", conflict.manager, conflict.field)
+		}
+		if pointer == tolerationsPath {
+			if seen[pointer] {
+				return errors.New("duplicate placement transfer")
+			}
+			seen[pointer] = true
+			if err := verifyPlacementTransfer(desired, live, declarativeManager, conflict); err != nil {
+				return err
+			}
+			continue
 		}
 		if legacyScalarOwnership && !legacyScalarOwnershipPointerForManager(conflict.manager, pointer) {
 			return fmt.Errorf("legacy ownership conflict %s:%s is outside the exact allowlist for legacy scalar ownership", conflict.manager, conflict.field)
@@ -1681,7 +1753,25 @@ func nextOwnershipTransferPatch(desired, live map[string]any, allowed []string, 
 	if patch, found, err := nextRoleRulesOwnershipTransferPatch(desired, live, allowed, declarativeManager, conflicts, uid, rv); found || err != nil {
 		return patch, found, err
 	}
-	hasTransfer, hasOther := false, false
+	// Bind placement and concurrent release image/annotation changes to
+	// the same UID, resource version and single template generation.
+	var placement bool
+	scalars := make([]emergencySSAConflict, 0, len(conflicts))
+	for _, conflict := range conflicts {
+		if pointerForEmergencySSAField(conflict.field, allowed) != tolerationsPath {
+			scalars = append(scalars, conflict)
+			continue
+		}
+		if placement {
+			return nil, false, errors.New("duplicate placement conflict")
+		}
+		if err := verifyPlacementTransfer(desired, live, declarativeManager, conflict); err != nil {
+			return nil, false, err
+		}
+		placement = true
+	}
+	conflicts = scalars
+	hasTransfer, hasOther := placement, false
 	for _, conflict := range conflicts {
 		pointer := pointerForEmergencySSAField(conflict.field, allowed)
 		if pointer != "" && ownershipTransferPointer(pointer) &&
@@ -1804,6 +1894,10 @@ func nextOwnershipTransferPatch(desired, live map[string]any, allowed []string, 
 		{"op": "test", "path": "/metadata/uid", "value": uid},
 		{"op": "test", "path": "/metadata/resourceVersion", "value": rv},
 	}
+	if placement {
+		patch = append(patch, map[string]any{"op": "test", "path": tolerationsPath, "value": placementSpec(live)["tolerations"]},
+			map[string]any{"op": "replace", "path": tolerationsPath, "value": placementSpec(desired)["tolerations"]})
+	}
 	testedSelectors := make(map[string]bool)
 	for _, item := range replacements {
 		for _, selector := range item.selectors {
@@ -1854,6 +1948,14 @@ func expectedStateAfterOwnershipTransfer(desired, before, fresh map[string]any, 
 	changed := false
 	for _, conflict := range conflicts {
 		pointer := pointerForEmergencySSAField(conflict.field, allowed)
+		if pointer == tolerationsPath {
+			if err := verifyPlacementTransfer(desired, before, declarativeManager, conflict); err != nil {
+				return nil, err
+			}
+			placementSpec(expected)["tolerations"] = placementSpec(desired)["tolerations"]
+			changed = true
+			continue
+		}
 		value, found := emergencyRuntimePointerValue(desired, pointer)
 		beforeValue, beforeFound := emergencyRuntimePointerValue(before, pointer)
 		if !found || !setEmergencyRuntimePointerValue(expected, pointer, value) {
