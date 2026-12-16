@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -566,14 +567,29 @@ func (s *Service) validatePlatformServingBundle(expected model.EdgeRouteBundle, 
 	if err != nil {
 		return errors.New("traffic serving cache unavailable")
 	}
-	var cached cacheFile
-	if json.Unmarshal(raw, &cached) != nil || cached.Version != cacheFileVersion || cached.Candidate || cached.Bundle.Version != bundle.Version || !reflect.DeepEqual(cached.Bundle.TrafficRelease, bundle.TrafficRelease) {
+	// Compare the current signed bundle directly with its JSON on disk.
+	// Decode the full tree only for caches written by older, indented writers.
+	var cached struct {
+		Version   int             `json:"version"`
+		Candidate bool            `json:"candidate"`
+		Bundle    json.RawMessage `json:"bundle"`
+	}
+	if json.Unmarshal(raw, &cached) != nil || cached.Version != cacheFileVersion || cached.Candidate {
 		return errors.New("traffic serving cache differs")
 	}
-	wantDigest, _ := platformconfig.Digest(bundle)
-	gotDigest, _ := platformconfig.Digest(cached.Bundle)
-	if wantDigest != gotDigest {
-		return errors.New("traffic serving cache content differs")
+	canonical, err := json.Marshal(bundle)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(cached.Bundle, canonical) {
+		var prior model.EdgeRouteBundle
+		if json.Unmarshal(cached.Bundle, &prior) != nil {
+			return errors.New("traffic serving cache invalid")
+		}
+		normalized, err := json.Marshal(prior)
+		if err != nil || !bytes.Equal(normalized, canonical) {
+			return errors.New("traffic serving cache content differs")
+		}
 	}
 	return nil
 }

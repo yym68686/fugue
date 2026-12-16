@@ -26,14 +26,28 @@ func TestOriginWindowAndSelector(t *testing.T) {
 	testkit.Requiref(t, local.State == Degraded, "two bad rounds: %+v", local)
 	healthy := Health{State: Healthy, At: now, Samples: 2, RTT: time.Millisecond}
 	unproven := Candidate{ID: "unproven", Origin: healthy, Capacity: 1}
-	if got := Select(now, local, []Candidate{unproven}); got.Peer != "" {
+	if got := Select(now, local, false, []Candidate{unproven}); got.Peer != "" {
 		t.Fatalf("unproven A-to-B selected: %+v", got)
 	}
 	good := Candidate{ID: "good", Link: healthy, Origin: healthy, Capacity: 1}
-	if got := Select(now, local, []Candidate{unproven, good}); got.Peer != "good" {
+	if got := Select(now, healthy, false, []Candidate{good}); got.Peer != "" {
+		t.Fatal("idle healthy source chose relay")
+	}
+	if got := Select(now, healthy, true, []Candidate{good}); got.Peer != "good" || got.Reason != "local_capacity_healthy_single_hop" {
+		t.Fatalf("fresh backup not used under pressure: %+v", got)
+	}
+	full := good
+	full.Capacity = 0
+	if got := Select(now, healthy, true, []Candidate{full, unproven}); got.Peer != "" {
+		t.Fatal("full or unproven peer selected")
+	}
+	if got := Select(now.Add(EvidenceTTL), healthy, true, []Candidate{good}); got.Peer != "" {
+		t.Fatal("capacity pressure bypassed evidence expiry")
+	}
+	if got := Select(now, local, false, []Candidate{unproven, good}); got.Peer != "good" {
 		t.Fatalf("healthy backup excluded: %+v", got)
 	}
-	if got := Select(now.Add(EvidenceTTL), local, []Candidate{good}); got.Peer != "" {
+	if got := Select(now.Add(EvidenceTTL), local, false, []Candidate{good}); got.Peer != "" {
 		t.Fatalf("stale evidence selected: %+v", got)
 	}
 	for i := 3; i <= 5; i++ {

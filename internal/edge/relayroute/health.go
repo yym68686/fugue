@@ -111,8 +111,11 @@ func fresh(h Health, now time.Time) bool {
 	return h.Samples >= 2 && !h.At.IsZero() && !h.At.After(now) && now.Sub(h.At) < EvidenceTTL
 }
 
-func Select(now time.Time, local Health, candidates []Candidate) Plan {
-	if local.State != Degraded && local.State != Recovering || !fresh(local, now) {
+func Select(now time.Time, local Health, capacityPressure bool, candidates []Candidate) Plan {
+	reason := "degraded_origin_healthy_single_hop"
+	if capacityPressure {
+		reason = "local_capacity_healthy_single_hop"
+	} else if local.State != Degraded && local.State != Recovering || !fresh(local, now) {
 		return Plan{Reason: "direct_not_proven_degraded"}
 	}
 	var best Candidate
@@ -130,7 +133,7 @@ func Select(now time.Time, local Health, candidates []Candidate) Plan {
 	if best.ID == "" {
 		return Plan{Reason: "no_fresh_authorized_peer"}
 	}
-	return Plan{Peer: best.ID, Reason: "degraded_origin_healthy_single_hop"}
+	return Plan{Peer: best.ID, Reason: reason}
 }
 
 func cost(c Candidate) time.Duration {

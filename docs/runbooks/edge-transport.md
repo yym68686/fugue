@@ -141,30 +141,45 @@ The listener and the response have distinct observations.
 
 ## Pressure, scheduling and isolation
 
-The budget is per Worker process. Resource sampling accounts for memory
-working set and file descriptors with a quarter held back. A valid Linux MemAvailable sample further limits new work and optional cache
-growth to half of the available RAM above a node reserve (one sixteenth of
-MemTotal, up to 128 MiB). This protects against pressure outside the Worker
-cgroup. Without a valid pair, the process checks still apply. Each new flow
-is estimated at 256 KiB and three descriptors. The dispatch window starts
-from the execution budget. It can grow on demand and shrinks when at least
-a quarter of active streams have a write blocked for 250 ms. Final response
-headers release dispatch capacity. Slow downloads still consume the active
-budget through completion. A body read blocked for 250 ms at sampling time
-also reduces the same tenant’s dispatch share by one, down to a minimum of
-one. The upload keeps its permits, so simultaneous recovery cannot exceed
-the global budget. Stalls end at the next sample or when final headers arrive.
-Update frequency is demand driven.
+The Worker admits immediately against sampled headroom. Go memory, container
+working set and file descriptors retain a quarter for other work. A valid
+Linux MemAvailable sample limits new work to half the RAM left above a
+node reserve of one sixteenth of MemTotal, capped at 128 MiB. The sampler
+credits outstanding reservations only up to measured memory growth since
+idle. CPU count and time since startup do not limit the initial burst.
 
-Waiting requests are FIFO within the route owner's tenant and rotate among
-tenants. One tenant cannot fill the final eighth of a sufficiently large
-dispatch or active window. Its queued requests cannot occupy more than half
-of the process budget. Active and waiting work share one resource ceiling. This is local scheduling,
-not a distributed bandwidth guarantee. Optional cache copies can be bypassed.
-Requests without capacity after at most two seconds of waiting receive a
-non-cacheable 503 with Retry-After before reading the body or contacting
-the origin. The scheduler never retries an upload. Resource pressure does
-not evict running streams.
+Bodyless requests reserve 64 KiB, small uploads and SSE reserve 128 KiB,
+and WebSockets, unknown lengths and uploads above 256 KiB reserve 256 KiB.
+The descriptor estimate covers three files per request. Final headers
+release dispatch permits. Active streams keep their memory charge through
+completion. Blocked clients keep their permits and slow uploads yield
+dispatch turns to other owners. Cache copies use spare budget only.
+
+One tenant can borrow every free dispatch slot. FIFO queues rotate among
+equally occupied tenants and prefer the least occupied eligible owner.
+Waiting work reserves 32 KiB per request within one sixteenth of the
+budget, up to 4 MiB. A bodyless read can wait one second, uploads four
+seconds and SSE ten seconds, capped at a quarter of the remaining deadline
+and applicable body policy timeout. Hard exhaustion or timeout returns an
+uncacheable 503 with Retry-After before reading a body.
+
+When local headroom runs low, an eligible buffered POST can use an existing
+signed relay binding with fresh healthy link, origin and peer capacity.
+The receiver reserves its budget before issuing a single-use permit and
+releases it on completion or expiry. Only active canary traffic can move.
+An ingress must still carry the client connection and relay buffers. No
+request is replayed after dispatch. Without a valid binding, normal local
+admission and overload protection apply.
+
+Compare admission_budget_bytes and reserved_bytes with the memory, node
+and descriptor samples. Capacity is an upper bound in units of the
+lightest request. It is not a guaranteed number of simultaneous streams.
+
+A parked physical Worker returns unused Go pages and closes idle origin
+connections once after public requests drain. Its signed route cache, TLS
+files and rollback identity survive. During normal refresh the Worker
+resolves each certificate once for both the Caddy signature and rendering.
+Proxy copies reuse cleared 16 KiB buffers with at most 128 KiB retained.
 
 ## Localize a stall
 

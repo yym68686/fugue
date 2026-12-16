@@ -442,7 +442,7 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.active.Add(1)
 	defer g.active.Add(-1)
 	g.flows.observeProtocol(r.Proto)
-	f, err := g.flows.acquire(r.Context(), name)
+	f, err := g.flows.acquireRequest(r.Context(), name, requestFlow(r))
 	if err != nil {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Retry-After", "1")
@@ -457,7 +457,8 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writer := newEdgeProxyObservationResponseWriter(w, start, nil)
 	writer.flow = f
 	proxy := httputil.ReverseProxy{
-		Transport: g.transport(name, addr, p),
+		BufferPool: proxyBuffers,
+		Transport:  g.transport(name, addr, p),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "https"
 			pr.Out.URL.Host = name

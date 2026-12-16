@@ -78,13 +78,14 @@ func (s *Service) applyCaddyConfigOnly(ctx context.Context, bundle model.EdgeRou
 	if version == "" {
 		version = "unknown"
 	}
-	configSignature, err := s.caddyConfigSignature(bundle)
+	inputs := s.caddyInputs(bundle)
+	configSignature, err := s.caddyInputSignature(inputs)
 	if err != nil {
 		s.recordCaddyApply(version, 0, "", err)
 		return "", err
 	}
 	if s.needsCaddyApply(configSignature) {
-		configBody, routeCount, err := s.buildCaddyConfig(bundle)
+		configBody, routeCount, err := s.renderCaddyConfig(inputs)
 		if err != nil {
 			s.recordCaddyApply(version, 0, configSignature, err)
 			return "", err
@@ -250,7 +251,36 @@ func (s *Service) needsCaddyApply(signature string) bool {
 	return time.Since(*s.metrics.CaddyLastApplyAt) >= caddyConfigReapplyInterval
 }
 
+// Fingerprint and render the same paths within one apply. Each subsequent
+// apply rediscovers the files so a renewal is visible without a route change.
+type caddyInputs struct {
+	hosts        []string
+	certificates []caddyCertificateFiles
+}
+
+type caddyCertificateFiles struct {
+	host, cert, key, fingerprint string
+}
+
+func (s *Service) caddyInputs(bundle model.EdgeRouteBundle) caddyInputs {
+	inputs := caddyInputs{hosts: s.uniqueBundleHosts(bundle)}
+	mode := s.normalizedCaddyTLSMode()
+	if mode == caddyTLSModePublicOnDemand || mode == caddyTLSModeSharedOnly {
+		for _, host := range s.customDomainTLSHosts(bundle) {
+			cert, key, fingerprint, ok := s.loadedCaddyTLSFiles(host)
+			if ok {
+				inputs.certificates = append(inputs.certificates, caddyCertificateFiles{host, cert, key, fingerprint})
+			}
+		}
+	}
+	return inputs
+}
+
 func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, error) {
+	return s.renderCaddyConfig(s.caddyInputs(bundle))
+}
+
+func (s *Service) renderCaddyConfig(inputs caddyInputs) ([]byte, int, error) {
 	if err := s.validateHTTP3(); err != nil {
 		return nil, 0, err
 	}
@@ -268,7 +298,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	}
 	tlsMode := s.normalizedCaddyTLSMode()
 
-	hosts := s.uniqueBundleHosts(bundle)
+	hosts := inputs.hosts
 	responseHandlers := rejectedRouteProofResponseHandlers()
 	if s.Config.CaddyHTTP3ExternalIngress {
 		// Caddy matches handle_response before removing hop headers (including
@@ -383,13 +413,8 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 		}
 		loadFiles = append(loadFiles, map[string]any{"certificate": certFile, "key": keyFile})
 	}
-	if tlsMode == caddyTLSModePublicOnDemand || tlsMode == caddyTLSModeSharedOnly {
-		for _, host := range s.customDomainTLSHosts(bundle) {
-			certFile, keyFile, _, ok := s.loadedCaddyTLSFiles(host)
-			if ok {
-				loadFiles = append(loadFiles, map[string]any{"certificate": certFile, "key": keyFile})
-			}
-		}
+	for _, file := range inputs.certificates {
+		loadFiles = append(loadFiles, map[string]any{"certificate": file.cert, "key": file.key})
 	}
 	if len(loadFiles) > 0 {
 		ensureCaddyTLSApp(apps)["certificates"] = map[string]any{"load_files": loadFiles}
@@ -682,9 +707,13 @@ func (s *Service) uniqueBundleHosts(bundle model.EdgeRouteBundle) []string {
 }
 
 func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, error) {
+	return s.caddyInputSignature(s.caddyInputs(bundle))
+}
+
+func (s *Service) caddyInputSignature(inputs caddyInputs) (string, error) {
 	parts := []string{
 		"proxy_pool=shared-v3",
-		"hosts=" + strings.Join(s.uniqueBundleHosts(bundle), ","),
+		"hosts=" + strings.Join(inputs.hosts, ","),
 		"listen=" + strings.TrimSpace(s.Config.CaddyListenAddr),
 		"h3_listen=" + s.Config.CaddyHTTP3ListenAddr,
 		"h3_public_port=" + s.localHTTP3AdvertisePort(),
@@ -721,13 +750,8 @@ func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, er
 		}
 		parts = append(parts, "static_tls="+fingerprint)
 	}
-	if s.normalizedCaddyTLSMode() == caddyTLSModePublicOnDemand || s.normalizedCaddyTLSMode() == caddyTLSModeSharedOnly {
-		for _, host := range s.customDomainTLSHosts(bundle) {
-			_, _, fingerprint, ok := s.loadedCaddyTLSFiles(host)
-			if ok {
-				parts = append(parts, "imported_tls="+host+":"+fingerprint)
-			}
-		}
+	for _, file := range inputs.certificates {
+		parts = append(parts, "imported_tls="+file.host+":"+file.fingerprint)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return hex.EncodeToString(sum[:]), nil

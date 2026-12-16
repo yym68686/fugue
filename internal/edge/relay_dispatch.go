@@ -23,6 +23,8 @@ const relayMaxBudgetMS = int64(24 * time.Hour / time.Millisecond)
 const relayBodyReadTimeout = 30 * time.Second
 
 type relayPermit struct {
+	flow     *edgeFlow
+	timer    *time.Timer
 	binding  relayroute.Binding
 	source   relayroute.Endpoint
 	hash     [32]byte
@@ -133,11 +135,6 @@ func (e *edgeOriginRelay) receiveControl(w http.ResponseWriter, r *http.Request,
 		reply.AgeMillis = now.Sub(health.At).Milliseconds()
 	}
 	e.mu.Lock()
-	for id, permit := range e.permits {
-		if !now.Before(permit.expires) {
-			delete(e.permits, id)
-		}
-	}
 	if now.Sub(e.sweptAt) >= time.Second {
 		for key, expiry := range e.dispatches {
 			if !now.Before(expiry) {
@@ -146,7 +143,7 @@ func (e *edgeOriginRelay) receiveControl(w http.ResponseWriter, r *http.Request,
 		}
 		e.sweptAt = now
 	}
-	reply.Capacity = max(0, p.MaxConcurrent-e.inbound-len(e.permits))
+	reply.Capacity = min(e.s.flows.relayCapacity(now), max(0, p.MaxConcurrent-e.inbound-len(e.permits)))
 	if len(e.dispatches) >= 8192 {
 		reply.Capacity = 0
 	}
@@ -167,7 +164,26 @@ func (e *edgeOriginRelay) receiveControl(w http.ResponseWriter, r *http.Request,
 			permit.deadline = now.Add(time.Duration(request.BudgetMS) * time.Millisecond)
 			permit.expires = minTime(permit.expires, permit.deadline)
 		}
-		e.permits[reply.Permit] = permit
+		// Bind the same resource grant to prepare and forward. No queue,
+		// oversubscription, or second dispatch after issuing a permit.
+		flow, err := e.s.flows.acquireRequest(r.Context(), binding.Tenant, flowRequest{bytes: edgeLargeUploadBytes})
+		if err != nil {
+			e.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		permit.flow = flow
+		token := reply.Permit
+		permit.timer = time.AfterFunc(time.Until(permit.expires), func() {
+			e.mu.Lock()
+			unused, ok := e.permits[token]
+			delete(e.permits, token)
+			e.mu.Unlock()
+			if ok {
+				unused.flow.finish()
+			}
+		})
+		e.permits[token] = permit
 		// Retain the dispatch identity beyond the one-shot permit, even if
 		// the response is lost or the signed policy changes.
 		e.dispatches[key] = now.Add(15 * time.Minute)
@@ -219,6 +235,7 @@ func (e *edgeOriginRelay) consumePermit(token string, source relayroute.Endpoint
 		return relayPermit{}, false
 	}
 	delete(e.permits, token)
+	permit.timer.Stop()
 	e.inbound++
 	return permit, true
 }
@@ -236,6 +253,7 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer func() { e.mu.Lock(); e.inbound--; e.mu.Unlock() }()
+	defer permit.flow.finish()
 	index := e.s.currentRouteIndex()
 	bound, ok := e.bound(index, permit.binding, false, now)
 	if !ok || !e.serving(index) || !e.samePolicy(p, time.Now()) ||
@@ -291,6 +309,7 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 		pr.Out.GetBody = nil
 	}
 	writer := newEdgeProxyObservationResponseWriter(w, now, &observed)
+	writer.flow = permit.flow
 	defer func() {
 		hop := observed.originTraceSnapshot()
 		hop.StatusCode = writer.statusCode()
@@ -359,7 +378,7 @@ func (e *edgeOriginRelay) tryForward(w *edgeProxyObservationResponseWriter, r *h
 	}
 	o.RelayMode = p.Mode
 	o.RelayLocalState = string(local.State)
-	plan := relayroute.Select(now, local, selected)
+	plan := relayroute.Select(now, local, w.flow.preferPeer(), selected)
 	o.RelayReason, o.RelayPeer = plan.Reason, plan.Peer
 	evidence := &relayDecisionEvidence{at: now, local: local}
 	for _, candidate := range selected {
@@ -481,7 +500,8 @@ func (e *edgeOriginRelay) sendForward(w *edgeProxyObservationResponseWriter, r *
 	hop := edgeProxyObservation{}
 	hop.initializeOriginTrace()
 	proxy := httputil.ReverseProxy{
-		Transport: &edgeProxyTransport{base: e.client(peer).Transport, observation: &hop},
+		BufferPool: proxyBuffers,
+		Transport:  &edgeProxyTransport{base: e.client(peer).Transport, observation: &hop},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			setEdgeXForwarded(pr)
 			pr.Out.URL.Scheme = "https"

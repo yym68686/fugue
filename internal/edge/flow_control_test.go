@@ -16,7 +16,7 @@ import (
 )
 
 func fixedFlowControl(window, capacity int) *edgeFlowControl {
-	return &edgeFlowControl{window: window, capacity: capacity, nextSample: time.Now().Add(time.Hour)}
+	return &edgeFlowControl{window: window, capacity: capacity, queueLimit: capacity, budgetBytes: int64(capacity) * (edgeFlowWorkingSet + edgeWaiterBytes), nextSample: time.Now().Add(time.Hour)}
 }
 
 func requireEdgeFlow(t *testing.T, c *edgeFlowControl, tenant string) *edgeFlow {
@@ -47,7 +47,7 @@ func checkFlowDrained(t *testing.T, c *edgeFlowControl) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.queued != 0 || c.active != 0 || len(c.running) != 0 || c.dispatching != 0 || len(c.owners) != 0 || c.ready.Len() != 0 || c.cacheBytes != 0 {
+	if c.queued != 0 || c.active != 0 || len(c.running) != 0 || c.dispatching != 0 || len(c.owners) != 0 || c.ready.Len() != 0 || c.cacheBytes != 0 || c.activeBytes != 0 {
 		t.Fatalf("leaked work: queued=%d active=%d responses=%d dispatching=%d owners=%d", c.queued, c.active, len(c.running), c.dispatching, len(c.owners))
 	}
 }
@@ -235,41 +235,36 @@ func TestEdgeFlowClientProtocolTrustAndLabels(t *testing.T) {
 	}
 }
 
-func TestEdgeFlowBlockedTenantDoesNotBlockOtherOwners(t *testing.T) {
-	c := fixedFlowControl(8, 16)
-	var occupied []*edgeFlow
-	for range 7 {
-		occupied = append(occupied, requireEdgeFlow(t, c, "upload"))
+func TestEdgeFlowBorrowAndReturnToCompetitor(t *testing.T) {
+	c := fixedFlowControl(8, 8)
+	var held []*edgeFlow
+	for range 8 {
+		held = append(held, requireEdgeFlow(t, c, "a"))
 	}
-	done := make(chan error, 1)
-	go func() {
-		f, err := c.acquire(t.Context(), "upload")
-		if err == nil {
-			f.finish()
-		}
-		done <- err
-	}()
-	waitForFlowQueue(t, c, 1)
-	other := requireEdgeFlow(t, c, "other")
-	other.headers()
-	for _, f := range occupied {
-		f.headers()
+	grants := make(chan *edgeFlow, 2)
+	for i, owner := range []string{"a", "b"} {
+		go func() {
+			f, err := c.acquire(t.Context(), owner)
+			if err != nil {
+				t.Error(err)
+			}
+			grants <- f
+		}()
+		waitForFlowQueue(t, c, i+1)
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	held[0].finish()
+	held = held[1:]
+	first := <-grants
+	if first == nil || first.owner.name != "b" {
+		t.Fatal("borrowed permits starved a new tenant")
 	}
-	for range 7 {
-		f := requireEdgeFlow(t, c, "upload")
-		f.headers()
-		occupied = append(occupied, f)
+	first.finish()
+	second := <-grants
+	if second == nil || second.owner.name != "a" {
+		t.Fatal("idle permit was not lent back")
 	}
-	if _, err := c.acquire(t.Context(), "upload"); !errors.Is(err, errEdgeBusy) {
-		t.Fatal("one tenant took the protected stream capacity")
-	}
-	last := requireEdgeFlow(t, c, "other")
-	last.finish()
-	other.finish()
-	for _, f := range occupied {
+	second.finish()
+	for _, f := range held {
 		f.finish()
 	}
 	checkFlowDrained(t, c)
@@ -292,6 +287,7 @@ func TestEdgeFlowResamplesWithoutRequestCompletions(t *testing.T) {
 func TestEdgeFlowCachePressurePreservesBody(t *testing.T) {
 	c := fixedFlowControl(4, 16)
 	c.last.memoryLimit = 64 << 20
+	c.budgetBytes = 48 << 20
 	first := requireEdgeFlow(t, c, "first")
 	if !first.reserveCache(16 << 20) {
 		t.Fatal("first cache reservation failed")
@@ -470,7 +466,7 @@ func TestEdgeFlowDispatchUsesRouteOwnerAcrossAliases(t *testing.T) {
 	b.Version = "multi-owner"
 	s.recordSyncSuccess(b, "", time.Now().UTC(), false)
 	c := &s.flows
-	c.window, c.capacity = 1, 8
+	c.window, c.capacity, c.queueLimit, c.budgetBytes = 4, 12, 4, 2<<20
 	c.nextSample = time.Now().Add(time.Hour)
 	handler := s.ProxyHandler()
 	slow := &blockedResponseWriter{
@@ -494,9 +490,10 @@ func TestEdgeFlowDispatchUsesRouteOwnerAcrossAliases(t *testing.T) {
 			f.finish()
 		}
 	}()
-	for range 6 {
+	for range 2 {
 		f := requireEdgeFlow(t, c, "owner-a")
-		f.headers()
+		f.readStarted.Store(int64(time.Since(edgeFlowEpoch)) + 1)
+		f.setSlowUploadLocked(true)
 		held = append(held, f)
 	}
 	for _, tc := range []struct {
@@ -505,6 +502,9 @@ func TestEdgeFlowDispatchUsesRouteOwnerAcrossAliases(t *testing.T) {
 	}{{"alias", 503}, {"upload", 200}} {
 		req := httptest.NewRequest("POST", "http://"+tc.host+".example.test/tasks", strings.NewReader("test"))
 		req.Header.Set("X-Fugue-Tenant-ID", "made-up")
+		ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+		defer cancel()
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		if w.Code != tc.code {
@@ -514,47 +514,6 @@ func TestEdgeFlowDispatchUsesRouteOwnerAcrossAliases(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("expected download and independent upload only, got %d origin calls", calls.Load())
 	}
-}
-
-// A 2-core process can start with 32 dispatch slots while memory and FD
-// budgets can retain many more waiters. A cold burst must not be rejected
-// solely because no window-growth sample has run yet.
-func TestEdgeFlowColdBurstUsesAvailableResources(t *testing.T) {
-	resources := edgeFlowResources{memoryLimit: 1 << 30, memoryUsed: 128 << 20, descriptorLimit: 8192, descriptorUsed: 128}
-	original := runtime.GOMAXPROCS(2)
-	defer runtime.GOMAXPROCS(original)
-	c := &edgeFlowControl{sample: func() edgeFlowResources { return resources }}
-	c.refreshLocked(time.Now())
-	if c.window != 32 {
-		t.Fatalf("expected a cold two-core dispatch window of 32, got %d", c.window)
-	}
-	c.nextSample = time.Now().Add(time.Hour)
-	var active []*edgeFlow
-	for range 28 {
-		active = append(active, requireEdgeFlow(t, c, "one"))
-	}
-	var wg sync.WaitGroup
-	for range 72 {
-		wg.Go(func() {
-			f, err := c.acquire(t.Context(), "one")
-			if err != nil {
-				t.Errorf("cold burst failed: %v", err)
-				return
-			}
-			f.finish()
-		})
-	}
-	waitForFlowQueue(t, c, 72)
-	other := requireEdgeFlow(t, c, "two")
-	other.finish()
-	for _, f := range active {
-		f.finish()
-	}
-	wg.Wait()
-	if c.rejected != 0 || c.admitted != 101 {
-		t.Fatalf("unexpected results admitted=%d rejected=%d", c.admitted, c.rejected)
-	}
-	checkFlowDrained(t, c)
 }
 
 func countSlowResponses(c *edgeFlowControl, now time.Time) int {
@@ -572,7 +531,7 @@ func TestEdgeFlowNodeBudgetAcrossContainers(t *testing.T) {
 	c := &edgeFlowControl{sample: func() edgeFlowResources { return r }}
 	f := requireEdgeFlow(t, c, "retained")
 	f.headers()
-	if c.capacity != 128 || f.reserveCache(17*mib) {
+	if int64(c.capacity)*edgeFlowWorkingSet+int64(c.queueLimit)*edgeWaiterBytes != 32*mib || f.reserveCache(17*mib) {
 		t.Fatal("node headroom did not bound requests and optional cache")
 	}
 	r.nodeAvailable = 58 * mib
@@ -632,4 +591,87 @@ func TestEdgeFlowSlowReadProtectsOtherTenants(t *testing.T) {
 		f.finish()
 	}
 	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowRequestProfilesAndRemainingTime(t *testing.T) {
+	start := time.Now()
+	ctx, cancel := context.WithDeadline(t.Context(), start.Add(8*time.Second))
+	defer cancel()
+	for _, tc := range []struct {
+		length int64
+		sse    bool
+		cost   int64
+		wait   time.Duration
+	}{
+		{0, false, 64 << 10, time.Second},
+		{40 << 10, false, 128 << 10, 4 * time.Second},
+		{40 << 10, true, 128 << 10, 10 * time.Second},
+		{-1, true, 256 << 10, 10 * time.Second},
+		{2 << 20, false, 256 << 10, 4 * time.Second},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.ContentLength = tc.length
+		if tc.sse {
+			r.Header.Set("Accept", "text/event-stream")
+		}
+		q := requestFlow(r)
+		if q.bytes != tc.cost || q.wait != tc.wait || q.waitUntil(ctx, start).Sub(start) != min(tc.wait, 2*time.Second) {
+			t.Errorf("length %d, stream %t: %+v", tc.length, tc.sse, q)
+		}
+	}
+}
+
+func TestEdgeFlowSampledBurstAndRecovery(t *testing.T) {
+	const mib = 1 << 20
+	r := edgeFlowResources{memoryLimit: 128 * mib, memoryUsed: 70 * mib, nodeTotal: 960 * mib, nodeAvailable: 97 * mib, descriptorLimit: 8192, descriptorUsed: 24}
+	c := &edgeFlowControl{sample: func() edgeFlowResources { return r }}
+	var open []*edgeFlow
+	q := flowRequest{bytes: edgeStreamBytes}
+	for range 300 {
+		f, err := c.acquireRequest(t.Context(), "one", q)
+		if errors.Is(err, errEdgeBusy) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, f)
+	}
+	t.Logf("97 MiB available, active streams=%d, queue slots=%d, budget=%d bytes", len(open), c.queueLimit, c.budgetBytes)
+	if len(open) < 100 || len(open) >= 300 || c.reservedLocked() > r.memoryHeadroom() || !open[len(open)-1].preferPeer() {
+		t.Fatal("node capacity did not bound the burst or signal pressure")
+	}
+	c.nextSample = time.Time{}
+	if f, err := c.acquireRequest(t.Context(), "two", q); err != errEdgeBusy || f != nil {
+		t.Fatal("unchanged memory sample multiplied the budget")
+	}
+	r.containerLimit, r.containerUsed = 128*mib, 100*mib
+	c.nextSample = time.Time{}
+	if c.relayCapacity(time.Now()) != 0 || c.admissionLimit(time.Now()) != flowProcessMemory || c.active != len(open) {
+		t.Fatal("container pressure accepted new work or evicted active streams")
+	}
+	r.containerUsed = 70 * mib
+	r.nodeAvailable = 180 * mib
+	c.nextSample = time.Time{}
+	other, err := c.acquireRequest(t.Context(), "two", q)
+	if err != nil || other.wait != 0 {
+		t.Fatal("fresh headroom did not restore service", err)
+	}
+	other.finish()
+	for _, f := range open {
+		f.finish()
+	}
+	checkFlowDrained(t, c)
+}
+
+func TestProxyBuffersBoundedAndCleared(t *testing.T) {
+	b := make(edgeProxyBuffers, 1)
+	used := b.Get()
+	used[0], used[len(used)-1] = 99, 1
+	b.Put(used[:1])
+	b.Put(make([]byte, edgeCopyBufferSize))
+	next := b.Get()
+	if len(b) != 0 || &next[0] != &used[0] || !bytes.Equal(next, make([]byte, edgeCopyBufferSize)) {
+		t.Fatal("reused buffer leaked content or retained excess capacity")
+	}
 }

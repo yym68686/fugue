@@ -1,0 +1,55 @@
+{
+  "active": {
+    "generation": 917,
+    "imageDigest": "sha256:cd379720c78e26b01546e92f15c356dfc848cc12c603a37ba83af216a3158b57",
+    "podUID": "8997c1a2-ff98-4ba0-a8c2-e7799d02551f",
+    "source": "3c258c637e1b43a98207366d754a77a3399ca7cb"
+  },
+  "drainedHandoff": {
+    "archiveUID": "8cf32682-2c3b-4572-862f-5117518937a2",
+    "drainUID": "78d9499d-0087-4aca-9d71-d0186ec4c709",
+    "installation": {
+      "component": "edge-worker-us-managed-ready-b",
+      "declarationDigest": "sha256:32eccb80790bb95d0fb560f318bded4ca83d7609bcc17b1ad81c6ae9a4163f85",
+      "imageDigest": "sha256:e2830448987a2c0ded8765b79c180dc26fdc2205a82c0ee192733c868d3f92ec",
+      "releasePlanDigest": "sha256:0ef99659c5f4ba43ada5a99b1bb7a517aafd9bb03d621e88dc297960ae9a2efc",
+      "source": "25a6daac431a28989b9a2c3354d1155c01c57bac"
+    },
+    "journalDigest": "sha256:bdbe027ef1c2f46b47bbe370c50dac61baa58526e6d5fbd059e8af84148575ed",
+    "resultUID": "1f8ed2ef-57f2-4fda-9fed-de62c978bb21"
+  },
+  "front": {
+    "address": "154.51.41.196",
+    "generation": 10,
+    "imageDigest": "sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606",
+    "podUID": "75952120-3064-4e45-b983-27512db4ef1c",
+    "service": "fugue-front-serving-us-managed",
+    "source": "8080840af8060bb9bd9484955638af0096c56ba2",
+    "uid": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0"
+  },
+  "group": "edge-group-country-us",
+  "host": "api.fugue.pro",
+  "namespace": "fugue-system",
+  "next": {
+    "component": "edge-worker-us-managed-adaptive-b",
+    "controller": "fugue-edge-worker-us-managed-adaptive-b"
+  },
+  "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "old": {
+    "controller": "fugue-edge-worker-us-managed-ready-b",
+    "controllerUID": "0b3f3dc2-900e-4f75-8de8-3ccaafc0e9c9",
+    "generation": 1,
+    "podUID": "c0fb0f88-4488-433f-b00a-8b19496cc1d5",
+    "templateDigest": "sha256:cf07c5f3d260cadab870d3741de6cf6c79dc71c8b6fd93ed470b784e482fe649"
+  },
+  "peers": {},
+  "probeIngress": {
+    "generation": 6,
+    "port": 15443,
+    "service": "fugue-front-probe-us-managed",
+    "uid": "b8295bd2-60c3-435a-93ef-d7e0485c1995"
+  },
+  "schema": "fugue.idle-fixed-worker-replacement/v1",
+  "slot": "b"
+}

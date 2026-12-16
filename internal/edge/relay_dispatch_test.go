@@ -53,11 +53,12 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 		if direct {
 			name = "vip"
 		}
-		t.Run(name, func(t *testing.T) { testOriginRelayFirstDispatch(t, direct) })
+		t.Run(name, func(t *testing.T) { testOriginRelayFirstDispatch(t, direct, false) })
 	}
+	t.Run("healthy local path under pressure", func(t *testing.T) { testOriginRelayFirstDispatch(t, true, true) })
 }
 
-func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
+func testOriginRelayFirstDispatch(t *testing.T, direct, pressure bool) {
 	now := time.Now()
 	_, roots, cert := relayFixtureCertificates(t, now)
 	aID, bID := "edge-a", "edge-b"
@@ -170,7 +171,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	a.policy.Store(p)
 	b.policy.Store(p)
 	for _, r := range []*edgeOriginRelay{a, b} {
-		failed := r == a
+		failed := r == a && !pressure
 		for i := 1; i <= 2; i++ {
 			rtt := 50.0
 			sample := model.EdgeNetworkSample{BundleVersion: "live", RouteDigest: digest, ObservedAt: now.Add(-time.Second), ServiceConnectFailed: &failed}
@@ -191,7 +192,12 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		r.Header.Set(relayPermitHeader, "untrusted")
 		o := edgeProxyObservation{Host: host, Route: route, NetworkRoute: &route, ReleaseID: "release-test", BundleVersion: "live", RequestBodyBuffered: true, RequestBodyEOF: true, EdgeRequestID: relayRandomID(), TraceID: relayRandomID()}
 		w := httptest.NewRecorder()
-		chosen := a.tryForward(newEdgeProxyObservationResponseWriter(w, time.Now(), &o), r, host, &o)
+		writer := newEdgeProxyObservationResponseWriter(w, time.Now(), &o)
+		if pressure {
+			writer.flow = requireEdgeFlow(t, fixedFlowControl(1, 2), route.TenantID)
+			defer writer.flow.finish()
+		}
+		chosen := a.tryForward(writer, r, host, &o)
 		return chosen, w, o
 	}
 	shadow := *p
@@ -305,6 +311,10 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	// A genuine public request must reach the relay only after the existing
 	// upload buffer reaches EOF; verify flush and cancellation on real sockets.
 	a.s.originRelay = a
+	if pressure {
+		a.s.flows.window, a.s.flows.capacity, a.s.flows.budgetBytes = 1, 2, 2*edgeStreamBytes
+		a.s.flows.nextSample = time.Now().Add(time.Hour)
+	}
 	hold.Store(true)
 	public := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "203.0.113.11:3000"

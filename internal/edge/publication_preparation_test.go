@@ -83,6 +83,13 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		s.Config.EdgeInstanceUID = "pod-physical"
 		s.RouteBundleSource.ReporterImageRef = &ref
 		s.RouteBundleSource.RequireListenerPreparation = true
+		s.proxyAppServiceTransport = &http.Transport{}
+		s.activeProxyRequests = 1
+		mustNoErr(t, s.SyncOnce(t.Context()))
+		testkit.Require(t, !s.parkedReleased.Load() && s.proxyAppServiceTransport != nil, "released resources while draining")
+		s.activeProxyRequests = 0
+		mustNoErr(t, s.SyncOnce(t.Context()))
+		testkit.Require(t, s.parkedReleased.Load() && s.proxyAppServiceTransport == nil, "idle standby kept the origin pool")
 		testkit.ErrIs(t, testkit.Err2(s.newRoutesRequestWithSelection(t.Context())), errWorkerListenerParked, "parked Worker selected an unprepared route feed")
 		testkit.ErrIs(t, testkit.Err(s.applyCaddyConfigOnly(t.Context(), current)), errWorkerListenerParked, "parked Worker could restore a cached listener")
 	}

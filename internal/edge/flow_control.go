@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/http"
 	"os"
-	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strconv"
@@ -27,10 +28,11 @@ type edgeFlowControl struct {
 	running                                  map[*edgeFlow]struct{}
 	ready                                    list.List // owners with queued work, in round-robin order
 	active, dispatching, queued              int
-	window, capacity                         int
+	window, capacity, queueLimit             int
 	capacityLimit                            flowLimit
 	nextSample                               time.Time
 	wakeup                                   *time.Timer
+	budgetBytes, activeBytes, idleBytes      int64
 	cacheBytes                               int64
 	cacheBypasses                            uint64
 	sample                                   func() edgeFlowResources
@@ -59,19 +61,24 @@ type edgeFlow struct {
 	readStarted  atomic.Int64
 	slowUpload   bool
 	cacheBytes   int64
+	cost         int64
 }
 
 type edgeFlowResources struct {
 	memoryLimit, memoryUsed, descriptorLimit, descriptorUsed int64
 	nodeTotal, nodeAvailable                                 int64
+	containerLimit, containerUsed                            int64
 }
 
 const (
 	edgeFlowSampleInterval = time.Second
-	edgeFlowMaxWait        = 2 * time.Second
+	edgeWaiterBytes        = 32 << 10
 	edgeSlowWrite          = 250 * time.Millisecond
-	// Account for proxy copy buffers, request metadata and two network legs.
-	edgeFlowWorkingSet = 256 << 10
+	// Minimum reservation for headers, transport buffers and proxy copy.
+	// Disk-backed uploads and long streams need more room than bodyless reads.
+	edgeFlowWorkingSet   = 64 << 10
+	edgeStreamBytes      = 128 << 10
+	edgeLargeUploadBytes = 256 << 10
 )
 
 var errEdgeBusy = errors.New("edge resource pressure")
@@ -149,6 +156,11 @@ func nodeMemory(info string) (total, available int64) {
 // for the node, then share remaining headroom with the TLS proxy and peers.
 func (r edgeFlowResources) memoryBudget() (int64, flowLimit) {
 	free := r.memoryLimit - r.memoryLimit/4 - r.memoryUsed
+	// The Go soft limit does not include e.g. non-reclaimable kernel memory
+	// in the cgroup. Both limits must have room, irrespective of their order.
+	if r.containerLimit > 0 && r.containerUsed >= 0 {
+		free = min(free, r.containerLimit-r.containerLimit/4-r.containerUsed)
+	}
 	if r.nodeTotal > 0 {
 		margin := min(r.nodeTotal/16, 128<<20)
 		if node := (r.nodeAvailable - margin) / 2; node < free {
@@ -207,7 +219,8 @@ func sampleEdgeFlowResources() edgeFlowResources {
 			r.memoryUsed = edgeWorkingMemory(r.memoryUsed, string(data), key)
 		}
 	}
-	if limit := debug.SetMemoryLimit(-1); r.memoryLimit <= 0 || r.memoryUsed < 0 || limit < r.memoryLimit {
+	r.containerLimit, r.containerUsed = r.memoryLimit, r.memoryUsed
+	if limit := debug.SetMemoryLimit(-1); limit < math.MaxInt64 || r.memoryLimit <= 0 || r.memoryUsed < 0 {
 		r.memoryLimit = limit
 		samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
 		metrics.Read(samples)
@@ -230,9 +243,7 @@ func sampleEdgeFlowResources() edgeFlowResources {
 	return r
 }
 
-// Leave a quarter of memory and descriptors for TLS, cache, control traffic
-// and other allocations. Recompute headroom as usage changes. Never evict
-// existing streams just because a resource limit has fallen.
+// Leave a quarter of memory and descriptors for TLS and control traffic.
 type flowLimit string
 
 const (
@@ -243,25 +254,9 @@ const (
 	flowOccupied      flowLimit = "active_and_queued"
 )
 
-// Capacity and its limiting resource use the same sample and reservation.
-// A stream finishing cannot reopen an exhausted budget before the next sample.
-func (r edgeFlowResources) available(active int) (int, flowLimit) {
-	free, limit := r.memoryBudget()
-	headroom := free / edgeFlowWorkingSet
-	ceiling := (r.memoryLimit - r.memoryLimit/4) / edgeFlowWorkingSet
-	if r.descriptorLimit > 0 {
-		files := r.descriptorLimit - r.descriptorLimit/4
-		if n := (files - r.descriptorUsed) / 3; n < headroom {
-			headroom, limit = n, flowDescriptors
-		}
-		ceiling = min(ceiling, files/3)
-	}
-	if headroom <= 0 {
-		return 0, limit
-	}
-	return int(min(ceiling, int64(active)+headroom)), flowAvailable
-}
-
+// Resource samples include allocations already made. Bound new reservations
+// by the measured free bytes and all reservations by the process ceiling.
+// An exhausted sample closes admission even when an old stream finishes.
 func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	if now.Before(c.nextSample) {
 		return
@@ -269,41 +264,126 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	if c.sample == nil {
 		c.sample = sampleEdgeFlowResources
 	}
-	c.last = c.sample()
+	r := c.sample()
+	c.last = r
 	c.nextSample = now.Add(edgeFlowSampleInterval)
-	c.capacity, c.capacityLimit = c.last.available(c.active)
-	// Start with enough parallel I/O for the execution budget. Grow only
-	// with demand, and contract when blocked consumers retain resources.
-	base := runtime.GOMAXPROCS(0) * 16
-	if c.window == 0 {
-		c.window = base
+	free, limit := r.memoryBudget()
+	ceiling := r.memoryLimit - r.memoryLimit/4
+	if r.containerLimit > 0 && r.containerUsed >= 0 {
+		ceiling = min(ceiling, r.containerLimit-r.containerLimit/4)
 	}
+	// Memory allocated by running requests is already included in the
+	// sample. Do not add their full charge back to every later sample
+	// when the observed usage has not actually grown.
+	if c.active == 0 && c.queued == 0 {
+		c.idleBytes = r.memoryUsed
+	}
+	usedByWork := min(c.reservedLocked(), max(0, r.memoryUsed-c.idleBytes))
+	c.budgetBytes = min(ceiling, usedByWork+free)
+	// Keep a small, separately accounted waiting area. It lets another
+	// tenant request the next turn even when one tenant borrowed all
+	// dispatch slots. A full queue can never consume the last working slot.
+	c.queueLimit = int(min(c.budgetBytes/16, 4<<20) / edgeWaiterBytes)
+	c.capacity = int((c.budgetBytes - int64(c.queueLimit)*edgeWaiterBytes) / edgeFlowWorkingSet)
+	c.capacityLimit = flowAvailable
+	if free < edgeFlowWorkingSet {
+		c.capacityLimit = limit
+		c.capacity = 0
+	} else if r.descriptorLimit > 0 {
+		files := r.descriptorLimit - r.descriptorLimit/4
+		extra := (files - r.descriptorUsed) / 3
+		if extra <= 0 {
+			c.capacityLimit = flowDescriptors
+			c.capacity = 0
+		} else {
+			c.capacity = min(c.capacity, int(files/3), c.active+int(extra))
+		}
+	}
+	// A smaller sample may already be fully committed. Never promise
+	// queue space at the expense of protected memory or existing work.
+	c.queueLimit = min(c.queueLimit, c.capacity, int(max(0, c.budgetBytes-c.activeBytes-c.cacheBytes)/edgeWaiterBytes))
+	// A blocked client holds its charge. Do not ramp up from a CPU-derived
+	// floor after idle time: a healthy sample immediately restores dispatch.
 	_, slow := c.stalledLocked(now, true)
+	c.window = c.capacity
 	if slow > 0 && slow*4 >= c.active {
-		c.window = max(base/2, c.window/2)
-	} else if c.queued > 0 || c.dispatching >= c.window-c.window/8 {
-		c.window += max(1, c.window/4)
-	} else if c.dispatching < c.window/2 {
-		c.window = max(base, c.window*3/4)
+		c.window = max(0, c.capacity-slow)
 	}
-	c.window = min(c.window, c.capacity)
 }
 
-// Leave a small share of both budgets for other owners. A single
-// upstream that never returns headers, or long-lived downloads from one
-// tenant, must not strand unrelated requests. Tiny windows remain usable.
+func (c *edgeFlowControl) reservedLocked() int64 {
+	return c.activeBytes + c.cacheBytes + int64(c.queued)*edgeWaiterBytes
+}
+
+func (c *edgeFlowControl) availableBytesLocked() int64 {
+	// Previously queued work remains charged after a smaller sample.
+	return c.budgetBytes - c.activeBytes - c.cacheBytes - int64(max(c.queueLimit, c.queued))*edgeWaiterBytes
+}
+
 func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
 	if c.dispatching >= c.window || c.active >= c.capacity {
 		return false
 	}
-	// Protect other tenants even when a single uploader has consumed
-	// most of a small dispatch window. Slow uploads still hold both
-	// permits. They cannot wake up and overcommit the origin.
-	share := c.window - c.window/8
-	if o.slowUploads > 0 {
-		share = max(1, share-o.slowUploads)
+	return o.slowUploads == 0 || o.dispatching < max(1, c.window-o.slowUploads)
+}
+
+func (c *edgeFlowControl) fitsLocked(f *edgeFlow) bool {
+	return c.canGrant(f.owner) && f.cost <= c.availableBytesLocked()
+}
+
+// Use the request's wire shape without reading or retaining the body. The
+// waiting budget always leaves time for the origin on a bounded request.
+type flowRequest struct {
+	bytes int64
+	wait  time.Duration
+}
+
+func requestFlow(r *http.Request) flowRequest {
+	q := flowRequest{bytes: edgeFlowWorkingSet, wait: time.Second}
+	sse := edgeRequestWantsSSE(r)
+	if edgeRequestIsWebSocket(r) || r.ContentLength < 0 || r.ContentLength > edgeLargeUploadBytes {
+		q.bytes = edgeLargeUploadBytes
+		q.wait = 4 * time.Second
+	} else if r.ContentLength > 0 || sse {
+		q.bytes = edgeStreamBytes
+		q.wait = 4 * time.Second
 	}
-	return o.dispatching < share && o.active < c.capacity-c.capacity/8
+	if sse {
+		q.wait = 10 * time.Second
+	}
+	return q
+}
+
+func (q flowRequest) waitUntil(ctx context.Context, start time.Time) time.Time {
+	wait := q.wait
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, deadline.Sub(start)/4)
+	}
+	return start.Add(wait)
+}
+
+// Steering takes place while the ingress can still afford the client,
+// outgoing socket and copy buffers. A hard stop also prohibits relay.
+func (f *edgeFlow) preferPeer() bool {
+	if f == nil {
+		return false
+	}
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refreshLocked(time.Now())
+	return f.wait > 0 || c.queued != 0 || c.availableBytesLocked() < max(f.cost, c.budgetBytes/8) ||
+		c.dispatching >= c.window || c.active >= c.capacity
+}
+
+func (c *edgeFlowControl) relayCapacity(now time.Time) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refreshLocked(now)
+	if c.queued != 0 {
+		return 0
+	}
+	return max(0, min(c.window-c.dispatching, c.capacity-c.active, int(c.availableBytesLocked()/edgeLargeUploadBytes)))
 }
 
 // Discovery is for new clients. It needs the global budget, without
@@ -322,10 +402,14 @@ func (c *edgeFlowControl) admissionLimit(now time.Time) flowLimit {
 }
 
 func (c *edgeFlowControl) hasSpaceLocked() bool {
-	return c.active+c.queued < c.capacity
+	return c.active < c.capacity && c.availableBytesLocked() >= edgeFlowWorkingSet
 }
 
 func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow, error) {
+	return c.acquireRequest(ctx, tenant, flowRequest{bytes: edgeFlowWorkingSet, wait: time.Second})
+}
+
+func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q flowRequest) (*edgeFlow, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -342,23 +426,17 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 	if owner == nil {
 		owner = &edgeFlowOwner{name: tenant}
 	}
-	// Count each request once, whether it is active or waiting. The
-	// dispatch window limits concurrent work, not the size of a burst
-	// that can wait safely within the process resource budget.
-	if !c.hasSpaceLocked() || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
-		c.rejected++
-		c.mu.Unlock()
-		return nil, errEdgeBusy
-	}
-	flow := &edgeFlow{control: c, owner: owner}
-	if owner.waiters.Len() == 0 && c.canGrant(owner) {
+	flow := &edgeFlow{control: c, owner: owner, cost: q.bytes}
+	if owner.waiters.Len() == 0 && c.fitsLocked(flow) {
 		c.grantLocked(flow)
 		c.admitted++
 		c.mu.Unlock()
 		return flow, nil
 	}
-	// Leave at least half of the process budget outside any one queue.
-	if owner.waiters.Len() >= (c.capacity+1)/2 {
+	// Queue only work that can run after progress. Keep waiters bounded by
+	// both retained memory and descriptors, even if no upstream responds.
+	if c.queued >= c.queueLimit || q.wait <= 0 ||
+		q.bytes > c.budgetBytes-int64(c.queueLimit)*edgeWaiterBytes {
 		c.rejected++
 		c.mu.Unlock()
 		return nil, errEdgeBusy
@@ -373,7 +451,7 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 	c.scheduleLocked()
 	c.mu.Unlock()
 
-	timer := time.NewTimer(time.Until(start.Add(edgeFlowMaxWait)))
+	timer := time.NewTimer(time.Until(q.waitUntil(ctx, start)))
 	defer timer.Stop()
 	var err error
 	select {
@@ -442,6 +520,7 @@ func (c *edgeFlowControl) grantLocked(f *edgeFlow) {
 	f.owner.active++
 	f.owner.dispatching++
 	c.active++
+	c.activeBytes += f.cost
 	c.dispatching++
 	f.dispatching = true
 }
@@ -466,19 +545,27 @@ func (c *edgeFlowControl) scheduleLocked() {
 }
 
 func (c *edgeFlowControl) dispatchLocked() {
-	turns := c.ready.Len()
-	for turns > 0 && c.dispatching < c.window && c.active < c.capacity {
-		o := c.ready.Front().Value.(*edgeFlowOwner)
-		c.ready.MoveToBack(o.turn)
-		if !c.canGrant(o) {
-			turns--
-			continue
+	// Prefer the least occupied eligible tenant, rotating ties. An owner
+	// whose head request cannot fit never prevents another from running.
+	for c.ready.Len() != 0 && c.dispatching < c.window && c.active < c.capacity {
+		var next *edgeFlow
+		for item := c.ready.Front(); item != nil; item = item.Next() {
+			o := item.Value.(*edgeFlowOwner)
+			f := o.waiters.Front().Value.(*edgeFlow)
+			if c.fitsLocked(f) && (next == nil || o.active < next.owner.active) {
+				next = f
+				if o.active == 0 {
+					break
+				}
+			}
 		}
-		f := o.waiters.Front().Value.(*edgeFlow)
-		c.dequeueLocked(f)
-		c.grantLocked(f)
-		close(f.ready)
-		turns = c.ready.Len()
+		if next == nil {
+			return
+		}
+		c.ready.MoveToBack(next.owner.turn)
+		c.dequeueLocked(next)
+		c.grantLocked(next)
+		close(next.ready)
 	}
 }
 
@@ -516,6 +603,7 @@ func (c *edgeFlowControl) releaseLocked(f *edgeFlow) {
 	f.setSlowUploadLocked(false)
 	delete(c.running, f)
 	c.active--
+	c.activeBytes -= f.cost
 	c.cacheBytes -= f.cacheBytes
 	f.owner.active--
 	if f.owner.active == 0 && f.owner.turn == nil {
@@ -533,8 +621,9 @@ func (f *edgeFlow) reserveCache(bytes int64) bool {
 	c := f.control
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.refreshLocked(time.Now())
 	budget := min(c.last.memoryLimit/4, c.last.memoryHeadroom()/2)
-	if bytes-f.cacheBytes > budget-c.cacheBytes {
+	if bytes-f.cacheBytes > min(budget-c.cacheBytes, c.availableBytesLocked()) {
 		c.cacheBypasses++
 		return false
 	}
@@ -577,7 +666,8 @@ func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 	c.mu.Lock()
 	active, dispatching, queued, owners := c.active, c.dispatching, c.queued, c.ready.Len()
 	uploads, slow := c.stalledLocked(time.Now(), false)
-	capacity, window, limit, sample := c.capacity, c.window, max(0, c.capacity-c.active), c.last
+	capacity, window, limit, sample := c.capacity, c.window, c.queueLimit, c.last
+	budget, reserved := c.budgetBytes, c.reservedLocked()
 	admitted, rejected, canceled, slowWrites := c.admitted, c.rejected, c.canceled, c.slowWrites
 	cacheBytes, cacheBypasses := c.cacheBytes, c.cacheBypasses
 	wait, blocked, protocols := c.wait, c.blocked, c.protocols
@@ -590,7 +680,8 @@ func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 		{"node_memory_total_bytes", sample.nodeTotal}, {"node_memory_available_bytes", sample.nodeAvailable},
 		{"memory_headroom_bytes", sample.memoryHeadroom()},
 		{"cache_reserved_bytes", cacheBytes}, {"cache_bypasses_total", cacheBypasses},
-		{"capacity", capacity}, {"dispatch_window", window}, {"queue_limit", limit}, {"memory_used_bytes", sample.memoryUsed}, {"open_descriptors", sample.descriptorUsed},
+		{"container_limit_bytes", sample.containerLimit}, {"container_used_bytes", sample.containerUsed},
+		{"admission_budget_bytes", budget}, {"reserved_bytes", reserved}, {"capacity", capacity}, {"dispatch_window", window}, {"queue_limit", limit}, {"memory_used_bytes", sample.memoryUsed}, {"open_descriptors", sample.descriptorUsed},
 		{"memory_limit_bytes", sample.memoryLimit}, {"descriptor_limit", sample.descriptorLimit},
 		{"admitted_total", admitted}, {"rejected_total", rejected}, {"canceled_total", canceled}, {"slow_writes_total", slowWrites},
 		{"queue_seconds_total", wait.Seconds()}, {"slow_write_seconds_total", blocked.Seconds()},

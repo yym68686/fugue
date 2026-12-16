@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,7 +62,34 @@ const edgeRouteBundleVersionHeader = "X-Fugue-Route-Bundle-Version"
 const edgeServingActiveHeader = "X-Fugue-Edge-Serving-Active"
 const edgeStatusClientClosedRequest = 499
 
-const edgeRequestBodyCopyBufferSize = 32 * 1024
+// A full response owns one buffer until the stream finishes. Retain at
+// most 128 KiB across uploads and responses after a burst, also on standby.
+type edgeProxyBuffers chan []byte
+
+const edgeCopyBufferSize = 16 << 10
+
+var proxyBuffers = make(edgeProxyBuffers, 8)
+
+func (b edgeProxyBuffers) Get() []byte {
+	select {
+	case p := <-b:
+		return p
+	default:
+		return make([]byte, edgeCopyBufferSize)
+	}
+}
+
+func (b edgeProxyBuffers) Put(p []byte) {
+	if cap(p) != edgeCopyBufferSize {
+		return
+	}
+	p = p[:cap(p)]
+	clear(p)
+	select {
+	case b <- p:
+	default:
+	}
+}
 
 const (
 	// Origin transports are already isolated by deployment generation and each
@@ -145,6 +173,7 @@ type Service struct {
 	bodyBufferActiveMu       sync.Mutex
 	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
 	activeProxyRequests      int64
+	parkedReleased           atomic.Bool
 	flows                    edgeFlowControl
 	walMu                    sync.Mutex
 	walActionLast            map[string]time.Time
@@ -804,6 +833,7 @@ func (s *Service) SyncOnce(ctx context.Context) (err error) {
 	req, routeSelection, err := s.newRoutesRequestWithSelection(ctx)
 	if err != nil {
 		if errors.Is(err, errWorkerListenerParked) {
+			s.releaseParkedResources()
 			result = "not_modified"
 			return nil
 		}
@@ -811,6 +841,7 @@ func (s *Service) SyncOnce(ctx context.Context) (err error) {
 		return err
 	}
 
+	s.parkedReleased.Store(false)
 	resp, err := s.RouteBundleHTTPClient.Do(req)
 	if err != nil {
 		err = fmt.Errorf("fetch edge route bundle: %s", s.redact(err.Error()))
@@ -1467,7 +1498,11 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queueStart := time.Now()
-	flow, err := s.flows.acquire(clientContext, selectedRoute.TenantID)
+	shape := requestFlow(r)
+	if policy, ok := model.MatchEdgeRequestBodyPolicy(selectedRoute.RequestBodyPolicies, r.Method, r.URL.Path); ok {
+		shape.wait = min(shape.wait, time.Duration(policy.TimeoutSeconds)*time.Second/4)
+	}
+	flow, err := s.flows.acquireRequest(clientContext, selectedRoute.TenantID, shape)
 	if err != nil {
 		observed.DispatchWait = time.Since(queueStart)
 		if clientContext.Err() != nil {
@@ -1739,6 +1774,7 @@ func (s *Service) newEdgeReverseProxy(host string, target *url.URL, route model.
 
 func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBinding, observed *edgeProxyObservation, suppressErrorResponse bool, cacheDecision *edgeHTTPCacheDecision, transport http.RoundTripper, edgeID string) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
+		BufferPool: proxyBuffers,
 		Rewrite: func(req *httputil.ProxyRequest) {
 			req.SetURL(target)
 			setEdgeXForwarded(req)
@@ -2105,7 +2141,8 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 		started = time.Now()
 	}
 	progressEvery := s.requestBodyBufferProgressEvery()
-	buf := make([]byte, edgeRequestBodyCopyBufferSize)
+	buf := proxyBuffers.Get()
+	defer proxyBuffers.Put(buf)
 	var lastReadAt time.Time
 	windowStarted := started
 	var windowBytes int64
@@ -2884,6 +2921,17 @@ func (s *Service) reconcileEdgeProxyTransports(bundle model.EdgeRouteBundle) {
 		transport.CloseIdleConnections()
 		delete(s.proxyTransports, key)
 	}
+}
+
+// A physical standby does not fetch the candidate feed. On its first
+// idle sync, return unused pages from the last release and idle origins.
+// A prepared listener and its retained connections must remain intact.
+func (s *Service) releaseParkedResources() {
+	if atomic.LoadInt64(&s.activeProxyRequests) != 0 || s.parkedReleased.Swap(true) {
+		return
+	}
+	s.closeEdgeProxyTransports()
+	debug.FreeOSMemory()
 }
 
 func (s *Service) closeEdgeProxyTransports() {
@@ -4293,7 +4341,7 @@ func (s *Service) writeCache(cached cacheFile) error {
 	if path == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(cached, "", "  ")
+	data, err := json.Marshal(cached)
 	if err != nil {
 		s.recordCacheWrite("error")
 		return fmt.Errorf("marshal edge route cache: %w", err)
@@ -4502,7 +4550,15 @@ func (s *Service) recordNotModified(now time.Time) {
 
 func (s *Service) recordNoCandidate(now time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	standby := s.routeHealthMode != edgeRouteHealthStandbyWithoutCandidate
+	defer func() {
+		s.mu.Unlock()
+		if standby {
+			// Keep the signed bundle, TLS state and in-flight connections.
+			// Retired origins need no idle connection pool until reactivation.
+			s.closeEdgeProxyTransports()
+		}
+	}()
 	if s.bundle == nil {
 		// An empty candidate before the first successful sync is benign, but it
 		// must not make the slot ready because there is no LKG to serve yet.
