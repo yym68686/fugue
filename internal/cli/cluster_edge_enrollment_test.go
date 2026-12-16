@@ -42,6 +42,7 @@ func TestEdgeEnrollmentRejectsUnreadyOrForeignPods(t *testing.T) {
 }
 
 func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	patches, tasks, admissions := 0, 0, 0
 	phase := edgecohort.Preparing

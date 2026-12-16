@@ -8,6 +8,7 @@ import (
 )
 
 func TestDocumentedCommandExamplesParseWithoutExecution(t *testing.T) {
+	t.Parallel()
 	root := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
 	seen := map[string]bool{}
 	for _, entry := range commandCatalog(root, false) {

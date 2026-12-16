@@ -16,9 +16,16 @@ import (
 
 func platformStatePostgresFixture(t *testing.T) *Store {
 	t.Helper()
+	// make test-postgres clones a private database with the real migrations
+	// already installed. Store.Init still checks the fencing receipt.
+	if os.Getenv("FUGUE_TEST_DATABASE_URL") == "" {
+		s := newStoreTestDatabase(t, "")
+		configureTestPlatformArtifactSigning(s)
+		return s
+	}
+	// The standalone integration harness supplies a shared database. Install
+	// the migrations in a private schema so its public tables stay untouched.
 	db, address, _ := hotInventoryTestDatabase(t)
-	// Init verifies the independent schema-owned receipt; install the real
-	// migration in this disposable schema, never fake its marker or skip it.
 	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address))
 	mustNoErr(t, schemamigrate.MigrateOperationWait(t.Context(), address))
 	s := &Store{db: db, databaseURL: address}

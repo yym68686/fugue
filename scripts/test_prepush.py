@@ -12,6 +12,8 @@ from unittest import mock
 
 from scripts import prepush
 
+EXPECTED_FULL_BUILD = ["go", "build", "-p", "4", "-ldflags=-w", "./..."]
+
 
 class DeploymentCompilationTests(unittest.TestCase):
     def setUp(self):
@@ -89,6 +91,22 @@ class DeploymentCompilationTests(unittest.TestCase):
         self.intent.write_text('{"data":true}')
         self.commit()
         self.assertFalse(prepush.declaration_only('HEAD^'))
+
+    def test_planner_and_compiler_must_agree_before_building(self):
+        self.intent.write_text('{"generation":2}')
+        self.commit()
+        with mock.patch.dict(os.environ, {"PLANNED_DECLARATION_ONLY": "false"}):
+            with self.assertRaises(subprocess.CalledProcessError) as result:
+                self.preparation()
+            self.assertIn(b"Planned declaration_only=false, checkout declaration_only=true", result.exception.stderr)
+            self.assertEqual((self.root.parent / "commands").read_text(), "")
+        with mock.patch.dict(os.environ, {"PLANNED_DECLARATION_ONLY": "true"}):
+            self.assertEqual(self.preparation()[1], ["declaration_only=true"])
+            self.old.write_text("package changed")
+            with self.assertRaises(subprocess.CalledProcessError) as result:
+                self.preparation()
+            self.assertIn(b"Planned declaration_only=true, checkout declaration_only=false", result.exception.stderr)
+            self.assertEqual((self.root.parent / "commands").read_text(), "")
 
 
 class CommandTimeoutTest(unittest.TestCase):
@@ -268,7 +286,7 @@ class CanonicalReceiptTest(unittest.TestCase):
 
         def fake_run(command, _timeout):
             key = None
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 key = "compile-all"
             elif command == ["python3", "-m", "unittest", "scripts.test_prepush"]:
                 key = "prepush-receipt-tests"
@@ -291,7 +309,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         order = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 order.append("compile")
                 return 0, ""
             if command[:2] == ["go", "vet"]:
@@ -312,7 +330,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         order = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 order.append("compile")
             elif command == ["go", "test", "./internal/declarativerelease", "-run", prepush.DECLARATIVE_DATA_TEST_PATTERN]:
                 order.append("test")
@@ -355,7 +373,7 @@ class CanonicalReceiptTest(unittest.TestCase):
 
         def fake_run(command, _timeout):
             key = None
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 key = "compile-all"
             elif command[:2] == ["go", "test"]:
                 key = "affected-tests"
@@ -382,7 +400,7 @@ class CanonicalReceiptTest(unittest.TestCase):
             if command == ["go", "test", "./internal/api", "-run", "^$"]:
                 test_finished.set()
                 return 0, ""
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 compile_observed.append(test_finished.is_set())
             return 0, ""
 
@@ -405,7 +423,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 full_runs.append(command)
                 testing.set()
                 self.assertTrue(compiling.wait(timeout=0.2), "full API tests serialized ahead of compile/vet budget")
-            elif command == ["go", "build", "-p", "4", "./..."]:
+            elif command == EXPECTED_FULL_BUILD:
                 self.assertTrue(warmed.is_set(), "cold API compilation contends with whole-module compilation")
                 compiling.set()
                 self.assertTrue(testing.wait(timeout=0.2))
@@ -442,7 +460,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         dependent_observations = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 time.sleep(0.01)
                 compile_finished.set()
                 return 0, ""
@@ -466,7 +484,7 @@ class CanonicalReceiptTest(unittest.TestCase):
             executed.append(command)
             if command == ["go", "test", "./internal/api", "-run", "^$"]:
                 api_finished.set()
-            elif command in (["go", "build", "-p", "4", "./..."], ["go", "test", "./internal/model"]):
+            elif command in (EXPECTED_FULL_BUILD, ["go", "test", "./internal/model"]):
                 self.assertTrue(api_finished.is_set())
                 barrier.wait(timeout=2)
             return 0, ""
@@ -493,7 +511,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         helm_observations = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 time.sleep(0.01)
                 compile_finished.set()
                 return 0, ""
@@ -510,7 +528,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         helm_commands = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 return 9, "compile failed"
             if command[0] == "helm":
                 helm_commands.append(command)
@@ -525,7 +543,7 @@ class CanonicalReceiptTest(unittest.TestCase):
         dependent_commands = []
 
         def fake_run(command, _timeout):
-            if command == ["go", "build", "-p", "4", "./..."]:
+            if command == EXPECTED_FULL_BUILD:
                 return 9, "compile failed"
             if command and command[0] == "go" and command[:2] != ["go", "test"]:
                 dependent_commands.append(command)

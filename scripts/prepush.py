@@ -24,6 +24,9 @@ MAX_CONFIGURED_TIMEOUT_SECONDS = 360.0
 MAX_CONFIGURED_ELAPSED_SECONDS = 360.0
 MAX_SHADOW_FULL_TIMEOUT_SECONDS = 600
 GO_TASK_CONCURRENCY = 2
+# Link every command. The gate discards the binaries, so generating DWARF
+# here only competes with tests. Packaging keeps its own build flags.
+FULL_BUILD = ["go", "build", "-p", "4", "-ldflags=-w", "./..."]
 SERIAL_WARM_TEST_PACKAGES = {"./internal/api"}
 # Start the measured slow full suites before short jobs can fill the Go slots.
 FULL_TEST_PACKAGE_PRIORITY = {
@@ -622,7 +625,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     declarative_compile_finished = threading.Event()
     declarative_vet_finished = threading.Event()
 
-    compile_task = ("compile-all", ["go", "build", "-p", "4", "./..."])
+    compile_task = ("compile-all", FULL_BUILD)
     if shadow_select is None and declaration_only(base):
         compile_task = ("compile-release", ["go", "build", "-p", "4", "-o", os.devnull, "./cmd/fugue-declarative-release"])
     build_before_tests = False

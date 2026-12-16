@@ -29,6 +29,6 @@ func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {
 	t.Cleanup(func() { _ = s.Close() })
 	s.ConfigureDataBlobDir(t.TempDir())
 	testkit.NoErr(t, s.Init(), "init isolated PostgreSQL store")
-	s.ConfigureDatabasePool(0, 0)
+	s.ConfigureDatabasePool(1, 0)
 	return s
 }

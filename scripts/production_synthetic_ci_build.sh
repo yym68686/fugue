@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 python3 -B -m unittest scripts.test_verify_production_synthetic_revision
-if python3 -B - "${BASE_SHA:-}" <<'PYTHON'
+scope=$(python3 -B - "${BASE_SHA:-}" <<'PYTHON'
 import sys
 from scripts.prepush import declaration_only
 
-sys.exit(0 if declaration_only(sys.argv[1]) else 1)
+print(str(declaration_only(sys.argv[1])).lower())
 PYTHON
-then
+)
+if [[ -n "${PLANNED_DECLARATION_ONLY:-}" && "$scope" != "$PLANNED_DECLARATION_ONLY" ]]; then
+  echo "Verification scope changed. Planned declaration_only=$PLANNED_DECLARATION_ONLY, checkout declaration_only=$scope" >&2
+  exit 1
+fi
+if [[ "$scope" == true ]]; then
   echo 'Declaration-only change. Compiling release validators and declared fixtures.'
   go test ./cmd/fugue-declarative-release ./internal/declarativerelease ./internal/releasesourceaudit -run '^$'
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

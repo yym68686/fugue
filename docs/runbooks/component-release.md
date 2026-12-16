@@ -182,18 +182,30 @@ FUGUE_TEST_NODE_WORKER_REAL_FRONT=1 go test -count=1 ./cmd/fugue-release-guardia
 
 ## Verification cost
 
-The release plan and main-branch preflight precede two hosted jobs.
+The release plan and main-branch preflight precede three hosted jobs.
 `repository_checks` compiles the fixtures, runs `make prepush` and checks the
 runtime contracts. `postgres_regressions` runs independently on a disposable
 PostgreSQL instance. Both jobs must succeed before `prepush` can evaluate
 the checked release plan and run ownership and recovery rehearsals. These
 rehearsals have their own database. Each component build waits for `prepush`.
 
+The third job, `static_edge_checks`, runs the race tests and Windows CLI
+build alongside the repository and PostgreSQL jobs. On a main push,
+`static_edge_observability` builds and uploads the standalone Linux archives
+only after both `prepush` and the independent checks succeed.
+
 A clean commit containing only eligible release and production JSON files
-compiles the release validators. The same check skips the standalone static
-Edge archive for that revision. The release plan, preflight, declared fixtures
-and safety checks still run. Mixed inputs, symlinks, deletes, dirty checkouts
-and tags use full compilation, including the independent Windows CLI build.
+compiles the release validators and skips the static Edge checks and archive.
+The fixture compiler rechecks this decision and stops on any disagreement
+with the planner. The release plan, preflight, declared fixtures and safety
+checks still run. Mixed inputs, symlinks, deletes, dirty checkouts and tags
+use full compilation.
+
+Local `make test` checks OpenAPI drift first, runs Go and script tests
+concurrently, then runs the static Edge checks. Make and prepush use Go’s
+default build cache unless you set `GOCACHE`. The full prepush build links
+every command with `-ldflags=-w` to omit DWARF in the discarded binaries.
+Release packaging uses its own build flags.
 
 For Go changes, combine the runtime and test dependencies of every changed
 package, including declared source readers. Compare the result with the
@@ -206,7 +218,11 @@ push. Local `make test-postgres` always runs the complete batch.
 The planner, fixture compiler and database job cache builds using the module
 files and the corresponding build script. Record cache hits separately
 from test results. Each disposable PostgreSQL service uses a bounded 3 GiB
-memory filesystem. Each fixture retains its own database or schema. Cold migration and Kubernetes recovery
+memory filesystem. Each fixture retains its own database or schema.
+API and controller fixtures keep one idle connection per pool. Platform
+state tests use a private clone of the migrated template. The standalone
+`FUGUE_TEST_DATABASE_URL` harness still migrates a private schema.
+Cold migration and Kubernetes recovery
 rehearsals keep their separate storage. A local targeted run can exercise
 recovery with the regular test template. For example, after provisioning
 an empty loopback database and setting `FUGUE_STORE_TEST_POSTGRES`, run

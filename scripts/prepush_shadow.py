@@ -347,7 +347,7 @@ def report_from_sources(sources, *, target=None):
     return {
         "apiVersion": "prepush.fugue.dev/shadow-v1", "kind": "GoVerificationSelection",
         "gate": "report-only", **sources, "omittedLegacyPackagesBeforeFallback": missing,
-        "legacyBuildCommands": [["go", "build", "-p", "4", "./..."]],
+        "legacyBuildCommands": [prepush.FULL_BUILD],
         "elapsedMs": round((time.monotonic() - started) * 1000), **plan,
     }
 

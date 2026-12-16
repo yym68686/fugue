@@ -27,6 +27,8 @@ func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {
 		s.ConfigureDataBlobDir(filepath.Join(filepath.Dir(fixture), "data-blobs"))
 	}
 	testkit.NoErr(t, s.Init(), "init isolated PostgreSQL store")
-	s.ConfigureDatabasePool(0, 0)
+	// Keep one idle session for this fixture. Concurrent requests still open
+	// independent sessions and cleanup closes the pool before dropping the DB.
+	s.ConfigureDatabasePool(1, 0)
 	return s
 }

@@ -316,7 +316,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_regressions", "postgres_volume_recovery",
 		"prepush", "producer_publication_renewal", "production_maintenance_plan", "quality_evidence_retention_handoff",
 		"release_plan", "release_preflight", "repository_checks", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
-		"static_edge_observability", "storage_audit_activation", "storage_policy", "tls_issuance_policy",
+		"static_edge_checks", "static_edge_observability", "storage_audit_activation", "storage_policy", "tls_issuance_policy",
 		"tls_issuer_writer_handoff", "traffic_safety_stage0", "worker_standby_observation", "workload_memory_policy",
 	}
 	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
@@ -393,8 +393,9 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	mustNoErr(t, err)
 	testkit.ContainsAll(t, string(preflightSteps), "needs.release_plan.outputs.release_count", ".headSha == $sha", "length | tostring", `if [[ "$RELEASE_COUNT" == 0 ]]; then exit 0; fi`, `preflight "$plan" "$GITHUB_SHA"`, "always() && needs.release_plan.outputs.release_count != '0'")
 	type step struct {
-		ID, Run, If string
-		Continue    bool `yaml:"continue-on-error"`
+		ID, Run, If, Uses string
+		Env, With         map[string]string
+		Continue          bool `yaml:"continue-on-error"`
 	}
 	type gate struct {
 		Needs       []string
@@ -403,9 +404,10 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		Environment any
 		Steps       []step
 		Outputs     map[string]string
+		Permissions map[string]string
 		Continue    bool `yaml:"continue-on-error"`
 	}
-	// Decode the job including shared YAML aliases. Both validations depend
+	// Decode the job including shared YAML aliases. The validations depend
 	// on the same upstream evidence and can run on independent hosted runners.
 	readGate := func(name string) gate {
 		t.Helper()
@@ -422,8 +424,9 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		return g
 	}
 	repo, pg, join := readGate("repository_checks"), readGate("postgres_regressions"), readGate("prepush")
+	staticChecks := readGate("static_edge_checks")
 	const preflightGuard = "${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}"
-	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg} {
+	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg, "static_edge_checks": staticChecks} {
 		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != preflightGuard {
 			t.Fatalf("%s must require the exact plan and main preflight before verification", name)
 		}
@@ -450,9 +453,36 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	if compileIndex < 0 || gateIndex <= compileIndex {
 		t.Fatal("compile the declared fixtures before the bounded repository check")
 	}
-	if repo.Outputs["declaration_only"] != "${{ steps.fixture_build.outputs.declaration_only }}" || join.Outputs["declaration_only"] != "${{ needs.repository_checks.outputs.declaration_only }}" ||
-		yamlMappingValue(t, yamlMappingValue(t, jobs, "static_edge_observability"), "if").Value != "github.event_name != 'schedule' && needs.prepush.outputs.declaration_only != 'true'" {
-		t.Fatal("only the fixture compiler's confirmed declaration scope may skip the independent static build")
+	planOutputs := yamlMappingValue(t, yamlMappingValue(t, jobs, "release_plan"), "outputs")
+	testkit.Equal(t, yamlMappingValue(t, planOutputs, "declaration_only").Value, "${{ steps.release.outputs.declaration_only }}")
+	testkit.Equal(t, repo.Steps[compileIndex].Env["PLANNED_DECLARATION_ONLY"], "${{ needs.release_plan.outputs.declaration_only }}")
+	testkit.Equal(t, repo.Outputs["declaration_only"], "${{ steps.fixture_build.outputs.declaration_only }}")
+	testkit.Equal(t, join.Outputs["declaration_only"], "${{ needs.repository_checks.outputs.declaration_only }}")
+
+	// Race tests and cross-compilation can overlap PostgreSQL, but their
+	// failure must prevent the same-revision archive from being published.
+	pack := readGate("static_edge_observability")
+	for _, g := range []gate{staticChecks, pack} {
+		if !reflect.DeepEqual(g.Permissions, map[string]string{"contents": "read"}) {
+			t.Fatal("static Edge checks and packaging require only read access")
+		}
+		if len(g.Steps) == 0 || !strings.HasPrefix(g.Steps[0].Uses, "actions/checkout@") || g.Steps[0].With["persist-credentials"] != "false" {
+			t.Fatal("use the workflow revision without preserving checkout credentials")
+		}
+	}
+	if len(staticChecks.Steps) != 3 || staticChecks.Steps[2].Run != "make test-static-edge-observability" {
+		t.Fatal("static checks must exercise the independent suite without publishing artifacts")
+	}
+	for _, s := range staticChecks.Steps {
+		testkit.Equal(t, s.If, "needs.release_plan.outputs.declaration_only != 'true'")
+	}
+	if !reflect.DeepEqual(pack.Needs, []string{"prepush", "static_edge_checks"}) {
+		t.Fatal("static Edge packaging must wait for prepush and the independent checks")
+	}
+	testkit.Equal(t, pack.If, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.static_edge_checks.result == 'success' && needs.prepush.outputs.declaration_only != 'true'")
+	if len(pack.Steps) != 4 || pack.Steps[2].Run != `bash scripts/package_static_edge_observability.sh "$RUNNER_TEMP/static-edge-observability"` ||
+		!strings.HasPrefix(pack.Steps[3].Uses, "actions/upload-artifact@") || pack.Steps[3].With["name"] != "static-edge-observability-${{ github.sha }}" {
+		t.Fatal("static Edge packages must be built and uploaded for the checked revision")
 	}
 	selection, regression := -1, -1
 	for i, s := range pg.Steps {
@@ -807,8 +837,6 @@ func checkCellAndAgentPublication(t *testing.T, jobs *yaml.Node, source string) 
 	testkit.Require(t, !(yamlMappingValue(t, cellTrust, "environment").Value != "production" || !strings.Contains(source, "scripts/reconcile_cell_trust.py") || !strings.Contains(source, "secrets[steps.trust.outputs.material_secret]")), "cell trust must use the explicit encrypted production declaration")
 	cellTrustRaw := testkit.Must(yaml.Marshal(cellTrust))(t)
 	testkit.ContainsAll(t, string(cellTrustRaw), "fugue.cell-trust/v2", "'git', 'show'", "digest(previous) != config['previousDigest']", "previous['generation'] != config['previousGeneration']", "--previous", "cell-trust-previous.json", "git diff --quiet HEAD origin/main")
-	staticObservation := yamlMappingValue(t, jobs, "static_edge_observability")
-	testkit.Require(t, !(yamlMappingValue(t, staticObservation, "needs").Value != "prepush" || yamlMappingValue(t, staticObservation, "runs-on").Value != "ubuntu-latest" || !strings.Contains(source, "make test-static-edge-observability") || !strings.Contains(source, "scripts/package_static_edge_observability.sh")), "independent static edge artifacts require isolated verification and the normal prepush gate")
 	agentActivation := yamlMappingValue(t, jobs, "agent_edge_activation")
 	testkit.Require(t, !(yamlMappingValue(t, agentActivation, "environment").Value != "production" || !strings.Contains(source, "Retain activation evidence before publication") || !strings.Contains(source, "Retain selected-traffic verification witness")), "Agent activation requires retained evidence before publication and LKG verification")
 	testkit.Require(t, !strings.Contains(source, `scripts/test_activate_agent_edge_policy.py cmd/fugue-agent-edge-keyring .github/workflows/ci.yml; then`), "unrelated workflow jobs must not republish or re-attest an unchanged Agent policy")

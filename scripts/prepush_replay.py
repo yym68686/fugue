@@ -259,7 +259,7 @@ def replay_incremental(case, base, count, oracle_timeout, *, build_first=False, 
         ["go", "env", "-json", "GOVERSION", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED", "GOMAXPROCS"],
         cwd=prepush.ROOT, text=True,
     )
-    warm_commands = [["go", "test", "-run", "^$", "./..."], ["go", "build", "-p", "4", "./..."]]
+    warm_commands = [["go", "test", "-run", "^$", "./..."], prepush.FULL_BUILD]
     pairs = []
     with tempfile.TemporaryDirectory(prefix="fugue-incremental-caches-") as directory:
         caches = {name: Path(directory) / name for name in ("legacy", "candidate")}
