@@ -37,7 +37,7 @@ func OnInterruption(op model.Operation) Recovery {
 		model.OperationTypeDatabaseResize, pgimage.OperationType, model.OperationTypeDatabaseSourceRetire,
 		model.OperationTypeDatabaseReplicaRetire, model.OperationTypeAppStorageUnmount:
 		return Resume
-	case model.OperationTypeImport, model.OperationTypeScale, model.OperationTypeMigrate, model.OperationTypeDelete,
+	case model.OperationTypeProjectTransfer, model.OperationTypeImport, model.OperationTypeScale, model.OperationTypeMigrate, model.OperationTypeDelete,
 		model.OperationTypeFailover, model.OperationTypeDatabaseSwitchover, model.OperationTypeDatabaseLocalize,
 		model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, storagerecovery.OperationType:
 		return Requeue

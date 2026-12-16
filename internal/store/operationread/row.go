@@ -44,6 +44,13 @@ func Scan(scanner rowScanner) (model.Operation, error) {
 	op.DesiredOriginSource = desiredOriginSource
 	op.ConfigBaseSpec = configBaseSpec
 	op.StorageUnmount = storageUnmount
+	if op.Type == model.OperationTypeProjectTransfer {
+		var source persistedOperationSourceState
+		if err := json.Unmarshal(desiredSourceRaw, &source); err != nil || source.ProjectTransfer == nil {
+			return model.Operation{}, fmt.Errorf("missing project transfer intent for %s", op.ID)
+		}
+		op.ProjectTransfer = source.ProjectTransfer
+	}
 	if startedAt.Valid {
 		op.StartedAt = &startedAt.Time
 	}

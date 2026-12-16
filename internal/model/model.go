@@ -3091,6 +3091,7 @@ type Operation struct {
 	DesiredReplicas          *int                               `json:"desired_replicas,omitempty"`
 	DesiredSpec              *AppSpec                           `json:"desired_spec,omitempty"`
 	ConfigBaseSpec           *AppSpec                           `json:"config_base_spec,omitempty"`
+	ProjectTransfer          *ProjectTransferPlan               `json:"-"`
 	StorageUnmount           *AppStorageUnmountRequest          `json:"storage_unmount,omitempty"`
 	DesiredSource            *AppSource                         `json:"desired_source,omitempty"`
 	DesiredOriginSource      *AppSource                         `json:"desired_origin_source,omitempty"`

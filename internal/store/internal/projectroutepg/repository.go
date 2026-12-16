@@ -224,3 +224,8 @@ func decodeJSONValue[T any](raw []byte) (T, error) {
 	}
 	return out, nil
 }
+
+func TransferProjectTx(ctx context.Context, tx *sql.Tx, projectID, source, target string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE fugue_project_route_tables SET tenant_id=$3,updated_at=now() WHERE project_id=$1 AND tenant_id=$2`, projectID, source, target)
+	return err
+}

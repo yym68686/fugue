@@ -17,6 +17,7 @@ type persistedOperationSourceState struct {
 	DesiredSource       *model.AppSource                `json:"desired_source,omitempty"`
 	DesiredOriginSource *model.AppSource                `json:"desired_origin_source,omitempty"`
 	ConfigBaseSpec      *model.AppSpec                  `json:"config_base_spec,omitempty"`
+	ProjectTransfer     *model.ProjectTransferPlan      `json:"project_transfer,omitempty"`
 	StorageUnmount      *model.AppStorageUnmountRequest `json:"storage_unmount,omitempty"`
 }
 
@@ -79,7 +80,7 @@ func decodeLegacyAppSourceState(raw []byte) (*model.AppSource, *model.AppSource,
 }
 
 func MarshalOperationSource(op model.Operation) ([]byte, error) {
-	if op.DesiredSource == nil && op.DesiredOriginSource == nil && op.ConfigBaseSpec == nil && op.StorageUnmount == nil {
+	if op.DesiredSource == nil && op.DesiredOriginSource == nil && op.ConfigBaseSpec == nil && op.StorageUnmount == nil && op.ProjectTransfer == nil {
 		return nil, nil
 	}
 	return json.Marshal(persistedOperationSourceState{
@@ -87,6 +88,7 @@ func MarshalOperationSource(op model.Operation) ([]byte, error) {
 		DesiredOriginSource: model.CloneAppSource(op.DesiredOriginSource),
 		ConfigBaseSpec:      SnapshotSpec(op.ConfigBaseSpec),
 		StorageUnmount:      op.StorageUnmount,
+		ProjectTransfer:     op.ProjectTransfer,
 	})
 }
 

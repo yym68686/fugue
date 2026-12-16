@@ -11470,6 +11470,39 @@ paths:
                 $ref: "#/components/schemas/AppSSHDiagnosisResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/projects/{id}/transfer:
+    post:
+      operationId: transferAdminProject
+      summary: Preview or confirm a cross-workspace project transfer as a platform admin
+      description: Preview is read-only. Confirmation requires the digest of that exact plan. A confirmed transfer can interrupt workloads while moving namespace-scoped data.
+      tags: [Admin]
+      x-fugue-handler: handleAdminProjectTransfer
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source_tenant_id, target_tenant_id]
+              properties:
+                source_tenant_id: {type: string, minLength: 1}
+                target_tenant_id: {type: string, minLength: 1}
+                confirm: {type: boolean, default: false}
+                plan_digest: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200':
+          description: Transfer preview or admitted operation. No credentials or environment values are returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminProjectTransfer"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/admin/apps/{id}/database/backup-project:
     post:
       operationId: reconcileAdminDatabaseBackupProject
@@ -17311,6 +17344,31 @@ components:
       schema:
         type: string
   schemas:
+    AdminProjectTransfer:
+      type: object
+      required: [project_id, project_name, source_tenant_id, target_tenant_id, app_ids, service_ids, plan_digest, blockers]
+      properties:
+        project_id: {type: string}
+        project_name: {type: string}
+        source_tenant_id: {type: string}
+        target_tenant_id: {type: string}
+        app_ids:
+          type: array
+          items: {type: string}
+        service_ids:
+          type: array
+          items: {type: string}
+        plan_digest: {type: string}
+        operation_id: {type: string}
+        blockers:
+          type: array
+          items:
+            type: object
+            required: [code, resource_id, next_step]
+            properties:
+              code: {type: string}
+              resource_id: {type: string}
+              next_step: {type: string}
     ImageOrphanPolicy:
       type: object
       required: [generation, mode, repository_prefixes, quarantine_seconds, minimum_observations, inventory_max_age_seconds, updated_at, updated_by]

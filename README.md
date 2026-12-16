@@ -125,6 +125,8 @@ Common workflows:
 - `fugue operation watch op_123 --once`
 - `fugue api request GET /v1/apps`
 - `fugue diagnose timing -- app overview my-app`
+- `fugue admin project transfer sample --tenant source --to-account owner@example.com --dry-run`
+- `fugue admin project transfer sample --tenant source --to-account owner@example.com --confirm --plan-digest <reviewed-digest>` ([scope, downtime and verification](docs/project-transfer.md))
 - `fugue admin cockpit`
 - `fugue admin cockpit --with-users --redacted`
 - `fugue admin cluster status`

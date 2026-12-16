@@ -508,3 +508,14 @@ func marshalNullableAppSpec(spec *model.AppSpec) (any, error) {
 	}
 	return raw, nil
 }
+
+// TransferProjectTx keeps current traffic selection consistent with the
+// application rows. Audit events and previous operation records stay put.
+func TransferProjectTx(ctx context.Context, tx *sql.Tx, projectID, source, target string) error {
+	const filter = ` WHERE app_id IN (SELECT id FROM fugue_apps WHERE project_id=$1) AND tenant_id=$2`
+	if _, err := tx.ExecContext(ctx, `UPDATE fugue_app_releases SET tenant_id=$3`+filter, projectID, source, target); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE fugue_app_traffic_policies SET tenant_id=$3`+filter, projectID, source, target)
+	return err
+}

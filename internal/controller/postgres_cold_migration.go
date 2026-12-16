@@ -473,6 +473,10 @@ func (s *Service) copyColdSeedLegacy(ctx context.Context, c *kubeClient, ns stri
 }
 
 func (s *Service) copyColdSeedDirect(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, ev coldFileEvidence, scheduling runtimepkg.SchedulingConstraints) (string, error) {
+	return s.copyColdSeedDirectFrom(ctx, c, ns, ns, st, ev, scheduling)
+}
+
+func (s *Service) copyColdSeedDirectFrom(ctx context.Context, c *kubeClient, sourceNS, ns string, st *coldPostgresState, ev coldFileEvidence, scheduling runtimepkg.SchedulingConstraints) (string, error) {
 	names := movableRWOMigrationResourceNames(model.App{ID: st.ServiceID}, st.SeedName)
 	plan := coldStateName(st.ServiceID)
 	claim, found, err := c.getPersistentVolumeClaim(ctx, ns, st.SeedName)
@@ -523,15 +527,15 @@ func (s *Service) copyColdSeedDirect(ctx context.Context, c *kubeClient, ns stri
 	}
 	sourcePod := st.SourcePVC
 	if st.OfflineSource {
-		if err := verifyColdOfflineQuiesced(ctx, c, ns, st); err != nil {
+		if err := verifyColdOfflineQuiesced(ctx, c, sourceNS, st); err != nil {
 			return "", err
 		}
-		if err := verifyColdOfflineReader(ctx, c, ns, st); err != nil {
+		if err := verifyColdOfflineReader(ctx, c, sourceNS, st); err != nil {
 			return "", err
 		}
 		sourcePod = st.SourceReader
 	}
-	source, found, err := c.getPod(ctx, ns, sourcePod)
+	source, found, err := c.getPod(ctx, sourceNS, sourcePod)
 	if err != nil || !found || source.ObservedUID == "" || source.Metadata.DeletionTimestamp != "" ||
 		(st.OfflineSource && source.ObservedUID != st.SourceReaderUID) {
 		return "", fmt.Errorf("cold sender Pod identity unavailable")
@@ -542,7 +546,7 @@ func (s *Service) copyColdSeedDirect(ctx context.Context, c *kubeClient, ns stri
 	if !st.OfflineSource && source.ObservedUID != st.SourcePodUID {
 		return "", fmt.Errorf("cold sender Pod differs from the original fenced primary")
 	}
-	digest, err := execColdDirectSender(ctx, c, ns, sourcePod, ev.DataPath, ip, grant, st.OfflineSource)
+	digest, err := execColdDirectSender(ctx, c, sourceNS, sourcePod, ev.DataPath, ip, grant, st.OfflineSource)
 	if err != nil {
 		return "", err
 	}
@@ -564,7 +568,7 @@ func (s *Service) copyColdSeedDirect(ctx context.Context, c *kubeClient, ns stri
 	if err != nil || !found || receiver.ObservedUID != created.ObservedUID {
 		return "", fmt.Errorf("target receiver identity changed while reading digest")
 	}
-	sender, found, err := c.getPod(ctx, ns, sourcePod)
+	sender, found, err := c.getPod(ctx, sourceNS, sourcePod)
 	if err != nil || !found || sender.ObservedUID != source.ObservedUID {
 		return "", fmt.Errorf("cold sender identity changed during copy")
 	}
@@ -643,7 +647,7 @@ func readColdSeedEvidence(ctx context.Context, c *kubeClient, ns, name string) (
 	return ev, nil
 }
 func (s *Service) ensureColdTarget(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, app model.App, pg model.AppPostgresSpec, scheduling runtimepkg.SchedulingConstraints) error {
-	if st.FileDigest == "" || st.SystemID == "" || st.SeedUID == "" {
+	if st.FileDigest == "" || st.SystemID == "" || (!st.DirectBootstrap && st.SeedUID == "") {
 		return fmt.Errorf("recovery bootstrap requires durable copy evidence")
 	}
 	if st.DirectBootstrap && (!st.PrimaryPrepared || st.PrimaryPVCUID == "") {

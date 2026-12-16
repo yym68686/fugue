@@ -1451,6 +1451,8 @@ func defaultInFlightOperationMessage(op model.Operation) string {
 
 func operationActionLabel(op model.Operation) string {
 	switch op.Type {
+	case model.OperationTypeProjectTransfer:
+		return "project transfer"
 	case model.OperationTypeAppStorageUnmount:
 		return "storage unmount"
 	case model.OperationTypeImport:

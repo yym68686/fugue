@@ -18,6 +18,10 @@ import (
 )
 
 func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePolicy) (model.Operation, operationCreateOutcome, error) {
+	// Only the admin transfer planner can issue an ownership change.
+	if op.Type == model.OperationTypeProjectTransfer || op.ProjectTransfer != nil {
+		return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -45,10 +49,10 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 			return existing, operationCreateOutcome{ReusedExistingOperation: existing.ID != "", AppDatabaseRecoveryPlan: recoveryPlan}, err
 		}
 	}
-	if held, err := pgRecoveryHeld(ctx, tx, app.ID); err != nil {
+	if held, err := appMutationHeldTx(ctx, tx, app.ID); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	} else if held {
-		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: app has an active incident recovery hold", ErrConflict)
+		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: app has an active incident recovery or project transfer hold", ErrConflict)
 	}
 	if policy.IdempotencyKey != "" {
 		record, err := s.pgGetIdempotencyRecordTx(ctx, tx, policy.IdempotencyScope, op.TenantID, policy.IdempotencyKey, false)
@@ -254,7 +258,7 @@ func appliesGeneratedConfiguration(operationType string) bool {
 func requireIdleAppTx(ctx context.Context, tx *sql.Tx, appID string) error {
 	var active bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_operations
- WHERE app_id=$1 AND status IN ($2,$3,$4))`, appID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&active); err != nil {
+ WHERE (app_id=$1 OR (`+transferCoversAppSQL+`)) AND status IN ($2,$3,$4))`, appID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&active); err != nil {
 		return fmt.Errorf("check in-flight app operations: %w", err)
 	}
 	if active {

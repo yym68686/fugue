@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"strings"
 
 	"fugue/internal/model"
@@ -10,7 +11,7 @@ import (
 
 func hasInFlightOperationForApp(ops []model.Operation, appID string) bool {
 	for _, op := range ops {
-		if op.AppID != appID {
+		if op.AppID != appID && (op.ProjectTransfer == nil || !slices.Contains(op.ProjectTransfer.AppIDs, appID)) {
 			continue
 		}
 		switch op.Status {

@@ -137,29 +137,9 @@ func (s *Service) prepareColdState(ctx context.Context, c *kubeClient, op model.
 	if op.ServiceID == "" {
 		return nil, "", fmt.Errorf("cold recovery supports independent services only")
 	}
-	pvc, found, err := c.getPersistentVolumeClaim(ctx, ns, source.Status.CurrentPrimary)
+	st, pod, capacity, err := inspectColdPrimary(ctx, c, ns, source)
 	if err != nil {
 		return nil, "", err
-	}
-	if !found || pvc.Status.Phase != "Bound" || pvc.Metadata.UID == "" || pvc.Spec.VolumeName == "" || pvc.Metadata.Labels["cnpg.io/cluster"] != source.Metadata.Name {
-		return nil, "", fmt.Errorf("source primary PVC identity is incomplete")
-	}
-	raw, found, err := c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, source.Metadata.Name))
-	if err != nil || !found {
-		return nil, "", fmt.Errorf("source cluster unavailable")
-	}
-	spec := normalizeKubeMap(raw["spec"])
-	if spec["walStorage"] != nil || len(mapSlice(spec["tablespaces"])) > 0 || spec["replica"] != nil {
-		return nil, "", fmt.Errorf("cold migration requires a single primary PGDATA volume without external WAL/tablespaces")
-	}
-	pod, found, err := c.getPod(ctx, ns, source.Status.CurrentPrimary)
-	if err != nil || !found || pod.ObservedUID == "" {
-		return nil, "", fmt.Errorf("source primary Pod identity unavailable")
-	}
-	sourceNode, found, err := managedPostgresPVCNode(ctx, c, ns, pvc.Metadata.Name)
-	offline := coldPrimaryUnstarted(pod)
-	if err != nil || !found || (sourceNode != pod.Spec.NodeName && !offline) {
-		return nil, "", fmt.Errorf("source Pod/PVC node identity mismatch")
 	}
 	node, err := recoveryStorageTargetNode(ctx, c, targetRuntime, pg.StorageClassName, pg.PrimaryNodeName)
 	if err != nil {
@@ -167,13 +147,59 @@ func (s *Service) prepareColdState(ctx context.Context, c *kubeClient, op model.
 	}
 	// Destination-only recovery headroom. The source request and filesystem are
 	// never changed; the final 10Gi live expansion is a separate operation.
-	q, err := resource.ParseQuantity(pvc.Status.Capacity["storage"])
+	q, err := resource.ParseQuantity(capacity)
 	if err != nil || q.Sign() <= 0 {
 		return nil, "", fmt.Errorf("source capacity unavailable")
 	}
 	size, err := maximumRecoveryStorageSize(pg.StorageSize, resource.NewQuantity(q.Value()+(2<<30), resource.BinarySI).String())
 	if err != nil {
 		return nil, "", err
+	}
+	st.ServiceID, st.AppID = op.ServiceID, app.ID
+	st.SourceSpecHash = store.PostgresSpecFingerprint(target.Postgres)
+	st.TargetRuntime, st.TargetNode, st.TargetClass, st.TargetSize = pg.RuntimeID, node, pg.StorageClassName, size
+	st.Endpoint, st.IntentHash = model.PostgresEndpointName(target.Postgres), store.PostgresSpecFingerprint(pg)
+	h := sha256.Sum256([]byte(op.ServiceID + source.Metadata.UID + pg.RuntimeID + pg.StorageClassName))
+	suffix := hex.EncodeToString(h[:8])
+	st.SeedName = "pg-seed-" + suffix
+	st.TargetName = "pg-restored-" + suffix
+	st.DirectBootstrap = true
+	if coldPrimaryUnstarted(pod) {
+		if err := prepareColdOfflineReader(ctx, c, ns, source, pod, st); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := saveColdState(ctx, c, ns, st, &rv); err != nil {
+		return nil, "", err
+	}
+	return st, rv, nil
+}
+
+// Both storage recovery and workspace transfer attest the same fenced primary.
+func inspectColdPrimary(ctx context.Context, c *kubeClient, ns string, source kubeCloudNativePGCluster) (*coldPostgresState, kubePod, string, error) {
+	pvc, found, err := c.getPersistentVolumeClaim(ctx, ns, source.Status.CurrentPrimary)
+	if err != nil {
+		return nil, kubePod{}, "", err
+	}
+	if !found || pvc.Status.Phase != "Bound" || pvc.Metadata.UID == "" || pvc.Spec.VolumeName == "" || pvc.Metadata.Labels["cnpg.io/cluster"] != source.Metadata.Name {
+		return nil, kubePod{}, "", fmt.Errorf("source primary PVC identity is incomplete")
+	}
+	raw, found, err := c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, source.Metadata.Name))
+	if err != nil || !found {
+		return nil, kubePod{}, "", fmt.Errorf("source cluster unavailable")
+	}
+	spec := normalizeKubeMap(raw["spec"])
+	if spec["walStorage"] != nil || len(mapSlice(spec["tablespaces"])) > 0 || spec["replica"] != nil {
+		return nil, kubePod{}, "", fmt.Errorf("cold migration requires a single primary PGDATA volume without external WAL/tablespaces")
+	}
+	pod, found, err := c.getPod(ctx, ns, source.Status.CurrentPrimary)
+	if err != nil || !found || pod.ObservedUID == "" {
+		return nil, kubePod{}, "", fmt.Errorf("source primary Pod identity unavailable")
+	}
+	sourceNode, found, err := managedPostgresPVCNode(ctx, c, ns, pvc.Metadata.Name)
+	offline := coldPrimaryUnstarted(pod)
+	if err != nil || !found || (sourceNode != pod.Spec.NodeName && !offline) {
+		return nil, kubePod{}, "", fmt.Errorf("source Pod/PVC node identity mismatch")
 	}
 	imageID := ""
 	for _, cs := range pod.Status.ContainerStatuses {
@@ -184,13 +210,13 @@ func (s *Service) prepareColdState(ctx context.Context, c *kubeClient, op model.
 	if offline {
 		imageID, err = coldPeerImageID(ctx, c, ns, source, pod)
 		if err != nil {
-			return nil, "", err
+			return nil, kubePod{}, "", err
 		}
 	}
 	imageID = strings.TrimPrefix(imageID, "docker-pullable://")
 	_, digest, ok := strings.Cut(imageID, "@sha256:")
 	if !ok || len(digest) != 64 {
-		return nil, "", fmt.Errorf("source postgres immutable image digest unavailable")
+		return nil, kubePod{}, "", fmt.Errorf("source postgres immutable image digest unavailable")
 	}
 	image := ""
 	for _, container := range pod.Spec.Containers {
@@ -200,21 +226,9 @@ func (s *Service) prepareColdState(ctx context.Context, c *kubeClient, op model.
 		}
 	}
 	if image == "" {
-		return nil, "", fmt.Errorf("source postgres image reference unavailable")
+		return nil, kubePod{}, "", fmt.Errorf("source postgres image reference unavailable")
 	}
-	st := &coldPostgresState{Version: 1, ServiceID: op.ServiceID, AppID: app.ID, SourceName: source.Metadata.Name, SourceUID: source.Metadata.UID, SourcePVC: pvc.Metadata.Name, SourcePVCUID: pvc.Metadata.UID, SourcePV: pvc.Spec.VolumeName, SourcePodUID: pod.ObservedUID, SourceNode: sourceNode, SourceSpecHash: store.PostgresSpecFingerprint(target.Postgres), TargetRuntime: pg.RuntimeID, TargetNode: node, TargetClass: pg.StorageClassName, TargetSize: size, Endpoint: model.PostgresEndpointName(target.Postgres), Image: image, SourceImageID: imageID, Phase: "planned", IntentHash: store.PostgresSpecFingerprint(pg)}
-	h := sha256.Sum256([]byte(op.ServiceID + source.Metadata.UID + pg.RuntimeID + pg.StorageClassName))
-	suffix := hex.EncodeToString(h[:8])
-	st.SeedName = "pg-seed-" + suffix
-	st.TargetName = "pg-restored-" + suffix
-	st.DirectBootstrap = true
-	if offline {
-		if err := prepareColdOfflineReader(ctx, c, ns, source, pod, st); err != nil {
-			return nil, "", err
-		}
-	}
-	if err := saveColdState(ctx, c, ns, st, &rv); err != nil {
-		return nil, "", err
-	}
-	return st, rv, nil
+	return &coldPostgresState{Version: 1, SourceName: source.Metadata.Name, SourceUID: source.Metadata.UID,
+		SourcePVC: pvc.Metadata.Name, SourcePVCUID: pvc.Metadata.UID, SourcePV: pvc.Spec.VolumeName,
+		SourcePodUID: pod.ObservedUID, SourceNode: sourceNode, Image: image, SourceImageID: imageID, Phase: "planned"}, pod, pvc.Status.Capacity["storage"], nil
 }

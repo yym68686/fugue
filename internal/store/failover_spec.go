@@ -70,7 +70,7 @@ func operationAppliesDesiredSpecBackingServices(op model.Operation) bool {
 
 func isManagedPostgresServiceOperation(operationType string) bool {
 	switch operationType {
-	case model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType:
+	case model.OperationTypeProjectTransfer, model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType:
 		return true
 	case model.OperationTypeDatabaseSwitchover,
 		model.OperationTypeDatabaseLocalize, storagerecovery.OperationType,

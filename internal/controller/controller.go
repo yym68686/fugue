@@ -869,6 +869,8 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		return s.executeJournaledMutation(ctx, op, app)
 	}
 	switch op.Type {
+	case model.OperationTypeProjectTransfer:
+		return s.executeProjectTransfer(ctx, op)
 	case model.OperationTypeImport:
 		return s.executeManagedImportOperation(ctx, op, app)
 	case model.OperationTypeFailover:

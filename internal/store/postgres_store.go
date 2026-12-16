@@ -2194,7 +2194,7 @@ func (s *Store) pgUpdateAppRoute(id string, route model.AppRoute) (model.App, er
 	if err != nil {
 		return model.App{}, mapDBErr(err)
 	}
-	if held, err := pgRecoveryHeld(ctx, tx, id); err != nil {
+	if held, err := appMutationHeldTx(ctx, tx, id); err != nil {
 		return model.App{}, err
 	} else if held {
 		return model.App{}, ErrConflict
@@ -2557,7 +2557,7 @@ func (s *Store) pgPurgeApp(id string) (model.App, error) {
 	if err != nil {
 		return model.App{}, mapDBErr(err)
 	}
-	if held, err := pgRecoveryHeld(ctx, tx, id); err != nil {
+	if held, err := appMutationHeldTx(ctx, tx, id); err != nil {
 		return model.App{}, err
 	} else if held {
 		return model.App{}, ErrConflict
@@ -2960,7 +2960,7 @@ func (s *Store) pgHasActiveOperationByApp(tenantID string, platformAdmin bool, a
 SELECT EXISTS (
 	SELECT 1
 	FROM fugue_operations
-	WHERE app_id = $1
+	WHERE (app_id = $1 OR (` + transferCoversAppSQL + `))
 	  AND status IN ($2, $3, $4)
 `
 	args := []any{
@@ -5022,7 +5022,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 	if operationOnlyChangesRolloutConstraints(*app, *op) {
 		return nil
 	}
-	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) || op.Type == model.OperationTypeAppStorageUnmount {
+	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) || op.Type == model.OperationTypeAppStorageUnmount || op.Type == model.OperationTypeProjectTransfer {
 		return nil
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -5042,7 +5042,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 }
 
 func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
-	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) {
+	if op.Type == model.OperationTypeProjectTransfer || isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) {
 		return
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {

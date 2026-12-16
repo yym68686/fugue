@@ -112,7 +112,7 @@ func (s *Store) lockAppOutsideRecovery(ctx context.Context, tx *sql.Tx, appID st
 	if _, err := s.pgGetAppTx(ctx, tx, appID, true); err != nil {
 		return mapDBErr(err)
 	}
-	held, err := pgRecoveryHeld(ctx, tx, appID)
+	held, err := appMutationHeldTx(ctx, tx, appID)
 	if err != nil {
 		return err
 	}

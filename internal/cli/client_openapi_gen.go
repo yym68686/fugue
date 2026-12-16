@@ -243,6 +243,7 @@ var (
 	opGetPlatformAutonomyStatus                  = openAPIEndpoint{Method: "GET", Path: "/v1/admin/platform/autonomy/status", Field: "status"}
 	opRunPlatformFailureDrill                    = openAPIEndpoint{Method: "POST", Path: "/v1/admin/platform/failure-drills", Field: "report"}
 	opUpdateProducerCaptureDeferral              = openAPIEndpoint{Method: "POST", Path: "/v1/admin/platform/producer-capture-deferrals/control", Field: ""}
+	opTransferAdminProject                       = openAPIEndpoint{Method: "POST", Path: "/v1/admin/projects/{id}/transfer", Field: ""}
 	opGetReleaseGuardStatus                      = openAPIEndpoint{Method: "GET", Path: "/v1/admin/release-guard/status", Field: "status"}
 	opExplainRequest                             = openAPIEndpoint{Method: "GET", Path: "/v1/admin/requests/{request_id}/explain", Field: "explain"}
 	opCheckRobustnessSubject                     = openAPIEndpoint{Method: "GET", Path: "/v1/admin/robustness/check/{subject}", Field: "status"}

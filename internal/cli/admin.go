@@ -26,6 +26,7 @@ Use a bootstrap key or admin API key here only when you are doing setup.
 		c.newAdminDiagnosticsCommand(),
 		c.newAdminDatabaseCommand(),
 		c.newAdminAppsCommand(),
+		newGroupCmd("project", "Administer projects across workspaces", []string{"projects"}, c.newAdminProjectTransferCommand()),
 		c.newAdminCockpitCommand(),
 		c.newAdminDomainsCommand(),
 		c.newAdminRuntimeCommand(),

@@ -36,6 +36,10 @@ func AllowsApp(principal model.Principal, app model.App) bool {
 }
 
 func Transition(operation model.Operation, message string, now time.Time) (model.Operation, bool) {
+	// An interrupted transfer may still own a source fence while pending.
+	if operation.Type == model.OperationTypeProjectTransfer {
+		return operation, false
+	}
 	// A running deploy can be superseded; other in-flight operations may
 	// already have made changes that cannot be undone by cancellation.
 	if operation.Status != model.OperationStatusPending &&

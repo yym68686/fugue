@@ -182,6 +182,11 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 		}
 		return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("read app from store: %w", err))
 	} else {
+		// A queued observation from the old namespace must never render the
+		// destination's configuration or resurrect a transferred deployment.
+		if storedApp.TenantID != app.TenantID || runtime.NamespaceForTenant(storedApp.TenantID) != namespace {
+			return s.retireTransferredApp(ctx, client, namespace, managed, app, storedApp)
+		}
 		controls, err := s.Store.AppRuntimeControlStates(ctx, []model.App{storedApp})
 		if err != nil {
 			return err
