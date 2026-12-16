@@ -11,6 +11,11 @@ if mode=='source':
   sys.exit(75)  # EX_TEMPFAIL is reserved for pending fencing in this probe.
 if mode in ('source','offline'):
  status=subprocess.run(['pg_ctl','-D',data,'status'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ # CNPG can publish fencing_on before the postmaster has exited. Only
+ # an explicit running status on a live source is a pending shutdown.
+ if mode=='source' and status.returncode==0:
+  print('waiting for fenced PostgreSQL shutdown',file=sys.stderr)
+  sys.exit(75)
  if status.returncode!=3:raise RuntimeError('PostgreSQL is running or its stopped state is unknown')
 version=open(os.path.join(data,'PG_VERSION')).read().strip()
 binary=subprocess.check_output(['pg_controldata','--version'],text=True)

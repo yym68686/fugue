@@ -358,6 +358,15 @@ func (s *Store) CommitProjectTransfer(ctx context.Context, op model.Operation) e
 			return err
 		}
 		deploy := transferDeployment(app, op)
+		// The source has been drained and the destination has no workload.
+		// Preserve the requested replica count on the queued deploy, but do
+		// not let source serving state make that deploy look like a no-op.
+		app.Spec.Replicas = 0
+		app.Status.CurrentReplicas = 0
+		app.Status.CurrentRuntimeID = ""
+		app.Status.CurrentReleaseStartedAt = nil
+		app.Status.CurrentReleaseReadyAt = nil
+		app.Status.ObservedAt = nil
 		if _, err := s.insertQueuedOperationTx(ctx, tx, app, deploy, operationCreatePolicy{}, now); err != nil {
 			return err
 		}

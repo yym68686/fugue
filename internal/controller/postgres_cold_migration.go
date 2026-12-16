@@ -374,7 +374,7 @@ func (s *Service) verifyColdSourceIdentity(ctx context.Context, c *kubeClient, n
 		}
 		return nil
 	}
-	if st.Phase == "planned" || st.Phase == "copying" {
+	if st.Phase == "planned" || st.Phase == "copying" || st.Phase == "verified" {
 		pod, found, err := c.getPod(ctx, ns, st.SourcePVC)
 		if err != nil {
 			return err

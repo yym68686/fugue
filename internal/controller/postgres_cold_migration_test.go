@@ -211,3 +211,29 @@ func TestColdTargetIdentitySurvivesOrdinaryReconcile(t *testing.T) {
 	a := normalizeKubeMap(normalizeKubeMap(desired["metadata"])["annotations"])
 	testkit.Require(t, !(a[coldMigrationAnnotation] != "persisted-plan" || a["cnpg.io/hibernation"] != "off"), "normal apply would erase recovery identity", a)
 }
+
+func TestColdSourceFenceWaitsForPostmasterOnlyOnLiveSource(t *testing.T) {
+	// Stop the stub at the first data read. Distinguish a clean stop from
+	// a signal, an inaccessible data directory or a still-running writer.
+	for _, tc := range []struct {
+		mode       string
+		code, want int
+	}{
+		{"source", 0, 75}, {"source", 3, 42}, {"source", 4, 1}, {"source", -9, 1},
+		{"offline", 0, 1}, {"offline", 3, 42}, {"offline", 4, 1},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.mode, tc.code), func(t *testing.T) {
+			stub := fmt.Sprintf(`import io,os,sys,subprocess,urllib.request,builtins
+os.environ['PGDATA']='/fixture'
+urllib.request.urlopen=lambda *a,**kw:io.BytesIO(b'cnpg_collector_fencing_on 1\n')
+subprocess.run=lambda *a,**kw:subprocess.CompletedProcess(a,%d)
+builtins.open=lambda *a,**kw:sys.exit(42)
+`, tc.code)
+			out, err := exec.CommandContext(t.Context(), "python3", "-B", "-c", stub+coldProbeProgram, tc.mode, "/fixture").CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.want {
+				t.Fatalf("probe returned %v, want exit %d: %s", err, tc.want, out)
+			}
+		})
+	}
+}

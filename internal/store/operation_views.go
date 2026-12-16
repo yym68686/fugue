@@ -23,7 +23,7 @@ func (r operationViews) GetOperation(id string) (model.Operation, error) {
 
 // AppOperationSummary never loads the desired spec or source.
 func (r operationViews) AppOperationSummary(ctx context.Context, tenant, app, id string) (model.Operation, error) {
-	op, err := scanOperation(r.store.db.QueryRowContext(ctx, `SELECT `+operationread.AliasedColumns(false)+` FROM fugue_operations o WHERE o.id=$1 AND o.app_id=$2 AND o.tenant_id=$3`, id, app, tenant))
+	op, err := operationread.ScanProjection(r.store.db.QueryRowContext(ctx, `SELECT `+operationread.AliasedColumns(false)+` FROM fugue_operations o WHERE o.id=$1 AND o.app_id=$2 AND o.tenant_id=$3`, id, app, tenant), false)
 	return op, mapDBErr(err)
 }
 

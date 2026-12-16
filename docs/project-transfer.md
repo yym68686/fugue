@@ -38,13 +38,19 @@ must be an active, bound, single-instance managed service on supported storage.
 The preflight lists dependencies that need separate handling. Live placement,
 workload identity, database isolation and storage are verified by the controller.
 
-The controller stops the original application pods, fences database writes,
-copies and verifies the primary volume, then confirms the destination system
-identifier while workspace access is disabled. Ownership and queued destination
-deployments commit together. An interrupted controller can use its recorded copy
-state to resume. A failed pre-commit transfer keeps the source owner. Recovery
-only releases a fence when the source and the executing attempt still match.
-Keep failed target volumes isolated for investigation.
+Before stopping workloads, the controller records the live PostgreSQL system
+identifier. CloudNativePG may clear that field while fencing. The controller
+waits for a confirmed shutdown and checks the stopped database files and
+restored primary against the recorded identity while destination access is
+disabled. Ownership and destination deployments commit together. Each deployment
+starts from zero replicas and retains the original requested count.
+
+An interrupted controller can resume its recorded copy. A failed pre-commit
+transfer keeps the source owner. Recovery releases only the matching database
+fence and restores only deployments paused by that operation, subject to the
+workspace's access and billing controls. A new reviewed transfer can supersede
+a failed plan for the same resources if copying never began and the destination
+is empty. Keep failed target volumes isolated for investigation.
 
 A post-commit deployment failure belongs to the destination workspace. Check
 its operation, database status and application logs there. Do not start the

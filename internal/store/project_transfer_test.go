@@ -77,6 +77,10 @@ func TestAdminProjectTransferPostgres(t *testing.T) {
 		testkit.Require(t, errors.Is(err, ErrConflict), "concurrent deployment bypassed transfer")
 	}
 	pending := testkit.Must(s.GetOperation(admitted.OperationID))(t)
+	summaries := testkit.Must(s.ListOperationSummariesFiltered(src.ID, false, OperationListFilter{ProjectID: project.ID}))(t)
+	testkit.Require(t, len(summaries) == 1 && summaries[0].ID == pending.ID && summaries[0].ProjectTransfer == nil && summaries[0].DesiredSpec == nil, "summary must omit the plan without breaking operation history")
+	summary := testkit.Must(s.OperationViews().AppOperationSummary(ctx, src.ID, pending.AppID, pending.ID))(t)
+	testkit.Require(t, summary.Type == model.OperationTypeProjectTransfer && summary.ProjectTransfer == nil && pending.ProjectTransfer != nil, "summary and full projection contract diverged")
 	op, claimed := testkit.Must2(s.pgTryClaimPendingOperation(pending))(t)
 	testkit.Require(t, claimed && op.ProjectTransfer != nil, "lost transfer intent")
 	snap := testkit.Must(s.LoadProjectTransfer(ctx, op))(t)
@@ -98,6 +102,8 @@ func TestAdminProjectTransferPostgres(t *testing.T) {
 		testkit.Require(t, moved.TenantID == dst.ID && moved.ProjectID == project.ID && moved.Spec.Env["SETTING"] == "configuration", "app state lost")
 		deployment := testkit.Must(s.GetOperation(moved.Status.LastOperationID))(t)
 		testkit.Require(t, deployment.Type == model.OperationTypeDeploy && deployment.TenantID == dst.ID && deployment.Status == model.OperationStatusPending, "deployment not queued")
+		testkit.Require(t, moved.Spec.Replicas == 0 && moved.Status.CurrentReplicas == 0 && moved.Status.CurrentRuntimeID == "" && moved.Status.CurrentReleaseReadyAt == nil, "destination inherited a running source")
+		testkit.Require(t, deployment.DesiredSpec != nil && deployment.DesiredSpec.Replicas == spec.Replicas && deployment.DesiredSpec.Replicas > 0, "queued deployment lost the requested replicas")
 		if id == app.ID {
 			testkit.Require(t, len(moved.Bindings) == 1 && moved.Bindings[0].ID == binding.ID && moved.Bindings[0].TenantID == dst.ID && len(moved.BackingServices) == 1 && moved.BackingServices[0].TenantID == dst.ID, "binding or data service lost")
 		}

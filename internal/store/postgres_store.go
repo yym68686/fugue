@@ -2949,7 +2949,7 @@ func (s *Store) pgListOperationsFiltered(tenantID string, platformAdmin bool, fi
 
 	ops := make([]model.Operation, 0)
 	for rows.Next() {
-		op, err := scanOperation(rows)
+		op, err := operationread.ScanProjection(rows, includeDesired)
 		if err != nil {
 			return nil, err
 		}

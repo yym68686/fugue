@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"fugue/internal/model"
@@ -85,20 +87,37 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 			result = errors.Join(result, fmt.Errorf("cannot establish source ownership for rollback: %w", err))
 			return
 		}
+		var rollback error
 		for _, move := range databases {
-			if err := move.releaseSource(cleanup, c, op); err != nil {
-				result = errors.Join(result, err)
-			}
+			rollback = errors.Join(rollback, move.releaseSource(cleanup, c, op))
 		}
-		// Normal reconciliation restores the original replica counts once
-		// the failed operation releases its app gate.
+		if rollback != nil {
+			result = errors.Join(result, rollback)
+			return
+		}
+		controls, err := s.Store.AppRuntimeControlStates(cleanup, x.Apps)
+		if err != nil {
+			result = errors.Join(result, err)
+			return
+		}
+		for _, app := range x.Apps {
+			control, ok := controls[app.ID]
+			if !ok || control.TenantAccessHeld || control.BillingPausePhase != "" {
+				continue
+			}
+			if err := s.checkTransferOwner(op); err != nil {
+				result = errors.Join(result, err)
+				return
+			}
+			result = errors.Join(result, setTransferPause(cleanup, c, src, app, op.ID, false))
+		}
 	}()
 	s.updateManagedPostgresTransitionProgress(op.ID, "Stopping source workloads before workspace transfer")
 	for _, app := range x.Apps {
 		if err := s.checkTransferOwner(op); err != nil {
 			return err
 		}
-		if err := s.drainTransferApp(ctx, c, src, app); err != nil {
+		if err := s.drainTransferApp(ctx, c, src, app, op.ID); err != nil {
 			return fmt.Errorf("drain application %s: %w", app.ID, err)
 		}
 	}
@@ -116,6 +135,19 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 	}
 	for _, move := range databases {
+		// A fenced CNPG instance can no longer advertise its system ID.
+		// Re-read the stopped writer before the single ownership commit.
+		st := move.state
+		if err := s.verifyColdSourceIdentity(ctx, c, move.src, st); err != nil {
+			return err
+		}
+		ev, err := coldSourceEvidence(ctx, c, move.src, st.SourcePVC)
+		if err != nil {
+			return fmt.Errorf("verify stopped transfer source: %w", err)
+		}
+		if ev.SystemID != st.SystemID || ev.FileDigest != st.FileDigest || ev.ControlDigest != st.ControlDigest {
+			return fmt.Errorf("source database changed during transfer")
+		}
 		if err := move.verifyCutover(ctx, c, op); err != nil {
 			return err
 		}
@@ -162,14 +194,14 @@ func (s *Service) checkTransferOwner(op model.Operation) error {
 	return nil
 }
 
-func (s *Service) drainTransferApp(ctx context.Context, c *kubeClient, ns string, app model.App) error {
+func (s *Service) drainTransferApp(ctx context.Context, c *kubeClient, ns string, app model.App, opID string) error {
 	target := store.BillingPauseTarget{BillingWorkloadPause: model.BillingWorkloadPause{ID: app.ID}, TenantID: app.TenantID}
 	pods, err := c.listPodsBySelector(ctx, ns, billingPauseAppSelector(target))
 	if err != nil {
 		return err
 	}
 	nodes := observeBillingPausePods(pods).Nodes
-	if err := s.pauseAppDeployments(ctx, c, ns, target); err != nil {
+	if err := setTransferPause(ctx, c, ns, app, opID, true); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -230,4 +262,62 @@ func (s *Service) retireTransferredApp(ctx context.Context, c *kubeClient, ns st
 		return err
 	}
 	return c.deleteObjectWithUID(ctx, managedAppAPIPath(url.PathEscape(ns), url.PathEscape(live.Metadata.Name)), live.Metadata.UID, live.Metadata.ResourceVersion)
+}
+
+// The previous count is kept on the exact object being stopped. This survives a
+// controller restart, including an interrupted pause of a multi-workload app.
+const transferPauseAnnotation = "fugue.pro/project-transfer-pause"
+
+func setTransferPause(ctx context.Context, c *kubeClient, ns string, app model.App, opID string, pause bool) error {
+	if opID == "" || app.ID == "" || app.TenantID == "" || ns != runtime.NamespaceForTenant(app.TenantID) {
+		return fmt.Errorf("invalid source identity for transfer pause")
+	}
+	target := store.BillingPauseTarget{BillingWorkloadPause: model.BillingWorkloadPause{ID: app.ID}, TenantID: app.TenantID}
+	names, err := c.listNamespacedResourceNames(ctx, "/apis/apps/v1/namespaces/"+url.PathEscape(ns)+"/deployments", billingPauseAppSelector(target))
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		dep, found, err := c.getDeployment(ctx, ns, name)
+		if err != nil {
+			return err
+		}
+		m := dep.Metadata
+		if !found || m.UID == "" || m.ResourceVersion == "" || m.DeletionTimestamp != "" || m.Namespace != ns || m.Name != name ||
+			m.Labels[runtime.FugueLabelAppID] != app.ID || m.Labels[runtime.FugueLabelTenantID] != app.TenantID ||
+			m.Labels[runtime.FugueLabelBackingServiceID] != "" || dep.Spec.Replicas == nil {
+			return fmt.Errorf("source deployment %s changed during transfer", name)
+		}
+		count := *dep.Spec.Replicas
+		saved := m.Annotations[transferPauseAnnotation]
+		prefix := opID + ":" + m.UID + ":"
+		var mark any
+		if saved != "" {
+			old, err := strconv.Atoi(strings.TrimPrefix(saved, prefix))
+			if !strings.HasPrefix(saved, prefix) || err != nil || old < 1 || old > app.Spec.Replicas || count != 0 {
+				return fmt.Errorf("source deployment %s has a conflicting pause", name)
+			}
+			if pause {
+				continue
+			}
+			count = old
+		} else {
+			if !pause || count == 0 {
+				continue
+			}
+			if count < 0 || count > app.Spec.Replicas {
+				return fmt.Errorf("source deployment %s replica count exceeds the approved application", name)
+			}
+			mark = prefix + strconv.Itoa(count)
+			count = 0
+		}
+		body := map[string]any{
+			"metadata": map[string]any{"uid": m.UID, "resourceVersion": m.ResourceVersion, "annotations": map[string]any{transferPauseAnnotation: mark}},
+			"spec":     map[string]int{"replicas": count},
+		}
+		if _, err := c.doRequest(ctx, http.MethodPatch, deploymentAPIPath(ns, name), "application/merge-patch+json", body, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }

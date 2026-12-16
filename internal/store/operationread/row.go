@@ -13,6 +13,12 @@ type rowScanner interface{ Scan(...any) error }
 
 // Scan decodes the persisted operation projection, including legacy sources.
 func Scan(scanner rowScanner) (model.Operation, error) {
+	return ScanProjection(scanner, true)
+}
+
+// ScanProjection mirrors AliasedColumns. Summary reads deliberately omit both
+// payloads. Full rows must still contain a valid intent for a transfer.
+func ScanProjection(scanner rowScanner, includeDesired bool) (model.Operation, error) {
 	var op model.Operation
 	var desiredReplicas sql.NullInt64
 	var desiredSpecRaw []byte
@@ -29,6 +35,15 @@ func Scan(scanner rowScanner) (model.Operation, error) {
 	if desiredReplicas.Valid {
 		value := int(desiredReplicas.Int64)
 		op.DesiredReplicas = &value
+	}
+	if startedAt.Valid {
+		op.StartedAt = &startedAt.Time
+	}
+	if completedAt.Valid {
+		op.CompletedAt = &completedAt.Time
+	}
+	if !includeDesired {
+		return op, nil
 	}
 	desiredSpec, err := decodeJSONPointer[model.AppSpec](desiredSpecRaw)
 	if err != nil {
@@ -50,12 +65,6 @@ func Scan(scanner rowScanner) (model.Operation, error) {
 			return model.Operation{}, fmt.Errorf("missing project transfer intent for %s", op.ID)
 		}
 		op.ProjectTransfer = source.ProjectTransfer
-	}
-	if startedAt.Valid {
-		op.StartedAt = &startedAt.Time
-	}
-	if completedAt.Valid {
-		op.CompletedAt = &completedAt.Time
 	}
 	return op, nil
 }
