@@ -25,11 +25,11 @@ def validate(intent):
             "invalid Edge placement intent")
     require(re.fullmatch(r"[a-z0-9][-a-z0-9.]{0,251}[a-z0-9]", intent["dnsZone"]), "invalid DNS zone")
     for target in intent["nodes"]:
-        require(set(target) == {"node", "nodeUID", "machine", "group", "dns", "app", "builds", "lightweight"}
+        require(set(target) == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight"}
                 and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight"))
                 and all(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target[k])
-                        for k in ("node", "nodeUID", "machine", "group")), "invalid placement target")
-    for key in ("node", "nodeUID", "machine"):
+                        for k in ("node", "nodeUID", "machine", "updater", "group")), "invalid placement target")
+    for key in ("node", "nodeUID", "machine", "updater"):
         require(len({t[key] for t in intent["nodes"]}) == len(intent["nodes"]), "duplicate " + key)
 
 
@@ -91,7 +91,7 @@ def ready_identity(target, policy):
 def updater_ready(api, target):
     active = [u for u in api("GET", "/v1/node-updaters")["node_updaters"]
               if u.get("cluster_node_name") == target["node"] and u.get("status") == "active"]
-    require(len(active) == 1 and active[0]["machine_id"] == target["machine"] and
+    require(len(active) == 1 and active[0]["id"] == target["updater"] and active[0]["machine_id"] == target["machine"] and
             version_number(active[0]["updater_version"]) >= 57,
             "a live updater with registration-only placement support is required")
     age = fleet.front.now() - fleet.front.timestamp(active[0]["last_heartbeat_at"])

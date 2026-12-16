@@ -6,7 +6,7 @@ from scripts import apply_edge_placement as placement
 
 
 def target():
-    return dict(node="node-1", nodeUID="unit-1", machine="machine_01", group="edge-group-country-xx",
+    return dict(node="node-1", nodeUID="unit-1", updater="agent-1", machine="machine_01", group="edge-group-country-xx",
                 app=True, builds=False, dns=True, lightweight=True)
 
 
@@ -76,10 +76,10 @@ class PlacementTests(unittest.TestCase):
                                             {"expected_machine_id": item["machine"], "lightweight_edge": desired})
 
     def test_requires_compatible_updater_for_exact_machine(self):
-        good = dict(cluster_node_name="node-1", machine_id="machine_01", status="active", updater_version="v57",
+        good = dict(id="agent-1", cluster_node_name="node-1", machine_id="machine_01", status="active", updater_version="v57",
                     last_heartbeat_at=placement.fleet.front.now().isoformat())
         placement.updater_ready(Mock(return_value={"node_updaters": [good]}), target())
-        for states in [[], [good, good], [dict(good, updater_version="v56")], [dict(good, machine_id="other")]]:
+        for states in [[], [good, good], [dict(good, updater_version="v56")], [dict(good, machine_id="other")], [dict(good, id="old")]]:
             with self.assertRaises(ValueError):
                 placement.updater_ready(Mock(return_value={"node_updaters": states}), target())
 
