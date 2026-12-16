@@ -111,7 +111,8 @@ for role in relay scraper; do
     .metadata.generation==.status.observedGeneration and .status.readyReplicas==1 and .status.updatedReplicas==1 and
     (.spec.template.spec | if $role=="relay" and $tenant!="" then
       .nodeSelector=={"kubernetes.io/hostname":$host,"fugue.io/tenant-id":$tenant} and
-      .tolerations==[{key:"fugue.io/tenant",operator:"Equal",value:$tenant,effect:"NoSchedule"}]
+      .tolerations==[{key:"fugue.io/tenant",operator:"Equal",value:$tenant,effect:"NoSchedule"},
+                     {key:"fugue.io/dedicated",operator:"Equal",value:"edge",effect:"NoSchedule"}]
      else .nodeSelector=={"kubernetes.io/hostname":$host} and (.tolerations//[])==[] end) and
     .spec.template.spec.automountServiceAccountToken==false and
     any(.spec.template.spec.containers[]; .name==$role and .image==$image and

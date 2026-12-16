@@ -13,7 +13,10 @@ def declared_edge:
     .["fugue.io/role.edge"]=="true" and .["fugue.io/node-health"]=="ready" and
     .["fugue.io/edge-location-status"]=="ready" and .["fugue.io/tenant-id"]==$edge.tenant and
     .["fugue.io/edge-group-id"]==$edge.group and .["fugue.io/edge-workload"]==$edge.workload) and
-  (blocking_taints==[{key:"fugue.io/tenant",effect:"NoSchedule",value:$edge.tenant}]);
+  (blocking_taints | sort_by(.key) |
+    . == [{key:"fugue.io/tenant",effect:"NoSchedule",value:$edge.tenant}] or
+    . == [{key:"fugue.io/dedicated",effect:"NoSchedule",value:"edge"},
+          {key:"fugue.io/tenant",effect:"NoSchedule",value:$edge.tenant}]);
 ($edge=={} or ($edge | type=="object" and keys==["group", "tenant", "workload"] and
   (.group | type=="string" and length<=63 and test("^edge-group-[a-z0-9]+(-[a-z0-9]+)*$")) and
   (.tenant | type=="string" and test("^tenant_[a-zA-Z0-9_-]{1,56}$")) and

@@ -210,6 +210,7 @@ class WorkerObservationTest(unittest.TestCase):
         internal = {"fugue.io/shared-pool": "internal"}
         declared = {"group": "edge-group-fixture", "tenant": "tenant_fixture", "workload": "static"}
         taint = {"key": "fugue.io/tenant", "value": declared["tenant"], "effect": "NoSchedule"}
+        dedicated = {"key": "fugue.io/dedicated", "value": "edge", "effect": "NoSchedule"}
         edge_labels = {"fugue.io/role.edge": "true", "fugue.io/node-health": "ready", "fugue.io/edge-location-status": "ready", "fugue.io/edge-group-id": declared["group"], "fugue.io/edge-workload": declared["workload"], "fugue.io/tenant-id": declared["tenant"]}
 
         def node(name, uid, labels):
@@ -220,6 +221,11 @@ class WorkerObservationTest(unittest.TestCase):
             (internal, {}, True, {}, []),
             (internal, {}, False, {}, [taint]),
             (edge_labels, declared, True, {}, [taint]),
+            (edge_labels, declared, True, {}, [taint, dedicated]),
+            (edge_labels, declared, True, {}, [dedicated, taint]),
+            (edge_labels, declared, False, {}, [dedicated]),
+            (edge_labels, declared, False, {}, [taint, dedicated | {"value": "internal"}]),
+            (edge_labels, declared, False, {}, [taint, dedicated | {"effect":"NoExecute"}]),
             (edge_labels, declared, False, {}, []),
             (edge_labels, declared, False, {}, [taint | {"value": "tenant_other"}]),
             (edge_labels, declared, False, {}, [taint, {"key": "unrelated", "effect": "NoExecute"}]),
@@ -262,7 +268,9 @@ class WorkerObservationTest(unittest.TestCase):
         self.assertEqual(live[1:], resources[1:])
         pod = live[0]["spec"]["template"]["spec"]
         self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": RELAY, "fugue.io/tenant-id": "tenant_fixture"})
-        self.assertEqual(pod["tolerations"], [{"key": "fugue.io/tenant", "operator": "Equal", "value": "tenant_fixture", "effect": "NoSchedule"}])
+        self.assertEqual(pod["tolerations"], [
+            {"key": "fugue.io/tenant", "operator": "Equal", "value": "tenant_fixture", "effect": "NoSchedule"},
+            {"key": "fugue.io/dedicated", "operator": "Equal", "value": "edge", "effect": "NoSchedule"}])
         self.assertNotEqual(render([relay, relay, *resources[2:]]).returncode, 0)
         relay["spec"]["template"]["spec"]["tolerations"] = [{"operator": "Exists"}]
         self.assertNotEqual(render(resources).returncode, 0)

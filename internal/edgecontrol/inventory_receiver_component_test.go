@@ -214,9 +214,13 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			deployment.Template.Metadata.Labels["fugue.io/edge-group-id"] != groupID ||
 			deployment.Template.Metadata.Annotations["fugue.pro/edge-control-authority"] != "group-scoped" ||
 			deployment.Template.Metadata.Annotations["fugue.pro/edge-control-publication"] != "group-cas" || len(deployment.Template.Spec.Containers) != 1 ||
-			len(deployment.Template.Spec.Tolerations) != 1 || deployment.Template.Spec.Tolerations[0].Key != "fugue.io/tenant" ||
+			len(deployment.Template.Spec.Tolerations) != 2 || deployment.Template.Spec.Tolerations[0].Key != "fugue.io/tenant" ||
 			deployment.Template.Spec.Tolerations[0].Operator != "Exists" || deployment.Template.Spec.Tolerations[0].Effect != "NoSchedule" ||
 			deployment.Template.Spec.Tolerations[0].Value != ""), "%s deployment is not a group-local authority: %+v", groupID, deployment)
+		edge := deployment.Template.Spec.Tolerations[1]
+		if edge.Key != "fugue.io/dedicated" || edge.Operator != "Equal" || edge.Value != "edge" || edge.Effect != "NoSchedule" {
+			t.Fatalf("%s authority must tolerate only dedicated Edge placement in addition to tenant isolation, got %+v", groupID, edge)
+		}
 		inits := deployment.Template.Spec.InitContainers
 		testkit.Requiref(t, len(inits) != 0, "%s state permission initializer is missing", groupID)
 		initializer := inits[0]

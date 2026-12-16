@@ -408,6 +408,12 @@
                 "effect": "NoSchedule",
                 "key": "fugue.io/tenant",
                 "operator": "Exists"
+              },
+              {
+                "effect": "NoSchedule",
+                "key": "fugue.io/dedicated",
+                "operator": "Equal",
+                "value": "edge"
               }
             ],
             "volumes": [

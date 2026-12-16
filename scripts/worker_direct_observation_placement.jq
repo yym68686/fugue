@@ -11,7 +11,9 @@ else
       then error("unexpected pre-existing placement on the Edge metrics relay")
       else
         .spec.template.spec.nodeSelector["fugue.io/tenant-id"]=$tenant |
-        .spec.template.spec.tolerations=[{key:"fugue.io/tenant",operator:"Equal",value:$tenant,effect:"NoSchedule"}]
+        .spec.template.spec.tolerations=[
+          {key:"fugue.io/tenant",operator:"Equal",value:$tenant,effect:"NoSchedule"},
+          {key:"fugue.io/dedicated",operator:"Equal",value:"edge",effect:"NoSchedule"}]
       end
     else . end
   ))}

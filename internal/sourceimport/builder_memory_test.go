@@ -187,11 +187,7 @@ func TestBuilderMemoryContainerContract(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	for _, image := range []string{"alpine:3.22", defaultKanikoImage} {
-		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
-			t.Fatalf("pull %s: %v %s", image, err, out)
-		}
-	}
+	pullMemoryFixtures(t, ctx, defaultKanikoImage)
 	t.Run("kaniko actual scratch build", func(t *testing.T) {
 		dir := t.TempDir()
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY payload /payload\n"), 0600))
@@ -287,17 +283,36 @@ exit "$code"
 	}
 }
 
+// The inner daemon runs offline. Keep the same tags in its saved archive
+// and in the production builder command, with pinned CI input manifests.
+func pullMemoryFixtures(t *testing.T, ctx context.Context, builder string) {
+	t.Helper()
+	for _, name := range []string{"alpine:3.22", builder} {
+		ref := name
+		switch name {
+		case "alpine:3.22":
+			ref = "mirror.gcr.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+		case "docker.io/library/docker:27-dind":
+			ref = "mirror.gcr.io/library/docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"
+		}
+		if out, err := exec.CommandContext(ctx, "docker", "pull", ref).CombinedOutput(); err != nil {
+			t.Fatalf("pull %s: %v %s", ref, err, out)
+		}
+		if ref != name {
+			if out, err := exec.CommandContext(ctx, "docker", "tag", ref, name).CombinedOutput(); err != nil {
+				t.Fatalf("tag %s: %v %s", name, err, out)
+			}
+		}
+	}
+}
+
 func TestBuilderMemoryNestedDockerContract(t *testing.T) {
 	if os.Getenv("FUGUE_TEST_BUILDER_MEMORY_CONTAINER") != "1" {
 		t.Skip("requires disposable Docker host")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	for _, image := range []string{"alpine:3.22", defaultBuildpacksImage} {
-		if out, err := exec.CommandContext(ctx, "docker", "pull", image).CombinedOutput(); err != nil {
-			t.Fatalf("pull: %v %s", err, out)
-		}
-	}
+	pullMemoryFixtures(t, ctx, defaultBuildpacksImage)
 	dir := t.TempDir()
 	archive := filepath.Join(dir, "fixture.tar")
 	if out, err := exec.CommandContext(ctx, "docker", "save", "-o", archive, "alpine:3.22").CombinedOutput(); err != nil {
