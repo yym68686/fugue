@@ -1562,21 +1562,32 @@ func (s *Service) validateManagedPostgresLocalPVExpansionCapacity(
 		if expansionBytes <= 0 {
 			continue
 		}
-		key := nodeName + "\x00" + vgName
-		requirement := requirements[key]
-		if requirement == nil {
-			requirement = &managedPostgresLocalPVCapacityRequirement{
-				NodeName: nodeName,
-				VGName:   vgName,
-			}
-			requirements[key] = requirement
+		if err := addPostgresLocalPVRequirement(requirements, nodeName, vgName, plan.Name, expansionBytes); err != nil {
+			return err
 		}
-		if requirement.ExpansionBytes > math.MaxInt64-expansionBytes {
-			return fmt.Errorf("LocalPV expansion byte requirement overflow for node %s volume group %s", nodeName, vgName)
-		}
-		requirement.ExpansionBytes += expansionBytes
-		requirement.PVCNames = append(requirement.PVCNames, plan.Name)
 	}
+	return s.checkPostgresLocalPVCapacity(requirements)
+}
+
+func addPostgresLocalPVRequirement(all map[string]*managedPostgresLocalPVCapacityRequirement, node, vg, name string, size int64) error {
+	if node == "" || vg == "" || size <= 0 {
+		return fmt.Errorf("missing LocalPV destination pool identity or size for %s", name)
+	}
+	key := node + "\x00" + vg
+	r := all[key]
+	if r == nil {
+		r = &managedPostgresLocalPVCapacityRequirement{NodeName: node, VGName: vg}
+		all[key] = r
+	}
+	if r.ExpansionBytes > math.MaxInt64-size {
+		return fmt.Errorf("LocalPV allocation byte requirement overflow for node %s volume group %s", node, vg)
+	}
+	r.ExpansionBytes += size
+	r.PVCNames = append(r.PVCNames, name)
+	return nil
+}
+
+func (s *Service) checkPostgresLocalPVCapacity(requirements map[string]*managedPostgresLocalPVCapacityRequirement) error {
 	if len(requirements) == 0 {
 		return nil
 	}
@@ -1585,14 +1596,17 @@ func (s *Service) validateManagedPostgresLocalPVExpansionCapacity(
 	}
 	inventories, err := s.Store.ListLocalPVInventories(model.LocalPVInventoryFilter{})
 	if err != nil {
-		return fmt.Errorf("list LocalPV inventory before postgres expansion: %w", err)
+		return fmt.Errorf("list LocalPV inventory before postgres allocation: %w", err)
 	}
-	now := time.Now().UTC()
+	return checkPostgresPoolHeadroom(requirements, inventories, time.Now().UTC())
+}
+
+func checkPostgresPoolHeadroom(requirements map[string]*managedPostgresLocalPVCapacityRequirement, inventories []model.LocalPVInventory, now time.Time) error {
 	for _, requirement := range requirements {
 		inventory, found := newestLocalPVInventoryForNodeAndVG(inventories, requirement.NodeName, requirement.VGName)
 		if !found {
 			return fmt.Errorf(
-				"no LocalPV inventory exists for node %s volume group %s; refusing postgres expansion for PVCs %s",
+				"no LocalPV inventory exists for node %s volume group %s; refusing postgres allocation for PVCs %s",
 				requirement.NodeName,
 				requirement.VGName,
 				strings.Join(requirement.PVCNames, ","),
@@ -1600,7 +1614,7 @@ func (s *Service) validateManagedPostgresLocalPVExpansionCapacity(
 		}
 		if !localpvsafety.IsFresh(inventory.ObservedAt, now, localpvsafety.DefaultInventoryTTL) {
 			return fmt.Errorf(
-				"LocalPV inventory for node %s volume group %s is stale (observed_at=%s ttl=%s); refusing postgres expansion",
+				"LocalPV inventory for node %s volume group %s is stale (observed_at=%s ttl=%s); refusing postgres allocation",
 				requirement.NodeName,
 				requirement.VGName,
 				inventory.ObservedAt.UTC().Format(time.RFC3339),
@@ -1621,7 +1635,7 @@ func (s *Service) validateManagedPostgresLocalPVExpansionCapacity(
 			inventory.PVFreeBytes > inventory.PVSizeBytes ||
 			inventory.PVFreeBytes < requiredTotal {
 			return fmt.Errorf(
-				"insufficient LocalPV capacity on node %s volume group %s for postgres expansion: free_bytes=%d expansion_bytes=%d required_reserve_bytes=%d pv_size_bytes=%d PVCs=%s",
+				"insufficient LocalPV capacity on node %s volume group %s for postgres allocation: free_bytes=%d expansion_bytes=%d required_reserve_bytes=%d pv_size_bytes=%d PVCs=%s",
 				requirement.NodeName,
 				requirement.VGName,
 				inventory.PVFreeBytes,

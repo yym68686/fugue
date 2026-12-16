@@ -36,29 +36,8 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 	}
 	name := st.TargetName + "-1"
 	claimPath := "/api/v1/namespaces/" + url.PathEscape(ns) + "/persistentvolumeclaims/" + url.PathEscape(name)
-	_, found, err := c.getRawObject(ctx, claimPath)
-	if err != nil {
-		return err
-	}
-	if !found {
-		if st.PrimaryPVCUID != "" || st.PrimaryPrepared {
-			return fmt.Errorf("recorded direct primary claim disappeared")
-		}
-		copyState := *st
-		copyState.SeedName = name
-		// No CNPG labels are attached until full physical verification. There
-		// is no Cluster to consume this claim while it is being populated.
-		if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ns)+"/persistentvolumeclaims", "application/json", coldSeedPVC(ns, &copyState), nil); err != nil {
-			return err
-		}
-	}
-	claim, err := coldPrimaryClaim(ctx, c, ns, st, "")
-	if err != nil {
-		return err
-	}
-	st.PrimaryPVCUID = objectStringField(normalizeKubeMap(claim["metadata"]), "uid")
 	wasPrepared := st.PrimaryPrepared
-	if err := saveColdState(ctx, c, ns, st, rv); err != nil {
+	if err := ensureColdPrimaryClaim(ctx, c, ns, st, rv); err != nil {
 		return err
 	}
 	if !st.PrimaryPrepared {
@@ -124,7 +103,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 	if err := coldPrimaryUnused(ctx, c, ns, name); err != nil {
 		return err
 	}
-	claim, err = coldPrimaryClaim(ctx, c, ns, st, "")
+	claim, err := coldPrimaryClaim(ctx, c, ns, st, "")
 	if err != nil {
 		return err
 	}
@@ -132,6 +111,34 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 		return err
 	}
 	return handoffColdPrimaryClaim(ctx, c, claimPath, claim, st)
+}
+
+// Both preallocation and the physical copy use the same claim and durable UID.
+func ensureColdPrimaryClaim(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, rv *string) error {
+	name := st.TargetName + "-1"
+	claimPath := "/api/v1/namespaces/" + url.PathEscape(ns) + "/persistentvolumeclaims/" + url.PathEscape(name)
+	_, found, err := c.getRawObject(ctx, claimPath)
+	if err != nil {
+		return err
+	}
+	if !found {
+		if st.PrimaryPVCUID != "" || st.PrimaryPrepared {
+			return fmt.Errorf("recorded direct primary claim disappeared")
+		}
+		copyState := *st
+		copyState.SeedName = name
+		// No CNPG labels are attached until full physical verification. There
+		// is no Cluster to consume this claim while it is being populated.
+		if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ns)+"/persistentvolumeclaims", "application/json", coldSeedPVC(ns, &copyState), nil); err != nil {
+			return err
+		}
+	}
+	claim, err := coldPrimaryClaim(ctx, c, ns, st, "")
+	if err != nil {
+		return err
+	}
+	st.PrimaryPVCUID = objectStringField(normalizeKubeMap(claim["metadata"]), "uid")
+	return saveColdState(ctx, c, ns, st, rv)
 }
 
 func coldPrimaryClaim(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, targetUID string) (map[string]any, error) {

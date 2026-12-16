@@ -42,13 +42,16 @@ func transferDatabaseApp(x store.ProjectTransferSnapshot, db model.BackingServic
 	return model.App{}, fmt.Errorf("no bound application for service %s", db.ID)
 }
 
-// Only a failed operation's empty plan may be replaced, under the original
-// ConfigMap resourceVersion. A copy receipt, claim or live target is never reused
-// across operations. The caller rechecks all destination names and source UIDs.
+// A new operation may never use an old physical receipt. A retained claim
+// also needs live proof of its identity and that no copy could have run.
 func replaceableTransferPlan(st *coldPostgresState, previous, next model.Operation, appID, serviceID, sourceUID, name string) bool {
-	if st.Phase != "planned" || !st.DirectBootstrap || st.OfflineSource || st.IntentHash == "" || st.IntentHash != previous.ID ||
+	planned := st.Phase == "planned" && st.FileDigest == "" && st.ControlDigest == "" && (st.PrimaryPVCUID == "" || st.SystemID != "")
+	// Legacy transfers requested storage after fencing. Their journal can
+	// hold source hashes even when the destination was never provisioned.
+	unallocated := st.Phase == "copying" && st.PrimaryPVCUID != "" && st.SystemID != "" && st.FileDigest != "" && st.ControlDigest != ""
+	if (!planned && !unallocated) || !st.DirectBootstrap || st.OfflineSource || st.IntentHash == "" || st.IntentHash != previous.ID ||
 		st.ServiceID != serviceID || st.AppID != appID || st.SourceUID != sourceUID || st.SourceName != name || st.TargetName != name ||
-		st.PrimaryPrepared || st.PrimaryPVCUID != "" || st.SeedUID != "" || st.TargetUID != "" || st.FileDigest != "" || st.ControlDigest != "" ||
+		st.PrimaryPrepared || st.SeedUID != "" || st.TargetUID != "" ||
 		st.StreamDigest != "" || st.SeedName != "" || len(st.RetainedAttempts) != 0 {
 		return false
 	}
@@ -84,12 +87,13 @@ func (s *Service) prepareTransferDatabase(ctx context.Context, c *kubeClient, op
 	if err != nil {
 		return nil, err
 	}
+	var retained *coldPostgresState
 	if st != nil && st.IntentHash != op.ID {
 		previous, err := s.Store.GetOperation(st.IntentHash)
 		if err != nil || !replaceableTransferPlan(st, previous, op, app.ID, db.ID, m.UID, name) || st.SystemID != "" && st.SystemID != source.Status.SystemID {
 			return nil, fmt.Errorf("another migration owns the retained destination")
 		}
-		st = nil // Keep rv: only this exact empty journal may be superseded.
+		retained, st = st, nil // Preserve the journal resourceVersion for CAS.
 	}
 	if st == nil {
 		if source.Status.SystemID == "" || m.Annotations[coldMigrationAnnotation] != "" {
@@ -102,7 +106,10 @@ func (s *Service) prepareTransferDatabase(ctx context.Context, c *kubeClient, op
 		} else if ok {
 			return nil, fmt.Errorf("destination database already exists")
 		}
-		paths := []string{"persistentvolumeclaims/" + url.PathEscape(name+"-1"), "services/" + url.PathEscape(name), "secrets/" + url.PathEscape(runtime.ManagedPostgresCredentialSecretName(db.ID, app.ID, pg))}
+		paths := []string{"services/" + url.PathEscape(name), "secrets/" + url.PathEscape(runtime.ManagedPostgresCredentialSecretName(db.ID, app.ID, pg))}
+		if retained == nil || retained.PrimaryPVCUID == "" {
+			paths = append(paths, "persistentvolumeclaims/"+url.PathEscape(name+"-1"))
+		}
 		for _, path := range paths {
 			if _, exists, err := c.getRawObject(ctx, "/api/v1/namespaces/"+url.PathEscape(dst)+"/"+path); err != nil {
 				return nil, err
@@ -135,6 +142,11 @@ func (s *Service) prepareTransferDatabase(ctx context.Context, c *kubeClient, op
 		// CNPG clears status.systemID when the instance is fenced. Persist
 		// its live identity before stopping, including across controller restarts.
 		st.SystemID = source.Status.SystemID
+		if retained != nil && retained.PrimaryPVCUID != "" {
+			if err := recoverTransferReservation(ctx, c, dst, retained, st); err != nil {
+				return nil, err
+			}
+		}
 		if err := saveColdState(ctx, c, dst, st, &rv); err != nil {
 			return nil, err
 		}

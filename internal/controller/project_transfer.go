@@ -72,6 +72,14 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 		databases = append(databases, move)
 	}
+	// A successful scheduler decision and a mounted, empty primary must
+	// precede the first source mutation, even for delayed-binding storage.
+	if len(databases) > 0 {
+		s.updateManagedPostgresTransitionProgress(op.ID, "Checking and reserving destination volumes before stopping source workloads")
+		if err := s.reserveTransferStorage(ctx, c, op, databases); err != nil {
+			return fmt.Errorf("prepare destination storage: %w", err)
+		}
+	}
 	if _, err := s.Store.LoadProjectTransfer(ctx, op); err != nil {
 		return err
 	}
