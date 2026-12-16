@@ -55,7 +55,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
                      caddyDigest="sha256:"+"d"*64, recordDigest="sha256:"+"e"*64, recordUID="record",
                      releaseDigest="release", releasePlanDigest="plan", process="process")
         config = dict(namespace="system", active=dict(generation=5, podUID="selected"), slot="b",
-                      old=dict(podUID="idle", controllerUID="controller"), front=dict(podUID="front"),
+                      old=dict(podUID="idle", controllerUID="controller", controller="worker"), front=dict(podUID="front"),
                       unselectedInstallation=proof)
         previous = dict(old=dict(podUID="earlier"), expiredInstallation={})
         state = dict(generation=5, updated_at="2025-06-01T00:00:00Z")
@@ -64,7 +64,10 @@ class IdleSlotPreparationTests(unittest.TestCase):
         binding = dict(candidate_worker_uid="selected", predecessor_worker_uid="retired",
                        expected=dict(generation=4), recipient=dict(pod_uid="front"))
         bindings = dict(schema="fugue.worker-fixed-bindings/v1", journals=[binding])
-        record = dict(metadata=dict(uid="record", namespace="system"), immutable=True, data={})
+        ds = dict(kind="DaemonSet", metadata=dict(name="worker"), spec=dict(template=dict(
+            spec=dict(containers=[dict(name="caddy", image="proxy@" + proof["caddyDigest"])]))))
+        record = dict(metadata=dict(uid="record", namespace="system"), immutable=True,
+                      data={"forward.json": json.dumps(dict(items=[ds]))})
         cluster = unittest.mock.Mock()
         cluster.get.return_value = record
         def verify():
@@ -87,6 +90,8 @@ class IdleSlotPreparationTests(unittest.TestCase):
                 with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
                     verify()
             self.assertEqual(check.call_count, 1)
+            with patch.dict(proof, caddyDigest="sha256:" + "f"*64), self.assertRaises(ValueError):
+                verify()
 
     def test_ingress_check_rejects_moved_predecessor_before_any_write(self):
         c = dict(node='target', nodeUID='original', group='pool', front=dict(podUID='front', source='source', imageDigest='digest'),

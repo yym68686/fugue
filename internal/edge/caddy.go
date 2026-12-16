@@ -299,7 +299,7 @@ func (s *Service) renderCaddyConfig(inputs caddyInputs) ([]byte, int, error) {
 	tlsMode := s.normalizedCaddyTLSMode()
 
 	hosts := inputs.hosts
-	responseHandlers := rejectedRouteProofResponseHandlers()
+	responseHandlers := append(rejectedRouteProofResponseHandlers(), successfulProofResponse(""))
 	if s.Config.CaddyHTTP3ExternalIngress {
 		// Caddy matches handle_response before removing hop headers (including
 		// Alt-Svc). Restore only the exact announcement authorized by the Worker
@@ -311,7 +311,7 @@ func (s *Service) renderCaddyConfig(inputs caddyInputs) ([]byte, int, error) {
 				map[string]any{"handler": "copy_response"},
 			}}},
 		}
-		responseHandlers = append([]any{discovery}, responseHandlers...)
+		responseHandlers = append([]any{successfulProofResponse(externalHTTP3Announcement), discovery}, responseHandlers...)
 	}
 	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, responseHandlers, s.localHTTP3AdvertisePort())
 	server := map[string]any{
@@ -427,7 +427,7 @@ func (s *Service) renderCaddyConfig(inputs caddyInputs) ([]byte, int, error) {
 			"listen": []string{addr}, "protocols": []string{"h3"},
 			"tls_connection_policies": server["tls_connection_policies"],
 			"automatic_https":         map[string]any{"disable_certificates": true, "disable_redirects": true},
-			"routes":                  caddyProxyRoutes(hosts, proxyDial, nil, ""), "logs": server["logs"],
+			"routes":                  caddyProxyRoutes(hosts, proxyDial, []any{successfulProofResponse("")}, ""), "logs": server["logs"],
 		}
 	}
 
@@ -553,6 +553,30 @@ func rejectedRouteProofResponseHandlers() []any {
 			map[string]any{"handle": []any{map[string]any{"handler": "copy_response"}}},
 		},
 	}}
+}
+
+// A request header alone must never suppress access logs. Only the Worker
+// can complete a HEAD proof and return the nonce, digest and no-store response.
+// All rejected probes and ordinary application responses keep their logs.
+func successfulProofResponse(announcement string) map[string]any {
+	headers := map[string][]string{
+		routeproof.DigestHeader: {"sha256:*"}, routeproof.NonceHeader: {}, "Cache-Control": {"no-store"},
+	}
+	copyHandlers := []any{map[string]any{"handler": "copy_response"}}
+	if announcement != "" {
+		headers["Alt-Svc"] = []string{announcement}
+		copyHandlers = append([]any{caddyAltSvcHeader(announcement)}, copyHandlers...)
+	}
+	return map[string]any{
+		"match": map[string]any{"status_code": []int{http.StatusNoContent}, "headers": headers},
+		"routes": []any{
+			map[string]any{
+				"match":  []any{map[string]any{"method": []string{http.MethodHead}, "header": map[string][]string{routeproof.RequestHeader: {"1"}}}},
+				"handle": []any{map[string]any{"handler": "vars", "log_skip": true}},
+			},
+			map[string]any{"handle": copyHandlers},
+		},
+	}
 }
 
 func caddySecretRedactionEncoder() map[string]any {

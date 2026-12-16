@@ -133,6 +133,9 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 		}
 		summary["origin_relay"] = relay
 	}
+	if observed.Rejection != nil {
+		summary["edge_capacity"] = observed.Rejection
+	}
 	if observed.OriginTransportErrorKind != "" {
 		summary["origin_transport_error_kind"] = observed.OriginTransportErrorKind
 	}

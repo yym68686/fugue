@@ -1,8 +1,6 @@
 package edge
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -45,11 +43,12 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	index := s.currentRouteIndex()
+	host := normalizeRouteHost(r.Host)
 	requested := r.Header.Values(routeproof.HostedDecisionHeader)
 	var scoped *edgeRouteIndex
 	var selected bool
 	if index != nil {
-		scoped, selected = index.hosted[normalizeRouteHost(r.Host)]
+		scoped, selected = index.hosted[host]
 	}
 	if selected || len(requested) > 0 {
 		if !selected || len(requested) != 1 || scoped == nil || scoped.bundleVersion != requested[0] || hasMode || !s.appTrafficProofApplied(index) {
@@ -59,11 +58,12 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only Host selects the route; client-provided internal forwarding headers
 	// cannot obtain a proof for a different TLS hostname.
-	route, ok, fallback, version, _ := index.routeForRequest(normalizeRouteHost(r.Host), r.URL.Path)
-	if !ok {
+	match, fallback, owner := index.match(host, r.URL.Path)
+	if match == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	route, version := match.route, owner.bundleVersion
 	excluded := s.routeExcluded(route)
 	stateMatches := !fallback && route.Status == model.EdgeRouteStatusActive && !excluded
 	if expectedState == routeproof.StateExcluded {
@@ -109,15 +109,14 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	digest, err := routeproof.Digest(route)
-	if err != nil {
+	if match.proofDigest == "" {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	if !retained && expectedState == "" && !selected && r.URL.Path == "/" {
 		s.advertiseHTTP3Proof(w.Header(), now, until)
 	}
-	w.Header().Set(routeproof.DigestHeader, digest)
+	w.Header().Set(routeproof.DigestHeader, match.proofDigest)
 	w.Header().Set(routeproof.NonceHeader, r.Header.Get(routeproof.NonceHeader))
 	w.Header().Set(routeproof.VersionHeader, version)
 	w.Header().Set(routeproof.ExpiryHeader, until.UTC().Format(time.RFC3339Nano))
@@ -128,14 +127,8 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(routeproof.EdgeHeader, s.Config.EdgeID)
 	w.Header().Set(routeproof.GroupHeader, s.Config.EdgeGroupID)
 	if !selected && !retained && expectedState == "" && s.appTrafficProofApplied(index) {
-		active := true
-		for _, upstream := range route.Upstreams {
-			if upstream.Status != "" && upstream.Status != model.EdgeRouteStatusActive {
-				active = false
-			}
-		}
-		if digest, err := routeproof.AppTrafficDigest(route); active && err == nil {
-			w.Header().Set(routeproof.AppTrafficHeader, digest)
+		if match.appDigest != "" {
+			w.Header().Set(routeproof.AppTrafficHeader, match.appDigest)
 			if cap := s.originDispatchCapability(r, route, now); cap != "" && s.routeIndex.Load() == index {
 				w.Header().Set(routeproof.OriginDispatchCapabilityHeader, cap)
 			}
@@ -151,17 +144,17 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set(routeproof.HostedDecisionHeader, scoped.bundleVersion)
 	} else if index.trafficRelease != nil {
-		raw, err := json.Marshal(index.trafficRelease)
-		if err != nil {
+		if index.trafficHeader == "" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set(routeproof.TrafficHeader, base64.RawURLEncoding.EncodeToString(raw))
+		w.Header().Set(routeproof.TrafficHeader, index.trafficHeader)
 	}
 	if expectedState != "" {
 		w.Header().Set(routeproof.StateHeader, expectedState)
 	}
 	w.Header().Del("Connection")
+	s.successfulProofs.Add(1)
 	w.WriteHeader(http.StatusNoContent)
 }
 

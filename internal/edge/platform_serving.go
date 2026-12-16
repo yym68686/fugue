@@ -604,29 +604,46 @@ func (s *Service) observePlatformServingRoutesObserved(ctx context.Context, bund
 	if policy == nil || platformconfig.ValidateReadinessProbePolicy(policy) != nil || len(bundle.Routes) > policy.MaxProbes {
 		return nil, errors.New("traffic route probes exceed signed bounds")
 	}
-	routes := []model.EdgeRouteBinding{}
-	for _, r := range bundle.Routes {
-		if model.EdgeRoutePolicyAllowsTraffic(r.RoutePolicy) {
-			routes = append(routes, r)
+	// A single observation has one target, trust root, publication and
+	// freshness interval. Do not share nonce evidence between observations.
+	type question struct{ host, path, state, digest string }
+	type task struct {
+		route    model.EdgeRouteBinding
+		question question
+	}
+	tasks := make([]task, 0, len(bundle.Routes))
+	seen := make(map[question]bool, len(bundle.Routes))
+	for i := range bundle.Routes {
+		r := &bundle.Routes[i]
+		if !model.EdgeRoutePolicyAllowsTraffic(r.RoutePolicy) {
+			continue
+		}
+		digest, err := routeproof.Digest(*r)
+		if err != nil {
+			return nil, err
+		}
+		q := question{r.Hostname, model.NormalizeAppRoutePathPrefix(r.PathPrefix), s.platformServingRouteProofState(*r), digest}
+		if !seen[q] {
+			seen[q] = true
+			tasks = append(tasks, task{*r, q})
 		}
 	}
-	if len(routes) == 0 {
+	if len(tasks) == 0 {
 		return nil, errors.New("traffic route probes empty")
 	}
-	proofs := make([]routeprobe.Proof, len(routes))
-	errs := make([]error, len(routes))
+	proofs := make([]routeprobe.Proof, len(tasks))
+	errs := make([]error, len(tasks))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for n := 0; n < min(policy.MaxConcurrency, len(routes)); n++ {
+	for n := 0; n < min(policy.MaxConcurrency, len(tasks)); n++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				p, e := probe(ctx, routes[i], time.Duration(policy.ProbeTimeoutSeconds)*time.Second)
+				p, e := probe(ctx, tasks[i].route, time.Duration(policy.ProbeTimeoutSeconds)*time.Second)
 				now := time.Now().UTC()
-				d, _ := routeproof.Digest(routes[i])
-				state := s.platformServingRouteProofState(routes[i])
-				if e == nil && (p.Digest != d || p.Version != bundle.Version || p.EdgeID != s.Config.EdgeID || p.GroupID != s.Config.EdgeGroupID || p.State != state || p.CheckedAt.IsZero() || p.CheckedAt.After(now) || !p.ValidUntil.After(now)) {
+				q := tasks[i].question
+				if e == nil && (p.Digest != q.digest || p.Version != bundle.Version || p.EdgeID != s.Config.EdgeID || p.GroupID != s.Config.EdgeGroupID || p.State != q.state || p.CheckedAt.IsZero() || p.CheckedAt.After(now) || !p.ValidUntil.After(now)) {
 					e = errors.New("traffic route proof mismatch")
 				}
 				if e == nil {
@@ -640,16 +657,17 @@ func (s *Service) observePlatformServingRoutesObserved(ctx context.Context, bund
 			}
 		}()
 	}
-	for i := range routes {
+	for i := range tasks {
 		jobs <- i
 	}
 	close(jobs)
 	wg.Wait()
 	if observation != nil {
-		observation.Total = len(routes)
+		observation.Total = len(tasks)
 		for i, err := range errs {
 			if err != nil {
-				observation.failure(routes[i].Hostname+"\x00"+model.NormalizeAppRoutePathPrefix(routes[i].PathPrefix), servingErrorClass(err))
+				q := tasks[i].question
+				observation.failure(q.host+"\x00"+q.path, servingErrorClass(err))
 			}
 		}
 	}

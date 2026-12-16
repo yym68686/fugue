@@ -55,12 +55,13 @@ def validate(c):
     if unprepared or expired or unselected:
         require(sum((unprepared, expired, unselected)) == 1, "conflicting installation history")
         proof = installation(c)
+        pinned_record = unselected or unprepared and "caddyDigest" in proof
         handoff.fields(proof, "component declarationDigest source imageDigest releasePlanDigest" +
                        (" journalDigest archiveUID resultUID releaseDigest caddyDigest" if expired else "") +
-                       (" process recordDigest recordUID releaseDigest caddyDigest" if unselected else ""))
-        if unselected:
+                       (" process recordDigest recordUID releaseDigest caddyDigest" if pinned_record else ""))
+        if pinned_record:
             require(all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("process", "recordDigest", "releaseDigest", "caddyDigest"))
-                    and handoff.matches(handoff.UID, proof["recordUID"]), "unselected installation requires exact release and process")
+                    and handoff.matches(handoff.UID, proof["recordUID"]), "installation requires exact release and process")
         if expired:
             require(all(handoff.matches(handoff.DIGEST, proof[k]) for k in ("journalDigest", "releaseDigest", "caddyDigest"))
                     and all(handoff.matches(handoff.UID, proof[k]) for k in ("archiveUID", "resultUID")),
@@ -516,7 +517,7 @@ def require_empty_tcp(raw, slot, *, unprepared=False):
     require(unprepared or listeners == set(ports), "missing fixed Worker listeners")
 
 
-def require_unprepared(c, pod, state, preparation, bindings):
+def require_unprepared(c, pod, state, preparation, bindings, cluster=None, tool=None):
     # A fixed candidate installed after the last activation never owned a
     # listener. A previous handoff's drain is not evidence about this Pod.
     proof = c["unpreparedInstallation"]
@@ -538,8 +539,12 @@ def require_unprepared(c, pod, state, preparation, bindings):
     edge = handoff.one([x for x in pod["spec"]["containers"] if x["name"] == "edge"], "idle edge")
     require([e.get("value") for e in edge["env"] if e["name"] == "FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION"] == ["true"],
             "listener preparation not mandatory")
-    for name in ("edge", "caddy"):
-        handoff.pin_image(pod, name, proof["source"], proof["imageDigest"])
+    if "caddyDigest" in proof:
+        require_unbound(c, pod, state, bindings, proof, proof["process"])
+        require_installation_record(c, proof, cluster, tool)
+    else:
+        for name in ("edge", "caddy"):
+            handoff.pin_image(pod, name, proof["source"], proof["imageDigest"])
 
 
 def expired_journal(c, state, preparation, cluster):
@@ -591,6 +596,10 @@ def require_unselected(c, pod, state, preparation, bindings, cluster, tool):
             proof["source"] != preparation["worker_source_commit"] and proof["imageDigest"] != preparation["worker_image_digest"],
             "preparation could belong to the installed Worker")
     require_unbound(c, pod, state, bindings, proof, proof["process"])
+    require_installation_record(c, proof, cluster, tool)
+
+
+def require_installation_record(c, proof, cluster, tool):
     record = cluster.get("configmap", "fugue-release-record-" + proof["component"] + "-" + proof["recordDigest"][7:23])
     meta = record["metadata"]
     require(meta["uid"] == proof["recordUID"] and meta["namespace"] == c["namespace"] and
@@ -600,6 +609,14 @@ def require_unselected(c, pod, state, preparation, bindings, cluster, tool):
     witness = {key: proof[key] for key in ("component", "source", "imageDigest", "releasePlanDigest", "releaseDigest", "recordDigest")}
     witness.update(controllerUID=c["old"]["controllerUID"], idleSlotDigest=handoff.sha(raw), data=record["data"])
     subprocess.run([str(tool), "verify-idle-installation"], input=front.canonical(witness), text=True, check=True, timeout=12)
+    # A separately pinned proxy is admissible only when it is also in the
+    # verified, immutable manifest of this exact Worker installation.
+    manifest = json.loads(record["data"]["forward.json"])
+    ds = handoff.one([r for r in manifest["items"] if r["kind"] == "DaemonSet"], "installed Worker")
+    containers = ds["spec"]["template"]["spec"]["containers"]
+    proxy = handoff.one([r for r in containers if r["name"] == "caddy"], "installed proxy")
+    require(ds["metadata"]["name"] == c["old"]["controller"] and
+            proxy["image"].endswith("@" + proof["caddyDigest"]), "proxy differs from verified release")
 
 
 def require_unbound(c, pod, state, bindings, proof, process):
@@ -627,7 +644,7 @@ def verify_idle(c, pod, tool, state=None, cluster=None):
         require(observation("") == state, "idle Worker sees a different activation")
         preparation, bindings = observation(".prepared"), observation(".worker-bindings")
         if unprepared:
-            require_unprepared(c, pod, state, preparation, bindings)
+            require_unprepared(c, pod, state, preparation, bindings, cluster, tool)
         elif "unselectedInstallation" in c:
             require_unselected(c, pod, state, preparation, bindings, cluster, tool)
         else:

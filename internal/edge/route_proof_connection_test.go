@@ -45,7 +45,7 @@ func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
 			proxies++
 			responses := handler["handle_response"].([]any)
 			response := responses[0].(map[string]any)
-			testkit.Require(t, !(len(responses) != 1 || !reflect.DeepEqual(response["match"], map[string]any{"status_code": []any{float64(400), float64(404), float64(503)}})), "drain affects successful proofs or unrelated statuses", response)
+			testkit.Require(t, !(len(responses) != 2 || !reflect.DeepEqual(response["match"], map[string]any{"status_code": []any{float64(400), float64(404), float64(503)}})), "drain affects successful proofs or unrelated statuses", response)
 			rejectionRoutes := response["routes"].([]any)
 			drain, fallback := rejectionRoutes[0].(map[string]any), rejectionRoutes[1].(map[string]any)
 			testkit.Require(t, !(len(rejectionRoutes) != 2 || !reflect.DeepEqual(drain["match"], []any{map[string]any{"header": map[string]any{routeproof.RequestHeader: []any{"1"}}}}) ||
@@ -110,9 +110,10 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 			previousCertificate, currentCertificate := previousServer.Certificate(), currentServer.Certificate()
 			// Exercise the exact production TLS terminator too when requested;
 			// a hop-by-hop Connection header alone cannot cross a reverse proxy.
+			var access string
 			if binary := os.Getenv("FUGUE_TEST_CADDY_BINARY"); binary != "" {
-				previousAddress, previousCertificate = routeProofAffinityCaddy(t, binary, previousServer, bundle, h2)
-				currentAddress, currentCertificate = routeProofAffinityCaddy(t, binary, currentServer, next, h2)
+				previousAddress, previousCertificate, access = routeProofAffinityCaddy(t, binary, previousServer, bundle, h2)
+				currentAddress, currentCertificate, _ = routeProofAffinityCaddy(t, binary, currentServer, next, h2)
 			}
 			var target atomic.Value
 			target.Store(previousAddress)
@@ -184,6 +185,36 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 			old.recordSyncSuccessWithPublication(bundle, "", time.Now(), false, routePublicationMetadata{Candidate: true})
 			probe(http.StatusServiceUnavailable, "")
 			probe(http.StatusNoContent, "current")
+			if access != "" {
+				raw, err := os.ReadFile(access)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var failedProbe, ordinary bool
+				for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					var row struct {
+						Request struct{ Method string }
+						Status  int
+					}
+					if err := json.Unmarshal([]byte(line), &row); err != nil {
+						t.Fatal(err, line)
+					}
+					if row.Request.Method == "HEAD" {
+						if row.Status == 204 {
+							t.Fatal("successful proof produced an access event")
+						}
+						if row.Status == 503 {
+							failedProbe = true
+						}
+					}
+					if row.Request.Method == "GET" && row.Status == 404 {
+						ordinary = true
+					}
+				}
+				if !failedProbe || !ordinary {
+					t.Fatal("missing failure or application logs", string(raw))
+				}
+			}
 			if connects.Load() != 2 {
 				t.Fatal("rejected probe did not reconnect to current backend", connects.Load())
 			}
@@ -196,7 +227,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 	}
 }
 
-func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Server, bundle model.EdgeRouteBundle, h2 bool) (string, *x509.Certificate) {
+func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Server, bundle model.EdgeRouteBundle, h2 bool) (string, *x509.Certificate, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	mustNoErr(t, err)
@@ -233,7 +264,8 @@ func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Ser
 	directory := t.TempDir()
 	document["storage"] = map[string]any{"module": "file_system", "root": filepath.Join(directory, "storage")}
 	document["admin"] = map[string]any{"disabled": true, "config": map[string]any{"persist": false}}
-	document["logging"] = map[string]any{"logs": map[string]any{"default": map[string]any{"writer": map[string]any{"output": "discard"}}, "fugue_edge_access": map[string]any{"writer": map[string]any{"output": "discard"}, "include": []string{"http.log.access.fugue_edge_access"}}}}
+	access := filepath.Join(directory, "access.log")
+	document["logging"] = map[string]any{"logs": map[string]any{"default": map[string]any{"writer": map[string]any{"output": "discard"}}, "fugue_edge_access": map[string]any{"writer": map[string]any{"output": "file", "filename": access}, "encoder": caddySecretRedactionEncoder(), "include": []string{"http.log.access.fugue_edge_access"}}}}
 	raw, _ = json.Marshal(document)
 	path := filepath.Join(directory, "config.json")
 	mustNoErr(t, os.WriteFile(path, raw, 0600))
@@ -267,5 +299,5 @@ func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Ser
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return address, leaf
+	return address, leaf, access
 }

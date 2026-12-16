@@ -642,7 +642,7 @@ func TestEdgeFlowSampledBurstAndRecovery(t *testing.T) {
 		t.Fatal("node capacity did not bound the burst or signal pressure")
 	}
 	c.nextSample = time.Time{}
-	if f, err := c.acquireRequest(t.Context(), "two", q); err != errEdgeBusy || f != nil {
+	if f, err := c.acquireRequest(t.Context(), "two", q); !errors.Is(err, errEdgeBusy) || f != nil {
 		t.Fatal("unchanged memory sample multiplied the budget")
 	}
 	r.containerLimit, r.containerUsed = 128*mib, 100*mib

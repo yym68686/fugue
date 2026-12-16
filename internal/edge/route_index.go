@@ -1,10 +1,13 @@
 package edge
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/routeproof"
 	"fugue/internal/trafficbinding"
 )
 
@@ -12,6 +15,7 @@ import (
 // index and atomically replace the previous snapshot, so proxy requests never
 // contend with bundle lifecycle or telemetry updates.
 type edgeRouteIndex struct {
+	trafficHeader  string
 	trafficRelease *model.TrafficReleaseBinding
 	bundleVersion  string
 	validUntil     time.Time
@@ -23,8 +27,9 @@ type edgeRouteIndex struct {
 }
 
 type edgeIndexedRoute struct {
-	route      model.EdgeRouteBinding
-	pathPrefix string
+	route                  model.EdgeRouteBinding
+	pathPrefix             string
+	proofDigest, appDigest string
 }
 
 func buildEdgeRouteIndex(bundle model.EdgeRouteBundle, edgeGroupID string, publication routePublicationMetadata) *edgeRouteIndex {
@@ -37,6 +42,11 @@ func buildEdgeRouteIndex(bundle model.EdgeRouteBundle, edgeGroupID string, publi
 		byHost:         make(map[string][]edgeIndexedRoute),
 		tlsAllowlist:   append([]model.EdgeTLSAllowlistEntry(nil), bundle.TLSAllowlist...),
 	}
+	if index.trafficRelease != nil {
+		if raw, err := json.Marshal(index.trafficRelease); err == nil {
+			index.trafficHeader = base64.RawURLEncoding.EncodeToString(raw)
+		}
+	}
 	for _, route := range bundle.Routes {
 		if !model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) {
 			continue
@@ -45,7 +55,18 @@ func buildEdgeRouteIndex(bundle model.EdgeRouteBundle, edgeGroupID string, publi
 		if host == "" {
 			continue
 		}
+		// Only immutable facts are shared. An empty digest fails closed in the
+		// proof handler. Expiry, activation, exclusion and origin grants remain live.
+		proof, _ := routeproof.Digest(route)
+		app, _ := routeproof.AppTrafficDigest(route)
+		for _, upstream := range route.Upstreams {
+			if upstream.Status != "" && upstream.Status != model.EdgeRouteStatusActive {
+				app = ""
+				break
+			}
+		}
 		index.byHost[host] = append(index.byHost[host], edgeIndexedRoute{
+			proofDigest: proof, appDigest: app,
 			route:      route,
 			pathPrefix: model.NormalizeAppRoutePathPrefix(route.PathPrefix),
 		})
@@ -91,65 +112,51 @@ func (index *edgeRouteIndex) routeForHost(host string) (model.EdgeRouteBinding, 
 }
 
 func (index *edgeRouteIndex) routeForRequest(host, requestPath string) (model.EdgeRouteBinding, bool, bool, string, routePublicationMetadata) {
-	if index == nil || (index.trafficRelease != nil && index.trafficRelease.EvidenceExpiresUnixUS != 0 && trafficbinding.EvidenceExpired(index.trafficRelease, time.Now())) {
+	match, fallback, owner := index.match(normalizeRouteHost(host), requestPath)
+	if owner == nil {
 		return model.EdgeRouteBinding{}, false, false, "", routePublicationMetadata{}
 	}
-	if scoped, selected := index.hosted[normalizeRouteHost(host)]; selected {
+	if match == nil {
+		return model.EdgeRouteBinding{}, false, false, owner.bundleVersion, owner.publication
+	}
+	return match.route, true, fallback, owner.bundleVersion, owner.publication
+}
+
+// match returns the selected immutable binding and the index that owns it.
+// Prefer the longest prefix, then local active, remote active, then inactive.
+// On equal priority keep the first binding in publication order.
+func (index *edgeRouteIndex) match(host, requestPath string) (*edgeIndexedRoute, bool, *edgeRouteIndex) {
+	if index == nil || (index.trafficRelease != nil && index.trafficRelease.EvidenceExpiresUnixUS != 0 && trafficbinding.EvidenceExpired(index.trafficRelease, time.Now())) {
+		return nil, false, nil
+	}
+	if scoped, selected := index.hosted[host]; selected {
 		if scoped == nil || !scoped.validUntil.After(time.Now()) {
-			return model.EdgeRouteBinding{}, false, false, "", routePublicationMetadata{}
+			return nil, false, nil
 		}
-		return scoped.routeForRequest(host, requestPath)
+		return scoped.match(host, requestPath)
 	}
 	requestPath = model.NormalizeAppRoutePathPrefix(requestPath)
-	routes := index.byHost[normalizeRouteHost(host)]
-	bestPrefixLen := -1
-	var currentActive model.EdgeRouteBinding
-	var fallbackActive model.EdgeRouteBinding
-	var inactive model.EdgeRouteBinding
-	inactiveFallbackHit := false
-	for _, indexed := range routes {
-		if !routePathPrefixMatchesNormalized(indexed.pathPrefix, requestPath) {
+	routes := index.byHost[host]
+	var best *edgeIndexedRoute
+	var preferred, active bool
+	for i := range routes {
+		item := &routes[i]
+		if best != nil && len(item.pathPrefix) < len(best.pathPrefix) {
 			continue
 		}
-		prefixLen := len(indexed.pathPrefix)
-		if prefixLen > bestPrefixLen {
-			bestPrefixLen = prefixLen
-			currentActive = model.EdgeRouteBinding{}
-			fallbackActive = model.EdgeRouteBinding{}
-			inactive = model.EdgeRouteBinding{}
-			inactiveFallbackHit = false
-		}
-		if prefixLen < bestPrefixLen {
+		if !routePathPrefixMatchesNormalized(item.pathPrefix, requestPath) {
 			continue
 		}
-
-		route := indexed.route
-		currentEdgeGroup := routeMatchesCurrentEdgeGroup(route, index.edgeGroupID)
-		active := strings.EqualFold(strings.TrimSpace(route.Status), model.EdgeRouteStatusActive)
-		switch {
-		case currentEdgeGroup && active:
-			if currentActive.Hostname == "" {
-				currentActive = route
+		isActive := strings.EqualFold(strings.TrimSpace(item.route.Status), model.EdgeRouteStatusActive)
+		local := isActive && routeMatchesCurrentEdgeGroup(item.route, index.edgeGroupID)
+		if best != nil && len(item.pathPrefix) == len(best.pathPrefix) {
+			if preferred || !isActive || (active && !local) {
+				continue
 			}
-		case active:
-			if fallbackActive.Hostname == "" {
-				fallbackActive = route
-			}
-		case inactive.Hostname == "":
-			inactive = route
-			inactiveFallbackHit = true
 		}
+		best, preferred, active = item, local, isActive
 	}
-	if currentActive.Hostname != "" {
-		return currentActive, true, false, index.bundleVersion, index.publication
-	}
-	if fallbackActive.Hostname != "" {
-		return fallbackActive, true, true, index.bundleVersion, index.publication
-	}
-	if inactive.Hostname != "" {
-		return inactive, true, inactiveFallbackHit, index.bundleVersion, index.publication
-	}
-	return model.EdgeRouteBinding{}, false, false, index.bundleVersion, index.publication
+	return best, best != nil && !preferred, index
 }
 
 func routePathPrefixMatchesNormalized(prefix, requestPath string) bool {

@@ -444,6 +444,9 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.flows.observeProtocol(r.Proto)
 	f, err := g.flows.acquireRequest(r.Context(), name, requestFlow(r))
 	if err != nil {
+		if rejection, ok := err.(*flowRejection); ok {
+			writeEdgeStructuredLog(log.Writer(), map[string]any{"event_type": "edge_http3_rejection", "edge_capacity": rejection})
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -453,13 +456,15 @@ func (g *http3Ingress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = &edgeProxyObservedRequestBody{ReadCloser: r.Body, flow: f}
+		f.trackUpload(r)
 	}
 	writer := newEdgeProxyObservationResponseWriter(w, start, nil)
 	writer.flow = f
 	proxy := httputil.ReverseProxy{
-		BufferPool: proxyBuffers,
+		BufferPool: f.responseBuffers(edgeRequestWantsSSE(r)),
 		Transport:  g.transport(name, addr, p),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.GetBody = nil
 			pr.Out.URL.Scheme = "https"
 			pr.Out.URL.Host = name
 			pr.Out.Host = pr.In.Host

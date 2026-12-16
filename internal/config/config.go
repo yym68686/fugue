@@ -306,6 +306,7 @@ type EdgeConfig struct {
 	CacheArchiveLimit               int
 	AssetCachePath                  string
 	AssetCacheMaxBytes              int
+	TransferObservationPath         string
 	RequestBodyBufferPath           string
 	RequestBodyBufferMaxBytes       int
 	RequestBodyBufferMaxBudgetRatio float64
@@ -731,6 +732,7 @@ func EdgeFromEnv() EdgeConfig {
 		CacheArchiveLimit:         getenvInt("FUGUE_EDGE_CACHE_ARCHIVE_LIMIT", 5),
 		AssetCachePath:            getenv("FUGUE_EDGE_ASSET_CACHE_PATH", "/var/lib/fugue/edge/http-cache"),
 		AssetCacheMaxBytes:        getenvInt("FUGUE_EDGE_ASSET_CACHE_MAX_BYTES", 32*1024*1024),
+		TransferObservationPath:   getenv("FUGUE_EDGE_TRANSFER_OBSERVATION_PATH", ""),
 		RequestBodyBufferPath:     getenv("FUGUE_EDGE_REQUEST_BODY_BUFFER_PATH", "/var/lib/fugue/edge/request-body-buffer"),
 		RequestBodyBufferMaxBytes: getenvInt("FUGUE_EDGE_REQUEST_BODY_BUFFER_MAX_BYTES", 16*1024*1024),
 		RequestBodyBufferMaxBudgetRatio: getenvFloat(

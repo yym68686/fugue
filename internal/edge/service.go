@@ -149,6 +149,7 @@ type Service struct {
 	snapshot                 Status
 	bundle                   *model.EdgeRouteBundle
 	routeIndex               atomic.Pointer[edgeRouteIndex]
+	successfulProofs         atomic.Uint64
 	hostedRoutes             map[string]edgeHostedRoute // mutated only under mu
 	hostedAfter              string
 	routeHealthMode          edgeRouteHealthMode
@@ -274,6 +275,7 @@ type cacheFile struct {
 }
 
 type telemetry struct {
+	proxyObservations           uint64
 	BundleSyncSuccess           uint64
 	BundleSyncNotModified       uint64
 	BundleSyncError             uint64
@@ -434,6 +436,7 @@ type edgeProxyObservation struct {
 	ProxyProtocol           string
 	DispatchWait            time.Duration
 	FlowRejected            bool
+	Rejection               *flowRejection
 	MaxResponseWrite        time.Duration
 	SlowWrites              int64
 	ClientIP                string
@@ -673,6 +676,7 @@ func newServiceWithEdgeSources(cfg config.EdgeConfig, routeBundleSource RouteBun
 			CachePath:   strings.TrimSpace(cfg.CachePath),
 		},
 	}
+	service.flows.transferPath, service.flows.node = cfg.TransferObservationPath, cfg.EdgeID
 	service.snapshot.CaddyEnabled = cfg.CaddyEnabled
 	service.snapshot.CaddyListenAddr = strings.TrimSpace(cfg.CaddyListenAddr)
 	service.snapshot.CaddyTLSMode = strings.TrimSpace(cfg.CaddyTLSMode)
@@ -1499,6 +1503,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	queueStart := time.Now()
 	shape := requestFlow(r)
+	shape.originKey = edgeOriginTransportKeyForRoute(selectedRoute, observed.ReleaseID)
 	if policy, ok := model.MatchEdgeRequestBodyPolicy(selectedRoute.RequestBodyPolicies, r.Method, r.URL.Path); ok {
 		shape.wait = min(shape.wait, time.Duration(policy.TimeoutSeconds)*time.Second/4)
 	}
@@ -1512,6 +1517,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		observed.FlowRejected = true
+		errors.As(err, &observed.Rejection)
 		observed.StatusCode = http.StatusServiceUnavailable
 		w.Header().Set("Retry-After", "1")
 		w.Header().Set("Cache-Control", "no-store")
@@ -1577,10 +1583,15 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if bufferedBody && r.Body != nil {
 		defer r.Body.Close()
 	}
+	flow.trackUpload(r)
 	if s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, host, &observed) {
 		return
 	}
 	proxy := s.newEdgeReverseProxy(host, target, selectedRoute, &observed, peerFallbackAllowed, &cacheDecision)
+	if transport, ok := proxy.Transport.(*edgeProxyTransport); ok {
+		transport.flow = flow
+	}
+	proxy.BufferPool = flow.responseBuffers(observed.SSE)
 	proxy.ServeHTTP(observedWriter, r)
 	if observed.ClientCanceled {
 		if observed.StatusCode == 0 {
@@ -1776,6 +1787,7 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 	return &httputil.ReverseProxy{
 		BufferPool: proxyBuffers,
 		Rewrite: func(req *httputil.ProxyRequest) {
+			req.Out.GetBody = nil
 			req.SetURL(target)
 			setEdgeXForwarded(req)
 			req.Out.Header.Del(edgeClientRemoteAddrHeader)
@@ -1982,6 +1994,12 @@ func (s *Service) bufferRequestBodyForOrigin(w http.ResponseWriter, r *http.Requ
 	if r.ContentLength > 0 {
 		reservationBytes = r.ContentLength
 	}
+	if s.flows.diskCongested() {
+		observed.RequestBodyBufferReason = string(flowDisk)
+		manager.recordStreamFallback(observed.RequestBodyBufferReason)
+		streamUnconsumedRequestBody(r, observed, maxBytes)
+		return false, 0
+	}
 	reservation, err := manager.reserve(reservationBytes)
 	if err != nil {
 		observed.captureBodyBufferError(err, "reservation_failed")
@@ -2108,6 +2126,7 @@ func (s *Service) bufferRequestBodyForOrigin(w http.ResponseWriter, r *http.Requ
 	}
 	r.Body = &edgeBufferedRequestBody{
 		file:        file,
+		remaining:   written,
 		path:        path,
 		reservation: reservation,
 	}
@@ -2359,6 +2378,8 @@ func (b *edgeProxyObservedRequestBody) Close() error {
 
 type edgeBufferedRequestBody struct {
 	file        *os.File
+	remaining   int64
+	eof         bool
 	path        string
 	reservation *edgeRequestBodyBufferReservation
 	once        sync.Once
@@ -2417,10 +2438,18 @@ func (w *edgeRequestBodyBufferWriter) Write(data []byte) (int, error) {
 }
 
 func (b *edgeBufferedRequestBody) Read(data []byte) (int, error) {
-	if b == nil || b.file == nil {
+	if b == nil || b.file == nil || b.eof {
 		return 0, io.EOF
 	}
-	return b.file.Read(data)
+	n, err := b.file.Read(data)
+	// The spool is sealed at exactly Content-Length. net/http may perform
+	// a final length check after the file has already been unlinked.
+	b.remaining -= int64(n)
+	if err == io.EOF || (err == nil && b.remaining == 0) {
+		b.eof = true
+		_ = b.Close()
+	}
+	return n, err
 }
 
 func (b *edgeBufferedRequestBody) Close() error {
@@ -2736,6 +2765,7 @@ func normalizeEdgeClientScopeValue(value string) string {
 }
 
 type edgeProxyTransport struct {
+	flow        *edgeFlow
 	base        http.RoundTripper
 	observation *edgeProxyObservation
 	service     *Service
@@ -3070,6 +3100,13 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	if err == nil {
 		resp, err = t.base.RoundTrip(req)
+		if req.Context().Err() == nil {
+			if resp != nil {
+				t.flow.recordOrigin(resp.StatusCode, false)
+			} else if err != nil {
+				t.flow.recordOrigin(0, true)
+			}
+		}
 	}
 	recordEdgeOriginBindingError(err)
 	if t.observation != nil {
@@ -3196,6 +3233,7 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "fugue_edge_origin_dns_tcp_answers_total %d\n", edgeOriginDNSTCPAnswers.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_direct_dials_total %d\n", edgeOriginDirectDials.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_direct_probes_total %d\n", edgeOriginDirectProbes.Load())
+	fmt.Fprintf(w, "fugue_edge_route_proofs_succeeded_total %d\n", s.successfulProofs.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_direct_probe_failures_total %d\n", edgeOriginDirectProbeFailures.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"expired\"} %d\n", edgeOriginDirectExpired.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"invalid\"} %d\n", edgeOriginDirectInvalid.Load())
@@ -3577,7 +3615,7 @@ func (s *Service) HeartbeatOnce(ctx context.Context) error {
 	s.commitHeartbeatPerformanceBaseline(performanceMetrics)
 	if s.Logger != nil {
 		status := s.Status()
-		s.Logger.Printf("edge heartbeat success; edge_id=%s edge_group_id=%s status=%s route_bundle=%s caddy_routes=%d", strings.TrimSpace(s.Config.EdgeID), strings.TrimSpace(s.Config.EdgeGroupID), edgeHealthStatus(status), status.BundleVersion, s.metricSnapshot().Metrics.CaddyRouteCount)
+		s.Logger.Printf("edge heartbeat success; edge_id=%s edge_group_id=%s status=%s route_bundle=%s caddy_routes=%d", strings.TrimSpace(s.Config.EdgeID), strings.TrimSpace(s.Config.EdgeGroupID), edgeHealthStatus(status), status.BundleVersion, performanceMetrics.CaddyRouteCount)
 	}
 	return nil
 }
@@ -3592,7 +3630,7 @@ func (s *Service) newHeartbeatRequest(ctx context.Context) (*http.Request, telem
 	query.Set("token", strings.TrimSpace(s.Config.EdgeToken))
 	base.RawQuery = query.Encode()
 
-	snapshot := s.metricSnapshot()
+	snapshot := s.heartbeatSnapshot()
 	performanceSamples := s.edgePerformanceSamplesForHeartbeat(snapshot)
 	status := snapshot.Status
 	cacheStatus := "missing"
@@ -3682,19 +3720,21 @@ func (s *Service) commitHeartbeatPerformanceBaseline(metrics telemetry) {
 func (s *Service) edgePerformanceSamplesForHeartbeat(snapshot metricSnapshot) []model.EdgePerformanceSample {
 	now := time.Now().UTC()
 	s.mu.Lock()
-	baseline := cloneTelemetryForEdgePerformanceHeartbeat(s.performanceBaseline)
+	// The committed snapshot already owns cloned maps. A successful heartbeat
+	// replaces the whole snapshot without ever modifying its counters.
+	baseline := s.performanceBaseline
 	bundle := s.bundle
 	edgeID := strings.TrimSpace(s.Config.EdgeID)
 	edgeGroupID := strings.TrimSpace(s.Config.EdgeGroupID)
 	s.mu.Unlock()
 
-	if bundle == nil {
+	if bundle == nil || snapshot.Metrics.proxyObservations == baseline.proxyObservations {
 		return nil
 	}
 
-	routesByKey := make(map[routeMetricKey]model.EdgeRouteBinding, len(bundle.Routes))
-	fallbackRoutesByKey := make(map[routeMetricKey]model.EdgeRouteBinding, len(bundle.Routes))
-	for _, route := range bundle.Routes {
+	routesByKey := make(map[routeMetricKey]*model.EdgeRouteBinding, len(bundle.Routes))
+	for i := range bundle.Routes {
+		route := &bundle.Routes[i]
 		key := routeMetricKey{
 			Hostname:   normalizeRouteHost(route.Hostname),
 			PathPrefix: model.NormalizeAppRoutePathPrefix(route.PathPrefix),
@@ -3704,16 +3744,9 @@ func (s *Service) edgePerformanceSamplesForHeartbeat(snapshot metricSnapshot) []
 		if key.Hostname == "" {
 			continue
 		}
-		if strings.TrimSpace(route.EdgeGroupID) == edgeGroupID || strings.TrimSpace(route.FallbackEdgeGroupID) == edgeGroupID {
-			routesByKey[key] = route
-			continue
-		}
-		if _, ok := fallbackRoutesByKey[key]; !ok {
-			fallbackRoutesByKey[key] = route
-		}
-	}
-	for key, route := range fallbackRoutesByKey {
-		if _, ok := routesByKey[key]; !ok {
+		// First remote fallback wins unless a local route exists. The last
+		// local route wins, matching request attribution before this reduction.
+		if routesByKey[key] == nil || strings.TrimSpace(route.EdgeGroupID) == edgeGroupID || strings.TrimSpace(route.FallbackEdgeGroupID) == edgeGroupID {
 			routesByKey[key] = route
 		}
 	}
@@ -3740,7 +3773,7 @@ type edgePerformanceSaturationSnapshot struct {
 	MemoryAllocBytes  int64
 }
 
-func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[routeMetricKey]model.EdgeRouteBinding, edgeID, edgeGroupID string, sampledAt time.Time, saturation edgePerformanceSaturationSnapshot) []model.EdgePerformanceSample {
+func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[routeMetricKey]*model.EdgeRouteBinding, edgeID, edgeGroupID string, sampledAt time.Time, saturation edgePerformanceSaturationSnapshot) []model.EdgePerformanceSample {
 	keys := sortedRouteMetricKeys(current.RouteRequests)
 	if len(keys) == 0 {
 		return nil
@@ -3810,7 +3843,10 @@ func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[ro
 
 		cacheHitCount, cacheObservationCount, dominantCacheStatus := edgePerformanceCacheSummary(current.RouteCacheStatus, baseline.RouteCacheStatus, key)
 		errorCount, dominantStatusCode := edgePerformanceStatusSummary(current.RouteStatuses, baseline.RouteStatuses, current.RouteUpstreamErrors, baseline.RouteUpstreamErrors, key)
-		route := routesByKey[routeMetricIdentityKey(key)]
+		var route model.EdgeRouteBinding
+		if ref := routesByKey[routeMetricIdentityKey(key)]; ref != nil {
+			route = *ref
+		}
 		runtimeRegion := firstNonEmpty(edgeGroupRegion(firstNonEmpty(route.RuntimeEdgeGroupID, route.RuntimeEdgeGroup)), edgeGroupRegion(strings.TrimSpace(route.EdgeGroupID)))
 		trafficClass := edgePerformanceTrafficClass(key, route, uploadRequestCount, bodyReadCount, bodyRequestBytes, cacheObservationCount, streamingRequestCount, webSocketRequestCount, sseRequestCount)
 		sample := model.EdgePerformanceSample{
@@ -3917,58 +3953,6 @@ func edgePerformanceRouteResultCount(current, baseline map[routeResultMetricKey]
 		return int(^uint(0) >> 1)
 	}
 	return int(count)
-}
-
-func cloneTelemetryForEdgePerformanceHeartbeat(in telemetry) telemetry {
-	out := in
-	out.RouteRequests = cloneRouteCounterMap(in.RouteRequests)
-	out.RouteStatuses = cloneRouteStatusCounterMap(in.RouteStatuses)
-	out.RouteUpstreamErrors = cloneRouteCounterMap(in.RouteUpstreamErrors)
-	out.RouteFallbackHits = cloneRouteCounterMap(in.RouteFallbackHits)
-	out.RouteWebSocketResults = cloneRouteResultCounterMap(in.RouteWebSocketResults)
-	out.RouteSSEResults = cloneRouteResultCounterMap(in.RouteSSEResults)
-	out.RouteStreamingResults = cloneRouteResultCounterMap(in.RouteStreamingResults)
-	out.RouteUploadRequests = cloneRouteCounterMap(in.RouteUploadRequests)
-	out.RouteDurationCount = cloneRouteCounterMap(in.RouteDurationCount)
-	out.RouteDurationSum = cloneRouteFloatMap(in.RouteDurationSum)
-	out.RouteLatencyCount = cloneRouteCounterMap(in.RouteLatencyCount)
-	out.RouteLatencySum = cloneRouteFloatMap(in.RouteLatencySum)
-	out.RouteTTFBCount = cloneRouteCounterMap(in.RouteTTFBCount)
-	out.RouteTTFBSum = cloneRouteFloatMap(in.RouteTTFBSum)
-	out.RouteCacheLookupCount = cloneRouteCounterMap(in.RouteCacheLookupCount)
-	out.RouteCacheLookupSum = cloneRouteFloatMap(in.RouteCacheLookupSum)
-	out.RouteOriginConnCount = cloneRouteCounterMap(in.RouteOriginConnCount)
-	out.RouteOriginConnSum = cloneRouteFloatMap(in.RouteOriginConnSum)
-	out.RouteOriginDNSCount = cloneRouteCounterMap(in.RouteOriginDNSCount)
-	out.RouteOriginDNSSum = cloneRouteFloatMap(in.RouteOriginDNSSum)
-	out.RouteOriginTTFBCount = cloneRouteCounterMap(in.RouteOriginTTFBCount)
-	out.RouteOriginTTFBSum = cloneRouteFloatMap(in.RouteOriginTTFBSum)
-	out.RouteOriginTotalCount = cloneRouteCounterMap(in.RouteOriginTotalCount)
-	out.RouteOriginTotalSum = cloneRouteFloatMap(in.RouteOriginTotalSum)
-	out.RouteOriginWriteCount = cloneRouteCounterMap(in.RouteOriginWriteCount)
-	out.RouteOriginWriteSum = cloneRouteFloatMap(in.RouteOriginWriteSum)
-	out.RouteOriginWaitCount = cloneRouteCounterMap(in.RouteOriginWaitCount)
-	out.RouteOriginWaitSum = cloneRouteFloatMap(in.RouteOriginWaitSum)
-	out.RouteBodyReadCount = cloneRouteCounterMap(in.RouteBodyReadCount)
-	out.RouteBodyReadSum = cloneRouteFloatMap(in.RouteBodyReadSum)
-	out.RouteBodyWriteCount = cloneRouteCounterMap(in.RouteBodyWriteCount)
-	out.RouteBodyWriteSum = cloneRouteFloatMap(in.RouteBodyWriteSum)
-	out.RouteBodyThroughputCount = cloneRouteCounterMap(in.RouteBodyThroughputCount)
-	out.RouteBodyThroughputSum = cloneRouteFloatMap(in.RouteBodyThroughputSum)
-	out.RouteBodyMinThroughputCount = cloneRouteCounterMap(in.RouteBodyMinThroughputCount)
-	out.RouteBodyMinThroughputSum = cloneRouteFloatMap(in.RouteBodyMinThroughputSum)
-	out.RouteBodyMaxReadGapCount = cloneRouteCounterMap(in.RouteBodyMaxReadGapCount)
-	out.RouteBodyMaxReadGapSum = cloneRouteFloatMap(in.RouteBodyMaxReadGapSum)
-	out.RouteBodyRequestBytes = cloneRouteCounterMap(in.RouteBodyRequestBytes)
-	out.RouteBodyReadBytes = cloneRouteCounterMap(in.RouteBodyReadBytes)
-	out.RouteBodyIncompleteCount = cloneRouteCounterMap(in.RouteBodyIncompleteCount)
-	out.RouteBodyReadErrorCount = cloneRouteCounterMap(in.RouteBodyReadErrorCount)
-	out.RouteResponseBytes = cloneRouteCounterMap(in.RouteResponseBytes)
-	out.RouteClientCancelCount = cloneRouteCounterMap(in.RouteClientCancelCount)
-	out.RouteWriteCount = cloneRouteCounterMap(in.RouteWriteCount)
-	out.RouteWriteSum = cloneRouteFloatMap(in.RouteWriteSum)
-	out.RouteCacheStatus = cloneRouteCacheCounterMap(in.RouteCacheStatus)
-	return out
 }
 
 func edgePerformanceSampleID(edgeID, edgeGroupID string, key routeMetricKey, sampledAt time.Time) string {
@@ -4792,6 +4776,7 @@ func (s *Service) recordProxyObservation(observed edgeProxyObservation) {
 	if s.metrics.RouteStatuses == nil {
 		s.metrics.RouteStatuses = make(map[routeStatusMetricKey]uint64)
 	}
+	s.metrics.proxyObservations++
 	s.metrics.RouteRequests[key]++
 	s.metrics.RouteStatuses[statusKey]++
 	if s.metrics.PlatformReleaseRequests == nil {
@@ -5145,6 +5130,23 @@ func (s *Service) decorateCaddyStatusLocked(out *Status) {
 func (s *Service) metricSnapshot() metricSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.metricSnapshotLocked()
+}
+
+// A heartbeat with no new observations still reports current health,
+// certificates and Caddy readiness, without cloning every per-route counter.
+func (s *Service) heartbeatSnapshot() metricSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.metrics.proxyObservations != s.performanceBaseline.proxyObservations {
+		return s.metricSnapshotLocked()
+	}
+	previous := s.performanceBaseline
+	previous.CaddyRouteCount = s.metrics.CaddyRouteCount
+	return metricSnapshot{Status: s.snapshot, Metrics: previous}
+}
+
+func (s *Service) metricSnapshotLocked() metricSnapshot {
 	out := metricSnapshot{
 		Status:  s.snapshot,
 		Metrics: s.metrics,
@@ -5596,7 +5598,9 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 		// Discovery belongs to this edge, never to an origin or a cache entry.
 		w.Header().Del("Alt-Svc")
 	}
-	w.headerSnapshot = cloneHTTPHeader(w.ResponseWriter.Header())
+	if w.cacheDecision != nil {
+		w.headerSnapshot = cloneHTTPHeader(w.ResponseWriter.Header())
+	}
 	if w.http3Discovery != nil {
 		w.http3Discovery.advertiseHTTP3Response(w.Header(), w.observation, writeStarted)
 	}
@@ -5632,7 +5636,7 @@ func (w *edgeProxyObservationResponseWriter) Write(data []byte) (int, error) {
 			w.overflow = true
 		}
 	}
-	w.flow.beginWrite()
+	w.flow.beginDataWrite(len(data))
 	writeStarted := time.Now()
 	n, err := w.ResponseWriter.Write(data)
 	w.bytesWritten += int64(n)

@@ -169,6 +169,9 @@ func (e *edgeOriginRelay) receiveControl(w http.ResponseWriter, r *http.Request,
 		flow, err := e.s.flows.acquireRequest(r.Context(), binding.Tenant, flowRequest{bytes: edgeLargeUploadBytes})
 		if err != nil {
 			e.mu.Unlock()
+			if rejection, ok := err.(*flowRejection); ok && e.s.Logger != nil {
+				writeEdgeStructuredLog(e.s.Logger.Writer(), map[string]any{"event_type": "edge_relay_rejection", "edge_capacity": rejection})
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -296,6 +299,8 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 	// Do not reenter handleProxy. It would rebalance releases, permit a
 	// second relay and count B as another public request.
 	proxy := e.s.newEdgeReverseProxy(permit.binding.Host, bound.target, bound.route, &observed, false, nil)
+	permit.flow.trackUpload(r)
+	proxy.BufferPool = permit.flow.responseBuffers(edgeRequestWantsSSE(r))
 	rewrite := proxy.Rewrite
 	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
 		rewrite(pr)
@@ -500,7 +505,7 @@ func (e *edgeOriginRelay) sendForward(w *edgeProxyObservationResponseWriter, r *
 	hop := edgeProxyObservation{}
 	hop.initializeOriginTrace()
 	proxy := httputil.ReverseProxy{
-		BufferPool: proxyBuffers,
+		BufferPool: w.flow.responseBuffers(o.SSE),
 		Transport:  &edgeProxyTransport{base: e.client(peer).Transport, observation: &hop},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			setEdgeXForwarded(pr)
