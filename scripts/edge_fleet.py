@@ -57,16 +57,19 @@ def validate(policy):
         seen = set()
         for item in [target, *versions]:
             if item is not target:
-                handoff.fields(item, "revision digest")
+                handoff.fields(item, "revision digest" + (" group" if "group" in item else ""))
+                if "group" in item:
+                    require(handoff.matches(handoff.NAME, item["group"]), "invalid compatibility group")
             require(handoff.matches(handoff.SHA, item["revision"]) and handoff.matches(handoff.DIGEST, item["digest"])
                     and item["revision"] not in seen, "invalid or ambiguous " + role + " release")
             seen.add(item["revision"])
     return policy
 
 
-def accepts(policy, role, release):
+def accepts(policy, role, release, *, group=None):
     versions = [policy["target"], *policy["compatible"][role]]
-    return any(release["revision"] == item["revision"] and release["digest"] == item["digest"] for item in versions)
+    return any(release["revision"] == item["revision"] and release["digest"] == item["digest"]
+               and ("group" not in item or item["group"] == group) for item in versions)
 
 
 def container(pod, name):
@@ -222,9 +225,9 @@ def bounded(pod):
 
 def capabilities(policy, view, services, endpoints):
     versions, active = view["versions"], view["active"]
-    front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"]) and bounded(view["tcp"])
+    front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"], group=view["group"]) and bounded(view["tcp"])
     worker_env = environment(view["worker"], "edge")
-    worker_ok = accepts(policy, "worker", versions["worker"]) and worker_discovery(
+    worker_ok = accepts(policy, "worker", versions["worker"], group=view["group"]) and worker_discovery(
         worker_env, view["workload"], policy["namespace"])
     listener = view["listener"]
     http3_ok = follows = False
@@ -237,7 +240,7 @@ def capabilities(policy, view, services, endpoints):
                     and svc["spec"]["selector"] == view["udp"]["spec"]["selector"]
                     and selected(svc, view["local"], endpoints, require_ready=not view.get("listenerUnready")) == listener,
                     "misdirected readiness Service")
-        http3_ok = bool(health) and accepts(policy, "http3", versions["http3"]) and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
+        http3_ok = bool(health) and accepts(policy, "http3", versions["http3"], group=view["group"]) and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
         follows = bool(view["binding"]) and env.get("FUGUE_HTTP3_WORKER_TRANSPORT") == view["binding"]
         if not follows and not env.get("FUGUE_HTTP3_WORKER_TRANSPORT"):
             require(json.loads(env["FUGUE_HTTP3_ACTIVATION"]) == active, "listener bootstrap is stale")

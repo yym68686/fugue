@@ -80,7 +80,7 @@ def slot_state(policy, v, *, history):
                 and idle.owns_fixed_ports(pod["spec"], slot), "foreign Worker on inactive ports")
         version = release_of(pod, "edge", policy)
         info.update(podUID=handoff.obj_uid(pod), version=version, process=handoff.worker_process(pod),
-                    compatible=accepts(policy, "worker", version) and worker_discovery(
+                    compatible=accepts(policy, "worker", version, group=v["group"]) and worker_discovery(
                         environment(pod, "edge"), v["workload"], v["namespace"]))
     if not history or info["compatible"]:
         return info

@@ -61,7 +61,8 @@ def declaration(policy, v, gap, tool):
     require(handoff.worker_process(member) == gap["process"] and handoff.obj_uid(member) == gap["podUID"]
             and gap["port"] == PORTS[slot][1], "Worker path changed")
     version = release_of(member, "edge", policy)
-    require(accepts(policy, "worker", version) and accepts(policy, "http3", v["versions"]["http3"])
+    require(accepts(policy, "worker", version, group=v["group"])
+            and accepts(policy, "http3", v["versions"]["http3"], group=v["group"])
             and member["status"]["hostIP"] == listener["status"]["hostIP"] == v["address"]
             and not listener["spec"].get("hostNetwork") and handoff.process(member, "caddy")["ready"],
             "unverified Worker or listener on the serving node")

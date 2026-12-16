@@ -53,6 +53,10 @@ compatible releases per role, and public probe routes. Advance the generation
 when changing the policy. Use the exact artifact receipt from the successful
 component build. A release accepted for one role has no implicit compatibility
 with another role. An already compatible node keeps its working image.
+To finish a staged rotation, a compatible release may name one exact
+`group`. Only that group can retain or select this image for the role.
+Omit the field for fleet-wide compatibility. Retire the exception once
+that group's previous handoff and drain are verified.
 
 The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.

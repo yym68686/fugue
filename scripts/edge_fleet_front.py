@@ -220,7 +220,7 @@ def candidate(policy, v, pod):
     version = release_of(pod, "edge-front", policy, isolated_unready=not ready(pod))
     env = environment(pod, "edge-front")
     binding = json.loads(env.get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT") or "{}")
-    usable = (accepts(policy, "front", version) and binding.get("schema") == FIXED
+    usable = (accepts(policy, "front", version, group=v["group"]) and binding.get("schema") == FIXED
               and binding.get("node") == v["node"] and binding.get("group") == v["group"]
               and bounded(pod))
     return {"podUID": handoff.obj_uid(pod), "version": version, "ready": ready(pod), "compatible": usable}

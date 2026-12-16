@@ -78,6 +78,22 @@ class FleetPolicy(unittest.TestCase):
         del fields[1:]
         self.assertFalse(fleet.bounded(pod))
 
+    def test_keep_a_verified_candidate_only_in_the_group_still_draining(self):
+        p = policy()
+        pinned = {**version("c"), "group": "draining"}
+        p["compatible"]["worker"].append(pinned)
+        fleet.validate(p)
+        self.assertTrue(fleet.accepts(p, "worker", version("c"), group="draining"))
+        self.assertFalse(fleet.accepts(p, "worker", version("c"), group="upgrading"))
+        self.assertFalse(fleet.accepts(p, "worker", version("c")))
+        self.assertFalse(fleet.accepts(p, "worker", {**pinned, "digest": version()["digest"]}, group="draining"))
+        self.assertTrue(fleet.accepts(p, "worker", version(), group="upgrading"))
+        self.assertTrue(fleet.accepts(p, "front", version("b"), group="draining"))
+        for invalid in (None, "", "all *", ["draining"]):
+            pinned["group"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                fleet.validate(p)
+
     def test_current_contract_and_exact_compatibility(self):
         fleet.validate(json.loads(fleet.POLICY.read_text()))
         p = fleet.validate(policy())
