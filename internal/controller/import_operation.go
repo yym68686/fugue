@@ -23,7 +23,7 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	timer := operationexecution.NewTimer(s.now)
 	defer func() {
 		s.recordOperationControllerTiming(op.ID, timer.Segments())
-		timer.Log(s.Logger, "managed_import_operation", op, err, safeRolloutPendingResult(err).Reason != "")
+		timer.Log(s.Logger, "managed_import_operation", op, err, managedOperationWait(op, err).Reason != "")
 	}()
 
 	if op.DesiredSpec == nil {
@@ -120,9 +120,20 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 		}
 	}()
 	imageDestination := s.importImageDestination(importCtx, app, op)
+	artifacts := importArtifacts{destination: imageDestination}
 	importCtx = sourceimport.WithBuildArtifactRecorder(importCtx, func(buildCtx context.Context, job, ref string, complete bool) error {
-		return s.recordBuildArtifact(buildCtx, app, op, job, ref, complete, imageDestination)
+		var recordErr error
+		artifacts.receipt, recordErr = s.recordBuildArtifact(buildCtx, app, op, job, ref, complete, artifacts.destination)
+		return recordErr
 	})
+	if s.shareGitHubBuild(op) {
+		importCtx = sourceimport.WithBuildArtifactReuse(importCtx, func(buildCtx context.Context, recipe, ref string, build func() error) error {
+			if failureFingerprint == "" || guardRejected {
+				return build()
+			}
+			return s.buildOrReuse(buildCtx, app, op, &artifacts, recipe, ref, builderPolicy, build)
+		})
+	}
 	if strings.TrimSpace(imageDestination.RegistryPushBase) == "" {
 		if running, checkErr := s.registryGCInProgress(ctx); checkErr != nil {
 			return fmt.Errorf("check registry garbage collection state: %w", checkErr)
@@ -237,6 +248,14 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	}
 	if queuedDockerImageRef != "" {
 		output.Source.ImageRef = queuedDockerImageRef
+	}
+	if artifacts.reusedRef != "" {
+		imageDestination = artifacts.destination
+		if output.ImportResult.ImageRef != artifacts.reusedRef {
+			return fmt.Errorf("shared build output does not match import")
+		}
+		output.ImportResult.BuildJobName = ""
+		output.ImportResult.DestinationImageRef = cacheEndpointImageRef(imageDestination.CacheEndpoint, artifacts.reusedRef)
 	}
 	timer.Mark("import_source")
 	s.updateOperationProgress(op.ID, "import build completed; validating image output")

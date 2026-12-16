@@ -95,16 +95,16 @@ func (s *Service) MemoryTarget(ctx context.Context, app model.App, profile strin
 	if err != nil {
 		return 0, err
 	}
+	// Samples are appended in observation order. Keep the newest peak in
+	// full, discounting earlier peaks by 10% per compatible successful build.
+	// Retries, duplicate observations and idle time cannot lower the target.
 	var peak int64
 	for _, sample := range ledger.Profiles[profile] {
-		if sample.PeakBytes > peak {
-			peak = sample.PeakBytes
-		}
+		peak = max(sample.PeakBytes, (peak*9+9)/10)
 	}
 	if peak == 0 {
 		return 0, nil
 	}
-	// A recent maximum plus headroom tolerates cold caches and ordinary changes.
 	// This is a prediction only; allocation still obeys policy and OOM admission.
 	const mib = int64(1 << 20)
 	target := peak + (peak*30+99)/100 + 128*mib

@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// ErrBuilderCapacityPending permits a managed import to release its worker.
+// Only the initial placement can yield without losing a previous job's retry
+// state or restarting work after a cancellation.
+var ErrBuilderCapacityPending = errors.New("waiting for builder capacity")
+
 const (
 	defaultBuilderJobMaxAttempts = 2
 	oomBuilderJobMaxAttempts     = 4
@@ -54,7 +59,17 @@ func runBuilderJobWithRetry(ctx context.Context, kind, jobName, imageRef string,
 	if run == nil {
 		return fmt.Errorf("builder job runner is nil")
 	}
+	if reuse, _ := ctx.Value(artifactReuseKey{}).(artifactReuse); reuse != nil {
+		if configuration := builderArtifactConfiguration(ctx, kind); configuration != "" {
+			return reuse(ctx, configuration, imageRef, func() error {
+				return executeBuilderJob(ctx, kind, jobName, imageRef, logger, run)
+			})
+		}
+	}
+	return executeBuilderJob(ctx, kind, jobName, imageRef, logger, run)
+}
 
+func executeBuilderJob(ctx context.Context, kind, jobName, imageRef string, logger *log.Logger, run func(context.Context, builderJobAttempt) error) error {
 	if err := recordBuildArtifact(ctx, jobName, imageRef, false); err != nil {
 		return fmt.Errorf("register build artifact: %w", err)
 	}
@@ -85,6 +100,10 @@ func runBuilderJobWithRetry(ctx context.Context, kind, jobName, imageRef string,
 				return fmt.Errorf("commit build artifact receipt: %w", err)
 			}
 			return nil
+		}
+		var placement *builderPlacementError
+		if attempt == 1 && ctx.Err() == nil && errors.As(err, &placement) && placement.capacityPending {
+			return fmt.Errorf("%w: %w", ErrBuilderCapacityPending, err)
 		}
 		lastErr = err
 

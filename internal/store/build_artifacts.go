@@ -21,7 +21,7 @@ func (s *Store) SaveBuildArtifact(a model.BuildArtifact) (model.BuildArtifact, e
 	if a.RegisteredAt.IsZero() {
 		a.RegisteredAt = time.Now().UTC()
 	}
-	if a.VerifiedAt != nil && (CanonicalImageDigest(a.Digest) == "" || a.CacheEndpoint == "" || a.ClusterNodeName == "") {
+	if (a.VerifiedAt != nil || a.Digest != "") && (CanonicalImageDigest(a.Digest) == "" || a.CacheEndpoint == "" || a.ClusterNodeName == "") {
 		return a, ErrInvalidInput
 	}
 	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.BuildArtifact, error) {
@@ -29,9 +29,19 @@ func (s *Store) SaveBuildArtifact(a model.BuildArtifact) (model.BuildArtifact, e
 		if err != nil {
 			return a, err
 		}
-		// A digest receipt is immutable. Re-registration cannot erase it, and another
-		// digest for a reused build identity is rejected rather than silently rebound.
-		err = s.db.QueryRowContext(ctx, `INSERT INTO fugue_build_artifacts(id,body) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET body=CASE WHEN COALESCE(fugue_build_artifacts.body->>'digest','')<>'' THEN fugue_build_artifacts.body ELSE EXCLUDED.body || jsonb_build_object('registered_at',fugue_build_artifacts.body->'registered_at') END RETURNING body`, a.ID, raw).Scan(&raw)
+		// Copies know the required digest before publication. Only verification
+		// of that same content at the registered location can complete the intent.
+		// Completed receipts remain immutable, including on re-registration.
+		err = s.db.QueryRowContext(ctx, `INSERT INTO fugue_build_artifacts AS old(id,body) VALUES($1,$2)
+ON CONFLICT(id) DO UPDATE SET body=CASE
+ WHEN old.body ? 'verified_at' THEN old.body
+ WHEN old.body ? 'digest' AND (
+  old.body->>'digest' IS DISTINCT FROM EXCLUDED.body->>'digest' OR
+  old.body->>'cache_endpoint' IS DISTINCT FROM EXCLUDED.body->>'cache_endpoint' OR
+  old.body->>'cluster_node_name' IS DISTINCT FROM EXCLUDED.body->>'cluster_node_name'
+ ) THEN old.body
+ ELSE EXCLUDED.body || jsonb_build_object('registered_at',old.body->'registered_at')
+END RETURNING body`, a.ID, raw).Scan(&raw)
 		if err != nil {
 			return a, err
 		}
@@ -39,7 +49,7 @@ func (s *Store) SaveBuildArtifact(a model.BuildArtifact) (model.BuildArtifact, e
 		if err = json.Unmarshal(raw, &saved); err != nil {
 			return a, err
 		}
-		if a.Digest != "" && saved.Digest != a.Digest {
+		if a.Digest != "" && (saved.Digest != a.Digest || saved.CacheEndpoint != a.CacheEndpoint || saved.ClusterNodeName != a.ClusterNodeName) {
 			return saved, ErrConflict
 		}
 		return saved, nil

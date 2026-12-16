@@ -36,6 +36,7 @@ import (
 )
 
 type Service struct {
+	sharedBuilds                   sharedBuilds
 	operationQueue                 operationqueue.Queue
 	Store                          *store.Store
 	Config                         config.ControllerConfig
@@ -769,8 +770,8 @@ func (s *Service) finishManagedAttempt(ctx context.Context, op model.Operation, 
 		return nil
 	}
 	if action != operationexecution.Blocked {
-		if wait := safeRolloutPendingResult(err); wait.Reason != "" {
-			return s.deferSafeRolloutPending(ctx, op, wait)
+		if wait := managedOperationWait(op, err); wait.Reason != "" {
+			return s.deferManagedWait(ctx, op, wait)
 		}
 	}
 	switch action {
@@ -848,7 +849,7 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		if op.Type != model.OperationTypeImport {
 			s.recordOperationControllerTiming(op.ID, timer.Segments())
 		}
-		timer.Log(s.Logger, "managed_operation", op, err, safeRolloutPendingResult(err).Reason != "")
+		timer.Log(s.Logger, "managed_operation", op, err, managedOperationWait(op, err).Reason != "")
 	}()
 
 	app, err := s.Store.GetApp(op.AppID)

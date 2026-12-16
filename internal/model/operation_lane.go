@@ -8,6 +8,7 @@ import (
 type OperationWaitReason string
 
 const (
+	WaitBuilderCapacity     OperationWaitReason = "builder_capacity"
 	WaitImageReplication    OperationWaitReason = "image_replication"
 	WaitTrafficConfirmation OperationWaitReason = "traffic_confirmation"
 	WaitCanonicalEdge       OperationWaitReason = "canonical_edge_confirmation"
@@ -25,6 +26,8 @@ type OperationWait struct {
 func NewOperationWait(reason OperationWaitReason, status string, at time.Time) OperationWait {
 	wait := OperationWait{WaitReason: reason}
 	switch reason {
+	case WaitBuilderCapacity:
+		wait.Stage = "builder_placement"
 	case WaitImageReplication:
 		wait.Stage = "image_replication"
 	case WaitTrafficConfirmation:

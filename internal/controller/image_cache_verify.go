@@ -56,6 +56,24 @@ func imageCacheManagementTokenFromEnv() string {
 	return strings.TrimSpace(os.Getenv("FUGUE_BOOTSTRAP_ADMIN_KEY"))
 }
 
+func destinationImageCacheClient() (*http.Client, error) {
+	baseTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("destination image-cache HTTP transport is unavailable")
+	}
+	transport := baseTransport.Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+
+	return &http.Client{
+		Transport: transport,
+		Timeout:   destinationImageCacheVerifyTimeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return fmt.Errorf("destination image-cache verification redirect rejected")
+		},
+	}, nil
+}
+
 func newDestinationImageCacheVerifier(managementToken string) destinationImageCacheVerifyFunc {
 	managementToken = strings.TrimSpace(managementToken)
 	return func(ctx context.Context, cacheEndpoint, managedImageRef string) (destinationImageCacheVerification, error) {
@@ -83,21 +101,11 @@ func newDestinationImageCacheVerifier(managementToken string) destinationImageCa
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 
-		baseTransport, ok := http.DefaultTransport.(*http.Transport)
-		if !ok {
-			return destinationImageCacheVerification{}, fmt.Errorf("destination image-cache HTTP transport is unavailable")
+		client, err := destinationImageCacheClient()
+		if err != nil {
+			return destinationImageCacheVerification{}, err
 		}
-		transport := baseTransport.Clone()
-		transport.Proxy = nil
-		transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-		defer transport.CloseIdleConnections()
-		client := &http.Client{
-			Transport: transport,
-			Timeout:   destinationImageCacheVerifyTimeout,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return fmt.Errorf("destination image-cache verification redirect rejected")
-			},
-		}
+		defer client.CloseIdleConnections()
 		resp, err := client.Do(req)
 		if err != nil {
 			if resp != nil && resp.Body != nil {

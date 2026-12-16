@@ -34,6 +34,7 @@ type ImageOrphanDecision struct {
 
 // BuildArtifact is independent of operation/app retention. Registration is
 // required before execution. A verified immutable receipt survives failed deploys.
+// Before VerifiedAt is set, Digest on a copy is a constraint, never evidence.
 type BuildArtifact struct {
 	ID              string     `json:"id"`
 	TenantID        string     `json:"tenant_id"`

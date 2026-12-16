@@ -8,33 +8,31 @@ import (
 	"time"
 )
 
-func (s *Service) recordBuildArtifact(ctx context.Context, app model.App, op model.Operation, job, ref string, complete bool, destination importImageDestination) error {
+func (s *Service) recordBuildArtifact(ctx context.Context, app model.App, op model.Operation, job, ref string, complete bool, destination importImageDestination) (model.BuildArtifact, error) {
 	if !s.imageStoreDistributedMode() {
-		return nil
+		return model.BuildArtifact{}, nil
 	}
 	a := model.BuildArtifact{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, JobName: job, ImageRef: ref, CacheEndpoint: destination.CacheEndpoint, ClusterNodeName: destination.Target.ClusterNodeName}
 	var err error
 	if !complete {
-		_, err = s.Store.SaveBuildArtifact(a)
-		return err
+		return s.Store.SaveBuildArtifact(a)
 	}
 	if destination.CacheEndpoint == "" {
 		destination, err = s.completedBuilderImageDestination(ctx, app, op, sourceimport.GitHubImportResult{BuildJobName: job, ImageRef: ref, DestinationImageRef: cacheEndpointImageRef(s.builderRegistryPushBase, ref)})
 		if err != nil {
-			return fmt.Errorf("locate artifact receipt: %w", err)
+			return a, fmt.Errorf("locate artifact receipt: %w", err)
 		}
 	}
 	digest, _, err := s.resolveImportedImageDigestFromDestinationCache(ctx, ref, destination)
 	if err != nil {
-		return err
+		return a, err
 	}
 	now := time.Now().UTC()
 	a.Digest = digest
 	a.CacheEndpoint = destination.CacheEndpoint
 	a.ClusterNodeName = destination.Target.ClusterNodeName
 	a.VerifiedAt = &now
-	_, err = s.Store.SaveBuildArtifact(a)
-	return err
+	return s.Store.SaveBuildArtifact(a)
 }
 
 // A failed deployment does not negate a verified build. Receipts are consumed
@@ -81,7 +79,7 @@ func (s *Service) reconcileBuildArtifacts(ctx context.Context) error {
 				continue
 			}
 		}
-		_ = s.recordBuildArtifact(ctx, app, op, a.JobName, a.ImageRef, true, destination)
+		_, _ = s.recordBuildArtifact(ctx, app, op, a.JobName, a.ImageRef, true, destination)
 	}
 	return nil
 }

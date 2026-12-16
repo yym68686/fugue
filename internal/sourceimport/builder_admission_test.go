@@ -48,7 +48,11 @@ func admissionTestScheduler(t *testing.T, resource string, recoverAfter int32) (
 				http.Error(w, "unavailable", 503)
 				return
 			}
-			writeBuilderTestJSON(t, w, builderTestNodeSummary("40Gi"))
+			summary := builderTestNodeSummary("40Gi")
+			if resource == "busy" && (recoverAfter == 0 || reads.Load() <= recoverAfter) {
+				summary.Node.Memory.WorkingSetBytes = builderUint64Ptr(8 << 30)
+			}
+			writeBuilderTestJSON(t, w, summary)
 		case r.Method == "GET" && r.URL.Path == path:
 			var list builderKubeLeaseList
 			for _, lease := range leases {
@@ -97,6 +101,7 @@ func TestPlacementAfterOOMReportsActualConstraintAndRetryInputs(t *testing.T) {
 			var placement *builderPlacementError
 			var memory *BuilderMemoryAdmissionError
 			testkit.Requiref(t, !(!errors.As(err, &placement) || errors.As(err, &memory) || reservation != ""), "wrong rejection: %s %v", reservation, err)
+			testkit.Require(t, !placement.capacityPending, "permanent or unobserved constraint queued for capacity")
 			testkit.Requiref(t, !(placement.Inspection.Profile != "heavy" || placement.Inspection.Demand.MemoryBytes != (2<<30)+(1<<20) || placement.Inspection.Demand.EphemeralBytes != 12<<30), "lost effective retry inputs: %+v", placement.Inspection)
 			var fact model.BuilderAttemptEvidence
 			var diagnostics map[string]any
@@ -107,6 +112,24 @@ func TestPlacementAfterOOMReportsActualConstraintAndRetryInputs(t *testing.T) {
 			testkit.Require(t, !(test.resource == "summary" && len(fact.MissingEvidence) == 0), "missing statistics presented as complete evidence")
 		})
 	}
+}
+
+func TestBusyBuilderYieldsOnceAndAdmitsWhenCapacityReturns(t *testing.T) {
+	s, reads := admissionTestScheduler(t, "busy", 1)
+	s.selectionTimeout = 200 * time.Millisecond
+	s.retryInterval = time.Second
+	var runs int
+	run := func(ctx context.Context, _ builderJobAttempt) error {
+		runs++
+		_, _, err := s.reservePlacement(ctx, "build-a")
+		return err
+	}
+	err := runBuilderJobWithRetry(admissionTestContext(), "dockerfile", "build-a", "image", nil, run)
+	if !errors.Is(err, ErrBuilderCapacityPending) || runs != 1 || reads.Load() != 1 {
+		t.Fatalf("busy node must yield after one window: err=%v runs=%d reads=%d", err, runs, reads.Load())
+	}
+	testkit.NoErr(t, runBuilderJobWithRetry(admissionTestContext(), "dockerfile", "build-a", "image", nil, run))
+	testkit.Require(t, runs == 2 && reads.Load() >= 3, "retry must revalidate placement and reserve")
 }
 
 func TestPlacementAfterOOMWaitsForCapacityAndReservesEscalatedStorage(t *testing.T) {

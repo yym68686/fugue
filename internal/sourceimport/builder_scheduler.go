@@ -98,6 +98,7 @@ type builderNodeObservation struct {
 // policy refusal, even when a prior OOM raised the minimum admission demand.
 type builderPlacementError struct {
 	cause            error
+	capacityPending  bool
 	Inspection       model.BuilderPlacementInspection
 	Policy           BuilderPodPolicy
 	PreviousOOMBytes int64
@@ -494,14 +495,24 @@ func (s *builderScheduler) tryReservePlacement(ctx context.Context, jobName stri
 		failure.MissingEvidence = []string{"builder_reservations"}
 		return builderJobPlacement{}, "", failure
 	}
-	candidates := selectBuilderCandidates(s.policy, s.profile, s.demand, snapshots, reservations, s.requiredNodeLabels)
-	candidates = builderFittingCandidates(candidates, s.demand)
+	eligible := sortedBuilderCandidates(s.policy, s.profile, s.demand, snapshots, reservations, s.requiredNodeLabels)
+	candidates := builderFittingCandidates(eligible, s.demand)
 	candidates = builderPlacementCandidates(candidates, s.profile, s.candidateCount)
 	if len(candidates) == 0 {
-		if len(sortedBuilderCandidates(s.policy, s.profile, s.demand, snapshots, reservations, s.requiredNodeLabels)) > 0 {
-			return builderJobPlacement{}, "", s.placementError(fmt.Errorf("%w: insufficient resources for profile %s (minimum cpu=%dm memory=%d bytes ephemeral=%d bytes)", errNoBuilderPlacement, s.profile, s.demand.CPUMilli, s.demand.MemoryBytes, s.demand.EphemeralBytes), observation, reservations)
+		if len(eligible) == 0 {
+			return builderJobPlacement{}, "", s.placementError(fmt.Errorf("%w for profile %s", errNoBuilderPlacement, s.profile), observation, reservations)
 		}
-		return builderJobPlacement{}, "", s.placementError(fmt.Errorf("%w for profile %s", errNoBuilderPlacement, s.profile), observation, reservations)
+		failure := s.placementError(fmt.Errorf("%w: insufficient resources for profile %s (minimum cpu=%dm memory=%d bytes ephemeral=%d bytes)", errNoBuilderPlacement, s.profile, s.demand.CPUMilli, s.demand.MemoryBytes, s.demand.EphemeralBytes), observation, reservations)
+		// A busy node can recover. An impossible request, missing observations
+		// or a placement restriction must not turn into an endless queue.
+		for _, candidate := range eligible {
+			total := candidate.Node.Allocatable
+			if candidate.Node.SummaryLoaded && builderDemandFits(builderSubtractDemand(total, builderSafetyBuffer(total, s.profile)), s.demand) {
+				failure.capacityPending = true
+				break
+			}
+		}
+		return builderJobPlacement{}, "", failure
 	}
 
 	acquiredAnyLock := false

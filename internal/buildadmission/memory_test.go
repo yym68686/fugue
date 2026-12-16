@@ -25,6 +25,34 @@ func (m memoryCheckpoints) Update(_ context.Context, key string, update func([]b
 	return true, err
 }
 
+func TestBuildMemoryTargetDiscountsOnlyOlderSuccessfulPeaks(t *testing.T) {
+	app := model.App{TenantID: "tenant", ID: "app"}
+	profile := strings.Repeat("a", 64)
+	s := New(memoryCheckpoints{}, nil)
+	for _, step := range []struct {
+		uid              string
+		peakMiB, wantMiB int64
+	}{
+		{"", 0, 0},
+		{"spike", 10000, 13128},
+		{"normal", 5000, 11828},
+		{"normal", 5000, 11828}, // replayed pod
+		{"next", 5000, 10658},
+		{"growth", 9000, 11828},
+		{"steady", 9000, 11828},
+		{"limit", 16000, 16384},
+	} {
+		if step.uid != "" {
+			testkit.NoErr(t, s.RecordMemoryPeak(t.Context(), app, profile, step.uid, step.peakMiB<<20))
+		}
+		target, err := s.MemoryTarget(t.Context(), app, profile)
+		testkit.NoErr(t, err)
+		if target != step.wantMiB<<20 {
+			t.Fatalf("after %q target=%d MiB, want %d MiB", step.uid, target>>20, step.wantMiB)
+		}
+	}
+}
+
 func TestBuildMemoryHistoryExpiresAndRemainsBounded(t *testing.T) {
 	now := time.Now().UTC()
 	profile := strings.Repeat("b", 64)

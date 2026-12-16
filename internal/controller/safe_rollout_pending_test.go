@@ -64,7 +64,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 	if err = s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) || state.ServingVerified || state.StableAlignmentAllowed {
 		t.Fatal("child timeout claimed success", err, state)
 	}
-	testkit.NoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(err)))
+	testkit.NoErr(t, s.deferManagedWait(context.Background(), op, safeRolloutPendingResult(err)))
 	attempt, found, err := st.FindReleaseAttemptForOperation(op.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, found && attempt.Status == model.ReleaseAttemptStatusRollingOut && attempt.FinishedAt == nil && attempt.Confidence != model.OperationEvidenceConfidenceConfirmed, "expected an unfinished rollout", attempt)
@@ -99,7 +99,7 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	mustNoErr(t, s.completeSafeZeroDowntimeRollout(ctx, op, state))
 	wait := s.waitForSafeRolloutCanonicalHandoff(ctx, op, candidate, state.Candidate.ID, errSafeCanonicalHandoffPending)
 	testkit.Requiref(t, errors.Is(wait, errSafeRolloutCanonicalPending), "missing canonical wait: %v", wait)
-	mustNoErr(t, s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)))
+	mustNoErr(t, s.deferManagedWait(ctx, op, safeRolloutPendingResult(wait)))
 	attempt, found, err := st.FindReleaseAttemptForOperation(op.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, found, "missing handoff attempt")
@@ -139,7 +139,7 @@ func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 	op, _, _ = queuetest.Start(st.OperationQueue(), op)
 	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, op, "operator canceled")))
 	s := &Service{Store: st}
-	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(errSafeRolloutCanonicalPending)))
+	mustNoErr(t, s.deferManagedWait(context.Background(), op, safeRolloutPendingResult(errSafeRolloutCanonicalPending)))
 	after, _ := st.GetOperation(op.ID)
 	testkit.Require(t, after.Status == model.OperationStatusCanceled, "concurrent cancellation overwritten", after)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -174,7 +174,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			if err := s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
 				t.Fatal("canary timeout must remain pending", err)
 			}
-			mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(errSafeRolloutTrafficPending)))
+			mustNoErr(t, s.deferManagedWait(context.Background(), op, safeRolloutPendingResult(errSafeRolloutTrafficPending)))
 			op = claimRolloutRetry(t, st, op.ID, model.WaitTrafficConfirmation)
 			restarted := newService()
 			resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)

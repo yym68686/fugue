@@ -70,6 +70,28 @@ func TestOrphanPolicyAndArtifactDurability(t *testing.T) {
 			if _, err = s.SaveBuildArtifact(a); !errors.Is(err, ErrConflict) {
 				t.Fatal("receipt rebound", err)
 			}
+			copyIntent := a
+			copyIntent.JobName = "image-copy"
+			copyIntent.VerifiedAt = nil
+			copyIntent = testkit.Must(s.SaveBuildArtifact(copyIntent))(t)
+			for _, field := range []string{"digest", "endpoint", "node"} {
+				other := copyIntent
+				other.VerifiedAt = &now
+				switch field {
+				case "digest":
+					other.Digest = "sha256:" + strings.Repeat("c", 64)
+				case "endpoint":
+					other.CacheEndpoint = "http://other:5000"
+				case "node":
+					other.ClusterNodeName = "other"
+				}
+				if _, err := s.SaveBuildArtifact(other); !errors.Is(err, ErrConflict) {
+					t.Fatalf("interrupted copy changed %s: %v", field, err)
+				}
+			}
+			copyIntent.VerifiedAt = &now
+			receipt := testkit.Must(s.SaveBuildArtifact(copyIntent))(t)
+			testkit.Require(t, receipt.VerifiedAt != nil && receipt.Digest == copyIntent.Digest, "matching copy verification was not saved")
 			node := model.ImageCacheNodeInventory{NodeID: model.NewID("node"), ClusterNodeName: model.NewID("worker"), ObservedAt: now, SnapshotComplete: true, ManifestCount: 2}
 			m := model.ImageCacheManifest{Repo: "apps/sample", Target: "one", Digest: "sha256:" + strings.Repeat("c", 64), Present: true, LastSeenAt: now}
 			partial, err := s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{m})

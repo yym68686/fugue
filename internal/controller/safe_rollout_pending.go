@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 )
 
@@ -26,21 +28,33 @@ func safeRolloutHandoffProbePending(ctx context.Context) error {
 	return fmt.Errorf("%w: promoted release health probe failed", errSafeRolloutCanonicalPending)
 }
 
-type rolloutWait struct {
+type operationWait struct {
 	Reason  model.OperationWaitReason
 	Message string
 }
 
-func safeRolloutPendingResult(err error) rolloutWait {
+// Derive both the operation timing outcome and the durable wait from the
+// same typed decision. Creation time bounds retries across leadership changes.
+func managedOperationWait(op model.Operation, err error) operationWait {
+	if op.Type == model.OperationTypeImport && errors.Is(err, sourceimport.ErrBuilderCapacityPending) {
+		if !errors.Is(err, context.Canceled) && time.Since(op.CreatedAt) < time.Hour {
+			return operationWait{model.WaitBuilderCapacity, err.Error()}
+		}
+		return operationWait{}
+	}
+	return safeRolloutPendingResult(err)
+}
+
+func safeRolloutPendingResult(err error) operationWait {
 	switch {
 	case errors.Is(err, errSafeRolloutCanonicalEdgePending):
-		return rolloutWait{model.WaitCanonicalEdge, model.OperationResultCanonicalEdgeConfirmation}
+		return operationWait{model.WaitCanonicalEdge, model.OperationResultCanonicalEdgeConfirmation}
 	case errors.Is(err, errSafeRolloutCanonicalPending):
-		return rolloutWait{model.WaitCanonicalHandoff, err.Error()}
+		return operationWait{model.WaitCanonicalHandoff, err.Error()}
 	case errors.Is(err, errSafeRolloutTrafficPending):
-		return rolloutWait{model.WaitTrafficConfirmation, model.OperationResultTrafficConfirmationPending}
+		return operationWait{model.WaitTrafficConfirmation, model.OperationResultTrafficConfirmationPending}
 	default:
-		return rolloutWait{}
+		return operationWait{}
 	}
 }
 
@@ -54,10 +68,10 @@ func (s *Service) recordSafeRolloutCanonicalEdgeWait(ctx context.Context, op mod
 	})
 }
 
-// Requeue the same fenced operation. Its immutable candidate and promotion
-// receipts are the resume cursor, not a new deploy or a new image import.
-func (s *Service) deferSafeRolloutPending(ctx context.Context, op model.Operation, wait rolloutWait) error {
-	err := retryOperationStore(ctx, 0, s.operationPersistencePending(op.ID, "safe_rollout_wait"), func() error {
+// Requeue the same fenced operation. The persisted reason and deadline
+// survive leadership changes without holding a worker slot.
+func (s *Service) deferManagedWait(ctx context.Context, op model.Operation, wait operationWait) error {
+	err := retryOperationStore(ctx, 0, s.operationPersistencePending(op.ID, string(wait.Reason)), func() error {
 		_, err := s.Store.DeferManagedOperation(op, wait.Reason, wait.Message)
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
 			return errOperationNoLongerActive
@@ -70,7 +84,7 @@ func (s *Service) deferSafeRolloutPending(ctx context.Context, op model.Operatio
 	if err != nil {
 		return err
 	}
-	// The rollout wait already records the nonterminal attempt. Do not perform
+	// The pending state already records the nonterminal attempt. Do not perform
 	// an unfenced attempt update after requeue: cancellation may now own it.
 	return nil
 }

@@ -180,6 +180,10 @@ Controller GitHub sync knobs:
 
 Builder scheduling notes:
 
+- Heavy builds retain up to eight successful, complete peak measurements per compatible application profile for 30 days. Each newer sample discounts previous peaks by 10%. The latest peak keeps its full weight. The prediction adds 30% and 128 MiB, rounds up to MiB, and remains subject to the configured ceiling and previous OOM floor.
+- When every eligible builder is busy but a matching node could fit the initial request after releasing resources, the controller returns the same import to the queue after the selection window. Look for `wait_reason=builder_capacity` and `retry_at`. Each wait releases its worker for at least 30 seconds. Retries can start within an hour of operation creation. A later placement failure ends the operation. Missing observations, impossible requests and policy refusals do not qualify.
+- Automatic GitHub builds in distributed image mode can share verified content within a tenant on the active controller. The controller checks each checkout independently. The repository, branch, full commit, service, build paths, environment values, files, policy, generated recipe, toolchain, builder arguments and destination must match. Each operation keeps its own image tag, receipt and deployment settings. A `build_image_reused` event identifies a verified hit. Manual rebuilds bypass sharing. The controller retains up to 256 entries for 15 minutes after verification. A restart or an unavailable source graph can cause a fresh build.
+
 - Shared nodes can build imported sources whenever their remaining CPU, memory, and ephemeral storage fit the requested build profile; `fugue.io/build=true` is treated as a preference signal instead of a hard gate.
 - Fresh HA installs and control-plane upgrades label `fugue.install/profile=combined` nodes with `fugue.io/build=true`, so the internal control-plane nodes remain available as fallback builder capacity whenever their remaining resources can satisfy a build.
 
