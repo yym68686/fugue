@@ -185,7 +185,11 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 				}
 				if g := n.Retained; g != nil {
 					w.KVs("retainedJournal", g.Journal, "journalCreatedAt", g.Since.UTC().Format(time.RFC3339Nano))
-					w.KVs("remainingConnections", strconv.FormatUint(*g.Remaining, 10), "forcedConnections", strconv.FormatUint(*g.Forced, 10), "frontDrainCompleted", strconv.FormatBool(*g.Completed))
+					if g.Remaining == nil {
+						w.KV("drainCounters", "unverified")
+					} else {
+						w.KVs("remainingConnections", strconv.FormatUint(*g.Remaining, 10), "forcedConnections", strconv.FormatUint(*g.Forced, 10), "frontDrainCompleted", strconv.FormatBool(*g.Completed))
+					}
 				}
 				w.KV("publicProbe", n.PublicProbe)
 				w.KVNonEmpty("witnessAt", n.WitnessAt)

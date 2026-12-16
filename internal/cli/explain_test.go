@@ -110,7 +110,9 @@ printf '{"headSha":"%s","attempt":2,"status":"completed","conclusion":"failure",
 download)
 test "$5" = edge-fleet-finish-98-2 || exit 1
 mkdir -p "$7"
-printf '{"schema":"fugue.edge-fleet-status/v1","commit":"%s","generation":1,"engineDigest":"%s","policyDigest":"%s","attempts":{},"nodes":{"uid":{"nodeUID":"uid","node":"edge-a","group":"west","reason":"observation_failed","next":"check_evidence","changedAt":"2026-01-02T00:00:00Z","detail":"endpoint token=private-value"}}}' "$REV" "$DIGEST" "$DIGEST" >"$7/observations.json" ;;
+printf '{"schema":"fugue.edge-fleet-status/v1","commit":"%s","generation":1,"engineDigest":"%s","policyDigest":"%s","attempts":{},"nodes":{"uid":{"nodeUID":"uid","node":"edge-a","group":"west","reason":"observation_failed","next":"check_evidence","changedAt":"2026-01-02T00:00:00Z","detail":"endpoint token=private-value"},
+"uid2":{"nodeUID":"uid2","node":"edge-b","group":"west","reason":"worker_retained","next":"wait_for_guardian_archive","changedAt":"2026-01-02T00:00:00Z","activation":5,
+"guard":{"generation":5,"journal":"%s","since":"2026-01-01T22:00:00Z","remaining":0}}}}' "$REV" "$DIGEST" "$DIGEST" "$DIGEST" >"$7/observations.json" ;;
 *) exit 1 ;;
 esac
 `
@@ -118,11 +120,12 @@ esac
 		t.Fatal(err)
 	}
 	out, _ := mustRunCLI(t, "explain", "--run", "98")
-	testkit.ContainsAll(t, out, "node=edge-a", "reason=observation_failed", "next=check_evidence", "detail=endpoint token=[redacted]", "publicProbe=unverified")
-	testkit.NotContainsAny(t, out, "private-value")
+	testkit.ContainsAll(t, out, "node=edge-a", "reason=observation_failed", "next=check_evidence", "detail=endpoint token=[redacted]", "publicProbe=unverified",
+		"node=edge-b", "drainCounters=unverified", "next=wait_for_guardian_archive")
+	testkit.NotContainsAny(t, out, "private-value", "remainingConnections=", "forcedConnections=", "frontDrainCompleted=")
 	out, _ = mustRunCLI(t, "explain", "--run", "98", "--json")
 	var overview releasequery.Overview
-	if json.Unmarshal([]byte(out), &overview) != nil || overview.Fleet == nil || len(overview.Fleet.Nodes) != 1 || strings.Contains(out, "private-value") {
+	if json.Unmarshal([]byte(out), &overview) != nil || overview.Fleet == nil || len(overview.Fleet.Nodes) != 2 || strings.Contains(out, "private-value") {
 		t.Fatalf("unexpected report %s", out)
 	}
 }

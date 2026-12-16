@@ -37,6 +37,25 @@ type FleetDrain struct {
 	Completed  *bool     `json:"completed"`
 }
 
+// Earlier v1 reports read last_remaining without checking the active
+// generation. Keep the journal, but expose no counters from that sample.
+func (d *FleetDrain) bind(activation uint64) error {
+	if d.Generation == 0 || d.Generation != activation || !fleetDigest.MatchString(d.Journal) || d.Since.IsZero() {
+		return errors.New("retained Worker journal does not match the selection")
+	}
+	if d.Forced == nil && d.Completed == nil {
+		d.Remaining = nil
+		return nil
+	}
+	if d.Remaining == nil || d.Forced == nil || d.Completed == nil {
+		return errors.New("incomplete retained Worker drain")
+	}
+	if *d.Completed && *d.Remaining != 0 {
+		return errors.New("completed Worker drain has remaining connections")
+	}
+	return nil
+}
+
 type FleetNode struct {
 	Node               string      `json:"node"`
 	NodeUID            string      `json:"nodeUID"`
@@ -190,10 +209,8 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 			n.WorkerRevision = worker.Revision
 		}
 		if g := row.Guard; g != nil {
-			if g.Generation == 0 || g.Generation != row.Activation || !fleetDigest.MatchString(g.Journal) ||
-				g.Since.IsZero() || g.Remaining == nil || g.Forced == nil || g.Completed == nil ||
-				(*g.Completed && *g.Remaining != 0) {
-				return nil, errors.New("incomplete or mismatched retained Worker drain")
+			if err := g.bind(row.Activation); err != nil {
+				return nil, err
 			}
 			n.Retained = g
 		}

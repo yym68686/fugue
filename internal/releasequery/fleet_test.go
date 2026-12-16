@@ -168,6 +168,25 @@ func TestRetainedWorkerCountersAreBoundToTheSelection(t *testing.T) {
 	if err != nil || out.Nodes[0].Next != "wait_for_guardian_archive" || *out.Nodes[0].Retained.Remaining != 0 {
 		t.Fatalf("zero remaining connections cannot replace archival: %v %+v", err, out)
 	}
+	// The old reporter could read a previous activation's count or no count
+	// at all. Neither observation proves completion for this journal.
+	delete(guard, "forced")
+	delete(guard, "completed")
+	for _, remaining := range []any{nil, 0, 2} {
+		guard["remaining"] = remaining
+		out, err = read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := out.Nodes[0].Retained
+		if g == nil || g.Journal != digest || g.Remaining != nil || g.Forced != nil || g.Completed != nil {
+			t.Fatalf("exposed unbound drain counters for %v: %+v", remaining, g)
+		}
+	}
+	guard["generation"] = 8
+	if _, err := read(); err == nil {
+		t.Fatal("accepted a historical guard for another activation")
+	}
 	delete(row, "guard")
 	delete(row, "idleSlot")
 	out, err = read()
