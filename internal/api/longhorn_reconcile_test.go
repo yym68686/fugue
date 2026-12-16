@@ -15,6 +15,21 @@ import (
 	"time"
 )
 
+// Cancel only after PostgreSQL has actually refused the registration lock.
+// Inventory and remote verification run before this point and may be slow.
+type cancelOnBusyRegistration struct {
+	*store.Store
+	cancel context.CancelFunc
+}
+
+func (s cancelOnBusyRegistration) WithAdvisoryLock(ctx context.Context, name string, fn func() error) (bool, error) {
+	acquired, err := s.Store.WithAdvisoryLock(ctx, name, fn)
+	if name == store.BackupFailedRunObjectGCLock && !acquired && err == nil {
+		s.cancel()
+	}
+	return acquired, err
+}
+
 func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprint(missing), func(t *testing.T) {
@@ -61,9 +76,6 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 			}))
 			defer kube.Close()
 			db := newStoreTestDatabase(t, "")
-			if e := db.Init(); e != nil {
-				t.Fatal(e)
-			}
 			backend, e := db.CreateBackupBackend(model.BackupBackend{Name: "backup", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Prefix: "root", Endpoint: s3.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "key", SecretAccessKey: "secret"}})
 			testkit.Require(t, e == nil, e)
 			run, e := db.CreateBackupRun(model.BackupRun{ID: id, BackendID: backend.ID, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, Status: model.BackupRunStatusFailed, FinishedAt: &created, ErrorMessage: "lease expired"})
@@ -79,14 +91,18 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 				t.Fatal("preview wrote artifact")
 			}
 			if !missing {
-				_, lockErr := db.WithAdvisoryLock(context.Background(), store.BackupFailedRunObjectGCLock, func() error {
-					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				held, lockErr := db.WithAdvisoryLock(t.Context(), store.BackupFailedRunObjectGCLock, func() error {
+					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
-					_, err := recovery.Reconcile(ctx, true)
-					testkit.Requiref(t, errors.Is(err, context.DeadlineExceeded), "busy registration must remain retryable: %v", err)
+					busy := server.longhornRecovery(cancelOnBusyRegistration{Store: db, cancel: cancel})
+					_, err := busy.Reconcile(ctx, true)
+					testkit.Requiref(t, errors.Is(err, context.Canceled), "busy registration must report cancellation: %v", err)
 					return nil
 				})
-				testkit.Require(t, lockErr == nil, lockErr)
+				testkit.Requiref(t, held && lockErr == nil, "hold the failed-run cleanup lock: %v", lockErr)
+				exists, err := db.BackupArtifactExistsForRun(id)
+				testkit.NoErr(t, err)
+				testkit.Require(t, !exists, "busy registration wrote an artifact")
 			}
 			result, e = recovery.Reconcile(context.Background(), true)
 			testkit.Require(t, e == nil, e)
