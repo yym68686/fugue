@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 6,
+  "generation": 7,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -53,6 +53,7 @@
     "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
   },
   "rollout": {
+    "frontDrainSeconds": 600,
     "routes": [
       {
         "host": "api.fugue.pro",

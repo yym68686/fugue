@@ -142,6 +142,7 @@ class FleetPolicy(unittest.TestCase):
         self.assertIsNone(loop.load_state(p, None, "schedule", "commit", "engine"))
         s = loop.load_state(p, None, "push", "commit", "engine")
         s["attempts"]["one"] = {"phase": "applying"}
+        s["nodes"]["one"] = {"frontDrain": {"pin": "live"}, "witness": {"at": "stale"}}
         cm = {"metadata": {"labels": loop.LABELS}, "data": {"state.json": json.dumps(s)}}
         self.assertEqual(loop.load_state(p, cm, "schedule", "later", "engine"), s)
         self.assertIsNone(loop.load_state(p, cm, "schedule", "later", "new-engine"))
@@ -151,6 +152,7 @@ class FleetPolicy(unittest.TestCase):
         self.assertIsNone(loop.load_state({**p, "generation": 3}, cm, "schedule", "later", "engine"))
         advanced = loop.load_state({**p, "generation": 3}, cm, "push", "later", "engine")
         self.assertEqual(advanced["attempts"], s["attempts"])
+        self.assertEqual(advanced["nodes"], {"one": {"frontDrain": {"pin": "live"}}})
         s["policyDigest"] = version("b")["digest"]
         cm["data"]["state.json"] = json.dumps(s)
         with self.assertRaises(ValueError):
@@ -293,6 +295,170 @@ class FleetPolicy(unittest.TestCase):
             os.chdir(root)
 
 
+
+class FrontRetirement(unittest.TestCase):
+    def setUp(self):
+        self.cutover = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc)
+        clock = patch.object(fleet.front, "now", return_value=self.cutover)
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+        self.policy = {**policy(), "rollout": {"frontDrainSeconds": 600,
+                                              "routes": [{"host": "one.example.org", "path": "/"},
+                                                         {"host": "two.example.org", "path": "/"}]}}
+        self.scope = {"node": "one", "namespace": "system", "group": "group", "address": "192.0.2.1",
+                      "oldUID": "old-uid", "daemonSet": "idle", "daemonSetUID": "owner",
+                      "frontUID": "selected-uid"}
+        self.pod = {"metadata": {"name": "old", "namespace": "system", "uid": "old-uid", "resourceVersion": "42",
+                                 "ownerReferences": [{"controller": True, "kind": "DaemonSet", "name": "idle", "uid": "owner"}]}}
+        self.drain = {"scope": self.scope, "start": self.cutover.isoformat(), "sessionsAtStart": 2,
+                      "deadline": (self.cutover + datetime.timedelta(seconds=600)).isoformat()}
+        self.conn = {"id": "opaque", "started_at": self.cutover.isoformat(), "elapsed_ms": 600000}
+
+    def test_retirement_is_optional_and_cannot_reduce_the_grace_period(self):
+        actor = {"deployment": "guardian", "proberDeployment": "probe",
+                 "source": version()["revision"], "imageDigest": version()["digest"]}
+        p = self.policy
+        p["rollout"]["guardian"] = actor
+        fleet.validate(p)
+        for bad in (0, 1, 599, -1, True, "600", 600.0):
+            with self.subTest(seconds=bad), self.assertRaisesRegex(ValueError, "ten-minute"):
+                fleet.validate({**p, "rollout": {**p["rollout"], "frontDrainSeconds": bad}})
+        del p["rollout"]["frontDrainSeconds"]
+        fleet.validate(p)
+
+    def test_durable_deadline_survives_sampling_but_does_not_transfer_to_another_process(self):
+        retire = loop.retirement
+        v = {**view(), "services": []}
+        process = {"containerID": "old"}
+        with (patch.object(retire.parking, "Cluster"), patch.object(loop.fronts, "isolation_guard", return_value=self.scope),
+              patch.object(retire.standby, "validate", return_value=self.scope), patch.object(loop.fronts, "probe_service"),
+              patch.object(fleet.front, "process_identity", return_value=process),
+              patch.object(retire, "route_check") as routes, patch.object(retire, "snapshot") as check):
+            first, due = retire.observe(self.policy, v, self.pod, None, {"worker": "a"}, 2)
+            self.assertFalse(due)
+            self.assertEqual(first["deadline"], self.drain["deadline"])
+            for seconds in (599, 600, 7200):
+                self.now.return_value = self.cutover + datetime.timedelta(seconds=seconds)
+                saved, due = retire.observe(self.policy, v, self.pod, json.loads(json.dumps(first)), {"worker": "a"}, 1)
+                self.assertEqual(saved, first)
+                self.assertEqual(due, seconds >= 600)
+            with self.assertRaisesRegex(ValueError, "deadline"):
+                retire.observe(self.policy, v, self.pod, {**first, "deadline": first["start"]}, {"worker": "a"}, 1)
+            self.assertEqual((check.call_count, routes.call_count), (1, 1))
+            process["containerID"] = "replacement"
+            fresh, due = retire.observe(self.policy, v, self.pod, first, {"worker": "a"}, 1)
+            self.assertFalse(due)
+            self.assertNotEqual(fresh["pin"], first["pin"])
+            routes.side_effect = ValueError("successor changed")
+            with self.assertRaisesRegex(ValueError, "successor"):
+                retire.observe(self.policy, v, self.pod, fresh, {"worker": "b"}, 1)
+
+    def test_front_and_kernel_must_agree_on_exclusively_old_connections(self):
+        retire = loop.retirement
+        later = (self.cutover + datetime.timedelta(seconds=1)).isoformat()
+        def kernel_inventory(count):
+            listeners = "sl local_address rem_address st\n0: 00000000:0050 00000000:0000 0A\n" \
+                        "sl local_address rem_address st\n0: 00000000:01BB 00000000:0000 0A\n"
+            return listeners + "".join(f"{n}: 00000000:01BB 0100007F:0001 01\n" for n in range(1, count + 1))
+
+        with (patch.object(retire.front, "read_text", return_value=kernel_inventory(1)) as kernel,
+              patch.object(retire.front, "read", return_value={"count": 1, "active": [self.conn]}) as read):
+            saved = retire.remaining(view(), self.pod, self.drain)
+            self.assertEqual(saved["count"], 1)
+            self.assertNotIn("opaque", str(saved))
+            for count, active in ((0, []), (1, []), (1, [dict(self.conn, elapsed_ms=599999)]),
+                                  (1, [dict(self.conn, started_at=later)]), (2, [self.conn, self.conn]),
+                                  (3, [dict(self.conn, id=str(i)) for i in range(3)])):
+                kernel.return_value = kernel_inventory(count)
+                read.return_value = {"count": count, "active": active}
+                with self.subTest(count=count, active=active), self.assertRaises(ValueError):
+                    retire.remaining(view(), self.pod, self.drain)
+
+    def test_eviction_is_versioned_and_respects_pod_termination_and_refusal(self):
+        retire = loop.retirement
+        request = retire.eviction(self.pod)
+        self.assertEqual(request["deleteOptions"], {"preconditions": {"uid": "old-uid", "resourceVersion": "42"}})
+        with patch.object(retire.transport, "kubectl", return_value={"status": "Success"}) as call:
+            retire.submit(request, preview=True)
+            self.assertTrue(call.call_args.args[2].endswith("/eviction?dryRun=All"))
+            call.return_value = {"status": "Failure"}
+            with self.assertRaisesRegex(ValueError, "not accepted"):
+                retire.submit(request, preview=False)
+            self.assertEqual(call.call_args.args[2], "/api/v1/namespaces/system/pods/old/eviction")
+            self.assertEqual(call.call_count, 2)
+        self.pod["metadata"]["deletionTimestamp"] = self.cutover.isoformat()
+        with self.assertRaisesRegex(ValueError, "unfenced"):
+            retire.eviction(self.pod)
+
+    def test_lost_response_requires_a_different_idle_pod_of_the_same_verified_release(self):
+        retire = loop.retirement
+        scope = {**self.scope, "serving": {"uid": "public"}, "probe": {"uid": "probe"}}
+        cfg = {"drain": {**self.drain, "scope": scope}, "component": "edge-client-front-old", "version": version()}
+        v = {**view(), "serving": scope["serving"], "services": [], "local": [self.pod]}
+        attempt = {"action": retire.ACTION, "phase": "applying", "config": cfg}
+        row = {"next": "release_front"}
+        self.assertEqual(loop.resume(self.policy, v, row, attempt)["next"], "reconcile_release_record")
+        pod = {"metadata": {**self.pod["metadata"], "uid": "new-uid", "labels": {fleet.COMPONENT: cfg["component"]}}}
+        v["local"] = [pod]
+        with (patch.object(retire.fronts, "standby_front", return_value=pod),
+              patch.object(retire.fronts, "ready", return_value=True),
+              patch.object(retire.fronts, "service_id", side_effect=lambda x: x),
+              patch.object(retire.fronts, "probe_service", return_value=scope["probe"]),
+              patch.object(retire, "release_of", return_value=version("b")) as image,
+              patch.object(retire.release, "predecessor") as predecessor, patch.object(retire, "route_check"),
+              patch.object(retire, "snapshot") as snapshot, patch.object(retire.fronts, "sessions", return_value=0),
+              patch.object(retire, "submit") as submit):
+            self.assertFalse(retire.observed(self.policy, v, cfg))
+            predecessor.assert_not_called()
+            image.return_value = version()
+            self.assertEqual(loop.resume(self.policy, v, row, attempt), row)
+            self.assertEqual(attempt["phase"], "verified")
+            self.assertEqual(snapshot.call_args.args[2]["oldUID"], "new-uid")
+            submit.assert_not_called()
+
+    def test_execution_refuses_changed_subject_and_unhealthy_successor_and_releases_leases(self):
+        retire = loop.retirement
+        self.now.return_value = self.cutover + datetime.timedelta(seconds=600)
+        request = retire.eviction(self.pod)
+        proc = {"containerID": "same", "ready": True}
+        cfg = {"drain": self.drain, "request": request, "component": "edge-client-front-old", "process": proc,
+               "node": fleet.node_key(node()), "worker": "member"}
+        digest = loop.transport.digest
+        before = {"frontProcess": digest(proc), "activation": digest({"generation": 7}),
+                  "workerUID": "uid-one", "workerProcess": "running"}
+        with (patch.object(retire.parking, "Cluster") as client, patch.object(retire, "route_check") as route,
+              patch.object(retire.standby, "snapshot", return_value=(self.pod, {})),
+              patch.object(retire.handoff, "process", return_value=proc),
+              patch.object(retire.handoff, "worker_process", return_value="running") as worker,
+              patch.object(retire.front, "state", return_value={"generation": 7}) as activation,
+              patch.object(retire.front, "process_identity", return_value=proc),
+              patch.object(retire, "remaining", return_value={"count": 1}), patch.object(retire, "submit") as submit,
+              patch.object(retire.release, "command")):
+            client.return_value.lock.side_effect = lambda name, *_: name
+            client.return_value.get.return_value = node()
+            route.side_effect = ValueError("TLS failed")
+            with self.assertRaisesRegex(ValueError, "TLS failed"):
+                retire.execute(self.policy, cfg, before)
+            self.assertEqual(client.return_value.unlock.call_count, 2)
+            route.side_effect = None
+            for key, value in (("uid", "other"), ("resourceVersion", "43")):
+                with patch.dict(self.pod["metadata"], {key: value}), self.assertRaisesRegex(ValueError, "authority"):
+                    retire.execute(self.policy, cfg, before)
+            activation.return_value = {"generation": 8}
+            with self.assertRaisesRegex(ValueError, "authority"):
+                retire.execute(self.policy, cfg, before)
+            submit.assert_not_called()
+            activation.return_value = {"generation": 7}
+            worker.return_value = "changed"
+            with self.assertRaisesRegex(ValueError, "serving Worker"):
+                retire.execute(self.policy, cfg, before)
+            submit.assert_not_called()
+            worker.return_value = "running"
+            self.assertEqual(retire.execute(self.policy, cfg, before)["count"], 1)
+            submit.assert_called_once_with(request, preview=False)
+            self.assertEqual(client.return_value.unlock.call_count, 12)
+
+
 class FleetTransitions(unittest.TestCase):
     def test_standby_health_checks_are_independent_of_old_worker_authority(self):
         server = {"name": "edge-front", "readinessProbe": {"httpGet": {"path": "/readyz", "port": "health"}}}
@@ -314,7 +480,8 @@ class FleetTransitions(unittest.TestCase):
         v = view()
         p = {**policy(), "rollout": {}}
         binding = {"name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT", "value": '{"schema":"fugue.worker-transport-fixed/v1"}'}
-        pod = {"metadata": {"name": "old"}, "spec": {"containers": [{"name": "edge-front", "env": [binding]}]}}
+        pod = {"metadata": {"name": "old"}, "status": {},
+               "spec": {"containers": [{"name": "edge-front", "env": [binding]}]}}
         ready = {"ready": True, "compatible": False}
         inventory = "sl local_address rem_address st\n0: 00000000:0050 00000000:0000 0A\n" \
                     "sl local_address rem_address st\n0: 00000000:01BB 00000000:0000 0A\n"
@@ -345,6 +512,10 @@ class FleetTransitions(unittest.TestCase):
             binding["value"] = json.dumps({"schema": fleet.FIXED})
             read.reset_mock()
             self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "handoff_worker")
+            read.assert_called_once()
+            read.return_value = inventory + "1: 00000000:01BB 0100007F:0001 01\n"
+            self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "wait_for_front_idle")
+            read.reset_mock()
             self.assertEqual(loop.decide(p, v, capabilities(), {}, None)["next"], "observe")
             read.assert_not_called()
 

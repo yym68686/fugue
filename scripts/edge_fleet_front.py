@@ -117,19 +117,21 @@ def static_standby(pod):
     return json.loads(binding or "{}").get("schema") == "fugue.worker-transport-fixed/v1"
 
 
-def sessions(v, pod):
-    # This read only schedules work. The writer independently proves both
-    # selectors, isolation, process identity and zero sessions before acting.
+def sessions(v, pod, *, maximum=None):
+    # Scheduling uses the actual count. Every mutation has an independent
+    # limit and also requires both complete kernel inventories and listeners.
     raw = front.read_text("-n", v["namespace"], "exec", pod["metadata"]["name"], "-c", "edge-front",
                           "--", "cat", "/proc/net/tcp", "/proc/net/tcp6", activation_exec=True, timeout=16)
     require(len(raw) < 2 << 20, "old Front kernel TCP inventory is not bounded")
+    if maximum is not None:
+        return standby.check_sessions(raw, maximum)
     count = parking.retirable_tcp(raw)
     if not count:
         standby.check_sessions(raw, 0)
     return count
 
 
-def render(policy, v, previous, old, ds, probe, policies, retained=None):
+def isolation_guard(v, old, ds, probe):
     ref = owner(old)
     meta = ds["metadata"]
     serving = service_id(v["serving"])
@@ -137,13 +139,18 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
             and probe["spec"]["selector"] == v["serving"]["spec"]["selector"]
             and probe["metadata"]["annotations"].get(transport.FOLLOWS_SERVING) == serving["uid"],
             "standby must be independent of serving and probe transports")
-    binding, listeners = binding_for(policy, v, policies)
-    guard = {"schema": standby.PINNED_TRANSPORT, "namespace": v["namespace"], "node": v["node"],
+    return {"schema": standby.PINNED_TRANSPORT, "namespace": v["namespace"], "node": v["node"],
              "group": v["group"], "address": v["address"], "daemonSet": meta["name"], "daemonSetUID": meta["uid"],
              "daemonSetGeneration": meta["generation"], "oldUID": handoff.obj_uid(old),
              "frontUID": handoff.obj_uid(v["tcp"]), "maxSessions": 0, "serving": serving,
-             "probe": service_id(probe), "probeFollowsServing": True, "verifyImagesBeforeRoll": True,
-             "workerListeners": listeners}
+             "probe": service_id(probe), "probeFollowsServing": True, "verifyImagesBeforeRoll": True}
+
+
+def render(policy, v, previous, old, ds, probe, policies, retained=None):
+    meta = ds["metadata"]
+    binding, listeners = binding_for(policy, v, policies)
+    guard = isolation_guard(v, old, ds, probe)
+    guard["workerListeners"] = listeners
     if retained:
         guard["retainedDrain"] = retained
     if ds["status"]["numberReady"] == 0:

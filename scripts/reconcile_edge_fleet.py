@@ -9,6 +9,7 @@ import time
 from scripts import check_http3_ingress as ingress
 from scripts import edge_fleet_release as release
 from scripts import edge_fleet_front as fronts
+from scripts import edge_fleet_retirement as retirement
 from scripts import edge_fleet_worker as workers
 from scripts import edge_fleet_access as paths
 from scripts import reconcile_front_probe_transport as transport
@@ -39,7 +40,7 @@ INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.p
           "go.mod", "go.sum"]
 COMPONENT_ACTIONS = {"release_listener", "release_front", "release_worker"}
 SELECTORS = {"select_front", "follow_probe"}
-ACTIONS = COMPONENT_ACTIONS | SELECTORS | {"handoff_worker", paths.ACTION}
+ACTIONS = COMPONENT_ACTIONS | SELECTORS | {"handoff_worker", paths.ACTION, retirement.ACTION}
 STALE_WITNESS_SECONDS = 1800
 
 
@@ -227,10 +228,19 @@ def decide(policy, v, caps, old, probe):
             slot = workers.slot_state(policy, v, history=not guard and not caps["discoveryWorker"])
             facts["idleSlot"] = slot
             reason, action = transport_action(caps, probe_info, standby, slot, guard)
-            if action == "release_front":
+            # A v2 predecessor can retain sockets too. Its Worker grant only
+            # covers sockets tracked on the selected Front.
+            if pod and action in ("release_front", "handoff_worker"):
                 count = fronts.sessions(v, pod)
                 if count:
-                    return {**facts, "reason": "front_draining", "sessions": count, "next": "wait_for_front_idle"}
+                    waiting = {**facts, "reason": "front_draining", "sessions": count, "next": "wait_for_front_idle"}
+                    if (caps["fixedRotation"] and not guard and fronts.ready(pod)
+                            and fronts.bounded(pod) and policy["rollout"].get("frontDrainSeconds")):
+                        drain, due = retirement.observe(policy, v, pod, old.get("frontDrain"), before(v), count)
+                        waiting["frontDrain"] = drain
+                        if due:
+                            waiting.update(reason="front_deadline_reached", next=retirement.ACTION)
+                    return waiting
             if action in SELECTORS:
                 pending = fronts.pending_admission(v["tcp"] if action == "follow_probe" else pod)
                 if pending:
@@ -275,6 +285,7 @@ def inspect(policy, node, svcs, endpoints, old, probe):
 def load_state(policy, cm, event, commit, engine):
     digest = release.digest(POLICY.read_bytes())
     attempts = {}
+    drains = {}
     if cm:
         require(cm["metadata"]["labels"] == LABELS and "state.json" in cm["data"], "foreign fleet status")
         old = json.loads(cm["data"]["state.json"])
@@ -282,6 +293,9 @@ def load_state(policy, cm, event, commit, engine):
         # Changing compatibility cannot settle a write whose result is unknown.
         # A blocked preflight made no write and can use a new policy.
         attempts = {uid: a for uid, a in old["attempts"].items() if a["phase"] in ("applying", "blocked", "external_pending")}
+        # A new runner or image policy must not restart every grace period.
+        # Only the exact process, ingress identities and probe routes can reuse it.
+        drains = {uid: {"frontDrain": row["frontDrain"]} for uid, row in old["nodes"].items() if row.get("frontDrain")}
         if old["generation"] == policy["generation"]:
             require(old["policyDigest"] == digest, "policy bytes changed without generation advance")
             if old["engineDigest"] == engine:
@@ -290,7 +304,7 @@ def load_state(policy, cm, event, commit, engine):
         return None
     return {"schema": SCHEMA, "generation": policy["generation"], "policyDigest": digest,
             "desiredFeatures": policy["features"], "target": policy["target"],
-            "engineDigest": engine, "commit": commit, "nodes": {}, "attempts": attempts}
+            "engineDigest": engine, "commit": commit, "nodes": drains, "attempts": attempts}
 
 
 def store(ns, state, old):
@@ -371,7 +385,7 @@ def unchanged(v, attempt):
 
 def fingerprint(row):
     # Timestamps, samples and fluctuating drain counts do not re-arm a failed preparation.
-    fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby", "path")
+    fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby", "path", "frontDrain")
     relevant = {k: row.get(k) for k in fields}
     relevant["journal"] = row.get("guard", {}).get("journal")
     return transport.digest(relevant)
@@ -427,6 +441,8 @@ def resume(policy, v, row, attempt, tool=None):
     if action not in SELECTORS and ("before" not in attempt or unchanged(v, attempt)):
         if action == "handoff_worker":
             proven = workers.outcome(v, attempt)
+        elif action == retirement.ACTION:
+            proven = retirement.observed(policy, v, attempt["config"])
         elif action == paths.ACTION:
             proven = paths.observed(v, row, attempt)
         else:
@@ -483,6 +499,10 @@ def prepare(policy, v, row, args):
                "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
     if action in COMPONENT_ACTIONS:
         attempt.update(component_plan(policy, v, row, args))
+    elif action == retirement.ACTION:
+        config = retirement.plan(policy, v, row["frontDrain"])
+        retirement.submit(config["request"], preview=True)
+        attempt.update(config=config, input=transport.digest(config))
     elif action == paths.ACTION:
         config = paths.declaration(policy, v, row["path"], args.tool)
         paths.create(config, preview=True)
@@ -577,11 +597,17 @@ def recheck(policy, state, cm, args, delivery):
             and attempt["commit"] == os.environ["GITHUB_SHA"] and attempt["run"] == os.environ["GITHUB_RUN_ID"]
             and attempt["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"], "fleet decision was superseded")
     v, caps = current(policy, key)
-    row = decide(policy, v, caps, {}, args.probe)
+    prior = state["nodes"][uid] if action == retirement.ACTION else {}
+    # Always re-probe the live public path even if the retirement clock is retained.
+    row = decide(policy, v, caps, {"frontDrain": prior.get("frontDrain")}, args.probe)
     require(row["next"] == action and fingerprint(row) == attempt["fingerprint"] and before(v) == attempt["before"],
             "live release inputs changed")
     if action in COMPONENT_ACTIONS:
         component_plan(policy, v, row, args, prepared=attempt)
+    elif action == retirement.ACTION:
+        config = retirement.plan(policy, v, row["frontDrain"])
+        require(attempt["config"] == config and attempt["input"] == transport.digest(config),
+                "retiring Front or deadline changed")
     elif action == paths.ACTION:
         config = paths.declaration(policy, v, row["path"], args.tool)
         require(config == attempt["config"] == json.loads((args.work / "grant.json").read_text())
@@ -602,8 +628,11 @@ def recheck(policy, state, cm, args, delivery):
     return attempt
 
 
-def dispatch(attempt, args):
+def dispatch(policy, attempt, args):
     action, work = attempt["action"], args.work
+    if action == retirement.ACTION:
+        attempt["retirement"] = retirement.execute(policy, attempt["config"], attempt["before"])
+        return
     if action in SELECTORS:
         release.command(["python3", "-B", "-m", "scripts.replace_front_executor", "apply", work / "selector.json",
                          "--evidence", work / "baseline.json", "--result", work / "local.json"], timeout=540)
@@ -640,7 +669,7 @@ def apply(policy, state, cm, args):
     state["attempts"][uid] = attempt
     cm = store(ns, state, cm)
     try:
-        dispatch(attempt, args)
+        dispatch(policy, attempt, args)
         if attempt["phase"] == "external_pending":
             state["nodes"][uid].update(reason="external_pending", next="wait_for_external_proof", changedAt=utc())
             return

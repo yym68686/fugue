@@ -30,7 +30,10 @@ def validate(policy):
             and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
     if "rollout" in policy:
         rollout = policy["rollout"]
-        handoff.fields(rollout, "routes guardian")
+        handoff.fields(rollout, "routes guardian" + (" frontDrainSeconds" if "frontDrainSeconds" in rollout else ""))
+        if "frontDrainSeconds" in rollout:
+            require(type(rollout["frontDrainSeconds"]) is int and rollout["frontDrainSeconds"] == 600,
+                    "bounded Front retirement requires a ten-minute grace period")
         actor = rollout["guardian"]
         handoff.fields(actor, "deployment proberDeployment source imageDigest")
         require(handoff.matches(handoff.NAME, actor["deployment"])

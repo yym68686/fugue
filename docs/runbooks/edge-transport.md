@@ -15,6 +15,30 @@ must refuse new traffic but stay alive to finish existing streams.
 Refresh the unselected Front through its guarded release after confirming
 both ingress selectors, the two Worker identities and zero sessions.
 
+### Retiring the previous TCP Front
+
+The serving Front's Worker grant cannot account for connections still
+owned by a previous Front. Before a Worker handoff or a static standby
+refresh, Fleet checks both kernel TCP tables on the unselected Pod.
+With `rollout.frontDrainSeconds` set to 600, the clock starts after both
+Services and EndpointSlices agree, the old Pod is isolated, and both
+public and probe listeners serve the configured routes. The status entry
+`frontDrain` binds that deadline to the exact node, processes, activation,
+controller, routes and Service generations. Routine sampling and runner
+restarts preserve the deadline. A changed identity requires new evidence.
+Natural-only Fronts cannot be evicted by this policy.
+
+After the deadline, the next Fleet run compares the kernel count with
+the Front's active connections. All remaining streams must predate the
+verified cutover. Under the component and group leases, repeat the route,
+isolation, admission and process checks. A policy/v1 eviction includes
+the old Pod UID and resource version and respects the termination grace
+period. A refused eviction never falls back to deletion. The recorded
+count is the pre-eviction sample, not a count of aborted HTTP requests.
+Confirm the old UID is gone, the same DaemonSet has recreated an idle
+Pod at its verified revision and both public paths remain healthy. Only
+then can the next transition update the standby or rotate Workers.
+
 The Front proxies TCP and writes a PROXY header to the selected Caddy slot.
 Caddy forwards the public protocol and client endpoint over the private proxy
 connection. The Worker trusts the protocol header from loopback only and
@@ -49,6 +73,7 @@ Use the first unmet condition for each node.
 | Observation | Next evidence |
 | --- | --- |
 | `front_draining` | The previous Front still owns TCP sessions. Keep both selectors on the verified replacement and defer Worker rotation. Reconcile the isolated standby with process-only startup and liveness checks once the kernel inventory is empty. |
+| `front_deadline_reached` | Check the retirement record, the pinned Pod replacement and both live route proofs. A different Pod cannot inherit the old deadline. |
 | `worker_retained` | The serving Front reports drain progress. Check the verified drain start, deadline and remaining sockets. Require Guardian’s immutable receipt with the actual forced count. Preserve the serving and probe selectors and both Worker processes. |
 | `drain_receipt_missing` | Match the node index, immutable journal, result, Front drain receipt and current processes. A zero gauge alone cannot release a slot. |
 | `standby_outdated` or `worker_outdated` | Check the isolated component plan and installed image against its immutable monitor record. Only a completely isolated standby can roll during a supported natural drain. |
