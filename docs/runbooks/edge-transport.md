@@ -48,7 +48,7 @@ Use the first unmet condition for each node.
 
 | Observation | Next evidence |
 | --- | --- |
-| `worker_retained` | The serving Front reports drain progress. Wait for Guardian to archive the exact operation and record zero forced connections. Preserve the serving and probe selectors and both Worker processes. |
+| `worker_retained` | The serving Front reports drain progress. Check the verified drain start, deadline and remaining sockets. Require Guardian’s immutable receipt with the actual forced count. Preserve the serving and probe selectors and both Worker processes. |
 | `drain_receipt_missing` | Match the node index, immutable journal, result, Front drain receipt and current processes. A zero gauge alone cannot release a slot. |
 | `standby_outdated` or `worker_outdated` | Check the isolated component plan and installed image against its immutable monitor record. Only a completely isolated standby can roll during a supported natural drain. |
 | `external_pending` | Check the hosted probe and finish job. A lost finish permits one read-only review after 30 minutes. Recovery can only restore the original, short-lived, exactly matched selector. |
@@ -210,11 +210,26 @@ processes are ready and the declared and running Edge image digests match
 the release. A different container ID invalidates the observation, even
 when the Pod UID and image remain unchanged.
 
-An `independent_canary_v1` plan retains the previous Worker. Guardian
-checks both serving listeners before each drain observation. It projects
-the original verified cutover time once, so even a legacy Front receives
-no renewed authority to close streams at the ten-minute deadline. A Front
-configured for natural drain also enforces retention locally.
+An `independent_canary_v1` plan keeps the old Worker installed while
+existing connections drain. The Fleet uses bounded mode on new Fronts.
+The ten-minute window starts when Guardian durably verifies the handoff.
+It applies only to the previous physical Worker and its earlier generations.
+Ordinary long-lived connections have no ten-minute lifetime limit.
+
+After the deadline, the next reconciliation checks the node guard, index,
+both processes, current activation, signed Worker publication, local TLS
+and both public listeners. With those checks and the group lease, Guardian
+refreshes only the health timestamp in the exact projected grant. The
+original deadline survives restarts. The Front requires a witness at most
+30 seconds old, holds the activation lock and closes only matching old
+streams and pending dials. Projection delay or an unhealthy successor can
+delay a close. A missing or stale projection never proves completion.
+
+Watch the Front's generation, deadline, remaining, forced and completed
+metrics. After all forwarding exits and two quiet seconds, Guardian checks
+the serving path again. Fleet accepts a positive forced count only with a
+verified deadline and an observation at or after it. Current socket checks
+still protect slot reuse.
 
 For an explicit natural-drain guarantee, set
 `FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE=natural` on the idle Front before
@@ -226,6 +241,15 @@ until forwarding exits. Only a quiet interval with zero remaining
 connections and an archived receipt with zero forced connections
 satisfies this declaration. Do not use this Front for retirement or
 the legacy deadline witness.
+
+For a previously selected natural-only Front, a release may explicitly set
+`FUGUE_RELEASE_GUARDIAN_GRACEFUL_DRAIN_JOURNAL` to one sealed journal digest.
+After the same deadline and checks, Guardian consumes the single attempt
+with the grant update, then asks the isolated predecessor's Caddy to reload
+its unchanged listener under the activation lock and an ETag precondition.
+WebSockets may reconnect. Running HTTP streams can continue. A lost reply
+does not trigger another reload. Keep the guard until the original Front
+measures quiet completion. Remove the declaration after migration.
 
 For a fixed/v1 Front with two static listeners, omit `fixedRotation`.
 Guardian verifies both static image pins against the observed Front and

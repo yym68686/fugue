@@ -44,6 +44,16 @@ def capabilities():
 
 
 class FleetPolicy(unittest.TestCase):
+    def test_default_front_requires_deadline_capability_and_no_natural_override(self):
+        fields = [{"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH", "value": "/var/run/fugue-worker-drain/grant.json"},
+                  {"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}}]
+        pod = {"spec": {"containers": [{"name": "edge-front", "env": fields}]}}
+        self.assertTrue(fleet.bounded(pod))
+        fields.append({"name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE", "value": "natural"})
+        self.assertFalse(fleet.bounded(pod))
+        del fields[1:]
+        self.assertFalse(fleet.bounded(pod))
+
     def test_current_contract_and_exact_compatibility(self):
         fleet.validate(json.loads(fleet.POLICY.read_text()))
         p = fleet.validate(policy())

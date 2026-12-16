@@ -302,7 +302,9 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 	}
 	count, frontDrained := -1, false
 	if a.now().Before(deadline) {
-		_, frontDrained, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+		var metrics nodeWorkerDrainMetrics
+		metrics, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+		frontDrained = metrics.completed
 		if err == nil && frontDrained && a.now().Before(deadline) {
 			read, cancel := context.WithTimeout(ctx, 4*time.Second)
 			var raw []byte

@@ -11,7 +11,7 @@ from scripts import http3_worker_access as access
 from scripts import reconcile_front_probe_transport as transport
 from scripts import replace_idle_worker_slot as idle
 from scripts import retire_front_hostport as parking
-from scripts.edge_fleet import (COMPONENT, GROUP, NODE, PORTS, SLOT, accepts, container, environment,
+from scripts.edge_fleet import (COMPONENT, GROUP, NODE, PORTS, SLOT, accepts, bounded, container, environment,
                                 fixed_workers, front, handoff, one, release_of, require,
                                 worker_discovery, worker_on)
 from scripts.edge_fleet_ingress import owner
@@ -62,13 +62,10 @@ def head(v, cluster):
         ids[key] = handoff.obj_uid(record)
     # The mutable index is only a locator. Reuse the same immutable receipt checks as parking.
     cfg = ingress(v)
-    journal, activation = idle.handoff_records(cfg, cluster, digest, ids["archiveUID"], ids["resultUID"])
-    drain = idle.guardian_record(cfg, cluster, digest, "front-drained", "node-worker-front-drain", "drain.json", ids["drainUID"])
+    journal, activation = idle.drained_records(cfg, cluster, ids)
     require(activation == v["active"] and journal["candidate_worker_uid"] == handoff.obj_uid(v["worker"])
             and journal["candidate_process"] == handoff.worker_process(v["worker"])
-            and drain["front_uid"] == journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"])
-            and drain["generation"] == activation["generation"] and drain["journal_digest"] == digest
-            and type(drain.get("forced_connections")) is int and drain["forced_connections"] == 0,
+            and journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"]),
             "drain proof does not bind this serving process")
     return ids, journal
 
@@ -304,7 +301,7 @@ def publication(v, host, pinned=None):
 
 
 def handoff_config(policy, v, info, tool, *, pinned=None):
-    require(info["compatible"] and natural(v) and v["binding"], "fixed rotation and natural drain required")
+    require(info["compatible"] and bounded(v["tcp"]) and v["binding"], "fixed rotation and bounded drain required")
     require_distinct(v, info["version"])
     candidate = worker_on(v["local"], info["slot"])
     require(handoff.obj_uid(candidate) == info["podUID"] and handoff.worker_process(candidate) == info["process"],
@@ -317,7 +314,7 @@ def handoff_config(policy, v, info, tool, *, pinned=None):
     version = publication(v, policy["probe"]["host"], pinned)
     actor = policy["rollout"]["guardian"]
     cfg = {**ingress(v), "schema": "fugue.node-worker-handoff/v1", "guardian": actor, "expected": v["active"],
-           "probe": canary(actor, v["group"], v["namespace"]), "verifyDrain": True, "drainMode": "natural",
+           "probe": canary(actor, v["group"], v["namespace"]), "verifyDrain": True,
            "fixedRotation": True, "evidenceProtocol": "independent_canary_v1",
            "candidate": {"component": prior["component"], "daemonSet": owner(candidate)["name"], "slot": info["slot"],
                          "source": info["version"]["revision"], "imageDigest": info["version"]["digest"],
@@ -365,8 +362,8 @@ def outcome(v, attempt):
     drain = status.get("front_drain")
     if drain:
         require(drain["journal_digest"] == digest and drain["front_uid"] == handoff.obj_uid(v["tcp"])
-                and drain["generation"] == v["active"]["generation"] and type(drain["forced_connections"]) is int
-                and drain["forced_connections"] == 0, "unverified natural drain")
+                and drain["generation"] == v["active"]["generation"], "drain belongs to another activation")
+        idle.require_drain_count(result, drain, natural=cfg.get("drainMode") == "natural")
     elif status["phase"] == "archived":
         return False
     attempt.update(journal=digest, drain="complete" if drain else "retained")

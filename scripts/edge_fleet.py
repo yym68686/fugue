@@ -210,9 +210,16 @@ def node_view(policy, node, services, endpoints, pods, active, *, observe_listen
             "discoveryEnabled": environment(worker, "edge").get("FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS") == "true"}
 
 
+def bounded(pod):
+    env = environment(pod, "edge-front")
+    return ("FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE" not in env
+            and env.get("FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH") == "/var/run/fugue-worker-drain/grant.json"
+            and "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID" in env)
+
+
 def capabilities(policy, view, services, endpoints):
     versions, active = view["versions"], view["active"]
-    front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"])
+    front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"]) and bounded(view["tcp"])
     worker_env = environment(view["worker"], "edge")
     worker_ok = accepts(policy, "worker", versions["worker"]) and worker_discovery(
         worker_env, view["workload"], policy["namespace"])

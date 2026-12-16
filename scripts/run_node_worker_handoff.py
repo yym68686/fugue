@@ -412,6 +412,10 @@ def require_drain_mode(config, selected, container):
     declared = config.get("drainMode")
     modes = [entry.get("value") for entry in container["env"] if entry["name"] == "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]
     require(modes == ([declared] if declared else []), "selected Front drain mode differs from the handoff")
+    if config.get("verifyDrain") and not declared:
+        metrics = read_drain_metrics(selected)
+        require(metrics.get("capability") == 1 and "natural" not in metrics,
+                "selected Front did not prove bounded drain support")
     if declared == "natural":
         metrics = read_drain_metrics(selected)
         require(metrics.get("capability") == 1 and metrics.get("natural") == 1,
@@ -996,9 +1000,7 @@ def run_independent(config, evidence_path):
             if status["phase"] == "archived":
                 require(result.get("outcome") == "verified", f"Guardian recorded {result.get('outcome')} for {operation}")
                 require(status.get("front_drain") is not None, f"Guardian has no Front drain receipt for {operation}")
-                if config.get("drainMode") == "natural":
-                    forced = status["front_drain"].get("forced_connections")
-                    require(type(forced) is int and forced == 0, "natural drain lacks proof of zero forced connections")
+                handoff.require_drain_count(result, status["front_drain"], natural=config.get("drainMode") == "natural")
                 record(observation="verified_and_drained")
                 print(f"Guardian verified and drained {operation}; predecessor retained", flush=True)
                 return

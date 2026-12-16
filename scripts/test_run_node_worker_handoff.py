@@ -187,7 +187,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
                        probe_service_uid='probe', predecessor_worker_uid='old', candidate_worker_uid='new',
                        recipient=dict(node='node', group='pool', pod_uid='front'),
                        expected=dict(active_slot='a', generation=4, worker_source_commit='prior', worker_image_digest='old-image'))
-        drain = dict(schema='edge-node-worker-front-drain/v1', journal_digest=digest, front_uid='front', generation=5)
+        drain = dict(schema='edge-node-worker-front-drain/v1', journal_digest=digest, front_uid='front', generation=5, forced_connections=0)
         result = dict(schema='edge-node-worker-result/v1', outcome='verified', journal_digest=digest,
                       activation=dict(generation=5, worker_source_commit='source', worker_image_digest='image'))
         cluster = unittest.mock.Mock()
@@ -208,6 +208,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
         # A node installation needs the exact archived pair and a quiet Front.
         installed = dict(source="prior", imageDigest="old-image")
         proof = dict(c["retirement"], installation=installed)
+        del drain["forced_connections"]
         with self.assertRaises(ValueError):
             idle.require_handoff_history(c, ds, cluster, proof)
         with patch.dict(drain, forced_connections=0):
@@ -216,11 +217,27 @@ class IdleSlotPreparationTests(unittest.TestCase):
                                     (installed, "source", "other"), (installed, "imageDigest", "another")]:
                 with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(ValueError):
                     idle.require_handoff_history(c, ds, cluster, proof)
+        with patch.dict(result, drain_start="2026-01-01T15:30:00Z"), patch.dict(
+                drain, forced_connections=2, deadline="2026-01-01T15:40:00Z", observed_at="2026-01-01T15:40:06Z"):
+            idle.require_handoff_history(c, ds, cluster, proof)
+        drain["forced_connections"] = 0
         for record, key in [(c['retirement'], 'archiveUID'), (journal, 'candidate_worker_uid'), (journal, 'service_uid'),
                             (journal, 'probe_service_uid'), (drain, 'front_uid'), (drain, 'journal_digest'),
                             (result, 'outcome'), (result['activation'], 'worker_image_digest')]:
             with self.subTest(key=key), patch.dict(record, {key: 'other'}), self.assertRaises(ValueError):
                 idle.require_handoff_history(c, ds, cluster, c["retirement"])
+
+    def test_only_verified_deadline_can_explain_forced_connections(self):
+        result = {"drain_start": "2026-01-01T12:00:00Z"}
+        receipt = dict(forced_connections=3, deadline="2026-01-01T12:10:00Z", observed_at="2026-01-01T12:10:05Z")
+        idle.require_drain_count(result, receipt)
+        with self.assertRaisesRegex(ValueError, "natural drain"):
+            idle.require_drain_count(result, receipt, natural=True)
+        for drift in (dict(forced_connections=-1), dict(forced_connections=True), dict(forced_connections="1"),
+                      dict(observed_at="2026-01-01T12:09:59Z"), dict(deadline="2026-01-01T12:09:58Z"),
+                      dict(observed_at=None)):
+            with self.subTest(drift=drift), self.assertRaises(ValueError):
+                idle.require_drain_count(result, {**receipt, **drift})
 
     def test_reuse_parked_ports_requires_distinct_retired_and_drained_processes(self):
         history = dict(podUID="overlap", retiredJournalDigest="earlier", retiredArchiveUID="a0", retiredResultUID="r0")
@@ -243,22 +260,19 @@ class IdleSlotPreparationTests(unittest.TestCase):
                        candidate_process="running", predecessor_process="old-process",
                        expected=dict(generation=10, active_slot="b", worker_source_commit="overlap", worker_image_digest="second"))
         activation = dict(active_slot="a", generation=11, worker_source_commit="current", worker_image_digest="new")
-        drain = dict(schema="edge-node-worker-front-drain/v1", journal_digest="current", front_uid="front", generation=11)
+        drain = dict(schema="edge-node-worker-front-drain/v1", journal_digest="current", front_uid="front", generation=11, forced_connections=0)
         def records(config, cluster, digest, archive_uid, result_uid):
             if digest == "earlier":
                 self.assertEqual((archive_uid, result_uid), ("a0", "r0"))
-                return earlier, parked
+                return earlier, dict(activation=parked)
             self.assertEqual((digest, archive_uid, result_uid), ("current", "a1", "r1"))
-            return journal, activation
+            return journal, dict(activation=activation)
         with patch.object(idle, "handoff_records", side_effect=records), patch.object(idle, "guardian_record", return_value=drain), \
                 patch.object(driver, "worker_process", return_value="old-process"), patch.object(driver, "pin_image") as pin:
             idle.verify_retained_overlap(c, ds, None, pod, "running")
             pin.assert_called_once_with(pod, "edge", "overlap", "second")
             vacant = dict(c, retirement=dict(proof, vacant=True, drainedOverlap={"podUID": pod["metadata"]["uid"]}))
-            with self.assertRaises(ValueError):
-                idle.verify_retained_overlap(vacant, ds, None, pod, "running")
-            with patch.dict(drain, forced_connections=0):
-                idle.verify_retained_overlap(vacant, ds, None, pod, "running")
+            idle.verify_retained_overlap(vacant, ds, None, pod, "running")
             with patch.dict(drain, forced_connections=1), self.assertRaises(ValueError):
                 idle.verify_retained_overlap(vacant, ds, None, pod, "running")
             for obj, key, value in [(earlier, "predecessor_worker_uid", "different"), (earlier, "fixed_rotation", False),
@@ -654,6 +668,15 @@ class NodeWorkerDriverTests(unittest.TestCase):
                 driver.run(independent_declaration(), Path(folder) / "receipt.json")
             c.exact_actors.assert_not_called()
             self.assertEqual(c.exec_guardian.call_count, 1)
+
+    def test_bounded_drain_requires_live_capability_and_excludes_natural(self):
+        config = independent_declaration()
+        with patch.object(driver, "read_drain_metrics", return_value={"capability": 1}) as metrics:
+            driver.require_drain_mode(config, {}, {"env": []})
+            for invalid in ({}, {"capability": 1, "natural": 1}, {"capability": 0}):
+                metrics.return_value = invalid
+                with self.subTest(metrics=invalid), self.assertRaisesRegex(ValueError, "bounded drain"):
+                    driver.require_drain_mode(config, {}, {"env": []})
 
     def test_natural_drain_needs_retention_and_a_live_capability(self):
         config = dict(independent_declaration(), drainMode="natural")

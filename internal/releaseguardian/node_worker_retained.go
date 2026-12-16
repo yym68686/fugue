@@ -2,6 +2,7 @@ package releaseguardian
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 )
 
 // The group owns mutations. After a verified independent cutover the old
-// sockets belong to a single node. This record grants observation only.
-// Its key prevents slot reuse and its content binds the immutable archive.
+// sockets belong to a single node. The immutable guard prevents slot
+// reuse. Only the group lease holder may renew the separate projection.
 const retainedDrainKind = "node-worker-retained"
 
 type RetainedDrain struct {
@@ -84,8 +85,8 @@ func (store *AuthorityStore) retainedGrant(ctx context.Context, j edgegroupfront
 	}
 	grant, err = readDrainGrant(cm, group, node)
 	if err != nil || result.Outcome != "verified" || result.DrainStart == nil || grant.FrontUID != j.Recipient.PodUID ||
-		grant.Serving != result.Activation || grant.Previous != j.Expected || !grant.Start.Equal(*result.DrainStart) || !grant.HealthyAt.Equal(grant.Start) {
-		return grant, errors.Join(errors.New("missing exact non-renewing Worker drain projection"), err)
+		grant.Serving != result.Activation || grant.Previous != j.Expected || !grant.Start.Equal(*result.DrainStart) {
+		return grant, errors.Join(errors.New("missing exact Worker drain projection"), err)
 	}
 	return grant, nil
 }
@@ -129,21 +130,68 @@ func (store *AuthorityStore) NextRetainedDrain(ctx context.Context, group, curso
 
 func (d RetainedDrain) Recorded() bool { return d.receipt != nil }
 
+// A node may outlive the group transaction. Recheck both the original
+// guard and the current node index under the lease before either write.
+func (store *AuthorityStore) checkRetainedDrain(ctx context.Context, d RetainedDrain) error {
+	j := d.Journal
+	live, err := store.retainedGuard(ctx, j)
+	if err != nil || live.uid != d.uid || live.rv != d.rv {
+		return errors.Join(errors.New("retained Worker guard replaced"), err)
+	}
+	return store.requireRetainedHead(ctx, j, d.Result)
+}
+
+// RenewRetainedDrain is called under the group lease only after a fresh
+// serving proof. The existing grant must still match the exact observation.
+// Never create a missing projection or move the original deadline.
+func (store *AuthorityStore) RenewRetainedDrain(ctx context.Context, d RetainedDrain, healthyAt time.Time) error {
+	j := d.Journal
+	if d.Recorded() || healthyAt.Before(d.Grant.Deadline) || !healthyAt.After(d.Grant.HealthyAt) {
+		return errors.New("retained drain is not due for a serving witness")
+	}
+	if err := store.checkRetainedDrain(ctx, d); err != nil {
+		return err
+	}
+	status, err := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || !status.RetainedOnNode || status.FrontDrain != nil || status.Journal == nil || *status.Journal != j ||
+		status.Result == nil || status.Result.DrainStart == nil || status.Result.Activation != d.Grant.Serving ||
+		!status.Result.DrainStart.Equal(d.Grant.Start) || status.Result.Outcome != "verified" {
+		return errors.Join(errors.New("retained Worker has no pending verified cutover"), err)
+	}
+	group, node := j.Recipient.Group, j.Recipient.Node
+	configs := store.client.CoreV1().ConfigMaps(store.namespace)
+	current, err := configs.Get(ctx, NodeWorkerDrainName(group, node), metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	grant, err := readDrainGrant(current, group, node)
+	if err != nil || grant != d.Grant || grant.Previous != j.Expected || grant.FrontUID != j.Recipient.PodUID {
+		return errors.Join(errors.New("retained drain projection changed before renewal"), err)
+	}
+	grant.HealthyAt = healthyAt.UTC()
+	raw, err := json.Marshal(grant)
+	if err != nil {
+		return err
+	}
+	current.Data["grant.json"] = string(raw)
+	_, err = configs.Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}
+
 // Called under the lease after verifying the live processes and both public
 // listeners, the selected generation and the Front's quiet completion.
 func (store *AuthorityStore) CompleteRetainedDrain(ctx context.Context, d RetainedDrain, forced uint64, observed time.Time) error {
 	j := d.Journal
-	live, err := store.retainedGuard(ctx, j)
-	if err != nil || live.uid != d.uid || live.rv != d.rv {
-		return errors.Join(errors.New("retained Worker guard replaced before completion"), err)
-	}
-	if err := store.requireRetainedHead(ctx, j, d.Result); err != nil {
+	if err := store.checkRetainedDrain(ctx, d); err != nil {
 		return err
 	}
 	if d.receipt == nil {
 		grant, err := store.retainedGrant(ctx, j, d.Result)
 		if err != nil || grant != d.Grant {
 			return errors.Join(errors.New("retained drain projection changed"), err)
+		}
+		if forced > 0 && d.Grant.HealthyAt.Before(d.Grant.Deadline) {
+			return errors.New("forced retained drain lacks its deadline authorization")
 		}
 		if err := store.recordFrontDrain(ctx, j, d.Grant, forced, observed); err != nil {
 			return err

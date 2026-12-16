@@ -8,7 +8,7 @@ from scripts import http3_worker_access as isolation
 from scripts import reconcile_front_probe_transport as transport
 from scripts import replace_front_executor as replacement
 from scripts import retire_front_hostport as parking
-from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, container, environment, front, handoff, one,
+from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, bounded, container, environment, front, handoff, one,
                                 release_of, require, selected, worker_on)
 from scripts.edge_fleet_ingress import owner
 
@@ -91,7 +91,10 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
     require(desired["metadata"]["name"] == meta["name"], "changed standby identity")
     pod = desired["spec"]["template"]
     server = container(pod, "edge-front")
-    values = {"FUGUE_EDGE_FRONT_WORKER_TRANSPORT": binding, "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE": "natural"}
+    # Fleet transitions require the Front's default deadline handling. Only
+    # the idle template changes. Never mutate a selected natural-only Front.
+    server["env"] = [e for e in server["env"] if e["name"] != "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]
+    values = {"FUGUE_EDGE_FRONT_WORKER_TRANSPORT": binding}
     for slot, ports in PORTS.items():
         prefix = "FUGUE_EDGE_FRONT_SLOT_" + slot.upper()
         values.update({prefix + "_HTTP_PORT": str(ports[0]), prefix + "_HTTPS_PORT": str(ports[1])})
@@ -123,7 +126,7 @@ def candidate(policy, v, pod):
     binding = json.loads(env.get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT") or "{}")
     usable = (accepts(policy, "front", version) and binding.get("schema") == FIXED
               and binding.get("node") == v["node"] and binding.get("group") == v["group"]
-              and env.get("FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE") == "natural")
+              and bounded(pod))
     return {"podUID": handoff.obj_uid(pod), "version": version, "ready": ready(pod), "compatible": usable}
 
 

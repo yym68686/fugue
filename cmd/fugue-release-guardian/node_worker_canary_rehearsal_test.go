@@ -602,9 +602,9 @@ func rehearseNodeWorkerDrain(t *testing.T, ctx context.Context, cfg edgegroupfro
 	testkit.NoErr(t, os.WriteFile(cfg.WorkerDrainGrantPath, raw, 0600))
 	var forced uint64
 	waitRehearsal(t, ctx, "Front natural drain", func() bool {
-		var done bool
-		forced, done, err = observeNodeWorkerDrain(ctx, "http://"+cfg.HealthAddr+"/metrics", grant)
-		return err == nil && done
+		metrics, err := observeNodeWorkerDrain(ctx, "http://"+cfg.HealthAddr+"/metrics", grant)
+		forced = metrics.forced
+		return err == nil && metrics.completed
 	})
 	testkit.Requiref(t, forced == 0, "expected a natural drain; forced=%d", forced)
 	testkit.NoErr(t, store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, time.Now().UTC()))

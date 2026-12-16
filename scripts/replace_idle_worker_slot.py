@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from scripts import front_connection_witness as connection
-from scripts.node_worker_handoff import socket_target
+from scripts.node_worker_handoff import require_drain_count, socket_target
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as kube
 from scripts import retire_edge_workloads as retirement_policy
@@ -187,7 +187,19 @@ def handoff_records(c, cluster, digest, archive_uid, result_uid):
     require(result["outcome"] == "verified" and
             result["activation"]["generation"] == journal["expected"]["generation"] + 1,
             "handoff archive or verified result differs from the declared node and ingress")
-    return journal, result["activation"]
+    return journal, result
+
+
+def drained_records(c, cluster, proof):
+    digest = proof["journalDigest"]
+    journal, result = handoff_records(c, cluster, digest, proof["archiveUID"], proof["resultUID"])
+    drain = guardian_record(c, cluster, digest, "front-drained", "node-worker-front-drain", "drain.json", proof["drainUID"])
+    activation = result["activation"]
+    require(drain["schema"] == "edge-node-worker-front-drain/v1" and drain["journal_digest"] == digest and
+            drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"],
+            "completed drain does not match the verified activation")
+    require_drain_count(result, drain)
+    return journal, activation
 
 
 def require_prior_worker(c, journal, uid, template):
@@ -199,21 +211,16 @@ def require_prior_worker(c, journal, uid, template):
 
 
 def require_handoff_history(c, ds, cluster, proof, *, overlap=None):
-    digest = proof["journalDigest"]
-    journal, activation = handoff_records(c, cluster, digest, proof["archiveUID"], proof["resultUID"])
-    drain = guardian_record(c, cluster, digest, "front-drained", "node-worker-front-drain", "drain.json", proof["drainUID"])
+    journal, activation = drained_records(c, cluster, proof)
     active = c["active"]
-    require(journal["candidate_worker_uid"] == active["podUID"] and
-            drain["schema"] == "edge-node-worker-front-drain/v1" and drain["journal_digest"] == digest and
-            drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"] == active["generation"] and
+    require(journal["candidate_worker_uid"] == active["podUID"] and activation["generation"] == active["generation"] and
             activation["worker_source_commit"] == active["source"] and activation["worker_image_digest"] == active["imageDigest"],
             "verified activation and completed drain do not match the serving Worker")
     if "installation" in proof:
         installed = proof["installation"]
         require(journal["expected"]["worker_source_commit"] == installed["source"] and
-                journal["expected"]["worker_image_digest"] == installed["imageDigest"] and
-                drain.get("forced_connections") == 0 and type(drain["forced_connections"]) is int,
-                "handoff does not prove natural drain of the pinned isolated installation")
+                journal["expected"]["worker_image_digest"] == installed["imageDigest"],
+                "handoff does not bind the pinned isolated installation")
     if overlap is None:
         require("drainedOverlap" not in proof, "missing retained overlap process")
         require_prior_worker(c, journal, c["old"]["podUID"], ds["spec"]["template"])
@@ -222,14 +229,12 @@ def require_handoff_history(c, ds, cluster, proof, *, overlap=None):
         # Its release is not the process the Front just drained.
         history = proof["drainedOverlap"]
         if proof.get("vacant"):
-            require(drain.get("forced_connections") == 0 and type(drain["forced_connections"]) is int,
-                    "new fixed slot requires natural drain of the overlap")
             require_prior_worker(c, journal, history["podUID"], overlap)
             return journal, activation
         previous, retired = handoff_records(c, cluster, history["retiredJournalDigest"],
                                             history["retiredArchiveUID"], history["retiredResultUID"])
         require_prior_worker(c, previous, c["old"]["podUID"], ds["spec"]["template"])
-        require(retired["generation"] < journal["expected"]["generation"] and
+        require(retired["activation"]["generation"] < journal["expected"]["generation"] and
                 previous.get("fixed_rotation") is True and not previous.get("overlap_predecessor"),
                 "parked fixed listener was not superseded before the overlap")
         require_prior_worker(c, journal, history["podUID"], overlap)
@@ -277,7 +282,7 @@ def verify_drained_handoff(c, ds, cluster, pod, active_process):
     # processes must still match it, then the live socket checks must pass.
     journal, activation = require_handoff_history(c, ds, cluster, c["drainedHandoff"])
     # A static fixed Front already binds both physical ports. It may
-    # release the prior process after a natural drain only when the exact
+    # release the prior process after a verified drain only when the exact
     # original single-node installation is still independently proven.
     pinned = "installation" in c["drainedHandoff"] and not journal.get("fixed_rotation")
     if pinned:

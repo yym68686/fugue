@@ -17,8 +17,8 @@ import (
 	"fugue/internal/releaseguardian"
 )
 
-// A retained drain has no write authority on the Front. Read the existing
-// grant without renewing it. Only quiet completion needs the group lease.
+// Observe without a lease until either the exact drain is due or the
+// Front has actually finished. Both writes require a fresh serving proof.
 func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, store *releaseguardian.AuthorityStore) (handled bool, change string, resultErr error) {
 	group := a.config.GroupID
 	d, cursor, err := store.NextRetainedDrain(ctx, group, a.drainCursor)
@@ -26,17 +26,19 @@ func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, stor
 	if err != nil || d == nil {
 		return err != nil, "", err
 	}
-	var forced uint64
+	var metrics nodeWorkerDrainMetrics
 	var r nodeWorkerRuntime
 	if !d.Recorded() {
 		r, err = a.observeNodeWorkerRuntime(ctx, d.Journal, true, true)
 		if err != nil {
 			return true, "", err
 		}
-		var done bool
-		forced, done, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), d.Grant)
-		if err != nil || !done {
+		metrics, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), d.Grant)
+		if err != nil || !metrics.matched {
 			return true, "", err
+		}
+		if !metrics.completed && !metrics.due(*d, a.now()) {
+			return true, "", nil
 		}
 	}
 	lease, err := a.acquireLease(ctx)
@@ -55,11 +57,28 @@ func (a *frontAuthorityActivator) observeRetainedDrain(ctx context.Context, stor
 		return true, "", err
 	}
 	if !d.Recorded() {
+		if metrics.natural && !metrics.completed {
+			if err := a.checkGracefulPredecessor(ctx, *d, r, metrics.remaining); err != nil {
+				return true, "", err
+			}
+		}
 		if err := a.proveNodeWorkerDrainServing(ctx, d.Journal, d.Result.Activation, r, false); err != nil {
 			return true, "", err
 		}
+		if !metrics.completed {
+			// Consume a natural-only migration request before dispatch. A lost
+			// reply or a restarted controller must never trigger another reload.
+			authorized := a.now().UTC()
+			if err := store.RenewRetainedDrain(ctx, *d, authorized); err != nil {
+				return true, "", err
+			}
+			if metrics.natural {
+				return true, "requested_graceful_drain", a.requestGracefulDrain(ctx, *d, r, authorized)
+			}
+			return true, "authorized_retained_deadline", nil
+		}
 	}
-	if err := store.CompleteRetainedDrain(ctx, *d, forced, a.now()); err != nil {
+	if err := store.CompleteRetainedDrain(ctx, *d, metrics.forced, a.now()); err != nil {
 		return true, "", err
 	}
 	return true, "completed_retained_drain", nil
@@ -87,15 +106,15 @@ func (a *frontAuthorityActivator) refreshNodeWorkerDrain(ctx context.Context, st
 
 func (a *frontAuthorityActivator) recordCompletedNodeWorkerFrontDrain(ctx context.Context, store *releaseguardian.AuthorityStore,
 	fence releaseguardian.NodeWorkerFence, r nodeWorkerRuntime, grant edgegroupfront.WorkerDrainGrant) (bool, error) {
-	forced, done, err := observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
-	if err != nil || !done {
+	metrics, err := observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+	if err != nil || !metrics.completed {
 		return false, err
 	}
 	j := fence.Journal
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, grant.Serving, r, true); err != nil {
 		return false, err
 	}
-	return true, store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, a.now())
+	return true, store.RecordNodeWorkerFrontDrain(ctx, fence, grant, metrics.forced, a.now())
 }
 
 func (a *frontAuthorityActivator) proveNodeWorkerDrainServing(ctx context.Context, j edgegroupfront.NodeWorkerJournal,
@@ -129,38 +148,45 @@ func (a *frontAuthorityActivator) proveNodeWorkerDrainServing(ctx context.Contex
 	return nil
 }
 
-func observeNodeWorkerDrain(ctx context.Context, addr string, grant edgegroupfront.WorkerDrainGrant) (uint64, bool, error) {
+type nodeWorkerDrainMetrics struct {
+	matched, natural, completed bool
+	remaining, forced           uint64
+}
+
+func (m nodeWorkerDrainMetrics) due(d releaseguardian.RetainedDrain, now time.Time) bool {
+	if !m.matched || m.completed || m.remaining == 0 || m.forced != 0 ||
+		now.Before(d.Grant.Deadline) || !now.After(d.Grant.HealthyAt) {
+		return false
+	}
+	return !m.natural || gracefulDrainRequested(d)
+}
+
+func observeNodeWorkerDrain(ctx context.Context, addr string, grant edgegroupfront.WorkerDrainGrant) (nodeWorkerDrainMetrics, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
-		return 0, false, err
+		return nodeWorkerDrainMetrics{}, err
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	reply, err := client.Do(req)
 	if err != nil {
-		return 0, false, err
+		return nodeWorkerDrainMetrics{}, err
 	}
 	defer reply.Body.Close()
 	const limit = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(reply.Body, limit+1))
 	if err != nil || len(body) > limit || reply.StatusCode != http.StatusOK {
-		return 0, false, errors.Join(errors.New("invalid Front Worker drain metrics response"), err)
+		return nodeWorkerDrainMetrics{}, errors.Join(errors.New("invalid Front Worker drain metrics response"), err)
 	}
-	forced, completed := parseNodeWorkerDrainMetrics(body, grant)
-	return forced, completed, nil
+	return parseNodeWorkerDrainMetrics(body, grant), nil
 }
 
-func parseNodeWorkerDrainMetrics(body []byte, grant edgegroupfront.WorkerDrainGrant) (uint64, bool) {
-	want := map[string]string{
-		"capability":            "1",
-		"last_generation":       strconv.FormatUint(grant.Serving.Generation, 10),
-		"last_deadline_seconds": strconv.FormatInt(grant.Deadline.Unix(), 10),
-		"last_remaining":        "0",
-		"last_completed":        "1",
-	}
-	seen := map[string]bool{}
-	var forced uint64
+// A missing or stale projection is normal during handoff. It must never
+// be interpreted as either permission to close or proof of completion.
+func parseNodeWorkerDrainMetrics(body []byte, grant edgegroupfront.WorkerDrainGrant) nodeWorkerDrainMetrics {
+	var unknown nodeWorkerDrainMetrics
+	values := map[string]uint64{}
 	scan := bufio.NewScanner(bytes.NewReader(body))
 	for scan.Scan() {
 		line, ok := strings.CutPrefix(scan.Text(), "fugue_edge_front_worker_drain_")
@@ -168,20 +194,29 @@ func parseNodeWorkerDrainMetrics(body []byte, grant edgegroupfront.WorkerDrainGr
 			continue
 		}
 		key, value, _ := strings.Cut(line, " ")
-		if key == "last_forced" {
-			var err error
-			forced, err = strconv.ParseUint(value, 10, 64)
-			if seen[key] || err != nil {
-				return 0, false
-			}
-			seen[key] = true
+		switch key {
+		case "capability", "natural", "last_generation", "last_deadline_seconds", "last_remaining", "last_forced", "last_completed":
+		default:
+			continue
 		}
-		if expected, tracked := want[key]; tracked {
-			if seen[key] || value != expected {
-				return 0, false
-			}
-			seen[key] = true
+		n, err := strconv.ParseUint(value, 10, 64)
+		if _, duplicate := values[key]; duplicate || err != nil || strconv.FormatUint(n, 10) != value {
+			return unknown
 		}
+		values[key] = n
 	}
-	return forced, scan.Err() == nil && len(seen) == len(want)+1
+	natural, hasMode := values["natural"]
+	if hasMode && natural != 1 {
+		return unknown
+	}
+	delete(values, "natural")
+	if scan.Err() != nil || len(values) != 6 || values["capability"] != 1 ||
+		values["last_generation"] != grant.Serving.Generation ||
+		values["last_deadline_seconds"] != uint64(grant.Deadline.Unix()) ||
+		values["last_completed"] > 1 || (values["last_completed"] == 1 && values["last_remaining"] != 0) ||
+		(hasMode && values["last_forced"] != 0) {
+		return unknown
+	}
+	return nodeWorkerDrainMetrics{matched: true, natural: hasMode, completed: values["last_completed"] == 1,
+		remaining: values["last_remaining"], forced: values["last_forced"]}
 }

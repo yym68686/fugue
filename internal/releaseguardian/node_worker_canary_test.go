@@ -17,6 +17,11 @@ import (
 )
 
 func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T) {
+	t.Run("quiet", func(t *testing.T) { exerciseIndependentDrain(t, 0) })
+	t.Run("deadline", func(t *testing.T) { exerciseIndependentDrain(t, 3) })
+}
+
+func exerciseIndependentDrain(t *testing.T, forced uint64) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
@@ -198,7 +203,25 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	stale.rv = "different"
 	testkit.WantErr(t, store.CompleteRetainedDrain(ctx, stale, 0, first.Deadline), "superseded guard completed")
 	failDelete = NodeWorkerRetainedName(group, j.Recipient.Node)
-	if err := store.CompleteRetainedDrain(ctx, *recovered, 0, first.Deadline); !errors.Is(err, interrupted) {
+	testkit.WantErr(t, store.RenewRetainedDrain(ctx, stale, first.Deadline), "superseded guard authorized a closure")
+	testkit.WantErr(t, store.RenewRetainedDrain(ctx, *recovered, first.Deadline.Add(-time.Nanosecond)), "authorized before deadline")
+	testkit.WantErr(t, store.CompleteRetainedDrain(ctx, *recovered, 1, first.Deadline), "accepted forced count with only a stale projection")
+	renewed := recovered
+	observed := first.Deadline
+	if forced != 0 {
+		observed = observed.Add(3 * time.Second)
+		mustNoErr(t, store.RenewRetainedDrain(ctx, *recovered, first.Deadline))
+		testkit.WantErr(t, store.RenewRetainedDrain(ctx, *recovered, first.Deadline.Add(time.Minute)), "replayed stale observation")
+		testkit.WantErr(t, store.CompleteRetainedDrain(ctx, *recovered, 0, first.Deadline), "recorded stale projection")
+		renewed, _, err = restarted.NextRetainedDrain(ctx, group, "")
+		mustNoErr(t, err)
+		want := first
+		want.HealthyAt = first.Deadline
+		if renewed == nil || renewed.Grant != want || renewed.Recorded() {
+			t.Fatal("witness renewal changed the deadline or replaced actual completion")
+		}
+	}
+	if err := store.CompleteRetainedDrain(ctx, *renewed, forced, observed); !errors.Is(err, interrupted) {
 		t.Fatalf("expected node guard cleanup to fail after receipt: %v", err)
 	}
 	testkit.WantErr(t, store.requireIdleNode(ctx, j), "lost node fence on failed cleanup")
@@ -207,6 +230,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	if cleanup == nil || !cleanup.Recorded() {
 		t.Fatal("cleanup attempted to replace an existing drain receipt")
 	}
+	testkit.WantErr(t, restarted.RenewRetainedDrain(ctx, *renewed, first.Deadline.Add(time.Minute)), "refreshed an already recorded operation")
 	mustNoErr(t, restarted.CompleteRetainedDrain(ctx, *cleanup, 0, first.Deadline.Add(time.Minute)))
 	archived, err := store.ReadNodeWorkerStatus(ctx, group, j.Digest)
 	mustNoErr(t, err)
@@ -229,7 +253,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 			}
 		})
 	}
-	if archived.Phase != "archived" || archived.RetainedOnNode || archived.FrontDrain == nil || archived.FrontDrain.Forced != 0 || !archived.FrontDrain.ObservedAt.Equal(first.Deadline) {
+	if archived.Phase != "archived" || archived.RetainedOnNode || archived.FrontDrain == nil || archived.FrontDrain.Forced != forced || !archived.FrontDrain.ObservedAt.Equal(observed) {
 		t.Fatal("missing measured drain receipt after node guard release")
 	}
 	mustNoErr(t, store.requireIdleNode(ctx, j))

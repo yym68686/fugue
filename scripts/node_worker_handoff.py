@@ -10,6 +10,28 @@ from scripts import front_connection_witness as connection
 from scripts import observe_front_candidate as front
 
 
+DRAIN_WINDOW = datetime.timedelta(minutes=10)
+
+
+def require_drain_count(result, drain, *, natural=False):
+    """Accept an actual closure only after the original verified handoff deadline."""
+    count = drain.get("forced_connections")
+    if natural and (type(count) is not int or count != 0):
+        raise ValueError("natural drain lacks proof of zero forced connections")
+    if type(count) is not int or not 0 <= count < 2**64:
+        raise ValueError("missing or invalid forced connection count")
+    if count == 0:
+        return
+    try:
+        started = front.timestamp(result["drain_start"])
+        deadline = front.timestamp(drain["deadline"])
+        observed = front.timestamp(drain["observed_at"])
+    except (AttributeError, KeyError, ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("forced drain lacks a verified timeline") from exc
+    if deadline - started != DRAIN_WINDOW or observed < deadline:
+        raise ValueError("forced drain does not match the verified cutover deadline")
+
+
 def wire_time(value):
     return value.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -53,7 +75,7 @@ def require_verified(result, journal, state, witnessed):
 def verify_drain(adapter, journal, result, state, old, check_old, check_new, now, pause, record):
     """Keep the same real connection until the exact Front reports forcing it."""
     started = front.timestamp(result["drain_start"])
-    deadline = started + datetime.timedelta(seconds=600)
+    deadline = started + DRAIN_WINDOW
     seen = None
     observed_grant = None
     last_alive = None
@@ -120,7 +142,7 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
 def verify_retirement(adapter, journal, result, state, old, check_old, check_new, release_old, now, pause, record, declared):
     """Require actual old and new TLS sockets and the Guardian's Pod/port absence receipt."""
     start = front.timestamp(result["drain_start"])
-    deadline = start + datetime.timedelta(minutes=10)
+    deadline = start + DRAIN_WINDOW
     state_seen, last_alive, peer_closed, released = None, None, None, None
     expected = declared["witness"]
     while now() < deadline + datetime.timedelta(seconds=120):
@@ -297,7 +319,7 @@ def handoff(adapter, profile, selected_front, address, probe, journal, *, probe_
                             if retirement and retirement["witness"] == "background":
                                 start = front.timestamp(result["drain_start"])
                                 drain_record(retirement_pending={"journal_digest": journal["digest"],
-                                                                 "deadline": wire_time(start + datetime.timedelta(minutes=10))})
+                                                                 "deadline": wire_time(start + DRAIN_WINDOW)})
                                 return result
 
                             def check_old():

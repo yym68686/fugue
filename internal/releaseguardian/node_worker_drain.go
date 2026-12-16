@@ -55,10 +55,9 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	if err := grant.ValidateFor(j.Recipient.PodUID, node, group); err != nil {
 		return empty, err
 	}
-	// A verified independent handoff retains its predecessor. Project the
-	// immutable two-ingress witness for counting and quiet completion only.
-	// Later serving checks remain mandatory but must not renew the legacy
-	// Front's permission to interrupt streams at the drain deadline.
+	// The initial independent projection can only observe the drain.
+	// Once the node is fenced and indexed, RenewRetainedDrain can authorize
+	// the deadline against a fresh proof without reopening this transaction.
 	retained := plan.ProbeProtocol == NodeWorkerProbeIndependent
 	if retained {
 		grant.HealthyAt = grant.Start
