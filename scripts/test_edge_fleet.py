@@ -294,6 +294,34 @@ class FleetTransitions(unittest.TestCase):
         caps["followsActivation"] = True
         self.assertEqual(loop.transport_action(caps, probe, None, slot, None)[1], "handoff_worker")
 
+    def test_selector_waits_for_the_exact_diagnostic_image_before_preparation(self):
+        v = {**view(), "tcp": {"spec": {"containers": [{"name": "edge-front"}]}}}
+        newer = "registry.example.org/edge@sha256:" + "1" * 64
+        pending = {"name": "standby", "image": "registry.example.org/edge@sha256:" + "2" * 64}
+        pod = {"spec": {"containers": [{"name": "edge-front", "image": newer},
+                                      {"name": "diagnostic-renewer", "image": "helper"}],
+                        "volumes": [{"name": "passive-asn-trust", "configMap": {"name": "trust"}}]}}
+        self.assertIsNone(loop.fronts.pending_admission(v["tcp"]))
+        for action in ("select_front", "follow_probe"):
+            follows = action == "select_front"
+            caps = {**capabilities(), "fixedRotation": not follows, "discoveryWorker": False}
+            if not follows:
+                v["tcp"] = pod
+            with (self.subTest(action=action), patch.object(loop, "status", return_value={}),
+                  patch.object(loop, "listener_status", return_value="{}"), patch.object(loop, "ready_for", return_value=True),
+                  patch.object(loop, "public_state", return_value={"altSvc": ""}), patch.object(loop, "remaining", return_value=None),
+                  patch.object(loop.fronts, "probe_state", return_value={"follows": follows}),
+                  patch.object(loop.fronts, "standby_front", return_value=pod),
+                  patch.object(loop.fronts, "candidate", return_value={"ready": True, "compatible": True}),
+                  patch.object(loop.workers, "slot_state", return_value={"present": True, "compatible": True}),
+                  patch.object(loop.fronts.enrollment, "candidate_binding", return_value=(pending, {}, "helper"))):
+                row = loop.decide({"rollout": {}}, v, caps, {}, None)
+                self.assertEqual(row["reason"], "diagnostic_image_pending")
+                self.assertNotIn(row["next"], loop.ACTIONS)
+                self.assertEqual(row["admission"]["installed"], newer)
+                with patch.dict(pending, image=newer):
+                    self.assertEqual(loop.decide({"rollout": {}}, v, caps, {}, None)["next"], action)
+
     def test_vacant_slot_requires_the_specific_retained_overlap_and_drain_receipts(self):
         caps = {**capabilities(), "fixedRotation": False, "discoveryWorker": False}
         slot = {"present": False, "compatible": False}

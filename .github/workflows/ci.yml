@@ -7297,7 +7297,7 @@ jobs:
     steps: *deploy-edge-matrix
 
   edge_fleet:
-    needs: [prepush, deploy_edge_client, deploy_edge_worker]
+    needs: [prepush, deploy_edge_client, deploy_edge_worker, deploy_observation_identity]
     outputs:
       selector: ${{ steps.baseline.outputs.selector }}
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.prepush.result == 'success' && !contains(needs.*.result, 'failure') || github.event_name == 'schedule' && github.event.schedule == '*/5 * * * *') }}

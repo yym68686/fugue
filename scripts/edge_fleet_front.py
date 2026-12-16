@@ -8,6 +8,7 @@ from scripts import http3_worker_access as isolation
 from scripts import reconcile_front_probe_transport as transport
 from scripts import replace_front_executor as replacement
 from scripts import retire_front_hostport as parking
+from scripts import verify_diagnostic_candidate as enrollment
 from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, bounded, container, environment, front, handoff, one,
                                 release_of, require, selected, worker_on)
 from scripts.edge_fleet_ingress import owner
@@ -118,6 +119,23 @@ def diagnostic(pod):
     helper = container(pod, "diagnostic-renewer")
     volume = one((v for v in pod["spec"]["volumes"] if v["name"] == "passive-asn-trust"), "diagnostic trust")
     return {"renewerImage": helper["image"], "trustConfigMap": volume["configMap"]["name"]}
+
+
+def pending_admission(pod):
+    """A release can be installed before the issuer admits its image.
+    This comparison only delays scheduling. Selection still proves the
+    running backend, the mounted binding and the exact issuer Service.
+    """
+    if not diagnostic(pod):
+        return None
+    try:
+        binding, _, _ = enrollment.candidate_binding(pod, "front")
+    except enrollment.ProvisionError as exc:
+        raise ValueError("diagnostic Front declaration is invalid") from exc
+    image = container(pod, "edge-front")["image"]
+    if binding["image"] != image:
+        return {"workload": binding["name"], "installed": image, "declared": binding["image"]}
+    return None
 
 
 def candidate(policy, v, pod):

@@ -45,21 +45,26 @@ def mounted_admission(cluster, binding):
     return name
 
 
+def candidate_binding(pod, role):
+    declaration = json.loads((issuer.BASE / admission.DECLARATION).read_text())
+    _, renewer, entries = admission.load_declaration(declaration)
+    owners = [ref for ref in pod["metadata"]["ownerReferences"] if ref.get("controller")]
+    if len(owners) != 1 or owners[0]["kind"] != "DaemonSet":
+        raise ProvisionError("diagnostic candidate must have one DaemonSet owner")
+    matches = [entry for entry in entries if entry[0]["uid"] == owners[0]["uid"]]
+    if len(matches) != 1 or matches[0][0]["role"] != role:
+        raise ProvisionError("diagnostic candidate lacks an exact role and owner admission")
+    binding, selector = matches[0]
+    return binding, selector, renewer
+
+
 def require_admission(pod, role):
     # Ordinary single-container executors do not enroll for diagnostics.
     if not any(c["name"] == admission.RENEWER for c in pod.get("spec", {}).get("containers", [])):
         return
     try:
         cluster = issuer.standby.Cluster()
-        declaration = json.loads((issuer.BASE / admission.DECLARATION).read_text())
-        _, renewer, entries = admission.load_declaration(declaration)
-        owners = [ref for ref in pod["metadata"]["ownerReferences"] if ref.get("controller")]
-        if len(owners) != 1 or owners[0]["kind"] != "DaemonSet":
-            raise ProvisionError("diagnostic candidate must have one DaemonSet owner")
-        matches = [entry for entry in entries if entry[0]["uid"] == owners[0]["uid"]]
-        if len(matches) != 1 or matches[0][0]["role"] != role:
-            raise ProvisionError("diagnostic candidate lacks an exact role and owner admission")
-        binding, selector = matches[0]
+        binding, selector, renewer = candidate_binding(pod, role)
         account = cluster.get("serviceaccount", binding["serviceAccount"])
         workload = cluster.get("daemonset", binding["name"])
         admission.verify_running_backend(binding, selector, issuer.NAMESPACE, account, workload, [pod], renewer)

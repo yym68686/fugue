@@ -123,6 +123,7 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	apply := yamlMappingValue(t, jobs, "edge_fleet")
+	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(yamlMappingValue(t, apply, "needs")))(t)), "deploy_observation_identity")
 	probe := yamlMappingValue(t, jobs, "edge_fleet_external")
 	finish := yamlMappingValue(t, jobs, "edge_fleet_finish")
 	testkit.Require(t, yamlMappingValue(t, probe, "runs-on").Value == "ubuntu-latest", "public probe must leave the control plane")

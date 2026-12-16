@@ -215,7 +215,7 @@ def decide(policy, v, caps, old, probe):
             if guard:
                 guard["natural"] = workers.natural(v)
                 facts["guard"] = guard
-            standby = None
+            standby = pod = None
             if not caps["fixedRotation"]:
                 pod = fronts.standby_front(v)
                 if pod:
@@ -224,6 +224,11 @@ def decide(policy, v, caps, old, probe):
             slot = workers.slot_state(policy, v, history=not guard and not caps["discoveryWorker"])
             facts["idleSlot"] = slot
             reason, action = transport_action(caps, probe_info, standby, slot, guard)
+            if action in SELECTORS:
+                pending = fronts.pending_admission(v["tcp"] if action == "follow_probe" else pod)
+                if pending:
+                    return {**facts, "reason": "diagnostic_image_pending", "next": "wait_for_issuer_rotation",
+                            "admission": pending}
             if action == "release_listener":
                 return listener_action(policy, v, caps, facts)
             if action == "handoff_worker":
