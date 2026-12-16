@@ -553,6 +553,8 @@ with open(state_path, "r", encoding="utf-8") as fh:
 state = envelope.get("desired_state") or {}
 node_policy = state.get("node_policy") or {}
 policy = node_policy.get("policy") or {}
+if not policy:
+    raise SystemExit(1)
 current_labels = node_policy.get("labels") or {}
 node_updater = state.get("node_updater") or {}
 edge_credential = state.get("edge_credential") or {}
@@ -613,7 +615,6 @@ add_label("topology.kubernetes.io/zone", current_labels.get("topology.kubernetes
 add_label("failure-domain.beta.kubernetes.io/zone", current_labels.get("failure-domain.beta.kubernetes.io/zone"))
 add_label("fugue.io/location-country-code", first(current_labels.get("fugue.io/location-country-code"), edge_credential.get("country")))
 add_label("fugue.io/public-ip", first(os.environ.get("FUGUE_DETECTED_PUBLIC_IP"), current_labels.get("fugue.io/public-ip"), edge_public_ip))
-add_label("fugue.io/edge-group-id", first(current_labels.get("fugue.io/edge-group-id"), edge_credential.get("edge_group_id")))
 
 if truthy(policy.get("allow_builds")):
     add_label("fugue.io/build", "true")
@@ -627,6 +628,7 @@ if truthy(policy.get("allow_edge")):
 if truthy(policy.get("allow_edge")) or truthy(policy.get("allow_dns")):
     edge_workload = edge_workload_mode()
     edge_group_id = first(current_labels.get("fugue.io/edge-group-id"), edge_credential.get("edge_group_id"))
+    add_label("fugue.io/edge-group-id", edge_group_id)
     country_code = first(current_labels.get("fugue.io/location-country-code"), edge_credential.get("country"))
     if country_code or edge_group_id or edge_workload == "static":
         add_label("fugue.io/edge-workload", edge_workload)
@@ -744,9 +746,6 @@ reconcile_k3s_config() {
     changed=0
   fi
   if ! truthy "${FUGUE_NODE_UPDATER_USE_MESH_FOR_FLANNEL:-}" && yaml_delete_scalar "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}" flannel-iface; then
-    changed=0
-  fi
-  if reconcile_node_policy_k3s_config; then
     changed=0
   fi
   return "${changed}"
@@ -1699,6 +1698,11 @@ reconcile_node_state() {
   if reconcile_k3s_config; then
     log "updated k3s join configuration"
     k3s_runtime_config_changed=1
+  fi
+  # Kubelet applies these at registration. Live placement belongs to the
+  # control plane's single version-checked Node patch, not an agent restart.
+  if [ -n "${FUGUE_DISCOVERY_K3S_SERVER:-}" ] && reconcile_node_policy_k3s_config; then
+    log "saved node labels and taints for future registration"
   fi
   if reconcile_cluster_rejoin_credential; then
     log "installed server-authorized short-lived Kubernetes rejoin credential"

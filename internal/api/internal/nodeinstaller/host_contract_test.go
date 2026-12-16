@@ -233,6 +233,10 @@ if ! reconcile_k3s_config; then
   echo "first reconcile should report a write"
   exit 1
 fi
+if ! reconcile_node_policy_k3s_config; then
+  echo "registration metadata was not updated"
+  exit 1
+fi
 if ! reconcile_edge_node_env; then
   echo "edge credential reconcile should report a write"
   exit 1
@@ -264,7 +268,7 @@ if [ "$(stat -c '%a' "${FUGUE_NODE_UPDATER_EDGE_NODE_ENV_FILE}" 2>/dev/null || s
   ls -l "${FUGUE_NODE_UPDATER_EDGE_NODE_ENV_FILE}"
   exit 1
 fi
-if reconcile_k3s_config; then
+if reconcile_k3s_config || reconcile_node_policy_k3s_config; then
   echo "second reconcile should not report a write"
   exit 1
 fi
@@ -365,8 +369,12 @@ cat >"${FUGUE_NODE_UPDATER_DESIRED_STATE_FILE}" <<'JSON'
   }
 }
 JSON
-if ! reconcile_k3s_config; then
-  echo "legacy DNS edge reconcile should report a write"
+if reconcile_k3s_config; then
+  echo "registration-only changes must not request a K3s reload"
+  exit 1
+fi
+if ! reconcile_node_policy_k3s_config; then
+  echo "legacy DNS edge registration should report a write"
   exit 1
 fi
 grep -q 'fugue.io/role.edge=true' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
@@ -377,6 +385,29 @@ if grep -q 'fugue.io/edge-workload=dynamic' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FIL
   cat "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
   exit 1
 fi
+for dns in true false; do
+  python3 - "${FUGUE_NODE_UPDATER_DESIRED_STATE_FILE}" "$dns" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as stream:
+    doc = json.load(stream)
+policy = doc["desired_state"]["node_policy"]["policy"]
+policy.update(allow_edge=False, allow_dns=sys.argv[2] == "true")
+with open(path, "w") as stream:
+    json.dump(doc, stream)
+PY
+  if reconcile_k3s_config; then echo "role removal requested a reload"; exit 1; fi
+  reconcile_node_policy_k3s_config
+  if grep -Eq 'fugue.io/(role.edge|lightweight-edge)=' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"; then
+    echo "registration retained the disabled Edge"; exit 1
+  fi
+  if [ "$dns" = true ]; then
+    grep -q 'fugue.io/role.dns=true' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
+    grep -q 'fugue.io/edge-group-id=' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
+  elif grep -Eq 'fugue.io/(role.dns|edge-group-id|edge-workload)=' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"; then
+    echo "registration retained a disabled data plane"; exit 1
+  fi
+done
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-legacy-dns-edge-static-test.sh")
 	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write node updater legacy DNS edge harness")
