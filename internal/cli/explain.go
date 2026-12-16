@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"fugue/internal/releasequery"
@@ -164,6 +165,8 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 		}
 		if f := v.Fleet; f != nil {
 			w.KVs("fleetSource", f.Source, "engineRevision", f.EngineRevision, "policyGeneration", strconv.FormatInt(f.Generation, 10))
+			w.KVNonEmpty("fleetJobStartedAt", f.JobStartedAt)
+			w.KVNonEmpty("fleetJobCompletedAt", f.JobCompletedAt)
 			for _, n := range f.Nodes {
 				w.KVs("node", releaseLine(n.Node), "uid", releaseLine(n.NodeUID), "group", releaseLine(n.Group), "reason", n.Reason, "next", n.Next, "changedAt", n.ChangedAt)
 				w.KVNonEmpty("detail", releaseLine(n.Detail))
@@ -177,6 +180,13 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 				}
 				w.KVIf(n.Activation > 0, "activation", strconv.FormatUint(n.Activation, 10))
 				w.KVNonEmpty("workerRevision", n.WorkerRevision)
+				if n.IdleWorkerRevision != "" {
+					w.KVs("idleSlot", n.IdleSlot, "idleWorkerRevision", n.IdleWorkerRevision)
+				}
+				if g := n.Retained; g != nil {
+					w.KVs("retainedJournal", g.Journal, "journalCreatedAt", g.Since.UTC().Format(time.RFC3339Nano))
+					w.KVs("remainingConnections", strconv.FormatUint(*g.Remaining, 10), "forcedConnections", strconv.FormatUint(*g.Forced, 10), "frontDrainCompleted", strconv.FormatBool(*g.Completed))
+				}
 				w.KV("publicProbe", n.PublicProbe)
 				w.KVNonEmpty("witnessAt", n.WitnessAt)
 				w.KVNonEmpty("altSvc", releaseLine(n.AltSvc))

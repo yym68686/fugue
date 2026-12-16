@@ -127,3 +127,51 @@ func TestFleetDispatchBindsRunAndPreservesUnconfirmedStage(t *testing.T) {
 		t.Fatal("review run was ignored")
 	}
 }
+
+func TestRetainedWorkerCountersAreBoundToTheSelection(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	selected := strings.Repeat("a", 40)
+	idle := strings.Repeat("b", 40)
+	digest := "sha256:" + strings.Repeat("c", 64)
+	guard := map[string]any{"journal": digest, "generation": 7, "since": now.Add(-time.Hour), "remaining": 1, "forced": 0, "completed": false}
+	slot := map[string]any{"slot": "b", "present": true, "version": map[string]string{"revision": idle, "digest": digest}}
+	row := map[string]any{"nodeUID": "uid", "node": "edge-a", "group": "west", "reason": "worker_retained", "next": "wait_for_guardian_archive",
+		"changedAt": now, "activation": 7, "selection": digest, "guard": guard, "idleSlot": slot,
+		"versions": map[string]any{"worker": map[string]any{"revision": selected, "digest": digest}}}
+	read := func() (*FleetReport, error) {
+		writeFleetSample(t, dir, "observations", map[string]any{"schema": "fugue.edge-fleet-status/v1", "generation": 1, "engineDigest": digest,
+			"policyDigest": digest, "commit": selected, "nodes": map[string]any{"uid": row}, "attempts": map[string]any{}})
+		return readFleet(dir, fleetBinding{"11", "1", selected}, now, now.Add(time.Minute))
+	}
+	out, err := read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := out.Nodes[0]
+	if n.WorkerRevision != selected || n.IdleWorkerRevision != idle || n.IdleSlot != "b" || n.Retained == nil || *n.Retained.Remaining != 1 || *n.Retained.Forced != 0 || *n.Retained.Completed {
+		t.Fatalf("confused installation, selection or retained drain: %+v", n)
+	}
+	if out.JobStartedAt == "" || out.JobCompletedAt == "" || n.WitnessAt != "" {
+		t.Fatal("a job window must not become the timestamp of a public sample")
+	}
+	for k, v := range map[string]any{"generation": 8, "journal": "bad", "remaining": nil, "forced": nil, "completed": true, "since": nil} {
+		prior := guard[k]
+		guard[k] = v
+		if _, err := read(); err == nil {
+			t.Errorf("accepted inconsistent %s in drain evidence", k)
+		}
+		guard[k] = prior
+	}
+	guard["completed"], guard["remaining"] = true, 0
+	out, err = read()
+	if err != nil || out.Nodes[0].Next != "wait_for_guardian_archive" || *out.Nodes[0].Retained.Remaining != 0 {
+		t.Fatalf("zero remaining connections cannot replace archival: %v %+v", err, out)
+	}
+	delete(row, "guard")
+	delete(row, "idleSlot")
+	out, err = read()
+	if err != nil || out.Nodes[0].Retained != nil || out.Nodes[0].IdleWorkerRevision != "" {
+		t.Fatalf("missing evidence was filled from a previous sample: %v %+v", err, out)
+	}
+}

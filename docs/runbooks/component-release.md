@@ -20,7 +20,6 @@ selection before concluding that no change is planned. For a historical
 replay use a checkout of that revision and its parent as the base. The
 comparison must include deletions and the exact component intents.
 
-
 The hosted plan job checks release declarations and source constraints. For a
 nonempty production plan the trusted runner reads the live management mode,
 predecessor and referenced resources before regression tests and image builds.
@@ -81,6 +80,14 @@ no verified outcome yet. A later selector check reads the finish artifact.
 A read-only review names the original run that changed the selector.
 Old reports without an attempt identity can only supply observations.
 
+Compare `workerRevision` (selected) with `idleWorkerRevision` (installed on
+inactive ports). The inactive Worker may still serve established connections.
+A retained journal identifies the old connection set. Its creation time
+is independent of the public sample and the job window. Check
+`remainingConnections` and `forcedConnections` for that generation. Even
+when the Front reports completion, wait for Guardian to archive the drain
+before rotating a retained slot. Missing counters mean unknown.
+
 When a handoff reports a pending drain, an operator with read access to
 Guardian records can check the same submission. Only an explicit
 `--guardian-namespace` loads the current Kubernetes context. Use the cluster
@@ -132,6 +139,47 @@ drain does not grant permission to retire the predecessor. Expiry of an
 artifact leaves an evidence gap. The timestamp belongs to the retained
 observation and makes no claim about current service.
 
+## Reproduce a blocked transition locally
+
+Run the relevant test from the repository root on macOS or Linux. These
+examples use synthetic state, local sockets and the production decision code.
+Use `-v` to inspect each named case and confirm it ran.
+
+* If the replacement is unavailable, verify Pod identity and storage overlap
+  before retiring any replica. A failed rollout recovers the durable prior spec.
+
+```sh
+go test -count=1 ./internal/controller ./internal/model -run '^Test(DeploymentRolloutReportsUnavailableReplacementBeforeOldReplicaDrain|RestoreFailedManagedAppRolloutUsesDurablePreviousSpec|OnlineRolloutPreservesStorageAndPlacementBoundaries|RolloutWaitsRequireContinuousPodIdentityAndCause)$'
+```
+
+* A retained TCP stream can outlive its deadline. Check the quiet window and
+  the actual HTTP/3 admission decision independently.
+
+```sh
+go test -count=1 ./internal/edgegroupfront ./internal/edge -run '^Test(NaturalDrainKeepsBothTCPStreamsBeyondDeadline|NaturalDrainRequiresActualExitAndQuietWindow|ExternalHTTP3DiscoveryReportsActualDecisionAndEvidenceLifetime)$'
+```
+
+* A staged deployment can hold a reader only with independent DNS quorum.
+  Reopen the checkpoint and verify refresh before the old proof expires.
+
+```sh
+go test -count=1 ./internal/platformconfig ./internal/edgecontrol ./internal/dnsserver -run '^Test(DNSRouteDispatchRequiresSafeOverlap|GroupDispatchFencesFullToGrayReader|DNSArtifactApplyProbeCheckpointRestartAndFailedCandidate|DNSProbeDeferralLeavesTimeForFullCheckpointRefresh)$'
+```
+
+* After a lost reply, read the original operation and the later drain receipt.
+  A missing or mismatched receipt leaves the handoff unconfirmed.
+
+```sh
+go test -count=1 ./internal/releasequery ./internal/releaseguardian -run '^Test(SameWorkerReadbackCanCompleteDrainButCannotRewriteCutover|RetainedWorkerCountersAreBoundToTheSelection|IndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded)$'
+```
+
+For the interrupted submitter and real TLS connections, run the independent
+Front rehearsal on an idle host. It needs local loopback sockets.
+
+```sh
+FUGUE_TEST_NODE_WORKER_REAL_FRONT=1 go test -count=1 ./cmd/fugue-release-guardian -run '^TestIndependentNodeWorkerWitnessSurvivesRunnerTermination$'
+```
+
 ## Verification cost
 
 The release plan and main-branch preflight precede two hosted jobs.
@@ -158,8 +206,7 @@ push. Local `make test-postgres` always runs the complete batch.
 The planner, fixture compiler and database job cache builds using the module
 files and the corresponding build script. Record cache hits separately
 from test results. Each disposable PostgreSQL service uses a bounded 3 GiB
-memory filesystem. Each fixture retains
-its own database or schema. Cold migration and Kubernetes recovery
+memory filesystem. Each fixture retains its own database or schema. Cold migration and Kubernetes recovery
 rehearsals keep their separate storage. A local targeted run can exercise
 recovery with the regular test template. For example, after provisioning
 an empty loopback database and setting `FUGUE_STORE_TEST_POSTGRES`, run

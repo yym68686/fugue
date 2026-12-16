@@ -20,27 +20,44 @@ type FleetReport struct {
 	EngineRevision string      `json:"engineRevision"`
 	Generation     int64       `json:"generation"`
 	Source         string      `json:"source"`
+	JobStartedAt   string      `json:"jobStartedAt,omitempty"`
+	JobCompletedAt string      `json:"jobCompletedAt,omitempty"`
 	Nodes          []FleetNode `json:"nodes"`
 }
 
+// FleetDrain is the Front snapshot for one retained predecessor. Since is
+// the journal creation time. Only a matching Guardian receipt confirms
+// archival. Missing counters must never render as zero remaining connections.
+type FleetDrain struct {
+	Journal    string    `json:"journal"`
+	Generation uint64    `json:"generation"`
+	Since      time.Time `json:"since"`
+	Remaining  *uint64   `json:"remaining"`
+	Forced     *uint64   `json:"forced"`
+	Completed  *bool     `json:"completed"`
+}
+
 type FleetNode struct {
-	Node             string `json:"node"`
-	NodeUID          string `json:"nodeUID"`
-	Group            string `json:"group"`
-	Reason           string `json:"reason"`
-	Detail           string `json:"detail,omitempty"`
-	Next             string `json:"next"`
-	ChangedAt        string `json:"changedAt"`
-	Activation       uint64 `json:"activation,omitempty"`
-	WorkerRevision   string `json:"workerRevision,omitempty"`
-	WitnessAt        string `json:"witnessAt,omitempty"`
-	PublicProbe      string `json:"publicProbe"`
-	AltSvc           string `json:"altSvc,omitempty"`
-	Action           string `json:"action,omitempty"`
-	ReviewOnly       bool   `json:"reviewOnly,omitempty"`
-	OriginalRun      string `json:"originalRun,omitempty"`
-	Phase            string `json:"phase,omitempty"`
-	ActionObservedAt string `json:"actionObservedAt,omitempty"`
+	Node               string      `json:"node"`
+	NodeUID            string      `json:"nodeUID"`
+	Group              string      `json:"group"`
+	Reason             string      `json:"reason"`
+	Detail             string      `json:"detail,omitempty"`
+	Next               string      `json:"next"`
+	ChangedAt          string      `json:"changedAt"`
+	Activation         uint64      `json:"activation,omitempty"`
+	WorkerRevision     string      `json:"workerRevision,omitempty"`
+	IdleSlot           string      `json:"idleSlot,omitempty"`
+	IdleWorkerRevision string      `json:"idleWorkerRevision,omitempty"`
+	Retained           *FleetDrain `json:"retained,omitempty"`
+	WitnessAt          string      `json:"witnessAt,omitempty"`
+	PublicProbe        string      `json:"publicProbe"`
+	AltSvc             string      `json:"altSvc,omitempty"`
+	Action             string      `json:"action,omitempty"`
+	ReviewOnly         bool        `json:"reviewOnly,omitempty"`
+	OriginalRun        string      `json:"originalRun,omitempty"`
+	Phase              string      `json:"phase,omitempty"`
+	ActionObservedAt   string      `json:"actionObservedAt,omitempty"`
 }
 
 type fleetBinding struct {
@@ -64,6 +81,12 @@ type fleetRow struct {
 	Activation                                                       uint64
 	Versions                                                         map[string]struct{ Revision, Digest string }
 	Witness                                                          *struct{ At, Proof, Body, AltSvc string }
+	Guard                                                            *FleetDrain
+	IdleSlot                                                         *struct {
+		Slot    string
+		Present bool
+		Version *struct{ Revision, Digest string }
+	}
 }
 
 type fleetState struct {
@@ -142,6 +165,9 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 		return nil, errors.New("invalid fleet dispatch")
 	}
 	out := &FleetReport{EngineRevision: s.Commit, Generation: s.Generation, Source: stage}
+	if !from.IsZero() && !until.Before(from) {
+		out.JobStartedAt, out.JobCompletedAt = from.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano)
+	}
 	if err == nil {
 		key := dispatch.Key
 		row, ok := s.Nodes[key.NodeUID]
@@ -162,6 +188,21 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 				return nil, errors.New("invalid selected Worker")
 			}
 			n.WorkerRevision = worker.Revision
+		}
+		if g := row.Guard; g != nil {
+			if g.Generation == 0 || g.Generation != row.Activation || !fleetDigest.MatchString(g.Journal) ||
+				g.Since.IsZero() || g.Remaining == nil || g.Forced == nil || g.Completed == nil ||
+				(*g.Completed && *g.Remaining != 0) {
+				return nil, errors.New("incomplete or mismatched retained Worker drain")
+			}
+			n.Retained = g
+		}
+		if slot := row.IdleSlot; slot != nil && slot.Present {
+			if (slot.Slot != "a" && slot.Slot != "b") || slot.Version == nil ||
+				!revisionSHA.MatchString(slot.Version.Revision) || !fleetDigest.MatchString(slot.Version.Digest) {
+				return nil, errors.New("invalid idle Worker identity")
+			}
+			n.IdleSlot, n.IdleWorkerRevision = slot.Slot, slot.Version.Revision
 		}
 		if w := row.Witness; w != nil {
 			at, err := time.Parse(time.RFC3339Nano, w.At)
