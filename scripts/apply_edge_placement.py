@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
 from scripts import edge_fleet as fleet, platform_acme_dns_wire as wire
 from scripts.check_http3_ingress import kubectl, require
@@ -25,8 +26,9 @@ def validate(intent):
             "invalid Edge placement intent")
     require(re.fullmatch(r"[a-z0-9][-a-z0-9.]{0,251}[a-z0-9]", intent["dnsZone"]), "invalid DNS zone")
     for target in intent["nodes"]:
-        require(set(target) == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight"}
-                and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight"))
+        require(set(target) == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
+                                "fromLightweight"}
+                and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight", "fromLightweight"))
                 and all(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target[k])
                         for k in ("node", "nodeUID", "machine", "updater", "group")), "invalid placement target")
     for key in ("node", "nodeUID", "machine", "updater"):
@@ -44,23 +46,46 @@ def assert_current():
     require(not git("diff", "--name-only", "HEAD", "origin/main", "--", *INPUTS), "placement inputs advanced")
 
 
-def check_policy(target, status, light):
-    require(status["node_name"] == target["node"] and status["machine_id"] == target["machine"],
-            "machine identity changed")
-    require(status["ready"] and status["node_schedulable"] and status["reconciled"] and
-            not status["block_rollout"] and not status.get("reconcile_error"), "node not reconciled or ready")
-    policy = status["policy"]
-    require(type(light) is bool and policy["lightweight_edge"] is light and policy["effective_lightweight_edge"] is light,
-            "unexpected lightweight placement")
+def check_roles(target, policy, prefix, light):
     roles = {"dns": target["dns"], "edge": True, "app_runtime": target["app"] and not light,
              "builds": target["builds"] and not light, "shared_pool": False}
     for name, expected in roles.items():
-        require(policy["allow_" + name] is expected and policy["effective_" + name] is expected,
-                "unexpected " + name + " role")
+        require(policy[prefix + name] is expected, "unexpected " + prefix + name + " role")
     dedicated = "none" if roles["app_runtime"] or roles["builds"] else "edge"
-    require(policy["dedicated_mode"] == policy["effective_dedicated_mode"] == dedicated,
+    key = "" if prefix == "allow_" else "effective_"
+    require(policy[key + "dedicated_mode"] == dedicated and policy[key + "lightweight_edge"] is light,
             "dedicated placement mismatch")
     return dedicated
+
+
+def check_policy(target, status, light, *, permit_cached=False):
+    require(status["node_name"] == target["node"] and status["machine_id"] == target["machine"],
+            "machine identity changed")
+    require(status["ready"] and status["node_schedulable"] and not status.get("disk_pressure") and
+            not status.get("reconcile_error") and type(light) is bool, "node not ready")
+    policy = status["policy"]
+    check_roles(target, policy, "allow_", light)
+    if permit_cached and not status["reconciled"] and status["block_rollout"]:
+        check_roles(target, policy, "effective_", target["fromLightweight"])
+        return None
+    require(status["reconciled"] and not status["block_rollout"], "node not reconciled")
+    return check_roles(target, policy, "effective_", light)
+
+
+def read_placement(api, target, expected):
+    # Policy comes from the store, effective roles from each API replica's
+    # inventory (90 s fresh). Only wait for the exact pre-write snapshot.
+    for delay in (0, 15, 30, 60):
+        if delay:
+            time.sleep(delay)
+        status = api("GET", "/v1/cluster/node-policies/" + target["node"])["node_policy"]
+        active = target["fromLightweight"] if expected is None else expected
+        mode = check_policy(target, status, active, permit_cached=expected is not None)
+        if mode is not None:
+            return active, mode
+        if not delay:
+            print(target["node"], "saved, waiting for effective placement inventory", flush=True)
+    raise ValueError("previous placement still reported after write, inspect live node and inventory")
 
 
 def ready_identity(target, policy):
@@ -157,15 +182,16 @@ def dns_authority(address, zone):
 
 
 def observe(api, target, policy, probe, zone, expected=None):
+    if expected is not None:
+        active, mode = read_placement(api, target, expected)
     live = ready_identity(target, policy)
     if live is None:
         require(expected is None, "node held during placement")
         return None
     node, address, selection = live
     name = target["node"]
-    status = api("GET", "/v1/cluster/node-policies/" + name)["node_policy"]
-    active = status["policy"]["lightweight_edge"] if expected is None else expected
-    mode = check_policy(target, status, active)
+    if expected is None:
+        active, mode = read_placement(api, target, None)
     taints = node["spec"].get("taints", [])
     require([t for t in taints if t["key"] == DEDICATED] ==
             ([{"key": DEDICATED, "value": "edge", "effect": "NoSchedule"}] if mode == "edge" else []),

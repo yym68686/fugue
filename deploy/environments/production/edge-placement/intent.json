@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-placement/v1",
-  "generation": 2,
+  "generation": 3,
   "dnsZone": "fugue.pro",
   "nodes": [
     {
@@ -12,7 +12,8 @@
       "app": true,
       "builds": false,
       "lightweight": true,
-      "updater": "nodeupdater_1791687486_08125c9e89e4"
+      "updater": "nodeupdater_1791687486_08125c9e89e4",
+      "fromLightweight": true
     },
     {
       "node": "bwg",
@@ -23,7 +24,8 @@
       "app": false,
       "builds": false,
       "lightweight": true,
-      "updater": "nodeupdater_1781739423_d4c5ca2685e4"
+      "updater": "nodeupdater_1781739423_d4c5ca2685e4",
+      "fromLightweight": false
     },
     {
       "node": "vps-591f4447",
@@ -34,7 +36,8 @@
       "app": true,
       "builds": false,
       "lightweight": true,
-      "updater": "nodeupdater_1778408899_cf54387b63f9"
+      "updater": "nodeupdater_1778408899_cf54387b63f9",
+      "fromLightweight": false
     },
     {
       "node": "vps-84c8f0a9",
@@ -45,7 +48,8 @@
       "app": true,
       "builds": false,
       "lightweight": true,
-      "updater": "nodeupdater_1778533104_ef1b329629aa"
+      "updater": "nodeupdater_1778533104_ef1b329629aa",
+      "fromLightweight": false
     }
   ]
 }

@@ -7,7 +7,7 @@ from scripts import apply_edge_placement as placement
 
 def target():
     return dict(node="node-1", nodeUID="unit-1", updater="agent-1", machine="machine_01", group="edge-group-country-xx",
-                app=True, builds=False, dns=True, lightweight=True)
+                app=True, builds=False, dns=True, lightweight=True, fromLightweight=False)
 
 
 def snapshot(light):
@@ -23,6 +23,31 @@ def snapshot(light):
 
 
 class PlacementTests(unittest.TestCase):
+    @patch.object(placement.time, "sleep")
+    def test_wait_only_for_confirmed_write_with_exact_previous_effective_roles(self, sleep):
+        for desired in (True, False):
+            item = dict(target(), fromLightweight=not desired, lightweight=desired)
+            old = snapshot(not desired)["policy"]
+            stale = dict(snapshot(desired), reconciled=False, block_rollout=True)
+            stale["policy"].update({k: v for k, v in old.items() if k.startswith("effective_")})
+            api = Mock(side_effect=[{"node_policy": stale}, {"node_policy": snapshot(desired)}])
+            self.assertEqual(placement.read_placement(api, item, desired), (desired, "edge" if desired else "none"))
+            self.assertEqual(api.call_count, 2)
+            self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+            for bad in [dict(stale, machine_id="other"), dict(stale, disk_pressure=True),
+                        dict(stale, policy=dict(stale["policy"], effective_dns=False)),
+                        dict(stale, policy=dict(stale["policy"], allow_dns=False)), snapshot(not desired)]:
+                api = Mock(return_value={"node_policy": bad})
+                with self.assertRaises(ValueError):
+                    placement.read_placement(api, item, desired)
+                self.assertEqual(api.call_count, 1)
+            api = Mock(return_value={"node_policy": stale})
+            with self.assertRaises(ValueError):
+                placement.read_placement(api, item, desired)
+            self.assertEqual(api.call_count, 4)
+            with self.assertRaises(ValueError):
+                placement.read_placement(Mock(return_value={"node_policy": snapshot(desired)}), item, None)
+
     def test_requires_unambiguous_targets(self):
         item = target()
         intent = dict(schema="fugue.edge-placement/v1", generation=1, nodes=[item], dnsZone="example.test")
