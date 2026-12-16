@@ -137,6 +137,11 @@ func redactOverview(v *releasequery.Overview) {
 		redactReleaseExplanation(&v.Targets[i])
 	}
 	if v.Fleet != nil {
+		if skipped := v.Fleet.Superseded; skipped != nil {
+			for i, path := range skipped.ChangedInputs {
+				skipped.ChangedInputs[i] = redactDiagnosticString(path)
+			}
+		}
 		for i := range v.Fleet.Nodes {
 			n := &v.Fleet.Nodes[i]
 			n.Node = redactDiagnosticString(n.Node)
@@ -236,7 +241,15 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 			w.KVs("workflowFailure", releaseLine(failure.Job), "step", releaseLine(failure.Step), "completedAt", releaseLine(failure.CompletedAt))
 		}
 		if f := v.Fleet; f != nil {
-			w.KVs("fleetSource", f.Source, "engineRevision", f.EngineRevision, "policyGeneration", strconv.FormatInt(f.Generation, 10))
+			w.KV("fleetSource", f.Source)
+			if change := f.Superseded; change != nil {
+				w.KVs("supersededStep", change.Step, "stepWrites", strconv.Itoa(change.Writes), "next", change.Next)
+				for _, path := range change.ChangedInputs {
+					w.KV("changedInput", releaseLine(path))
+				}
+			}
+			w.KVNonEmpty("engineRevision", f.EngineRevision)
+			w.KVIf(f.Generation > 0, "policyGeneration", strconv.FormatInt(f.Generation, 10))
 			w.KVNonEmpty("fleetJobStartedAt", f.JobStartedAt)
 			w.KVNonEmpty("fleetJobCompletedAt", f.JobCompletedAt)
 			for _, n := range f.Nodes {

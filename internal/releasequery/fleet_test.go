@@ -352,6 +352,60 @@ func TestFleetFrontDrainReportsTheDeadlineWithoutGrantingEviction(t *testing.T) 
 	}
 }
 
+func TestSupersededFleetPlanRequiresAnExclusiveNoWriteReceipt(t *testing.T) {
+	run := fleetBinding{"7", "2", strings.Repeat("a", 40)}
+	read := func(dir string) (*FleetReport, error) {
+		return readFleet(dir, run, time.Time{}, time.Time{})
+	}
+	sample := func() map[string]any {
+		return map[string]any{"schema": "fugue.edge-fleet-superseded/v1", "commit": run.Commit,
+			"writes": 0, "changedInputs": []string{"scripts/policy.py"}}
+	}
+	dir := t.TempDir()
+	writeFleetSample(t, dir, "superseded", sample())
+	report, err := read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Superseded == nil || report.Superseded.Step != "plan" || report.Superseded.Writes != 0 ||
+		report.Source != "superseded" || len(report.Nodes) != 0 || report.Generation != 0 {
+		t.Fatalf("expected a planning exit without node or policy evidence, got %+v", report)
+	}
+	for _, tc := range []struct {
+		name, field string
+		value       any
+	}{
+		{"another revision", "commit", strings.Repeat("b", 40)},
+		{"unknown format", "schema", "other/v1"},
+		{"no input change", "changedInputs", []string{}},
+		{"invalid input", "changedInputs", []string{"../file"}},
+		{"missing write count", "writes", nil},
+		{"reported writes", "writes", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := sample()
+			if tc.value == nil {
+				delete(r, tc.field)
+			} else {
+				r[tc.field] = tc.value
+			}
+			writeFleetSample(t, dir, "superseded", r)
+			if _, err := read(dir); err == nil {
+				t.Fatal("accepted an unbound no-write receipt")
+			}
+		})
+	}
+	for _, other := range []string{"observations", "dispatch", "result"} {
+		dir := t.TempDir()
+		writeFleetSample(t, dir, "superseded", sample())
+		writeFleetSample(t, dir, other, map[string]any{})
+		if _, err := read(dir); err == nil {
+			t.Errorf("superseded plan hid conflicting %s evidence", other)
+		}
+	}
+}
+
 func TestFleetContinuationRequiresAnExactFirstReceipt(t *testing.T) {
 	dir := t.TempDir()
 	next := filepath.Join(dir, "continuation")
@@ -368,7 +422,26 @@ func TestFleetContinuationRequiresAnExactFirstReceipt(t *testing.T) {
 	state := fleetState{Schema: "fugue.edge-fleet-status/v1", Commit: commit, Generation: 2, EngineDigest: digest,
 		PolicyDigest: digest, Nodes: map[string]fleetRow{key.NodeUID: row}, Attempts: map[string]fleetAttempt{key.NodeUID: first}}
 	writeFleetSample(t, dir, "result", state)
+	writeFleetSample(t, next, "superseded", map[string]any{
+		"schema": "fugue.edge-fleet-superseded/v1", "commit": commit,
+		"writes": 0, "changedInputs": []string{"scripts/policy.py"},
+	})
+	if _, err := readFleet(dir, binding, time.Time{}, time.Time{}); err == nil {
+		t.Fatal("accepted a superseded continuation with no original dispatch")
+	}
 	writeFleetSample(t, dir, "dispatch", fleetDispatch{Key: key, StateUID: "fleet", Attempt: &first})
+	stopped, err := readFleet(dir, binding, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped.Superseded == nil || stopped.Superseded.Step != "continue-plan" ||
+		stopped.Source != "result" || len(stopped.Nodes) != 1 ||
+		stopped.Nodes[0].Phase != "verified" || stopped.Nodes[0].Action != first.Action {
+		t.Fatalf("the second planning exit erased the verified first dispatch: %+v", stopped)
+	}
+	if err := os.Remove(filepath.Join(next, "superseded.json")); err != nil {
+		t.Fatal(err)
+	}
 	previous := map[string]any{"key": key, "action": first.Action, "input": first.Input, "observedAt": at}
 	second := fleetAttempt{fleetBinding: binding, Action: "handoff_worker", Input: "sha256:" + strings.Repeat("c", 64)}
 	dispatch := map[string]any{"key": key, "previous": previous, "stateUID": "fleet", "attempt": second}

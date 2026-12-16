@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,14 +18,24 @@ import (
 // FleetReport is a historical observation. The policy engine can outlive
 // the push that activated it, as can individual node actions and probes.
 type FleetReport struct {
-	EngineDigest   string      `json:"engineDigest"`
-	PolicyDigest   string      `json:"policyDigest"`
-	EngineRevision string      `json:"engineRevision"`
-	Generation     int64       `json:"generation"`
-	Source         string      `json:"source"`
-	JobStartedAt   string      `json:"jobStartedAt,omitempty"`
-	JobCompletedAt string      `json:"jobCompletedAt,omitempty"`
-	Nodes          []FleetNode `json:"nodes"`
+	EngineDigest   string             `json:"engineDigest,omitempty"`
+	PolicyDigest   string             `json:"policyDigest,omitempty"`
+	EngineRevision string             `json:"engineRevision,omitempty"`
+	Generation     int64              `json:"generation,omitempty"`
+	Source         string             `json:"source"`
+	Superseded     *FleetSupersession `json:"superseded,omitempty"`
+	JobStartedAt   string             `json:"jobStartedAt,omitempty"`
+	JobCompletedAt string             `json:"jobCompletedAt,omitempty"`
+	Nodes          []FleetNode        `json:"nodes"`
+}
+
+// A newer main can stop either planning step before it reads the cluster.
+// The zero writes in that receipt apply only to the named step.
+type FleetSupersession struct {
+	Step          string   `json:"step"`
+	ChangedInputs []string `json:"changedInputs"`
+	Writes        int      `json:"writes"`
+	Next          string   `json:"next"`
 }
 
 // FleetDrain is the Front snapshot for one retained predecessor. Since is
@@ -214,18 +225,69 @@ func (repo ActionsRepo) fleetReport(ctx context.Context, run actionsRun, id, dir
 	if err != nil {
 		return nil, "cannot verify " + name + ", " + err.Error()
 	}
+	if kind == "finish" && report.Superseded != nil {
+		return nil, "cannot verify " + name + ", a selector finish cannot be superseded during planning"
+	}
 	return report, ""
 }
 
-func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetReport, error) {
-	report, first, err := readFleetStep(dir, run, from, until)
-	if err != nil || first.Previous != nil {
-		if err == nil {
-			err = errors.New("unexpected predecessor on first dispatch")
+func readSupersession(dir, commit, step string) (*FleetSupersession, error) {
+	var record struct {
+		Schema, Commit string
+		ChangedInputs  []string
+		Writes         *int
+	}
+	err := readFleetFile(dir, "superseded", &record)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || record.Schema != "fugue.edge-fleet-superseded/v1" || !revisionSHA.MatchString(commit) || record.Commit != commit {
+		return nil, errors.New("invalid superseded Fleet plan")
+	}
+	if record.Writes == nil || *record.Writes != 0 || len(record.ChangedInputs) == 0 {
+		return nil, errors.New("expected changed Fleet inputs and an explicit zero write count")
+	}
+	for _, input := range record.ChangedInputs {
+		if !fs.ValidPath(input) || input == "." {
+			return nil, errors.New("invalid superseded Fleet input")
 		}
+	}
+	// Each planner starts in a fresh directory. A dispatch or observation
+	// alongside this receipt contradicts an exit before observation.
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		return nil, errors.New("superseded Fleet plan conflicts with other step evidence")
+	}
+	return &FleetSupersession{Step: step, ChangedInputs: record.ChangedInputs, Writes: *record.Writes, Next: "check_current_main"}, nil
+}
+
+func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetReport, error) {
+	skipped, err := readSupersession(dir, run.Commit, "plan")
+	if err != nil {
 		return nil, err
 	}
+	if skipped != nil {
+		return &FleetReport{Source: "superseded", Superseded: skipped, Nodes: []FleetNode{}}, nil
+	}
+	report, first, err := readFleetStep(dir, run, from, until)
+	if err != nil {
+		return nil, err
+	}
+	if first.Previous != nil {
+		return nil, errors.New("unexpected predecessor on first dispatch")
+	}
 	nextDir := filepath.Join(dir, "continuation")
+	skipped, err = readSupersession(nextDir, run.Commit, "continue-plan")
+	if err != nil {
+		return nil, err
+	}
+	if skipped != nil {
+		if _, err := report.verifiedPredecessor(first); err != nil {
+			return nil, err
+		}
+		report.Superseded = skipped
+		return report, nil
+	}
 	if _, err := os.Stat(filepath.Join(nextDir, "dispatch.json")); errors.Is(err, os.ErrNotExist) {
 		// A blocked preparation archives the failure before there is any
 		// dispatch. Never represent an incomplete second plan as a write.
@@ -237,33 +299,42 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	if err != nil {
 		return nil, err
 	}
-	if first.Attempt == nil || first.StateUID == "" || report.EngineRevision != next.EngineRevision ||
+	if report.EngineRevision != next.EngineRevision ||
 		report.EngineDigest != next.EngineDigest || report.PolicyDigest != next.PolicyDigest ||
 		report.Generation != next.Generation {
 		return nil, errors.New("Fleet continuation belongs to another policy or engine")
 	}
+	previous, err := report.verifiedPredecessor(first)
+	if err != nil {
+		return nil, err
+	}
 	if second.Attempt == nil || second.Previous == nil || first.Key != second.Key ||
 		first.StateUID != second.StateUID || second.Previous.Key != first.Key ||
+		second.Previous.FleetStep != previous ||
 		second.Attempt.Action != "handoff_worker" || !fleetDigest.MatchString(second.Attempt.Input) {
 		return nil, errors.New("incomplete or mismatched Fleet continuation, check the second plan before retrying")
 	}
-	for _, n := range report.Nodes {
-		if n.NodeUID != first.Key.NodeUID {
-			continue
-		}
-		if n.Phase != "verified" || (n.Action != "release_listener" && n.Action != "grant_listener_egress") ||
-			(!fleetDigest.MatchString(first.Attempt.Input) && !bodyDigest.MatchString(first.Attempt.Input)) ||
-			second.Previous.FleetStep != (FleetStep{n.Action, first.Attempt.Input, n.ActionObservedAt}) {
-			return nil, errors.New("Fleet continuation lacks the verified predecessor")
-		}
-		for i := range next.Nodes {
-			if next.Nodes[i].NodeUID == n.NodeUID {
-				next.Nodes[i].Previous = &second.Previous.FleetStep
-				return next, nil
-			}
+	for i := range next.Nodes {
+		if next.Nodes[i].NodeUID == first.Key.NodeUID {
+			next.Nodes[i].Previous = &previous
+			return next, nil
 		}
 	}
 	return nil, errors.New("Fleet continuation lost the physical node")
+}
+
+func (report *FleetReport) verifiedPredecessor(first fleetDispatch) (FleetStep, error) {
+	if first.Attempt == nil || first.StateUID == "" || first.ReviewOnly ||
+		(!fleetDigest.MatchString(first.Attempt.Input) && !bodyDigest.MatchString(first.Attempt.Input)) {
+		return FleetStep{}, errors.New("Fleet continuation lacks a bound first dispatch")
+	}
+	for _, n := range report.Nodes {
+		if n.NodeUID == first.Key.NodeUID && n.Phase == "verified" &&
+			(n.Action == "release_listener" || n.Action == "grant_listener_egress") {
+			return FleetStep{n.Action, first.Attempt.Input, n.ActionObservedAt}, nil
+		}
+	}
+	return FleetStep{}, errors.New("Fleet continuation lacks the verified predecessor")
 }
 
 func readFleetStep(dir string, run fleetBinding, from, until time.Time) (*FleetReport, fleetDispatch, error) {

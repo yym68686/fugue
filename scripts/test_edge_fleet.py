@@ -1,5 +1,6 @@
 """Behavior at the fleet boundary. Use synthetic physical identities throughout."""
 import datetime
+import io
 import json
 import os
 import subprocess
@@ -181,12 +182,18 @@ class FleetPolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env), patch.object(
                 release, "command") as command, patch.object(release, "read_config") as read, patch.object(
                 loop, "store") as write:
-            work = Path(tmp) / "plan"
-            with patch("sys.argv", ["loop", "plan", str(work), "tool", "probe"]), patch("builtins.print"):
-                command.side_effect = ["commit", "", "", "", "\n".join(changed)]
-                loop.main()
-            self.assertEqual(json.loads((work / "superseded.json").read_text())["changedInputs"], changed)
-            self.assertFalse((work / "dispatch.json").exists())
+            for step in ("plan", "continue-plan"):
+                work = Path(tmp) / step
+                summary = Path(tmp) / (step + ".md")
+                with patch("sys.argv", ["loop", step, str(work), "tool", "probe"]), patch.dict(
+                        os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), patch("sys.stdout", io.StringIO()):
+                    command.side_effect = ["commit", "", "", "", "\n".join(changed)]
+                    loop.main()
+                self.assertEqual(list(work.iterdir()), [work / "superseded.json"])
+                receipt = json.loads((work / "superseded.json").read_text())
+                self.assertEqual(receipt["changedInputs"], changed)
+                self.assertEqual(receipt["writes"], 0)
+                self.assertIn(step, summary.read_text())
             read.assert_not_called()
             write.assert_not_called()
             command.side_effect = ["commit", "", "", "", "\n".join(changed)]

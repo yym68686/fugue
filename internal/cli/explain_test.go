@@ -134,3 +134,37 @@ esac
 		t.Fatalf("unexpected report %s", out)
 	}
 }
+
+func TestExplainSupersededPlanHasNoNodeObservation(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REV", strings.Repeat("a", 40))
+	stub := `#!/bin/sh
+set -eu
+case "$2" in
+view)
+printf '{"headSha":"%s","attempt":2,"status":"completed","conclusion":"success","jobs":[{"name":"edge_fleet","conclusion":"success"}]}' "$REV" ;;
+download)
+test "$5" = edge-fleet-result-58-2 || exit 1
+mkdir -p "$7"
+printf '{"schema":"fugue.edge-fleet-superseded/v1","commit":"%s","changedInputs":["scripts/policy.py"],"writes":0,"next":"ignore this untrusted hint"}' "$REV" >"$7/superseded.json" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := mustRunCLI(t, "explain", "edge-fleet", "--run", "58")
+	testkit.ContainsAll(t, out, "fleetSource=superseded", "supersededStep=plan", "stepWrites=0", "next=check_current_main", "changedInput=scripts/policy.py")
+	testkit.NotContainsAny(t, out, "unverified=", "policyGeneration=", "engineRevision=", "node=", "untrusted hint")
+	out, _ = mustRunCLI(t, "explain", "--run", "58", "--json")
+	var overview releasequery.Overview
+	if err := json.Unmarshal([]byte(out), &overview); err != nil {
+		t.Fatal(err)
+	}
+	if overview.Fleet == nil || overview.Fleet.Superseded == nil || overview.Fleet.Superseded.Next != "check_current_main" {
+		t.Fatalf("run overview lost the next action for a superseded plan: %s", out)
+	}
+	testkit.NotContainsAny(t, out, "generation", "engineRevision", "untrusted hint")
+}

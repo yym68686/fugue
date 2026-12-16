@@ -48,6 +48,13 @@ Run history lists each attempt separately. It never fills a missing receipt with
 evidence from another attempt. Select one attempt when tracing a particular
 write.
 
+When newer inputs on main stop planning, read `fleet.superseded.step` and
+`changedInputs`. The receipt confirms zero writes **for that step only**.
+`plan` stopped before node observation. For `continue-plan`, the first
+dispatch and its verified result still belong to this attempt. Follow
+`next=check_current_main` to the new main run before deciding whether to
+act. Other component receipts in the same workflow remain independent.
+
 ```sh
 fugue explain --run "$RUN_ID" --history --json
 fugue explain --run "$RUN_ID" --attempt 3 --json

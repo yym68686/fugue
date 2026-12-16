@@ -733,12 +733,12 @@ def main():
         detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["GITHUB_SHA"],
                   "changedInputs": superseded, "writes": 0, "next": "use the current main workflow"}
         write(args.work / "superseded.json", detail)
-        print("Edge fleet plan skipped because main advanced before observation. No production state was written.")
+        message = f"Newer inputs on main superseded Fleet {args.phase} before observation. This step made no production writes."
+        print(message)
         print(front.canonical(detail), flush=True)
         if os.getenv("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-                print("### Edge fleet plan superseded\n\nA newer main revision owns the current inputs. This run made no production writes.\n",
-                      file=summary)
+                print(f"### Edge fleet plan superseded\n\n{message}\n", file=summary)
         return
     policy = validate(json.loads(POLICY.read_text()))
     cm = release.read_config(policy["namespace"], STATE)
