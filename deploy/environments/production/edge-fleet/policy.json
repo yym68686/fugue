@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 3,
+  "generation": 4,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -62,8 +62,8 @@
     "guardian": {
       "deployment": "fugue-release-guardian",
       "proberDeployment": "fugue-release-canary-prober",
-      "source": "3e97f10b6dfc627f4e04dafe4972b112ef92588d",
-      "imageDigest": "sha256:d103de0b04b6a869656bff3cd8b7189dd0a48236db8faef04b3d07daecb55045"
+      "source": "c66246fb8cf86a2a6b62e48c8e40111e2ca9ad1d",
+      "imageDigest": "sha256:1bf94a1c68419215942b7add3cf0067b7ed107f25eabcdb6ce4d667f1c010072"
     }
   }
 }
