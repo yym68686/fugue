@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -9,11 +10,14 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
 
 type setClusterNodePolicyRequest struct {
+	ExpectedMachineID        *string `json:"expected_machine_id"`
+	LightweightEdge          *bool   `json:"lightweight_edge"`
 	AllowAppRuntime          *bool   `json:"allow_app_runtime"`
 	AllowBuilds              *bool   `json:"allow_builds"`
 	AllowSharedPool          *bool   `json:"allow_shared_pool"`
@@ -52,6 +56,10 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 	}
 
 	machine, err := s.store.GetMachineByClusterNodeName(nodeName)
+	if err == store.ErrNotFound && req.ExpectedMachineID != nil {
+		httpx.WriteError(w, http.StatusConflict, "node machine identity changed")
+		return
+	}
 	if err == store.ErrNotFound {
 		machine, err = s.ensurePlatformMachineByClusterNodeName(r.Context(), nodeName)
 	}
@@ -60,8 +68,14 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if req.ExpectedMachineID != nil && (*req.ExpectedMachineID == "" || *req.ExpectedMachineID != machine.ID) {
+		httpx.WriteError(w, http.StatusConflict, "node machine identity changed")
+		return
+	}
 	if req.EdgeAdmissionID != nil {
-		if req.AllowAppRuntime != nil || req.AllowBuilds != nil || req.AllowSharedPool != nil || req.AllowEdge != nil || req.EdgeGroupID != nil || req.AllowDNS != nil || req.AllowInternalMaintenance != nil || req.DesiredControlPlaneRole != nil {
+		policy := req
+		policy.EdgeAdmissionID = nil
+		if req.ExpectedMachineID != nil || req.EdgeGroupID != nil || policy.hasUpdates() {
 			httpx.WriteError(w, 400, "edge_admission_id must be sent alone")
 			return
 		}
@@ -84,6 +98,11 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 	runtimeObj, err := s.loadClusterNodePolicyRuntime(machine)
 	if err != nil {
 		s.writeStoreError(w, err)
+		return
+	}
+	nextPolicy, err := req.mergeInto(machine.Policy, runtimeObj)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var enrollment *model.EdgeNodeEnrollment
@@ -119,24 +138,24 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		runtimeObj = &updatedRuntime
+		priorID := machine.ID
 		machine, err = s.store.GetMachineByClusterNodeName(nodeName)
 		if err != nil {
 			s.writeStoreError(w, err)
 			return
 		}
+		if machine.ID != priorID {
+			httpx.WriteError(w, http.StatusConflict, "node machine identity changed")
+			return
+		}
+		nextPolicy, err = req.mergeInto(machine.Policy, runtimeObj)
+		if err != nil {
+			httpx.WriteError(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 
-	nextPolicy, err := req.mergeInto(machine.Policy, runtimeObj)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if req.EdgeGroupID != nil {
-		machine, err = s.store.SetMachineEdgeEnrollment(nodeName, nextPolicy, *enrollment)
-	} else {
-		machine, err = s.store.SetMachinePolicyByClusterNodeName(nodeName, nextPolicy)
-	}
+	machine, err = s.store.CompareAndSetMachinePolicy(machine, nextPolicy, enrollment)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -165,12 +184,14 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		"allow_builds":               boolString(machine.Policy.AllowBuilds),
 		"allow_shared_pool":          boolString(machine.Policy.AllowSharedPool),
 		"allow_edge":                 boolString(machine.Policy.AllowEdge),
+		"lightweight_edge":           boolString(machine.Policy.LightweightEdge),
 		"allow_dns":                  boolString(machine.Policy.AllowDNS),
 		"allow_internal_maintenance": boolString(machine.Policy.AllowInternalMaintenance),
 		"dedicated_mode":             model.MachinePolicyDedicatedMode(machine.Policy),
 		"desired_control_plane_role": machine.Policy.DesiredControlPlaneRole,
 	}
 	if clusterNode.Policy != nil {
+		metadata["effective_lightweight_edge"] = boolString(clusterNode.Policy.EffectiveLightweightEdge)
 		metadata["effective_control_plane_role"] = clusterNode.Policy.EffectiveControlPlaneRole
 		metadata["effective_dedicated_mode"] = clusterNode.Policy.EffectiveDedicatedMode
 	}
@@ -193,7 +214,7 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (req setClusterNodePolicyRequest) hasUpdates() bool {
-	return req.EdgeAdmissionID != nil || req.AllowAppRuntime != nil ||
+	return req.EdgeAdmissionID != nil || req.LightweightEdge != nil || req.AllowAppRuntime != nil ||
 		req.AllowBuilds != nil ||
 		req.AllowSharedPool != nil ||
 		req.AllowEdge != nil ||
@@ -204,17 +225,49 @@ func (req setClusterNodePolicyRequest) hasUpdates() bool {
 
 func (req setClusterNodePolicyRequest) mergeInto(current model.MachinePolicy, runtimeObj *model.Runtime) (model.MachinePolicy, error) {
 	next := current
-	if req.AllowAppRuntime != nil {
-		next.AllowAppRuntime = *req.AllowAppRuntime
-	}
-	if req.AllowBuilds != nil {
-		next.AllowBuilds = *req.AllowBuilds
-	}
-	if req.AllowSharedPool != nil && runtimeObj == nil {
-		next.AllowSharedPool = *req.AllowSharedPool
-	}
 	if req.AllowEdge != nil {
 		next.AllowEdge = *req.AllowEdge
+	}
+	if req.AllowSharedPool != nil {
+		next.AllowSharedPool = *req.AllowSharedPool
+	}
+	grantApp := req.AllowAppRuntime != nil && *req.AllowAppRuntime
+	grantBuild := req.AllowBuilds != nil && *req.AllowBuilds
+	grantShared := req.AllowSharedPool != nil && *req.AllowSharedPool
+	lightweight := current.LightweightEdge && next.AllowEdge
+	if req.LightweightEdge != nil {
+		lightweight = *req.LightweightEdge
+	} else if !current.AllowEdge && next.AllowEdge {
+		lightweight = !grantApp && !grantBuild && !grantShared
+	}
+	if current.LightweightEdge && grantShared {
+		return current, errors.New("leave lightweight Edge placement before joining the shared pool")
+	}
+	if lightweight {
+		if !next.AllowEdge {
+			return current, errors.New("lightweight_edge requires an enabled Edge")
+		}
+		if current.AllowSharedPool || next.AllowSharedPool || (runtimeObj != nil && model.RuntimeIsInternal(*runtimeObj)) {
+			return current, errors.New("leave the shared pool before enabling lightweight Edge placement")
+		}
+		if grantApp || grantBuild {
+			return current, errors.New("disable lightweight_edge before granting application or build placement")
+		}
+	}
+	nodeplacement.SetLightweightEdge(&next, lightweight)
+	if req.AllowAppRuntime != nil {
+		if lightweight {
+			next.SuspendedAppRuntime = false
+		} else {
+			next.AllowAppRuntime = *req.AllowAppRuntime
+		}
+	}
+	if req.AllowBuilds != nil {
+		if lightweight {
+			next.SuspendedBuilds = false
+		} else {
+			next.AllowBuilds = *req.AllowBuilds
+		}
 	}
 	if req.AllowDNS != nil {
 		next.AllowDNS = *req.AllowDNS
@@ -251,45 +304,14 @@ func (s *Server) loadClusterNodePolicyRuntime(machine model.Machine) (*model.Run
 }
 
 func (s *Server) reconcileClusterNodePolicy(ctx context.Context, machine model.Machine, runtimeObj *model.Runtime) (bool, string) {
-	nodeReconciled := false
-	var reconcileErr string
-
-	if runtimeObj != nil {
-		reconciled, err := s.reconcileRuntimeClusterNodeWithMachinePolicy(ctx, *runtimeObj, &machine)
-		if err != nil {
-			reconcileErr = err.Error()
-		} else if reconciled {
-			nodeReconciled = true
-		}
-	}
-
 	reconciled, err := s.reconcileMachineClusterNode(ctx, machine, runtimeObj)
 	if err != nil {
-		if reconcileErr == "" {
-			reconcileErr = err.Error()
-		} else if s.log != nil {
-			s.log.Printf("cluster node policy reconcile %s: %v", machine.ClusterNodeName, err)
-		}
-	} else if reconciled {
-		nodeReconciled = true
+		return false, err.Error()
 	}
-
-	return nodeReconciled, reconcileErr
+	return reconciled, ""
 }
 
 func (s *Server) reconcileMachineClusterNode(ctx context.Context, machine model.Machine, runtimeObj *model.Runtime) (bool, error) {
-	// Do not schedule a new managed Edge before its updater has installed the
-	// node-scoped credential. The updater writes the file before applying the
-	// desired join labels and acknowledges its prefix on the next heartbeat.
-	if machine.Policy.AllowEdge && machine.Labels[model.MachineEdgeEnrollmentLabel] != "" {
-		ready, err := s.managedEdgeCredentialInstalled(machine)
-		if err != nil {
-			return false, err
-		}
-		if !ready {
-			machine.Policy.AllowEdge = false
-		}
-	}
 	nodeName := strings.TrimSpace(machine.ClusterNodeName)
 	if nodeName == "" {
 		if runtimeObj != nil {
@@ -309,10 +331,10 @@ func (s *Server) reconcileMachineClusterNode(ctx context.Context, machine model.
 		return false, err
 	}
 	defer client.closeIdleConnections()
-	return client.reconcileMachineNode(ctx, nodeName, machine, runtimeObj)
+	return s.applyMachinePlacement(ctx, client, nodeName, machine, runtimeObj)
 }
 
-func (c *clusterNodeClient) reconcileMachineNode(ctx context.Context, nodeName string, machine model.Machine, runtimeObj *model.Runtime) (bool, error) {
+func (s *Server) applyMachinePlacement(ctx context.Context, c *clusterNodeClient, nodeName string, machine model.Machine, runtimeObj *model.Runtime) (bool, error) {
 	nodeName = strings.TrimSpace(nodeName)
 	if nodeName == "" {
 		return false, nil
@@ -326,11 +348,29 @@ func (c *clusterNodeClient) reconcileMachineNode(ctx context.Context, nodeName s
 		return false, err
 	}
 
+	if id := node.Metadata.Labels[runtimepkg.MachineIDLabelKey]; id != "" && id != machine.ID {
+		return false, errors.New("placement does not match the current node machine")
+	}
+	// Do not schedule a new managed Edge before its updater has installed the
+	// node-scoped credential. The updater writes the file before applying the
+	// desired join labels and acknowledges its prefix on the next heartbeat.
+	if machine.Policy.AllowEdge && machine.Labels[model.MachineEdgeEnrollmentLabel] != "" {
+		ready, err := s.managedEdgeCredentialInstalled(machine)
+		if err != nil {
+			return false, err
+		}
+		if !ready {
+			if node.Metadata.Labels[runtimepkg.EdgeRoleLabelKey] == runtimepkg.NodeRoleLabelValue {
+				return false, errors.New("cannot change serving Edge placement without confirming its credential")
+			}
+			machine.Policy.AllowEdge = false
+		}
+	}
 	patch, changed := nodepolicy.MachineNodePatch(node.placementState(), machine, runtimeObj)
 	if !changed {
 		return false, nil
 	}
-	if err := c.patchNode(ctx, nodeName, patch); err != nil {
+	if err := c.patchObservedNode(ctx, node, nodeName, patch); err != nil {
 		if isKubernetesNodeNotFound(err) {
 			return false, nil
 		}

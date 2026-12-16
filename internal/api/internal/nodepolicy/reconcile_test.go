@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestLightweightEdgeJoinAndLivePlacementAgree(t *testing.T) {
+	rt := model.Runtime{ID: "runtime", Type: model.RuntimeTypeManagedOwned, TenantID: "tenant"}
+	machine := model.Machine{ID: "node", RuntimeID: rt.ID, Policy: model.MachinePolicy{AllowEdge: true, AllowDNS: true, LightweightEdge: true}}
+	node := NodeState{Conditions: []Condition{{Type: ConditionReady, Status: "True"}}, Labels: map[string]string{runtimepkg.AppRuntimeRoleLabelKey: "true"}}
+	patch, changed := MachineNodePatch(node, machine, &rt)
+	if !changed {
+		t.Fatal("missing placement change")
+	}
+	labels := patch["metadata"].(map[string]any)["labels"].(map[string]any)
+	for key, value := range map[string]any{runtimepkg.DNSRoleLabelKey: "true", runtimepkg.EdgeRoleLabelKey: "true", runtimepkg.LightweightEdgeLabelKey: "true", runtimepkg.AppRuntimeRoleLabelKey: nil, runtimepkg.TenantIDLabelKey: rt.TenantID} {
+		if got, ok := labels[key]; !ok || got != value {
+			t.Fatalf("placement must set %s to %v, got %v", key, value, labels)
+		}
+	}
+	for key, value := range labels {
+		if value == nil {
+			delete(node.Labels, key)
+		} else {
+			node.Labels[key] = value.(string)
+		}
+	}
+	node.Taints = patch["spec"].(map[string]any)["taints"].([]Taint)
+	if len(node.Taints) != 2 || len(nodeplacement.JoinTaints(machine, &rt)) != 2 {
+		t.Fatal("both tenant and dedicated isolation must be present in a single update")
+	}
+	if drift := DetectDrift(node, true, &machine, &rt); drift != (Drift{}) {
+		t.Fatalf("inconsistent execution and preview: %+v", drift)
+	}
+	if _, changed := MachineNodePatch(node, machine, &rt); changed {
+		t.Fatal("duplicate reconcile would write again")
+	}
+}
+
 func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {
 	t.Parallel()
 	labels := map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us", runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadStaticValue, runtimepkg.EdgeLocationStatusLabelKey: runtimepkg.EdgeLocationStatusReady}

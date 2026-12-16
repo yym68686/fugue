@@ -156,7 +156,24 @@ func (s *Store) SetMachineEdgeEnrollment(name string, policy model.MachinePolicy
 	if err := enrollment.Validate(name, enrollment.EdgeGroupID, time.Now().UTC()); err != nil || !policy.AllowEdge {
 		return model.Machine{}, ErrInvalidInput
 	}
-	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, enrollment.EdgeGroupID, &enrollment)
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, enrollment.EdgeGroupID, &enrollment, nil)
+}
+
+// CompareAndSetMachinePolicy keeps independent role edits from restoring an
+// out-of-date permission or changing a replacement machine with the same name.
+func (s *Store) CompareAndSetMachinePolicy(before model.Machine, policy model.MachinePolicy, enrollment *model.EdgeNodeEnrollment) (model.Machine, error) {
+	name := strings.TrimSpace(before.ClusterNodeName)
+	if name == "" || before.ID == "" {
+		return model.Machine{}, ErrInvalidInput
+	}
+	var group string
+	if enrollment != nil {
+		group = enrollment.EdgeGroupID
+		if !policy.AllowEdge || enrollment.Validate(name, group, time.Now().UTC()) != nil {
+			return model.Machine{}, ErrInvalidInput
+		}
+	}
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, group, enrollment, &before)
 }
 
 func (s *Store) setMachinePolicyByClusterNodeName(name string, policy model.MachinePolicy, edgeGroupID string) (model.Machine, error) {

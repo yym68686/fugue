@@ -163,7 +163,7 @@ func nodeUpdaterEdgeWorkloadMode(labels map[string]string, nodePolicy *model.Clu
 	}
 	if nodePolicy != nil && nodePolicy.Policy != nil {
 		policy := nodePolicy.Policy
-		if policy.AllowDNS || policy.EffectiveDNS {
+		if policy.LightweightEdge || policy.AllowDNS || policy.EffectiveDNS {
 			return runtimepkg.EdgeWorkloadStaticValue
 		}
 		if model.NormalizeMachineDedicatedMode(firstNonempty(policy.DedicatedMode, policy.EffectiveDedicatedMode)) == model.MachineDedicatedModeEdge {

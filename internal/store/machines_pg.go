@@ -64,10 +64,10 @@ func (s *Store) pgEnsurePlatformMachineForClusterNode(nodeName, endpoint string,
 }
 
 func (s *Store) pgSetMachinePolicyWithEdgeGroup(name string, policy model.MachinePolicy, edgeGroupID string) (model.Machine, error) {
-	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, edgeGroupID, nil)
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, edgeGroupID, nil, nil)
 }
 
-func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.MachinePolicy, edgeGroupID string, enrollment *model.EdgeNodeEnrollment) (model.Machine, error) {
+func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.MachinePolicy, edgeGroupID string, enrollment *model.EdgeNodeEnrollment, before *model.Machine) (model.Machine, error) {
 	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
 		machine, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
@@ -88,6 +88,12 @@ func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.M
 			}
 		}
 
+		if before != nil && (machine.ID != before.ID || machine.RuntimeID != before.RuntimeID || machine.Policy != before.Policy) {
+			return model.Machine{}, ErrConflict
+		}
+		if policy.LightweightEdge && (!policy.AllowEdge || policy.AllowAppRuntime || policy.AllowBuilds || policy.AllowSharedPool || machine.Policy.AllowSharedPool) {
+			return model.Machine{}, ErrConflict
+		}
 		if err := machines.ApplyEdgeEnrollment(&machine, edgeGroupID); err != nil {
 			return model.Machine{}, err
 		}
@@ -164,6 +170,9 @@ func (s *Store) pgUpsertMachineFromRuntimeTx(ctx context.Context, tx *sql.Tx, ru
 
 	var existingPtr *model.Machine
 	if found {
+		if existing.Policy.LightweightEdge && model.RuntimeIsInternal(runtimeObj) {
+			return model.Machine{}, ErrConflict
+		}
 		existingPtr = &existing
 	}
 	machine := machineFromRuntime(runtimeObj, existingPtr, time.Now().UTC())

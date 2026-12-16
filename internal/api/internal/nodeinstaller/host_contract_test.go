@@ -197,6 +197,7 @@ cat >"${FUGUE_NODE_UPDATER_DESIRED_STATE_FILE}" <<'JSON'
         "allow_builds": false,
         "allow_shared_pool": false,
         "allow_edge": true,
+        "lightweight_edge": true,
         "allow_dns": false,
         "allow_internal_maintenance": false,
         "dedicated_mode": "edge",
@@ -252,6 +253,7 @@ grep -q 'fugue.io/edge-workload=dynamic' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 grep -q 'fugue.io/edge-group-id=edge-group-country-us' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 grep -q 'fugue.io/edge-location-status=ready' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 grep -q 'fugue.io/dedicated=edge:NoSchedule' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
+grep -q 'fugue.io/lightweight-edge=true' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 grep -q 'fugue.io/tenant=tenant_edge:NoSchedule' "${FUGUE_NODE_UPDATER_K3S_CONFIG_FILE}"
 grep -q "FUGUE_EDGE_NODE_ID=edge-1" "${FUGUE_NODE_UPDATER_EDGE_NODE_ENV_FILE}"
 grep -q "FUGUE_EDGE_GROUP_ID=edge-group-country-us" "${FUGUE_NODE_UPDATER_EDGE_NODE_ENV_FILE}"

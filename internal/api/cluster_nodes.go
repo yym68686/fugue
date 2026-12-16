@@ -120,6 +120,7 @@ type kubeNodeList struct {
 
 type kubeNode struct {
 	Metadata struct {
+		ResourceVersion   string            `json:"resourceVersion"`
 		Name              string            `json:"name"`
 		CreationTimestamp string            `json:"creationTimestamp"`
 		Labels            map[string]string `json:"labels"`
@@ -477,16 +478,23 @@ func (s *Server) reconcileSharedPoolPolicyDriftFromSnapshots(snapshots []cluster
 				machineCopy := machine
 				machinePolicy = &machineCopy
 			}
-			reconciled, err := client.reconcileRuntimeNodeWithMachinePolicy(context.Background(), runtimeObj, machinePolicy)
+			var reconciled bool
+			lightPlacement := machinePolicy != nil && (machinePolicy.Policy.LightweightEdge || snapshot.labels[runtime.LightweightEdgeLabelKey] != "")
+			if lightPlacement && (machinePolicy.RuntimeID != runtimeObj.ID || machinePolicy.ID != snapshot.labels[runtime.MachineIDLabelKey]) {
+				continue
+			}
+			if lightPlacement && clusterNodeSnapshotSchedulable(snapshot) {
+				reconciled, err = s.applyMachinePlacement(context.Background(), client, nodeName, *machinePolicy, &runtimeObj)
+			} else {
+				reconciled, err = client.reconcileRuntimeNodeWithMachinePolicy(context.Background(), runtimeObj, machinePolicy)
+			}
 			if err != nil {
 				if isKubernetesNodeNotFound(err) {
 					continue
 				}
 				return snapshots, changed, err
 			}
-			if reconciled {
-				changed = true
-			}
+			changed = changed || reconciled
 			continue
 		}
 
@@ -494,7 +502,7 @@ func (s *Server) reconcileSharedPoolPolicyDriftFromSnapshots(snapshots []cluster
 		if !ok || strings.TrimSpace(machine.RuntimeID) != "" {
 			continue
 		}
-		reconciled, err := client.reconcileMachineNode(context.Background(), nodeName, machine, nil)
+		reconciled, err := s.applyMachinePlacement(context.Background(), client, nodeName, machine, nil)
 		if err != nil {
 			if isKubernetesNodeNotFound(err) {
 				continue

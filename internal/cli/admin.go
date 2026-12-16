@@ -683,6 +683,7 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 		Builds              string
 		SharedPool          string
 		Edge                string
+		LightweightEdge     string
 		DNS                 string
 		InternalMaintenance string
 		ControlPlaneRole    string
@@ -719,6 +720,12 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 			}
 			if response.ReconcileError != "" {
 				return fmt.Errorf("node policy saved but reconciliation failed: %s", response.ReconcileError)
+			}
+			if request.LightweightEdge != nil && !enrollEdge {
+				p := response.ClusterNode.Policy
+				if p == nil || p.LightweightEdge != *request.LightweightEdge || p.EffectiveLightweightEdge != *request.LightweightEdge {
+					return fmt.Errorf("lightweight Edge placement is not confirmed on %s", args[0])
+				}
 			}
 			if opts.Builds != "" && request.AllowBuilds != nil {
 				policy := response.ClusterNode.Policy
@@ -769,6 +776,7 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Builds, "builds", "", "Set build allowance: on or off")
 	cmd.Flags().StringVar(&opts.SharedPool, "shared-pool", "", "Set shared pool allowance: on or off")
 	cmd.Flags().StringVar(&opts.Edge, "edge", "", "Set edge allowance: on or off")
+	cmd.Flags().StringVar(&opts.LightweightEdge, "lightweight-edge", "", "Suspend application, storage and build placement on an Edge independently of DNS (on or off)")
 	cmd.Flags().StringVar(&edgeGroup, "edge-group", "", "Explicit Edge authority for node enrollment; otherwise reuse the node's existing binding")
 	cmd.Flags().BoolVar(&wait, "wait", true, "Wait for Edge workloads, fresh route/TLS health and public probes when enabling Edge")
 	cmd.Flags().DurationVar(&waitTimeout, "timeout", 10*time.Minute, "Maximum time to wait for Edge enrollment")
@@ -867,6 +875,7 @@ func buildClusterNodePolicySetRequest(opts struct {
 	Builds              string
 	SharedPool          string
 	Edge                string
+	LightweightEdge     string
 	DNS                 string
 	InternalMaintenance string
 	ControlPlaneRole    string
@@ -880,6 +889,9 @@ func buildClusterNodePolicySetRequest(opts struct {
 		return setClusterNodePolicyRequest{}, err
 	}
 	if request.AllowSharedPool, err = parseOptionalSemanticBool(opts.SharedPool); err != nil {
+		return setClusterNodePolicyRequest{}, err
+	}
+	if request.LightweightEdge, err = parseOptionalSemanticBool(opts.LightweightEdge); err != nil {
 		return setClusterNodePolicyRequest{}, err
 	}
 	if request.AllowEdge, err = parseOptionalSemanticBool(opts.Edge); err != nil {
@@ -901,7 +913,7 @@ func buildClusterNodePolicySetRequest(opts struct {
 	if request.AllowAppRuntime == nil &&
 		request.AllowBuilds == nil &&
 		request.AllowSharedPool == nil &&
-		request.AllowEdge == nil &&
+		request.AllowEdge == nil && request.LightweightEdge == nil &&
 		request.AllowDNS == nil &&
 		request.AllowInternalMaintenance == nil &&
 		request.DesiredControlPlaneRole == nil {

@@ -324,6 +324,7 @@ type nodeKeyCleanup struct {
 }
 
 type setClusterNodePolicyRequest struct {
+	LightweightEdge          *bool   `json:"lightweight_edge,omitempty"`
 	AllowAppRuntime          *bool   `json:"allow_app_runtime,omitempty"`
 	AllowBuilds              *bool   `json:"allow_builds,omitempty"`
 	AllowSharedPool          *bool   `json:"allow_shared_pool,omitempty"`

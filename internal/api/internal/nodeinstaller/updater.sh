@@ -571,13 +571,15 @@ def edge_workload_mode():
     current = str(current_labels.get("fugue.io/edge-workload") or "").strip().lower()
     if current in {"static", "dynamic"}:
         return current
+    # Legacy credentials can contain a default dynamic hint. Only a declared
+    # workload or explicit enrollment can move a static DNS/Edge to that lane.
     if truthy(policy.get("allow_dns")) or truthy(policy.get("effective_dns")) or truthy(current_labels.get("fugue.io/role.dns")):
         return "static"
     credential = str(edge_credential.get("workload_mode") or "").strip().lower()
     if credential in {"static", "dynamic"}:
         return credential
     dedicated = first(policy.get("dedicated_mode"), policy.get("effective_dedicated_mode")).lower()
-    if dedicated == "edge":
+    if dedicated == "edge" and not truthy(policy.get("lightweight_edge")):
         return "dynamic"
     return "static"
 
@@ -620,6 +622,9 @@ if truthy(policy.get("allow_app_runtime")):
     add_label("fugue.io/role.app-runtime", "true")
 if truthy(policy.get("allow_edge")):
     add_label("fugue.io/role.edge", "true")
+    if truthy(policy.get("lightweight_edge")):
+        add_label("fugue.io/lightweight-edge", "true")
+if truthy(policy.get("allow_edge")) or truthy(policy.get("allow_dns")):
     edge_workload = edge_workload_mode()
     edge_group_id = first(current_labels.get("fugue.io/edge-group-id"), edge_credential.get("edge_group_id"))
     country_code = first(current_labels.get("fugue.io/location-country-code"), edge_credential.get("country"))

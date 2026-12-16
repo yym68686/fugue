@@ -27564,6 +27564,7 @@ components:
           allow_builds,
           allow_shared_pool,
           allow_edge,
+          lightweight_edge,
           allow_dns,
           allow_internal_maintenance,
           dedicated_mode,
@@ -27572,6 +27573,7 @@ components:
           effective_builds,
           effective_shared_pool,
           effective_edge,
+          effective_lightweight_edge,
           effective_dns,
           effective_internal_maintenance,
           effective_dedicated_mode,
@@ -27587,6 +27589,9 @@ components:
           type: boolean
         allow_edge:
           type: boolean
+        lightweight_edge:
+          type: boolean
+          description: Dedicated Edge placement suspending application, build and persistent workload scheduling. Independent of DNS.
         allow_dns:
           type: boolean
         allow_internal_maintenance:
@@ -27607,6 +27612,9 @@ components:
           type: boolean
         effective_edge:
           type: boolean
+        effective_lightweight_edge:
+          type: boolean
+          description: Edge placement is live with the dedicated Edge NoSchedule taint, lightweight label and no app, shared or build role.
         effective_dns:
           type: boolean
         effective_internal_maintenance:
@@ -32908,8 +32916,16 @@ components:
         membership: an explicit allow_builds=false remains disabled during policy
         normalization and runtime refresh while application placement and serving
         configuration are preserved. A shared-pool change does not override saved
-        build permission.
+        build permission. Enabling Edge defaults to lightweight placement unless
+        a mixed role is explicitly requested. Existing Edge nodes can switch
+        placement without reenrolling. Release selection and DNS publication
+        are independent of this placement policy. Withdraw traffic before
+        disabling a serving role.
       properties:
+        expected_machine_id:
+          type: string
+          minLength: 1
+          description: Reject the mutation on a different machine. This precondition does not count as a policy change and is unavailable for edge_admission_id.
         allow_app_runtime:
           type: boolean
         allow_builds:
@@ -32918,6 +32934,16 @@ components:
           type: boolean
         allow_edge:
           type: boolean
+          description: Enable or disable the Edge role without changing DNS.
+        lightweight_edge:
+          type: boolean
+          description: >-
+            Require an enabled Edge. Suspend app and build permissions and block
+            new workload storage placement. A shared node must leave the pool
+            first. False restores the suspended permissions. Conflicting
+            grants require leaving lightweight mode. Joining the shared pool
+            requires a separate request after leaving lightweight mode.
+            This changes neither serving membership nor purchased capacity.
         edge_group_id:
           type: string
           minLength: 1
@@ -32928,6 +32954,7 @@ components:
           description: Finalize this exact managed enrollment after server verification of current authority, both Worker slots, Front and fresh route/TLS health. This field must be sent alone. It changes declared release membership and does not force traffic selection.
         allow_dns:
           type: boolean
+          description: Enable or disable the DNS role independently of Edge placement.
         allow_internal_maintenance:
           type: boolean
         desired_control_plane_role:

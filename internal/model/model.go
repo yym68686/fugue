@@ -771,6 +771,9 @@ type Machine struct {
 }
 
 type MachinePolicy struct {
+	LightweightEdge          bool   `json:"lightweight_edge,omitempty"`
+	SuspendedAppRuntime      bool   `json:"suspended_app_runtime,omitempty"`
+	SuspendedBuilds          bool   `json:"suspended_builds,omitempty"`
 	AllowAppRuntime          bool   `json:"allow_app_runtime"`
 	AllowBuilds              bool   `json:"allow_builds"`
 	AllowSharedPool          bool   `json:"allow_shared_pool"`
@@ -1052,6 +1055,8 @@ type ClusterNodeMachine struct {
 }
 
 type ClusterNodePolicy struct {
+	LightweightEdge              bool   `json:"lightweight_edge"`
+	EffectiveLightweightEdge     bool   `json:"effective_lightweight_edge"`
 	AllowAppRuntime              bool   `json:"allow_app_runtime"`
 	AllowBuilds                  bool   `json:"allow_builds"`
 	AllowSharedPool              bool   `json:"allow_shared_pool"`

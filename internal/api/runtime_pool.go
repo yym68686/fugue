@@ -14,6 +14,7 @@ import (
 	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +50,22 @@ func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request
 	desiredRuntime := runtimeObj
 	desiredRuntime.PoolMode = model.NormalizeRuntimePoolMode(runtimeObj.Type, req.PoolMode)
 
-	nodeReconciled, err := s.reconcileRuntimeClusterNode(r.Context(), desiredRuntime)
+	var saved *model.Machine
+	if runtimeObj.ClusterNodeName != "" {
+		machine, err := s.store.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
+		if err != nil && err != store.ErrNotFound {
+			s.writeStoreError(w, err)
+			return
+		}
+		if err == nil {
+			if machine.RuntimeID != runtimeObj.ID || (machine.Policy.LightweightEdge && model.RuntimeIsInternal(desiredRuntime)) {
+				httpx.WriteError(w, http.StatusConflict, "runtime identity or lightweight Edge policy conflicts with requested pool")
+				return
+			}
+			saved = &machine
+		}
+	}
+	nodeReconciled, err := s.reconcileRuntimeClusterNodeWithMachinePolicy(r.Context(), desiredRuntime, saved)
 	if err != nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -58,7 +74,7 @@ func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request
 	updatedRuntime, err := s.store.SetRuntimePoolMode(runtimeObj.ID, desiredRuntime.PoolMode)
 	if err != nil {
 		if nodeReconciled {
-			if _, revertErr := s.reconcileRuntimeClusterNode(r.Context(), runtimeObj); revertErr != nil && s.log != nil {
+			if _, revertErr := s.reconcileRuntimeClusterNodeWithMachinePolicy(r.Context(), runtimeObj, saved); revertErr != nil && s.log != nil {
 				s.log.Printf("revert runtime pool mode node reconciliation for %s: %v", runtimeObj.ID, revertErr)
 			}
 		}
@@ -105,10 +121,6 @@ func (s *Server) handleSetRuntimeScope(w http.ResponseWriter, r *http.Request) {
 	s.handleSetRuntimePoolMode(w, request)
 }
 
-func (s *Server) reconcileRuntimeClusterNode(ctx context.Context, runtimeObj model.Runtime) (bool, error) {
-	return s.reconcileRuntimeClusterNodeWithMachinePolicy(ctx, runtimeObj, nil)
-}
-
 func (s *Server) reconcileRuntimeClusterNodeWithMachinePolicy(ctx context.Context, runtimeObj model.Runtime, machine *model.Machine) (bool, error) {
 	nodeName := strings.TrimSpace(runtimeObj.ClusterNodeName)
 	if nodeName == "" {
@@ -145,7 +157,7 @@ func (c *clusterNodeClient) reconcileRuntimeNodeWithMachinePolicy(ctx context.Co
 	if !changed {
 		return false, nil
 	}
-	if err := c.patchNode(ctx, nodeName, patch); err != nil {
+	if err := c.patchObservedNode(ctx, node, nodeName, patch); err != nil {
 		if isKubernetesNodeNotFound(err) {
 			return false, nil
 		}
@@ -161,6 +173,20 @@ func (c *clusterNodeClient) getNode(ctx context.Context, nodeName string) (kubeN
 		return kubeNode{}, err
 	}
 	return node, nil
+}
+
+// A merge patch replaces the whole taint list. Fence it to the incarnation
+// and resource version on which that list and the role changes were based.
+func (c *clusterNodeClient) patchObservedNode(ctx context.Context, node kubeNode, name string, patch map[string]any) error {
+	if node.Metadata.ResourceVersion != "" {
+		metadata, _ := patch["metadata"].(map[string]any)
+		if metadata == nil {
+			metadata = map[string]any{}
+			patch["metadata"] = metadata
+		}
+		metadata["resourceVersion"] = node.Metadata.ResourceVersion
+	}
+	return c.patchNode(ctx, name, patch)
 }
 
 func (c *clusterNodeClient) patchNode(ctx context.Context, nodeName string, patch map[string]any) error {

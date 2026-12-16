@@ -21,6 +21,7 @@ const (
 	AppRuntimeRoleLabelKey      = "fugue.io/role.app-runtime"
 	BuilderRoleLabelKey         = "fugue.io/role.builder"
 	EdgeRoleLabelKey            = "fugue.io/role.edge"
+	LightweightEdgeLabelKey     = "fugue.io/lightweight-edge"
 	DNSRoleLabelKey             = "fugue.io/role.dns"
 	InternalMaintenanceLabelKey = "fugue.io/role.internal-maintenance"
 	NodeRoleLabelValue          = "true"

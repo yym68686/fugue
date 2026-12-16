@@ -74,6 +74,9 @@ func MachineLabels(machine model.Machine) map[string]string {
 	}
 	if machine.Policy.AllowEdge {
 		labels[runtime.EdgeRoleLabelKey] = runtime.NodeRoleLabelValue
+		if machine.Policy.LightweightEdge {
+			labels[runtime.LightweightEdgeLabelKey] = runtime.NodeRoleLabelValue
+		}
 	}
 	if machine.Policy.AllowDNS {
 		labels[runtime.DNSRoleLabelKey] = runtime.NodeRoleLabelValue

@@ -23,14 +23,20 @@ func defaultMachinePolicyForScope(scope string) model.MachinePolicy {
 	return policy
 }
 
-func machinePolicyEquals(a, b model.MachinePolicy) bool {
-	return a.AllowAppRuntime == b.AllowAppRuntime &&
-		a.AllowBuilds == b.AllowBuilds &&
-		a.AllowSharedPool == b.AllowSharedPool &&
-		a.AllowEdge == b.AllowEdge &&
-		a.AllowDNS == b.AllowDNS &&
-		a.AllowInternalMaintenance == b.AllowInternalMaintenance &&
-		a.DesiredControlPlaneRole == b.DesiredControlPlaneRole
+// SetLightweightEdge suspends only previously granted permissions. Repeated
+// refreshes must not overwrite the snapshot with the suspended values.
+func SetLightweightEdge(policy *model.MachinePolicy, enabled bool) {
+	if policy.LightweightEdge == enabled {
+		return
+	}
+	if enabled {
+		policy.SuspendedAppRuntime, policy.SuspendedBuilds = policy.AllowAppRuntime, policy.AllowBuilds
+		policy.AllowAppRuntime, policy.AllowBuilds = false, false
+	} else {
+		policy.AllowAppRuntime, policy.AllowBuilds = policy.SuspendedAppRuntime, policy.SuspendedBuilds
+		policy.SuspendedAppRuntime, policy.SuspendedBuilds = false, false
+	}
+	policy.LightweightEdge = enabled
 }
 
 func SeedPolicyFromLabels(scope string, labels map[string]string) model.MachinePolicy {
@@ -61,6 +67,11 @@ func SeedPolicyFromLabels(scope string, labels map[string]string) model.MachineP
 	}
 	if strings.EqualFold(strings.TrimSpace(labels[runtimepkg.EdgeRoleLabelKey]), runtimepkg.NodeRoleLabelValue) {
 		policy.AllowEdge = true
+		if labelsRequestDedicatedTenantRuntimePolicy(labels) {
+			// The tenant scope's fallback is not an explicit grant.
+			policy.AllowAppRuntime = false
+			SetLightweightEdge(&policy, true)
+		}
 	}
 	if strings.EqualFold(strings.TrimSpace(labels[runtimepkg.DNSRoleLabelKey]), runtimepkg.NodeRoleLabelValue) {
 		policy.AllowDNS = true
@@ -86,6 +97,12 @@ func NormalizePolicy(scope string, policy model.MachinePolicy) model.MachinePoli
 	normalized.AllowBuilds = policy.AllowBuilds
 	normalized.AllowSharedPool = policy.AllowSharedPool
 	normalized.AllowEdge = policy.AllowEdge
+	if policy.LightweightEdge && policy.AllowEdge {
+		normalized.LightweightEdge = true
+		normalized.SuspendedAppRuntime = policy.SuspendedAppRuntime
+		normalized.SuspendedBuilds = policy.SuspendedBuilds
+		normalized.AllowAppRuntime, normalized.AllowBuilds, normalized.AllowSharedPool = false, false, false
+	}
 	normalized.AllowDNS = policy.AllowDNS
 	normalized.AllowInternalMaintenance = policy.AllowInternalMaintenance
 	if normalized.AllowSharedPool {
@@ -128,12 +145,12 @@ func NeedsLegacyPlatformMachinePolicyBackfill(machine model.Machine, labels map[
 
 	legacyPolicy := NormalizePolicy(model.MachineScopePlatformNode, machine.Policy)
 	defaultPolicy := defaultMachinePolicyForScope(model.MachineScopePlatformNode)
-	if !machinePolicyEquals(legacyPolicy, defaultPolicy) {
+	if legacyPolicy != defaultPolicy {
 		return false
 	}
 
 	seededPolicy := SeedPolicyFromLabels(model.MachineScopePlatformNode, labels)
-	return !machinePolicyEquals(seededPolicy, legacyPolicy)
+	return seededPolicy != legacyPolicy
 }
 
 func PolicyFromRuntime(runtime model.Runtime, existing *model.Machine) model.MachinePolicy {
@@ -154,6 +171,7 @@ func PolicyFromRuntime(runtime model.Runtime, existing *model.Machine) model.Mac
 	}
 	policy.AllowSharedPool = model.NormalizeRuntimePoolMode(runtime.Type, runtime.PoolMode) == model.RuntimePoolModeInternalShared
 	if policy.AllowSharedPool {
+		SetLightweightEdge(&policy, false)
 		policy.AllowAppRuntime = true
 		policy.AllowBuilds = true
 	}

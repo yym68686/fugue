@@ -186,11 +186,15 @@ func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Mac
 	effectiveDNS := strings.EqualFold(firstNodeLabel(snapshot.labels, runtimepkg.DNSRoleLabelKey), runtimepkg.NodeRoleLabelValue)
 	effectiveInternalMaintenance := strings.EqualFold(firstNodeLabel(snapshot.labels, runtimepkg.InternalMaintenanceLabelKey), runtimepkg.NodeRoleLabelValue)
 	effectiveDedicatedMode := clusterNodeDedicatedMode(snapshot)
+	effectiveLight := effectiveEdge && effectiveDedicatedMode == model.MachineDedicatedModeEdge &&
+		firstNodeLabel(snapshot.labels, runtimepkg.LightweightEdgeLabelKey) == runtimepkg.NodeRoleLabelValue &&
+		!effectiveAppRuntime && !effectiveBuilds && !effectiveSharedPool
 	effectiveSchedulable := clusterNodeSnapshotSchedulable(snapshot)
 	desiredBuilds := effectiveBuilds
 	desiredSharedPool := effectiveSharedPool
 	desiredAppRuntime := effectiveAppRuntime
 	desiredEdge := effectiveEdge
+	desiredLight := effectiveLight
 	desiredDNS := effectiveDNS
 	desiredInternalMaintenance := effectiveInternalMaintenance
 	desiredRole := desiredControlPlaneRole(snapshot, machine)
@@ -202,6 +206,7 @@ func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Mac
 		desiredBuilds = machine.Policy.AllowBuilds
 		desiredSharedPool = machine.Policy.AllowSharedPool
 		desiredEdge = machine.Policy.AllowEdge
+		desiredLight = machine.Policy.LightweightEdge
 		desiredDNS = machine.Policy.AllowDNS
 		desiredInternalMaintenance = machine.Policy.AllowInternalMaintenance
 	}
@@ -230,6 +235,8 @@ func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Mac
 	})
 
 	return &model.ClusterNodePolicy{
+		LightweightEdge:              desiredLight,
+		EffectiveLightweightEdge:     effectiveLight,
 		AllowAppRuntime:              desiredAppRuntime,
 		AllowBuilds:                  desiredBuilds,
 		AllowSharedPool:              desiredSharedPool,
@@ -271,7 +278,7 @@ func effectiveBuildPolicy(snapshot clusterNodeSnapshot) bool {
 
 func clusterNodeDedicatedMode(snapshot clusterNodeSnapshot) string {
 	for _, taint := range snapshot.taints {
-		if taint.Key != runtimepkg.DedicatedTaintKey {
+		if taint.Key != runtimepkg.DedicatedTaintKey || taint.Effect != "NoSchedule" {
 			continue
 		}
 		if mode := model.NormalizeMachineDedicatedMode(taint.Value); mode != "" {

@@ -1,6 +1,7 @@
 package nodepolicy
 
 import (
+	"maps"
 	"strings"
 
 	"fugue/internal/model"
@@ -32,7 +33,9 @@ type Drift struct {
 func DetectDrift(node NodeState, schedulable bool, machine *model.Machine, runtimeObj *model.Runtime) Drift {
 	var drift Drift
 	if runtimeObj != nil {
-		_, drift.RuntimeLabels = runtimeNodeLabelsPatch(node.Labels, schedulable, false, *runtimeObj, machine)
+		retain := retainDataPlanePlacementWhileNotReady(node) &&
+			(!HasSavedMachinePolicy(machine) || machine.Policy.AllowEdge || machine.Policy.AllowDNS)
+		_, drift.RuntimeLabels = runtimeNodeLabelsPatch(node.Labels, schedulable, retain, *runtimeObj, machine)
 		_, drift.RuntimeTaints = buildRuntimeNodeTaintsForHealth(node.Taints, schedulable, *runtimeObj)
 	}
 	if HasSavedMachinePolicy(machine) {
@@ -58,7 +61,20 @@ type Condition struct {
 
 func MachineNodePatch(node NodeState, machine model.Machine, runtimeObj *model.Runtime) (map[string]any, bool) {
 	labelsPatch, labelsChanged := machineNodeLabelsPatch(node, machine, runtimeObj)
-	taints, taintsChanged := buildMachineNodeTaints(node.Taints, nodeSchedulingHealthy(node), machine)
+	healthy := nodeSchedulingHealthy(node)
+	taints, taintsChanged := buildMachineNodeTaints(node.Taints, healthy, machine)
+	// Tenant isolation and the roles that require it belong to the same
+	// Kubernetes update. Never open an intermediate scheduling window.
+	if runtimeObj != nil {
+		retain := (machine.Policy.AllowEdge || machine.Policy.AllowDNS) && retainDataPlanePlacementWhileNotReady(node)
+		labels, changed := runtimeNodeLabelsPatch(node.Labels, healthy, retain, *runtimeObj, &machine)
+		if changed {
+			maps.Copy(labelsPatch, labels)
+			labelsChanged = true
+		}
+		taints, changed = buildRuntimeNodeTaintsForHealth(taints, healthy, *runtimeObj)
+		taintsChanged = taintsChanged || changed
+	}
 	if !labelsChanged && !taintsChanged {
 		return nil, false
 	}
@@ -91,6 +107,7 @@ func machineNodeLabelsPatch(node NodeState, machine model.Machine, runtimeObj *m
 		runtimepkg.BuilderRoleLabelKey,
 		runtimepkg.BuildNodeLabelKey,
 		runtimepkg.EdgeRoleLabelKey,
+		runtimepkg.LightweightEdgeLabelKey,
 		runtimepkg.DNSRoleLabelKey,
 		runtimepkg.InternalMaintenanceLabelKey,
 		LegacyBuildTierLabelKey,
