@@ -28,7 +28,7 @@ jobs:
       - name: Rehearse authenticated copy and verify the seed on a second node
         run: |
           set -euo pipefail
-          image=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
+          image=mirror.gcr.io/rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
           server=fugue-cold-copy-rehearsal-ci
           worker=fugue-cold-copy-fixture-ci
           network_id=$(docker network create fugue-cold-copy-ci)

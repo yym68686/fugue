@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -681,6 +682,18 @@ func planAutomationPolicyProjectMovesState(state *storeProjection, plan ProjectM
 	return plan
 }
 
+func projectMoveTargetBlocked(state *storeProjection, projectID string) bool {
+	if projectDeleteRequested(state, projectID) {
+		return true
+	}
+	for _, op := range state.Operations {
+		if op.ProjectTransfer != nil && op.ProjectTransfer.ProjectID == projectID && isActiveOperationStatus(op.Status) {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveProjectMoveTargetState(state *storeProjection, tenantID, targetProjectID, targetProjectName string, create, apply bool) (model.Project, bool, error) {
 	tenantID = strings.TrimSpace(tenantID)
 	targetProjectID = strings.TrimSpace(targetProjectID)
@@ -699,7 +712,7 @@ func resolveProjectMoveTargetState(state *storeProjection, tenantID, targetProje
 		if project.TenantID != tenantID {
 			return model.Project{}, false, ErrNotFound
 		}
-		if projectDeleteRequested(state, project.ID) {
+		if projectMoveTargetBlocked(state, project.ID) {
 			return model.Project{}, false, ErrConflict
 		}
 		return project, false, nil
@@ -711,7 +724,7 @@ func resolveProjectMoveTargetState(state *storeProjection, tenantID, targetProje
 	}
 	for _, project := range state.Projects {
 		if project.TenantID == tenantID && project.Slug == slug {
-			if projectDeleteRequested(state, project.ID) {
+			if projectMoveTargetBlocked(state, project.ID) {
 				return model.Project{}, false, ErrConflict
 			}
 			return project, false, nil
@@ -834,7 +847,7 @@ func boundBackingServicesForAppState(state *storeProjection, appID string) []mod
 
 func hasInFlightOperationForService(ops []model.Operation, serviceID string) bool {
 	for _, op := range ops {
-		if op.ServiceID != serviceID {
+		if op.ServiceID != serviceID && (op.ProjectTransfer == nil || !slices.Contains(op.ProjectTransfer.ServiceIDs, serviceID)) {
 			continue
 		}
 		if isActiveOperationStatus(op.Status) {

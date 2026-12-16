@@ -25,6 +25,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT id\s+FROM fugue_tenants\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(input.TenantID).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(input.TenantID))
 	mock.ExpectQuery(`(?s)SELECT tenant_id, delete_requested_at\s+FROM fugue_projects\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(input.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "delete_requested_at"}).AddRow(input.TenantID, nil))
+	mock.ExpectQuery(`SELECT EXISTS.*FROM fugue_operations WHERE type='project-transfer'.*project_id`).WithArgs(input.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(false))
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_automation_policies .*RETURNING`).WithArgs(input.ID, input.TenantID, input.ProjectID, normalized.Name, normalized.Description, normalized.Kind, normalized.OwnerType, normalized.Scope.Type, normalized.Scope.ID, normalized.Mode, normalized.Priority, normalized.Managed, normalized.SourceRef, sqlmock.AnyArg(), int64(1), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(automationPolicySQLRows(t, createdRow))
 	mock.ExpectCommit()
 	created := testkit.Must(stateStore.CreateAutomationPolicy(input))(t)
@@ -38,6 +39,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT id\s+FROM fugue_tenants\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(update.TenantID).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(update.TenantID))
 	mock.ExpectQuery(`(?s)SELECT tenant_id, delete_requested_at\s+FROM fugue_projects\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(update.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "delete_requested_at"}).AddRow(update.TenantID, nil))
+	mock.ExpectQuery(`SELECT EXISTS.*FROM fugue_operations WHERE type='project-transfer'.*project_id`).WithArgs(update.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(false))
 	mock.ExpectQuery(`(?s)SELECT .*FROM fugue_automation_policies\s+WHERE id = \$1 AND tenant_id = \$2 FOR UPDATE`).WithArgs(created.ID, created.TenantID).WillReturnRows(automationPolicySQLRows(t, createdRow))
 	mock.ExpectQuery(`(?s)UPDATE fugue_automation_policies\s+SET .*WHERE id = \$1 AND generation = \$14\s+RETURNING`).WithArgs(created.ID, update.Name, update.Description, update.Kind, update.Scope.Type, update.Scope.ID, update.Mode, update.Priority, update.SourceRef, sqlmock.AnyArg(), int64(2), sqlmock.AnyArg(), sqlmock.AnyArg(), int64(1)).WillReturnRows(automationPolicySQLRows(t, updatedRow))
 	mock.ExpectCommit()
@@ -46,6 +48,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT id\s+FROM fugue_tenants\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(updated.TenantID).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(updated.TenantID))
 	mock.ExpectQuery(`(?s)SELECT tenant_id, delete_requested_at\s+FROM fugue_projects\s+WHERE id = \$1\s+FOR KEY SHARE`).WithArgs(updated.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "delete_requested_at"}).AddRow(updated.TenantID, nil))
+	mock.ExpectQuery(`SELECT EXISTS.*FROM fugue_operations WHERE type='project-transfer'.*project_id`).WithArgs(updated.ProjectID).WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(false))
 	mock.ExpectQuery(`(?s)SELECT .*FROM fugue_automation_policies\s+WHERE id = \$1 AND tenant_id = \$2 FOR UPDATE`).WithArgs(updated.ID, updated.TenantID).WillReturnRows(automationPolicySQLRows(t, updatedRow))
 	mock.ExpectRollback()
 	if _, err := stateStore.UpdateAutomationPolicy(updated, updated.TenantID, false, 1); !errors.Is(err, ErrConflict) {

@@ -94,6 +94,7 @@ func (s *Store) CreateBackingService(tenantID, projectID, name, description stri
 SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
 FROM fugue_projects
 WHERE id = $1 AND tenant_id = $2
+FOR KEY SHARE
 `, projectID, tenantID))
 		if err != nil {
 			return model.BackingService{}, mapDBErr(err)
@@ -104,6 +105,9 @@ WHERE id = $1 AND tenant_id = $2
 		}
 		if deleteRequested {
 			return model.BackingService{}, ErrConflict
+		}
+		if err := rejectProjectTransferTx(ctx, tx, projectID); err != nil {
+			return model.BackingService{}, err
 		}
 		spec = defaultBackingServiceRuntimeForProject(spec, project)
 
@@ -1315,6 +1319,17 @@ SELECT EXISTS (
 		query += fmt.Sprintf("\t  AND service_id = $%d\n", len(args)+1)
 		args = append(args, serviceID)
 	}
+	// Transfers own every service and app in the approved plan. The queue's
+	// anchor alone cannot fence a secondary app or its independent database.
+	query += ") OR EXISTS (SELECT 1 FROM fugue_operations WHERE type='project-transfer' AND status IN ($4, $5, $6) AND ("
+	var affected []string
+	if appID != "" {
+		affected = append(affected, "desired_source_json->'project_transfer'->'app_ids' ? $7")
+	}
+	if serviceID != "" {
+		affected = append(affected, fmt.Sprintf("desired_source_json->'project_transfer'->'service_ids' ? $%d", len(args)))
+	}
+	query += strings.Join(affected, " OR ") + ")"
 	query += ")\n"
 	var active bool
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&active); err != nil {

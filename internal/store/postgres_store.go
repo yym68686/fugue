@@ -317,6 +317,9 @@ FOR UPDATE
 	if err != nil {
 		return model.Project{}, mapDBErr(err)
 	}
+	if err := rejectProjectTransferTx(ctx, tx, project.ID); err != nil {
+		return model.Project{}, err
+	}
 	deleteRequested, err := s.pgProjectDeleteRequestedTx(ctx, tx, project.ID)
 	if err != nil {
 		return model.Project{}, err
@@ -430,6 +433,9 @@ FOR UPDATE
 		return model.Project{}, false, mapDBErr(err)
 	}
 
+	if err := rejectProjectTransferTx(ctx, tx, project.ID); err != nil {
+		return model.Project{}, false, err
+	}
 	alreadyRequested, err := s.pgProjectDeleteRequestedTx(ctx, tx, project.ID)
 	if err != nil {
 		return model.Project{}, false, err
@@ -1998,6 +2004,7 @@ func (s *Store) pgCreateApp(tenantID, projectID, name, description string, spec 
 SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
 FROM fugue_projects
 WHERE id = $1 AND tenant_id = $2
+FOR KEY SHARE
 `, projectID, tenantID))
 	if err != nil {
 		return model.App{}, mapDBErr(err)
@@ -2008,6 +2015,9 @@ WHERE id = $1 AND tenant_id = $2
 	}
 	if deleteRequested {
 		return model.App{}, ErrConflict
+	}
+	if err := rejectProjectTransferTx(ctx, tx, projectID); err != nil {
+		return model.App{}, err
 	}
 	if err := normalizeAppSpecResources(&spec); err != nil {
 		return model.App{}, err

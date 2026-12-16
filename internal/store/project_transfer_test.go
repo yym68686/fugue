@@ -31,6 +31,16 @@ func TestAdminProjectTransferPostgres(t *testing.T) {
 	second := testkit.Must(s.CreateApp(src.ID, project.ID, "worker", "", spec))(t)
 	db := testkit.Must(s.CreateBackingService(src.ID, project.ID, "catalog", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: rt.ID, StorageSize: "5Gi", Instances: 1, Database: "catalog", User: "catalog", Password: "testfixture"}}))(t)
 	binding := testkit.Must(s.BindBackingService(src.ID, app.ID, db.ID, "postgres", nil))(t)
+	// The source fixture has two separately billed databases. The destination
+	// retains its original cap and must fit just the transferred database.
+	sourceCap := model.DefaultTenantFreeManagedCap()
+	sourceCap.MemoryMebibytes *= 2
+	testkit.Must(s.UpdateTenantBilling(src.ID, sourceCap))(t)
+	other := testkit.Must(s.CreateProject(src.ID, "other-"+suffix, "", rt.ID))(t)
+	outside := testkit.Must(s.CreateApp(src.ID, other.ID, "outside", "", spec))(t)
+	additional := *db.Spec.Postgres
+	additional.ServiceName = "available-postgres"
+	available := testkit.Must(s.CreateBackingService(src.ID, other.ID, "available", "", model.BackingServiceSpec{Postgres: &additional}))(t)
 	req := model.ProjectTransferRequest{SourceTenantID: src.ID, TargetTenantID: dst.ID}
 	_, err := s.AdminProjectTransfer(ctx, model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "tenant", Scopes: map[string]struct{}{"project.write": {}}}, project.ID, req)
 	testkit.Require(t, errors.Is(err, ErrInvalidInput), "tenant writer could preview an admin transfer")
@@ -45,6 +55,22 @@ func TestAdminProjectTransferPostgres(t *testing.T) {
 	req.PlanDigest = preview.PlanDigest
 	admitted := testkit.Must(s.AdminProjectTransfer(ctx, actor, project.ID, req))(t)
 	testkit.Require(t, testkit.Must(s.GetProject(project.ID))(t).TenantID == src.ID, "admission moved ownership before verification")
+	_, err = s.CreateApp(src.ID, project.ID, "late", "", spec)
+	testkit.Require(t, errors.Is(err, ErrConflict), "new application bypassed transfer gate")
+	_, err = s.CreateBackingService(src.ID, project.ID, "late-db", "", db.Spec)
+	testkit.Require(t, errors.Is(err, ErrConflict), "new service bypassed transfer gate")
+	_, err = s.MoveAppProject(outside.ID, AppProjectMoveOptions{TargetProjectID: project.ID})
+	testkit.ErrIs(t, err, ErrConflict, "an application moved into an active transfer")
+	_, err = s.BindBackingService(src.ID, second.ID, available.ID, "extra", nil)
+	testkit.ErrIs(t, err, ErrConflict, "binding to an external service bypassed the application gate")
+	_, err = s.UnbindBackingService(binding.ID)
+	testkit.Require(t, errors.Is(err, ErrConflict), "unbinding bypassed transfer gate")
+	_, err = s.UpdateBackingServiceSpec(db.ID, db.Spec)
+	testkit.Require(t, errors.Is(err, ErrConflict), "database update bypassed transfer gate")
+	_, _, err = s.MarkProjectDeleteRequested(project.ID)
+	testkit.Require(t, errors.Is(err, ErrConflict), "project deletion request bypassed transfer gate")
+	_, err = s.CreateAutomationPolicy(testAutomationPolicy(src.ID, project.ID, "during-transfer"))
+	testkit.Require(t, errors.Is(err, ErrConflict), "automation bypassed transfer gate")
 	for _, id := range []string{app.ID, second.ID} {
 		testkit.Require(t, testkit.Must(s.HasActiveOperationByApp(src.ID, false, id))(t), "app missing shared transfer fence")
 		_, err = s.CreateOperation(model.Operation{TenantID: src.ID, AppID: id, Type: model.OperationTypeDeploy, DesiredSpec: &spec, TargetRuntimeID: rt.ID})

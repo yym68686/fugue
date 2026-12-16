@@ -445,6 +445,21 @@ func (s *Store) transferOwnershipTx(ctx context.Context, tx *sql.Tx, x ProjectTr
 // The queue has one anchor per transfer. Extend the existing in-flight gate
 // to every participating app, including apps other than that anchor.
 const transferCoversAppSQL = `type='project-transfer' AND desired_source_json->'project_transfer'->'app_ids' ? $1`
+const projectTransferActiveSQL = `type='project-transfer' AND desired_source_json->'project_transfer'->>'project_id'=$1 AND status IN ('pending','running','waiting-agent')`
+
+// Call after locking the parent in a separate statement. A concurrent admission
+// takes FOR UPDATE and commits its operation before this read can proceed.
+func rejectProjectTransferTx(ctx context.Context, tx *sql.Tx, projectID string) error {
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE `+projectTransferActiveSQL+`)`, projectID).Scan(&active)
+	if err != nil {
+		return err
+	}
+	if active {
+		return ErrConflict
+	}
+	return nil
+}
 
 func appMutationHeldTx(ctx context.Context, tx *sql.Tx, appID string) (bool, error) {
 	var active bool

@@ -583,6 +583,9 @@ FOR KEY SHARE
 	if deleteRequestedAt.Valid {
 		return ErrConflict
 	}
+	if err := rejectProjectTransferTx(ctx, tx, policy.ProjectID); err != nil {
+		return err
+	}
 	if policy.Scope.Type != model.AutomationScopeApp {
 		return nil
 	}
