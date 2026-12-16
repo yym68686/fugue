@@ -215,6 +215,10 @@ runtime contracts. `postgres_regressions` runs independently on a disposable
 PostgreSQL instance. Both jobs must succeed before `prepush` can evaluate
 the checked release plan and run ownership and recovery rehearsals. These
 rehearsals have their own database. Each component build waits for `prepush`.
+Keep the PostgreSQL job in the dependency chain even for a declaration-only
+push. Its selector skips the test step when no database inputs changed.
+Skipping the whole job can also skip downstream builds despite a successful
+`prepush`. Check the selected build and deployment against the release plan.
 
 The third job, `static_edge_checks`, runs the race tests and Windows CLI
 build alongside the repository and PostgreSQL jobs. On a main push,

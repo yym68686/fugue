@@ -513,19 +513,13 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	staticChecks := readGate("static_edge_checks")
 	const preflightGuard = "${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}"
 	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg, "static_edge_checks": staticChecks} {
-		guard := preflightGuard
-		if name == "postgres_regressions" {
-			guard = strings.TrimSuffix(guard, " }}") + " && needs.release_plan.outputs.declaration_only != 'true' }}"
-		}
-		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != guard {
-			t.Fatalf("%s must require the exact plan and main preflight before verification", name)
+		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != preflightGuard {
+			t.Fatalf("%s must run after a successful main preflight even for a declaration-only change. A skipped ancestor suppresses component builds", name)
 		}
 	}
 	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "repository_checks", "postgres_regressions"}) ||
-		strings.Join(strings.Fields(join.If), " ") != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && "+
-			"(needs.postgres_regressions.result == 'success' || (github.ref_type != 'tag' && needs.postgres_regressions.result == 'skipped' && "+
-			"needs.release_plan.outputs.declaration_only == 'true' && needs.repository_checks.outputs.declaration_only == 'true')) }}" {
-		t.Fatal("only a declaration independently verified by the planner and fixture compiler can omit the database job")
+		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}" {
+		t.Fatal("prepush must require successful regression selection even when no database suite is affected")
 	}
 	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
 		t.Fatal("build must wait for all release checks")

@@ -1323,9 +1323,9 @@ jobs:
 
   postgres_regressions:
     needs: [release_plan, release_preflight]
-    # A pure declaration has no store inputs. The fixture compiler must
-    # independently agree on that scope before the join accepts a skipped job.
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) && needs.release_plan.outputs.declaration_only != 'true' }}
+    # A skipped ancestor suppresses builds even when prepush accepts it.
+    # The selector below skips only the test step for unaffected changes.
+    if: *after-preflight
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     services: &test-postgres
@@ -1380,11 +1380,7 @@ jobs:
 
   prepush:
     needs: [release_plan, repository_checks, postgres_regressions]
-    if: >-
-      ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' &&
-          (needs.postgres_regressions.result == 'success' ||
-           (github.ref_type != 'tag' && needs.postgres_regressions.result == 'skipped' &&
-            needs.release_plan.outputs.declaration_only == 'true' && needs.repository_checks.outputs.declaration_only == 'true')) }}
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     services: *test-postgres
