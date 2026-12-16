@@ -8,6 +8,13 @@ import (
 
 const OperationEvidenceTypeSchedulingDecision = "scheduling_decision"
 
+// SchedulingFailure links the terminal write to one decision. Retry policy
+// remains independent, including transient failures during observation.
+type SchedulingFailure struct {
+	DecisionID string `json:"decision_id"`
+	Outcome    string `json:"outcome"`
+}
+
 // SchedulingDecision is deliberately tenant-safe at creation. Physical identities
 // belong in the separate, administrator-only scheduling_diagnostics payload.
 type SchedulingDecision struct {

@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/observability"
+	"fugue/internal/operationexecution"
 	runtimepkg "fugue/internal/runtime"
 )
 
@@ -20,13 +21,6 @@ type schedulingObservation struct {
 	nodes                     []map[string]any
 	resourceInventoryObserved bool
 }
-
-type schedulingObservationError struct{ cause error }
-
-func (e schedulingObservationError) Error() string {
-	return "scheduling observation failed: required placement inputs could not be read; inspect this operation's evidence"
-}
-func (e schedulingObservationError) Unwrap() error { return e.cause }
 
 func newSchedulingObservation(app model.App, stage string) *schedulingObservation {
 	policy := managedAppPlacementPolicy(app)
@@ -165,13 +159,13 @@ func (o *schedulingObservation) capacity(n *model.SchedulingNodeDecision) {
 	}
 }
 
-func (s *Service) recordSchedulingObservation(ctx context.Context, app model.App, o *schedulingObservation, err error) {
+func (s *Service) recordSchedulingObservation(ctx context.Context, app model.App, o *schedulingObservation, err error) error {
 	operationID, _ := ctx.Value(schedulingOperationKey{}).(string)
 	if apply := managedAppApplySourceFromContext(ctx); apply.Source == managedAppApplySourceOperation && apply.OperationID != "" {
 		operationID = apply.OperationID
 	}
 	if operationID == "" {
-		return
+		return err
 	} // Reconciliation without an operation must not invent one.
 	if o.decision.Outcome == "" {
 		if err != nil {
@@ -232,4 +226,9 @@ func (s *Service) recordSchedulingObservation(ctx context.Context, app model.App
 			Payload:         map[string]any{"scheduling_decision_id": observationID, "scheduling_decision_part": part + 1, "scheduling_decision_parts": parts, "scheduling_decision": decision, "scheduling_diagnostics": diagnostics},
 		})
 	}
+	if err != nil && (o.decision.Outcome == "rejected" || o.decision.Outcome == "observation_failed") {
+		return &operationexecution.SchedulingError{OperationID: operationID,
+			Failure: model.SchedulingFailure{DecisionID: observationID, Outcome: o.decision.Outcome}, Cause: err}
+	}
+	return err
 }

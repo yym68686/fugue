@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"time"
 
 	"fugue/internal/declarativerelease"
 )
@@ -25,6 +23,7 @@ type JobFailure struct {
 }
 
 type Overview struct {
+	Run        string        `json:"run,omitempty"`
 	Revision   string        `json:"revision"`
 	Attempt    int           `json:"attempt"`
 	Status     string        `json:"status"`
@@ -37,23 +36,22 @@ type Overview struct {
 	Gaps       []string      `json:"gaps,omitempty"`
 }
 
-func (repo ActionsRepo) Overview(parent context.Context, id string) (Overview, error) {
-	var out Overview
-	if strings.TrimSpace(string(repo)) == "" {
-		return out, errors.New("--repo must name the GitHub release repository")
-	}
-	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
-	defer cancel()
-	run, err := repo.resolve(ctx, id)
-	if err != nil {
-		return out, err
-	}
-	out.Revision, out.Attempt, out.Status, out.Conclusion = run.HeadSHA, run.Attempt, run.Status, run.Conclusion
+// Each attempt owns its evidence. A partial rerun cannot inherit another dispatch.
+func (repo ActionsRepo) overview(ctx context.Context, id string, run actionsRun, fleetOnly bool) (Overview, error) {
+	out := Overview{Run: id, Revision: run.HeadSHA, Attempt: run.Attempt, Status: run.Status, Conclusion: run.Conclusion}
 	dir, err := os.MkdirTemp("", "fugue-run-")
 	if err != nil {
 		return out, err
 	}
 	defer os.RemoveAll(dir)
+	if fleetOnly {
+		report, gap := repo.fleetReport(ctx, run, id, dir)
+		out.Fleet = report
+		if gap != "" {
+			out.Gaps = []string{gap}
+		}
+		return out, ctx.Err()
+	}
 	var targets []string
 	// The immutable plan is named by revision. Evidence of execution is
 	// attempt-specific and may be absent after a partial rerun.

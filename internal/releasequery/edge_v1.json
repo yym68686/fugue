@@ -1,0 +1,7 @@
+{
+  "verifiedAltSvc": 1,
+  "announcement": "h3=\":443\"; ma=60",
+  "drainSeconds": 600,
+  "frontDrainSeconds": 600,
+  "witnessSeconds": 30
+}

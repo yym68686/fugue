@@ -122,19 +122,105 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
-	apply := yamlMappingValue(t, jobs, "edge_fleet")
-	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(yamlMappingValue(t, apply, "needs")))(t)), "deploy_observation_identity")
-	probe := yamlMappingValue(t, jobs, "edge_fleet_external")
-	finish := yamlMappingValue(t, jobs, "edge_fleet_finish")
-	testkit.Require(t, yamlMappingValue(t, probe, "runs-on").Value == "ubuntu-latest", "public probe must leave the control plane")
-	for _, job := range []*yaml.Node{apply, finish} {
-		testkit.Require(t, yamlMappingValue(t, job, "environment").Value == "production", "fleet changes require the production lane")
-		group := yamlMappingValue(t, yamlMappingValue(t, job, "concurrency"), "group").Value
-		testkit.Require(t, group == "fugue-production-front-executor-replacement", "selector writers must serialize with existing replacements")
+	type step struct {
+		ID, Uses, If, Run string
+		With              map[string]string
+		Continue          bool `yaml:"continue-on-error"`
 	}
-	testkit.ContainsAll(t, yamlMappingValue(t, finish, "if").Value, "always()", "needs.edge_fleet.outputs.selector")
-	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(probe))(t)), "scripts.replace_front_executor external", "edge-fleet-plan-", "edge-fleet-external-")
-	testkit.ContainsAll(t, string(testkit.Must(yaml.Marshal(finish))(t)), "needs.edge_fleet_external.result", "edge-fleet-plan-", "scripts.reconcile_edge_fleet finish")
+	type job struct {
+		Needs            []string
+		Environment, If  string
+		Permissions, Env map[string]string
+		Concurrency      struct {
+			Group, Queue string
+			Cancel       bool `yaml:"cancel-in-progress"`
+		}
+		Steps []step
+	}
+	read := func(name string, dependencies []string) job {
+		t.Helper()
+		var j job
+		mustNoErr(t, yamlMappingValue(t, jobs, name).Decode(&j))
+		if !reflect.DeepEqual(j.Needs, dependencies) {
+			t.Fatalf("%s must consume its independent prerequisites, got %v", name, j.Needs)
+		}
+		for k, v := range j.Permissions {
+			if v != "read" {
+				t.Fatalf("%s must not acquire %s write access", name, k)
+			}
+		}
+		return j
+	}
+	apply := read("edge_fleet", []string{"prepush", "deploy_edge_client", "deploy_edge_worker", "deploy_observation_identity"})
+	probe := read("edge_fleet_external", []string{"edge_fleet"})
+	finish := read("edge_fleet_finish", []string{"edge_fleet", "edge_fleet_external"})
+	for _, j := range []job{apply, finish} {
+		if j.Environment != "production" || j.Concurrency.Group != "fugue-production-front-executor-replacement" ||
+			j.Concurrency.Cancel || j.Concurrency.Queue != "max" {
+			t.Fatal("both writers must hold the production selector queue through verification or compensation")
+		}
+	}
+	testkit.Equal(t, yamlMappingValue(t, yamlMappingValue(t, jobs, "edge_fleet_external"), "runs-on").Value, "ubuntu-latest")
+	testkit.Equal(t, probe.Environment, "")
+	testkit.Equal(t, finish.Env["EXTERNAL_RESULT"], "${{ needs.edge_fleet_external.result }}")
+	testkit.Equal(t, finish.If, "${{ always() && needs.edge_fleet.outputs.selector == 'true' }}")
+	// Check only the meaningful steps. Renaming a job step or adding setup
+	// must not change the contract. Each dispatch consumes its own archive.
+	const suffix = "-${{ github.run_id }}-${{ github.run_attempt }}"
+	sequence := func(j job) []string {
+		t.Helper()
+		var phases []string
+		for _, s := range j.Steps {
+			if name := s.With["name"]; strings.HasPrefix(name, "edge-fleet-") {
+				if !strings.HasSuffix(name, suffix) {
+					t.Fatal("unbound Fleet evidence", name)
+				}
+				action, _, _ := strings.Cut(s.Uses, "@")
+				name = strings.TrimSuffix(name, suffix)
+				if action == "actions/upload-artifact" && (name == "edge-fleet-plan" || name == "edge-fleet-followup-plan") {
+					if s.Continue || s.With["if-no-files-found"] != "error" {
+						t.Fatal("a missing plan must stop dispatch")
+					}
+					if name == "edge-fleet-plan" {
+						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/")
+						testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true' || steps.fleet.outputs.selector == 'true'")
+					} else {
+						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/continuation/")
+						testkit.Equal(t, s.If, "steps.followup.outputs.dispatch == 'true'")
+					}
+				}
+				phases = append(phases, action+" "+name)
+			}
+			for _, line := range strings.Split(s.Run, "\n") {
+				args := strings.Fields(line)
+				if len(args) < 5 || (args[3] != "scripts.reconcile_edge_fleet" && args[3] != "scripts.replace_front_executor") {
+					continue
+				}
+				if s.Continue {
+					t.Fatal("a failed Fleet action cannot authorize another write")
+				}
+				switch args[4] {
+				case "plan":
+					testkit.Equal(t, s.ID, "fleet")
+				case "execute":
+					testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true'")
+				case "continue-plan":
+					testkit.Equal(t, s.If, "steps.applied.outputs.advance == 'true'")
+				case "continue-execute":
+					testkit.Equal(t, s.If, "steps.followup.outputs.dispatch == 'true'")
+				}
+				phases = append(phases, args[4])
+			}
+		}
+		return phases
+	}
+	if !reflect.DeepEqual(sequence(apply), []string{"plan", "actions/upload-artifact edge-fleet-plan", "execute",
+		"continue-plan", "actions/upload-artifact edge-fleet-followup-plan", "continue-execute", "actions/upload-artifact edge-fleet-result"}) ||
+		!reflect.DeepEqual(sequence(probe), []string{"actions/download-artifact edge-fleet-plan", "external", "actions/upload-artifact edge-fleet-external"}) ||
+		!reflect.DeepEqual(sequence(finish), []string{"actions/download-artifact edge-fleet-plan", "actions/download-artifact edge-fleet-external",
+			"finish", "actions/upload-artifact edge-fleet-finish"}) {
+		t.Fatal("each write requires its archived plan and selectors require an independent probe before settlement")
+	}
 }
 
 func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
@@ -427,13 +513,19 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	staticChecks := readGate("static_edge_checks")
 	const preflightGuard = "${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}"
 	for name, g := range map[string]gate{"repository_checks": repo, "postgres_regressions": pg, "static_edge_checks": staticChecks} {
-		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != preflightGuard {
+		guard := preflightGuard
+		if name == "postgres_regressions" {
+			guard = strings.TrimSuffix(guard, " }}") + " && needs.release_plan.outputs.declaration_only != 'true' }}"
+		}
+		if !reflect.DeepEqual(g.Needs, []string{"release_plan", "release_preflight"}) || g.If != guard {
 			t.Fatalf("%s must require the exact plan and main preflight before verification", name)
 		}
 	}
 	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "repository_checks", "postgres_regressions"}) ||
-		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}" {
-		t.Fatal("an absent, skipped or unsuccessful check must prevent release")
+		strings.Join(strings.Fields(join.If), " ") != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && "+
+			"(needs.postgres_regressions.result == 'success' || (github.ref_type != 'tag' && needs.postgres_regressions.result == 'skipped' && "+
+			"needs.release_plan.outputs.declaration_only == 'true' && needs.repository_checks.outputs.declaration_only == 'true')) }}" {
+		t.Fatal("only a declaration independently verified by the planner and fixture compiler can omit the database job")
 	}
 	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
 		t.Fatal("build must wait for all release checks")

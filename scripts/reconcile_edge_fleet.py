@@ -1,4 +1,4 @@
-"""Reconcile one bounded transition per run. Called only by the production ci.yml lane."""
+"""Reconcile a bounded node upgrade. Called only by the production ci.yml lane."""
 import argparse
 import json
 import os
@@ -13,16 +13,18 @@ from scripts import edge_fleet_retirement as retirement
 from scripts import edge_fleet_worker as workers
 from scripts import edge_fleet_access as paths
 from scripts import reconcile_front_probe_transport as transport
-from scripts import retire_front_hostport as parking
-from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, POLICY, capabilities, eligibility, front, handoff,
+from scripts import edge_fleet_plan as planner
+from scripts.edge_fleet_plan import ACTIONS, COMPONENT_ACTIONS, SELECTORS
+from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, POLICY, WIRE, capabilities, eligibility, front, handoff,
                                 node_key, node_view, observed_features, participation, ready_for, release_of, require, selected,
                                 validate, worker_on)
+from scripts.edge_fleet_worker import retained_drain as remaining
 from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mib
 
 STATE = "fugue-edge-fleet"
 LABELS = {"app.kubernetes.io/managed-by": STATE}
 SCHEMA = "fugue.edge-fleet-status/v1"
-INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
+INPUTS = [str(POLICY), WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
           "scripts/check_unselected_front_roll.py", "scripts/run_node_worker_handoff.py", "scripts/retire_front_hostport.py",
@@ -38,9 +40,6 @@ INPUTS = [str(POLICY), "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.p
           "deploy/releases/edge-worker-*/idle-slot.json", "deploy/environments/production/edge-workload-retire/config.json",
           "deploy/releases/guardian/resources.json", "internal/releaseguardian", "internal/edgegroupfront",
           "go.mod", "go.sum"]
-COMPONENT_ACTIONS = {"release_listener", "release_front", "release_worker"}
-SELECTORS = {"select_front", "follow_probe"}
-ACTIONS = COMPONENT_ACTIONS | SELECTORS | {"handoff_worker", paths.ACTION, retirement.ACTION}
 STALE_WITNESS_SECONDS = 1800
 
 
@@ -81,24 +80,6 @@ def listener_status(v, path):
     return front.read_text("get", "--raw", f"/api/v1/namespaces/{v['namespace']}/pods/{name}:7834/proxy/{path}")
 
 
-def remaining(v):
-    cm = release.read_config(v["namespace"], parking.retained_worker_guard(v["group"], v["node"]))
-    if not cm:
-        return None
-    journal = json.loads(cm["data"]["journal.json"])
-    require(journal["node_uid"] == v["nodeUID"] and journal["recipient"]["group"] == v["group"]
-            and journal["recipient"]["node"] == v["node"], "different physical node owns the retained Worker")
-    require(journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"])
-            and journal["expected"]["generation"] + 1 == v["active"]["generation"]
-            and journal["candidate_worker_uid"] == handoff.obj_uid(v["worker"]),
-            "retained drain no longer matches the serving selection")
-    metrics = handoff.read_drain_metrics(v["tcp"])
-    require(metrics.get("last_generation") == v["active"]["generation"], "drain metrics refer to another activation")
-    return {"journal": journal["digest"], "since": journal["created_at"], "remaining": metrics["last_remaining"],
-            "forced": metrics["last_forced"], "completed": metrics["last_completed"] == 1,
-            "generation": v["active"]["generation"]}
-
-
 def probe_public(policy, v, probe):
     host = policy["probe"]
     args = [probe, v["address"], host["host"], host["path"], v["node"], v["group"]]
@@ -119,20 +100,21 @@ def memory_ready(v):
     return memory["availableBytes"] >= (100 + memory_mib(listener_budget(v)[0]["limits"]["memory"])) * 2**20
 
 
-def listener_wait(v, caps):
-    if v["listener"]:
-        if caps["discoveryWorker"] or v.get("discoveryEnabled"):
-            return "announcement_active", {"next": "withdraw_discovery_and_drain"}
+def listener_check(policy, v, caps):
+    if v["listener"] and release.ahead_of_policy(policy, v["versions"]["http3"]):
+        return {"ahead": True}
+    announcing = bool(v["listener"] and (caps["discoveryWorker"] or v.get("discoveryEnabled")))
+    sessions = {}
+    if v["listener"] and not announcing:
         sessions = ingress.listener_sessions(listener_status(v, "metrics"))
-        if any(sessions.values()):
-            return "quic_draining", {"sessions": sessions, "next": "wait_for_quic_idle"}
-    if not memory_ready(v):
-        return "memory_pressure", {"next": "wait_for_rollout_headroom"}
-    return "", {}
+    check = {"ahead": False, "announcing": announcing, "sessions": sessions}
+    if not announcing and not any(sessions.values()):
+        check["headroom"] = memory_ready(v)
+    return check
 
 
 def status(v, caps):
-    return {**node_key(v["inventory"]), "versions": v["versions"], "capabilities": caps,
+    return {**node_key(v["inventory"]), "versions": v["versions"],
             "observedFeatures": observed_features(v, caps), "activation": v["active"]["generation"],
             "selection": transport.digest(listener_pins(v))}
 
@@ -146,128 +128,62 @@ def public_state(policy, v, old, facts, probe):
     return witness
 
 
-def listener_action(policy, v, caps, facts):
-    if v["listener"] and release.ahead_of_policy(policy, v["versions"]["http3"]):
-        return {**facts, "reason": "listener_ahead_of_policy", "next": "await_policy"}
-    reason, detail = listener_wait(v, caps)
-    if reason:
-        return {**facts, "reason": reason, **detail}
-    reason = "listener_binding_outdated" if caps["workerAuthorities"] else "listener_outdated"
-    return {**facts, "reason": reason, "next": "release_listener"}
-
-
-def transport_action(caps, probe, standby, slot, guard):
-    """Order by the evidence needed by the next writer, not the age of each Pod."""
-    if not probe["follows"]:
-        if guard:
-            return "worker_retained", "wait_for_guardian_archive"
-        if not caps["fixedRotation"]:
-            return "probe_diverged", "check_probe_baseline"
-        return "probe_outdated", "follow_probe"
-    if slot["present"] and standby and not standby["compatible"]:
-        # A retained drain may coexist only with a completely isolated rollout.
-        if not guard or (guard.get("natural") and not guard.get("completed")):
-            return "standby_outdated", "release_front"
-    if guard:
-        return "worker_retained", "wait_for_guardian_archive"
-    # A drain receipt binds the original serving Front. Reclaim the idle
-    # slot before changing that selector, even on a static v1 pair.
-    if not caps["discoveryWorker"] and not slot["compatible"]:
-        if slot.get("waiting"):
-            return slot["waiting"], "check_worker_history"
-        if not slot["present"] and not slot.get("overlap"):
-            return "fixed_slot_missing", "check_worker_topology"
-        if not slot.get("drain"):
-            return "drain_receipt_missing", "check_worker_history"
-        return "worker_outdated" if slot["present"] else "fixed_slot_vacant", "release_worker"
-    if not caps["fixedRotation"]:
-        if not slot["present"]:
-            return "fixed_slot_missing", "check_worker_topology"
-        if not standby:
-            return "standby_missing", "wait_for_enrollment"
-        if not standby["ready"]:
-            return "standby_not_ready", "observe_standby"
-        return "standby_ready", "select_front"
-    if not caps["followsActivation"]:
-        return "listener_binding_outdated", "release_listener"
-    if not caps["discoveryWorker"]:
-        return "worker_ready", "handoff_worker"
-    return "verified", "observe"
+def observe(policy, v, caps, old, probe):
+    facts = {**status(v, caps), "capabilities": caps, "rolloutDeclared": "rollout" in policy,
+             "listenerUnready": bool(v.get("listenerUnready"))}
+    if facts["listenerUnready"] or not caps["workerAuthorities"]:
+        return facts
+    facts["listenerReady"] = ready_for(json.loads(listener_status(v, "readyz")), v, v["active"])
+    if not facts["listenerReady"]:
+        return facts
+    witness = public_state(policy, v, old, facts, probe)
+    facts.update(witness=witness, observedFeatures=observed_features(v, caps, witness), guard=remaining(v))
+    if facts["rolloutDeclared"]:
+        facts["probe"] = fronts.probe_state(v)
+        pod = fronts.standby_front(v) if facts["probe"]["follows"] else None
+        facts["staticStandby"] = caps["fixedRotation"] and fronts.static_standby(pod)
+        if not all(caps.values()) or not facts["probe"]["follows"] or facts["staticStandby"]:
+            if pod and (not caps["fixedRotation"] or facts["staticStandby"]):
+                facts["standby"] = fronts.candidate(policy, v, pod)
+            facts["idleSlot"] = workers.slot_state(policy, v, history=not facts["guard"] and not caps["discoveryWorker"])
+    return facts
 
 
 def decide(policy, v, caps, old, probe):
-    facts = status(v, caps)
-    if v.get("listenerUnready"):
-        # Only a proven, missing authorization may advance an unready listener.
-        require(all(caps.values()), "unready listener is not a verified fixed transport")
-        gap = paths.missing(v, v["active"]["active_slot"])
-        require(gap and gap["reason"] == "listener_egress_missing", "listener unavailable with no repairable egress gap")
-        return paths.decision(facts, gap)
-    if not caps["workerAuthorities"]:
-        return listener_action(policy, v, caps, facts)
-    if not ready_for(json.loads(listener_status(v, "readyz")), v, v["active"]):
-        return {**facts, "reason": "listener_not_ready", "next": "observe_listener"}
-    witness = public_state(policy, v, old, facts, probe)
-    facts.update(witness=witness, observedFeatures=observed_features(v, caps, witness))
-    if "rollout" in policy:
-        probe_info = fronts.probe_state(v)
-        facts["probe"] = probe_info
-        pod = fronts.standby_front(v) if probe_info["follows"] else None
-        # After the selectors move, the previous Front may still be serving
-        # established sockets. Finish retiring a static pair before rotation.
-        retire_static = caps["fixedRotation"] and fronts.static_standby(pod)
-        if not all(caps.values()) or not probe_info["follows"] or retire_static:
-            guard = remaining(v)
-            if guard:
-                guard["natural"] = workers.natural(v)
-                facts["guard"] = guard
-            standby = None
-            if pod and (not caps["fixedRotation"] or retire_static):
-                standby = fronts.candidate(policy, v, pod)
-                facts["standby"] = standby
-            slot = workers.slot_state(policy, v, history=not guard and not caps["discoveryWorker"])
-            facts["idleSlot"] = slot
-            reason, action = transport_action(caps, probe_info, standby, slot, guard)
-            # A v2 predecessor can retain sockets too. Its Worker grant only
-            # covers sockets tracked on the selected Front.
-            if pod and action in ("release_front", "handoff_worker"):
-                count = fronts.sessions(v, pod)
-                if count:
-                    waiting = {**facts, "reason": "front_draining", "sessions": count, "next": "wait_for_front_idle"}
-                    if (caps["fixedRotation"] and not guard and fronts.ready(pod)
-                            and fronts.bounded(pod) and policy["rollout"].get("frontDrainSeconds")):
-                        drain, due = retirement.observe(policy, v, pod, old.get("frontDrain"), before(v), count)
-                        waiting["frontDrain"] = drain
-                        if due:
-                            waiting.update(reason="front_deadline_reached", next=retirement.ACTION)
-                    return waiting
-            if action in SELECTORS:
-                pending = fronts.pending_admission(v["tcp"] if action == "follow_probe" else pod)
-                if pending:
-                    return {**facts, "reason": "diagnostic_image_pending", "next": "wait_for_issuer_rotation",
-                            "admission": pending}
-            if action == "release_listener":
-                return listener_action(policy, v, caps, facts)
-            if action == "handoff_worker":
-                gap = paths.missing(v, slot["slot"])
-                if gap:
-                    return paths.decision(facts, gap)
-            return {**facts, "reason": reason, "next": action}
-    elif not all(caps.values()):
-        guard = remaining(v)
-        if guard:
-            return {**facts, "reason": "worker_retained", "guard": guard, "next": "wait_for_guardian_archive"}
-        return {**facts, "reason": "rollout_not_declared", "next": "wait_for_policy"}
-    if witness["altSvc"] != ANNOUNCEMENT:
-        return {**facts, "reason": "announcement_pending", "next": "observe_discovery"}
-    require(facts["observedFeatures"] == policy["features"], "incomplete feature evidence")
-    return {**facts, "reason": "verified", "next": "observe"}
+    facts = observe(policy, v, caps, old, probe)
+    _, action = planner.candidate(facts)
+    if action == "release_listener":
+        facts["listenerCheck"] = listener_check(policy, v, caps)
+    elif action in ("release_front", "handoff_worker"):
+        pod = fronts.standby_front(v)
+        facts["sessions"] = fronts.sessions(v, pod) if pod else 0
+        if (facts["sessions"] and caps["fixedRotation"] and not facts["guard"] and fronts.ready(pod)
+                and fronts.bounded(pod) and policy["rollout"].get("frontDrainSeconds")):
+            facts["frontDrain"], facts["frontDue"] = retirement.observe(
+                policy, v, pod, old.get("frontDrain"), before(v), facts["sessions"])
+        if action == "handoff_worker" and not facts["sessions"]:
+            facts["path"] = paths.missing(v, facts["idleSlot"]["slot"])
+    elif action in SELECTORS:
+        selected = v["tcp"] if action == "follow_probe" else fronts.standby_front(v)
+        facts["admission"] = fronts.pending_admission(selected)
+    elif action == "check_listener_egress":
+        facts["path"] = paths.missing(v, v["active"]["active_slot"])
+    return {**facts, **planner.plan(facts)}
+
+
+def decision_identity(row):
+    fields = ("nodeUID", "group", "reason", "next", "selection", "activation", "versions", "capabilities",
+              "observedFeatures", "probe", "idleSlot", "standby", "admission", "path", "frontDrain")
+    return [row.get(k) for k in fields] + [(row.get("guard") or {}).get("journal")]
 
 
 def changed(old, row):
-    if {k: v for k, v in old.items() if k != "changedAt"} == row:
+    # Reusing an observation does not manufacture freshness or an extra CAS.
+    if {k: v for k, v in old.items() if k not in ("changedAt", "observedAt")} == row:
         return old
-    return {**row, "changedAt": utc()}
+    now = front.now().isoformat()
+    since = old.get("changedAt") if decision_identity(old) == decision_identity(row) else None
+    return {**row, "changedAt": since or now, "observedAt": now}
 
 
 def inspect(policy, node, svcs, endpoints, old, probe):
@@ -331,7 +247,7 @@ def ensure_current(tool, phase):
     release.command(["git", "merge-base", "--is-ancestor", commit, "origin/main"])
     changed = release.command(["git", "diff", "--name-only", "HEAD", "origin/main", "--", *INPUTS]).splitlines()
     if changed:
-        require(phase == "plan", "release plan inputs advanced before execution")
+        require(phase in ("plan", "continue-plan"), "release plan inputs advanced before execution")
         return None, changed
     lane = release.command([tool, "fleet-lane"])
     files = release.command(["git", "ls-files", "-s", "--", *INPUTS])
@@ -387,7 +303,7 @@ def fingerprint(row):
     # Timestamps, samples and fluctuating drain counts do not re-arm a failed preparation.
     fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby", "path", "frontDrain")
     relevant = {k: row.get(k) for k in fields}
-    relevant["journal"] = row.get("guard", {}).get("journal")
+    relevant["journal"] = (row.get("guard") or {}).get("journal")
     return transport.digest(relevant)
 
 
@@ -531,9 +447,32 @@ def emit(name):
         print(name + "=true", file=out)
 
 
-def plan(policy, state, cm, args):
+def can_continue(state, uid, elapsed):
+    # Leave at least 25 minutes of the 30-minute job for the independent
+    # Guardian (up to 17 minutes), final checks and artifact upload.
+    if not 0 <= elapsed < 300:
+        return False
+    attempt = state["attempts"].get(uid, {})
+    if attempt.get("action") not in ("release_listener", paths.ACTION) or attempt.get("phase") != "verified":
+        return False
+    if any(a["phase"] != "verified" for a in state["attempts"].values()):
+        return False
+    rows = state["nodes"]
+    if any(row["reason"] == "observation_failed" or row.get("guard") or row.get("frontDrain") for row in rows.values()):
+        return False
+    # Stricter than the normal oldest-first selection. Yield to *any*
+    # other actionable node even if this node would win a timestamp tie.
+    ready = [key for key, row in rows.items() if row["next"] in ACTIONS or row["next"] == "review_selector"]
+    return ready == [uid] and rows[uid]["next"] == "handoff_worker"
+
+
+def round_age():
+    return time.time() - int(os.environ["FLEET_STARTED"])
+
+
+def plan(policy, state, cm, args, *, previous=None):
     ns, work = policy["namespace"], args.work
-    svcs, endpoints = services(ns)
+    inventory = FleetInventory(*services(ns))
     nodes = list_items("nodes", "-l", "fugue.io/role.edge=true")
     rows, pending = {}, []
     for node in sorted(nodes, key=lambda n: n["metadata"]["name"]):
@@ -542,6 +481,7 @@ def plan(policy, state, cm, args):
         prior = state["nodes"].get(uid, {})
         attempt = state["attempts"].get(uid)
         try:
+            svcs, endpoints = inventory.for_node(node)
             row, v = inspect(policy, node, svcs, endpoints, prior, args.probe)
             row = resume(policy, v, row, attempt, args.tool)
             if row["next"] in ACTIONS or row["next"] == "review_selector":
@@ -550,6 +490,8 @@ def plan(policy, state, cm, args):
             row = {**key, "reason": "observation_failed", "next": "check_evidence", "detail": error_detail(exc)}
         rows[uid] = changed(prior, row)
     state["nodes"] = rows
+    if previous and not can_continue(state, previous["key"]["nodeUID"], round_age()):
+        return
     report(work, state, "observations")
     cm = store(ns, state, cm)
     if not pending:
@@ -580,11 +522,32 @@ def plan(policy, state, cm, args):
         store(ns, state, cm)
         report(work, state, "result")
         raise
-    write(work / "dispatch.json", {"key": node_key(v["inventory"]), "attempt": attempt,
-                                  "stateUID": cm["metadata"]["uid"], "resourceVersion": cm["metadata"]["resourceVersion"]})
+    delivery = {"key": node_key(v["inventory"]), "attempt": attempt,
+                "stateUID": cm["metadata"]["uid"], "resourceVersion": cm["metadata"]["resourceVersion"]}
+    if previous:
+        require(previous["key"] == delivery["key"] and attempt["action"] == "handoff_worker",
+                "continuation changed node or action")
+        delivery["previous"] = previous
+    write(work / "dispatch.json", delivery)
     emit("dispatch")
     if attempt["action"] in SELECTORS:
         emit("selector")
+
+
+def verified_previous(state, cm, work):
+    first = json.loads((work / "dispatch.json").read_text())
+    saved = json.loads((work / "result.json").read_text())
+    key = first["key"]
+    uid = key["nodeUID"]
+    receipt = saved["attempts"][uid]
+    require("previous" not in first and not first.get("reviewOnly") and cm["metadata"]["uid"] == first["stateUID"]
+            and receipt == state["attempts"][uid] and receipt.get("observedAt")
+            and receipt["commit"] == os.environ["GITHUB_SHA"] and receipt["run"] == os.environ["GITHUB_RUN_ID"]
+            and receipt["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+            and all(receipt.get(k) == value for k, value in first["attempt"].items())
+            and saved["engineDigest"] == state["engineDigest"] and saved["policyDigest"] == state["policyDigest"],
+            "first dispatch is not the verified predecessor of this continuation")
+    return {"key": key, "action": receipt["action"], "input": receipt["input"], "observedAt": receipt["observedAt"]}
 
 
 def recheck(policy, state, cm, args, delivery):
@@ -664,7 +627,17 @@ def apply(policy, state, cm, args):
     delivery = json.loads((work / "dispatch.json").read_text())
     key = delivery["key"]
     uid = key["nodeUID"]
+    if args.phase == "continue-execute":
+        require(delivery.get("previous") == verified_previous(state, cm, work.parent)
+                and delivery["previous"]["key"] == key and delivery["attempt"]["action"] == "handoff_worker",
+                "continuation does not match the verified first step")
+        if not can_continue(state, uid, round_age()):
+            return
+    else:
+        require("previous" not in delivery, "continuation must verify the first step")
     attempt = recheck(policy, state, cm, args, delivery)
+    if args.phase == "continue-execute" and not can_continue(state, uid, round_age()):
+        return
     attempt.update(phase="applying", at=utc())
     state["attempts"][uid] = attempt
     cm = store(ns, state, cm)
@@ -691,6 +664,8 @@ def apply(policy, state, cm, args):
     finally:
         store(ns, state, cm)
         report(work, state, "result")
+    if args.phase == "execute" and can_continue(state, uid, round_age()):
+        emit("advance")
 
 
 def finish(policy, state, cm, args):
@@ -746,12 +721,12 @@ def finish(policy, state, cm, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("plan", "execute", "finish"))
+    parser.add_argument("phase", choices=("plan", "execute", "continue-plan", "continue-execute", "finish"))
     parser.add_argument("work", type=Path)
     parser.add_argument("tool", type=Path)
     parser.add_argument("probe", type=Path)
     args = parser.parse_args()
-    if args.phase == "plan":
+    if args.phase in ("plan", "continue-plan"):
         args.work.mkdir(mode=0o700)
     engine, superseded = ensure_current(args.tool, args.phase)
     if superseded:
@@ -774,6 +749,10 @@ def main():
         return
     if args.phase == "plan":
         plan(policy, state, cm, args)
+    elif args.phase == "continue-plan":
+        previous = verified_previous(state, cm, args.work.parent)
+        if can_continue(state, previous["key"]["nodeUID"], round_age()):
+            plan(policy, state, cm, args, previous=previous)
     elif args.phase == "finish":
         finish(policy, state, cm, args)
     else:

@@ -61,9 +61,26 @@ that group's previous handoff and drain are verified.
 The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.
 The schedule cannot activate changed inputs. Each run inventories all Edge
-nodes and dispatches at most one transition. The status key is the physical
-Node UID. A hold, an offline node, a missing serving Service or resource
+nodes and plans one primary transition. After a verified listener release or
+listener-egress grant, the same run may plan one additional Worker handoff
+only when a fresh inventory proves that no other node is ready to advance, the
+original node and predecessor still match, and enough bounded job time remains.
+The second plan is archived and revalidated before its write. Selector changes,
+retained drains, public probes, ambiguous receipts and other pending writes
+stop this continuation. The status key is the physical Node UID. A hold, an offline node, a missing serving Service or resource
 pressure stops changes to that node. No capacity or DNS changes are implied.
+
+Read one exact run or find the first unmet condition from recent main runs.
+
+```sh
+fugue explain edge-fleet --run "$RUN_ID" --history --json
+fugue explain edge-fleet --generation "$GENERATION" --node "$NODE_UID"
+```
+
+Each attempt shows release-time observations. A public probe verifies route
+reachability. User requests need independent evidence. Worker drain completion requires
+the matching Guardian receipt. Front retirement has a separate ten-minute pin
+and still requires a fresh fenced eviction check after the deadline.
 
 Read the job summary or inspect the current state on a control-plane reader.
 
@@ -72,12 +89,35 @@ kubectl -n fugue-system get configmap fugue-edge-fleet -o json |
   jq '.data["state.json"] | fromjson | {generation,desiredFeatures,nodes,attempts}'
 ```
 
-Use the first unmet condition for each node.
+Use the first unmet condition for each node. Read `observedAt` as the last
+changed sample and `changedAt` as the start of the business decision.
+Use `witnessAt` or the drain's `sampleAt` for the age of that specific proof.
+A new timestamp or counter alone does not restart a decision. For a bounded
+Worker drain, compare the 600-second deadline to the archived sample.
+Health proof older than 30 seconds at or beyond the deadline blocks forced
+closure. Zero remaining connections can still require a quiet window and
+Guardian archival. A missing counter has unknown value.
+
+To reproduce a decision, download the artifact named for the exact run and
+attempt. In its source checkout run the following read-only commands.
+
+```sh
+python3 -B -m scripts.edge_fleet_plan "$ARCHIVE/observations.json"
+python3 -B -m scripts.script_tests fleet
+go test ./internal/releasequery ./internal/edgegroupfront ./internal/releaseguardian ./cmd/fugue-release-guardian
+```
+
+Compare `reason`, `next`, `affectedRuntime` and `requiredProofs`. A pending
+write takes precedence over the computed next action. Earlier snapshots
+without planner inputs report insufficient evidence. The offline command
+does not dispatch, replace a missing writer receipt or check a live route.
+The optional `continuation/` archive belongs to the same job and requires
+the original verified input digest, physical node and policy.
 
 | Observation | Next evidence |
 | --- | --- |
 | `front_draining` | The previous Front still owns TCP sessions. Keep both selectors on the verified replacement and defer Worker rotation. Reconcile the isolated standby with process-only startup and liveness checks once the kernel inventory is empty. |
-| `front_deadline_reached` | Check the retirement record, the pinned Pod replacement and both live route proofs. A different Pod cannot inherit the old deadline. |
+| `front_deadline_reached` | Read `frontDrainState`, `frontDrainStart`, `frontDrainDeadline` and `frontSessionsAtStart` from `fugue explain edge-fleet`. Deadline expiry permits a fresh check of process identity, routes, session age and Pod UID/resourceVersion. It does not prove eviction. |
 | `worker_retained` | The serving Front reports drain progress. Check the verified drain start, deadline and remaining sockets. Require Guardian’s immutable receipt with the actual forced count. Preserve the serving and probe selectors and both Worker processes. |
 | `drain_receipt_missing` | Match the node index, immutable journal, result, Front drain receipt and current processes. A zero gauge alone cannot release a slot. |
 | `standby_outdated` or `worker_outdated` | Check the isolated component plan and installed image against its immutable monitor record. Only a completely isolated standby can roll during a supported natural drain. |

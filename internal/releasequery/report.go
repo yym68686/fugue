@@ -28,6 +28,11 @@ type Attempt struct {
 }
 
 type Explanation struct {
+	DrainDeadline      string `json:"drainDeadline,omitempty"`
+	DrainStart         string `json:"drainStart,omitempty"`
+	nodeUID            string
+	workerDigest       string
+	node               string
 	handoffResult      []byte
 	handoffDrain       []byte
 	guardianConfirmed  bool

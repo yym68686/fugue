@@ -8,8 +8,7 @@ from scripts import http3_worker_access as access
 from scripts import reconcile_front_probe_transport as transport
 from scripts.edge_fleet import PORTS, accepts, front, handoff, one, release_of, require, worker_on
 from scripts.edge_fleet_ingress import owner
-
-ACTION = "grant_listener_egress"
+from scripts.edge_fleet_plan import GRANT as ACTION
 
 
 def missing(v, slot):
@@ -21,11 +20,6 @@ def missing(v, slot):
         return None
     return {"reason": issue, "slot": slot, "port": PORTS[slot][1], "podUID": handoff.obj_uid(member),
             "process": handoff.worker_process(member)}
-
-
-def decision(facts, gap):
-    action = ACTION if gap["reason"] == "listener_egress_missing" else "check_worker_ingress"
-    return {**facts, "reason": gap["reason"], "path": gap, "next": action}
 
 
 def verified_policy(forward, policies, pod):

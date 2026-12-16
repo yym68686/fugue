@@ -15,6 +15,7 @@ from scripts.edge_fleet import (COMPONENT, GROUP, NODE, PORTS, SLOT, accepts, bo
                                 fixed_workers, front, handoff, one, release_of, require,
                                 worker_discovery, worker_on)
 from scripts.edge_fleet_ingress import owner
+from scripts.node_worker_handoff import current_grant
 
 GROUPS = Path("deploy/releases/edge-groups.json")
 RETIREMENT = Path("deploy/environments/production/edge-workload-retire/config.json")
@@ -23,6 +24,40 @@ GUARDIAN = Path("deploy/releases/guardian/resources.json")
 
 def natural(v):
     return environment(v["tcp"], "edge-front").get("FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE") == "natural"
+
+
+def retained_drain(v):
+    cm = release.read_config(v["namespace"], parking.retained_worker_guard(v["group"], v["node"]))
+    if not cm:
+        return None
+    journal = json.loads(cm["data"]["journal.json"])
+    require(journal["node_uid"] == v["nodeUID"] and journal["recipient"]["group"] == v["group"]
+            and journal["recipient"]["node"] == v["node"], "different physical node owns the retained Worker")
+    require(journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"])
+            and journal["expected"]["generation"] + 1 == v["active"]["generation"]
+            and journal["candidate_worker_uid"] == handoff.obj_uid(v["worker"]),
+            "retained drain no longer matches the serving selection")
+    observed = {"journal": journal["digest"], "since": journal["created_at"],
+                "generation": v["active"]["generation"], "natural": natural(v)}
+    if not observed["natural"]:
+        recipient = journal["recipient"]
+        name = front.node_worker_drain_name(v["group"], v["node"])
+        obj = release.read_config(v["namespace"], name)
+        grant = handoff.drain_projection(obj or None, v["namespace"], recipient)
+        grant = current_grant(grant, journal, v["active"], handoff.obj_uid(v["tcp"]))
+        if not grant:
+            return observed
+        observed.update(start=grant["start"], deadline=grant["deadline"], healthyAt=grant["healthy_at"])
+    metrics = handoff.read_drain_metrics(v["tcp"])
+    if metrics.get("last_generation") != observed["generation"]:
+        return observed
+    if not observed["natural"]:
+        require(metrics.get("last_deadline_seconds") == int(front.timestamp(observed["deadline"]).timestamp()),
+                "Front and Guardian disagree on the drain deadline")
+    require(metrics["last_completed"] in (0, 1) and not (metrics["last_completed"] and metrics["last_remaining"])
+            and not (observed["natural"] and metrics["last_forced"]), "inconsistent Front counters")
+    return {**observed, "sampleAt": front.now().isoformat(), "remaining": metrics["last_remaining"],
+            "forced": metrics["last_forced"], "completed": metrics["last_completed"] == 1}
 
 
 def ingress(v):

@@ -266,6 +266,9 @@ class CanonicalReceiptTest(unittest.TestCase):
 
         with (
             mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "5"}),
+            # Scheduling tests use a synthetic diff and a real 5s deadline.
+            # The script dependency graph has its own temporary-tree tests.
+            mock.patch.object(prepush.script_tests, "affected", return_value=[]),
             mock.patch.object(prepush, "resolve_base", return_value="HEAD"),
             mock.patch.object(prepush, "changed_files", return_value=paths or ["cmd/fugue-api/main.go"]),
             mock.patch.object(prepush, "diff_check", return_value=(0, "")),
@@ -288,8 +291,9 @@ class CanonicalReceiptTest(unittest.TestCase):
             key = None
             if command == EXPECTED_FULL_BUILD:
                 key = "compile-all"
-            elif command == ["python3", "-m", "unittest", "scripts.test_prepush"]:
-                key = "prepush-receipt-tests"
+            elif "scripts.test_prepush" in command:
+                self.assertIn("scripts.test_prepush_shadow", command)
+                key = "prepush-selection-tests"
             if key is None:
                 return 0, ""
             started = time.monotonic()
@@ -300,10 +304,10 @@ class CanonicalReceiptTest(unittest.TestCase):
 
         result, receipt = self.run_main_with_fake(fake_run, paths=["scripts/prepush.py"])
         self.assertEqual(result, 0)
-        self.assertLess(intervals["compile-all"][0], intervals["prepush-receipt-tests"][1])
-        self.assertLess(intervals["prepush-receipt-tests"][0], intervals["compile-all"][1])
+        self.assertLess(intervals["compile-all"][0], intervals["prepush-selection-tests"][1])
+        self.assertLess(intervals["prepush-selection-tests"][0], intervals["compile-all"][1])
         self.assertEqual(receipt["checks"]["compile-all"]["status"], "pass")
-        self.assertEqual(receipt["checks"]["prepush-receipt-tests"]["status"], "pass")
+        self.assertEqual(receipt["checks"]["prepush-selection-tests"]["status"], "pass")
 
     def test_declarative_compile_then_vet_warm_full_tests_without_cpu_contention(self) -> None:
         order = []

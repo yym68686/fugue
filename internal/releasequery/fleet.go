@@ -17,6 +17,8 @@ import (
 // FleetReport is a historical observation. The policy engine can outlive
 // the push that activated it, as can individual node actions and probes.
 type FleetReport struct {
+	EngineDigest   string      `json:"engineDigest"`
+	PolicyDigest   string      `json:"policyDigest"`
 	EngineRevision string      `json:"engineRevision"`
 	Generation     int64       `json:"generation"`
 	Source         string      `json:"source"`
@@ -29,12 +31,18 @@ type FleetReport struct {
 // the journal creation time. Only a matching Guardian receipt confirms
 // archival. Missing counters must never render as zero remaining connections.
 type FleetDrain struct {
-	Journal    string    `json:"journal"`
-	Generation uint64    `json:"generation"`
-	Since      time.Time `json:"since"`
-	Remaining  *uint64   `json:"remaining"`
-	Forced     *uint64   `json:"forced"`
-	Completed  *bool     `json:"completed"`
+	State      string     `json:"state"`
+	Natural    bool       `json:"natural,omitempty"`
+	Start      *time.Time `json:"start,omitempty"`
+	Deadline   *time.Time `json:"deadline,omitempty"`
+	HealthyAt  *time.Time `json:"healthyAt,omitempty"`
+	SampleAt   *time.Time `json:"sampleAt,omitempty"`
+	Journal    string     `json:"journal"`
+	Generation uint64     `json:"generation"`
+	Since      time.Time  `json:"since"`
+	Remaining  *uint64    `json:"remaining"`
+	Forced     *uint64    `json:"forced"`
+	Completed  *bool      `json:"completed"`
 }
 
 // Earlier v1 reports read last_remaining without checking the active
@@ -43,40 +51,70 @@ func (d *FleetDrain) bind(activation uint64) error {
 	if d.Generation == 0 || d.Generation != activation || !fleetDigest.MatchString(d.Journal) || d.Since.IsZero() {
 		return errors.New("retained Worker journal does not match the selection")
 	}
+	if d.Start != nil || d.Deadline != nil || d.HealthyAt != nil {
+		if d.Natural || d.Start == nil || d.Deadline == nil || d.HealthyAt == nil ||
+			d.Start.Before(d.Since) || d.HealthyAt.Before(*d.Start) ||
+			d.Deadline.Sub(*d.Start) != time.Duration(edgeV1.DrainSeconds)*time.Second {
+			return errors.New("inconsistent Worker drain timeline")
+		}
+	}
 	if d.Forced == nil && d.Completed == nil {
-		d.Remaining = nil
-		return nil
+		d.Remaining = nil // unbound legacy sample
+	} else {
+		if d.Remaining == nil || d.Forced == nil || d.Completed == nil {
+			return errors.New("incomplete retained Worker drain")
+		}
+		if *d.Completed && *d.Remaining != 0 || d.Natural && *d.Forced > 0 {
+			return errors.New("inconsistent Worker drain counters")
+		}
 	}
-	if d.Remaining == nil || d.Forced == nil || d.Completed == nil {
-		return errors.New("incomplete retained Worker drain")
-	}
-	if *d.Completed && *d.Remaining != 0 {
-		return errors.New("completed Worker drain has remaining connections")
-	}
+	d.State = d.progress()
 	return nil
 }
 
+type FleetStep struct {
+	Action     string `json:"action"`
+	Input      string `json:"input"`
+	ObservedAt string `json:"observedAt"`
+}
+
 type FleetNode struct {
-	Node               string      `json:"node"`
-	NodeUID            string      `json:"nodeUID"`
-	Group              string      `json:"group"`
-	Reason             string      `json:"reason"`
-	Detail             string      `json:"detail,omitempty"`
-	Next               string      `json:"next"`
-	ChangedAt          string      `json:"changedAt"`
-	Activation         uint64      `json:"activation,omitempty"`
-	WorkerRevision     string      `json:"workerRevision,omitempty"`
-	IdleSlot           string      `json:"idleSlot,omitempty"`
-	IdleWorkerRevision string      `json:"idleWorkerRevision,omitempty"`
-	Retained           *FleetDrain `json:"retained,omitempty"`
-	WitnessAt          string      `json:"witnessAt,omitempty"`
-	PublicProbe        string      `json:"publicProbe"`
-	AltSvc             string      `json:"altSvc,omitempty"`
-	Action             string      `json:"action,omitempty"`
-	ReviewOnly         bool        `json:"reviewOnly,omitempty"`
-	OriginalRun        string      `json:"originalRun,omitempty"`
-	Phase              string      `json:"phase,omitempty"`
-	ActionObservedAt   string      `json:"actionObservedAt,omitempty"`
+	Previous *FleetStep `json:"previous,omitempty"`
+
+	ObservedAt         string           `json:"observedAt,omitempty"`
+	FirstUnmet         string           `json:"firstUnmet"`
+	RequiredProofs     []string         `json:"requiredProofs,omitempty"`
+	AffectedRuntime    string           `json:"affectedRuntime,omitempty"`
+	Reclamation        string           `json:"reclamation"`
+	ContinueWhen       string           `json:"continueWhen,omitempty"`
+	Traffic            string           `json:"traffic"`
+	Drain              string           `json:"drain,omitempty"`
+	Journal            string           `json:"journal,omitempty"`
+	Handoff            *Explanation     `json:"handoff,omitempty"`
+	GuardianReadback   *Explanation     `json:"guardianReadback,omitempty"`
+	Features           map[string]int   `json:"observedFeatures,omitempty"`
+	Node               string           `json:"node"`
+	NodeUID            string           `json:"nodeUID"`
+	Group              string           `json:"group"`
+	Reason             string           `json:"reason"`
+	Detail             string           `json:"detail,omitempty"`
+	Next               string           `json:"next"`
+	ChangedAt          string           `json:"changedAt"`
+	Activation         uint64           `json:"activation,omitempty"`
+	WorkerDigest       string           `json:"workerDigest,omitempty"`
+	WorkerRevision     string           `json:"workerRevision,omitempty"`
+	IdleSlot           string           `json:"idleSlot,omitempty"`
+	IdleWorkerRevision string           `json:"idleWorkerRevision,omitempty"`
+	Retained           *FleetDrain      `json:"retained,omitempty"`
+	FrontDrain         *FleetFrontDrain `json:"frontDrain,omitempty"`
+	WitnessAt          string           `json:"witnessAt,omitempty"`
+	PublicProbe        string           `json:"publicProbe"`
+	AltSvc             string           `json:"altSvc,omitempty"`
+	Action             string           `json:"action,omitempty"`
+	ReviewOnly         bool             `json:"reviewOnly,omitempty"`
+	OriginalRun        string           `json:"originalRun,omitempty"`
+	Phase              string           `json:"phase,omitempty"`
+	ActionObservedAt   string           `json:"actionObservedAt,omitempty"`
 }
 
 type fleetBinding struct {
@@ -87,20 +125,32 @@ type fleetAttempt struct {
 	Review                                   *fleetBinding
 	Action, Input, Phase, ObservedAt, Detail string
 	Component, Plan, Execution               string
+	Journal, Drain                           string
 }
 
+type fleetKey struct{ Node, NodeUID, Group string }
 type fleetDispatch struct {
-	Key        struct{ Node, NodeUID, Group string }
+	StateUID string
+	Previous *struct {
+		Key fleetKey
+		FleetStep
+	}
+	Key        fleetKey
 	Attempt    *fleetAttempt
 	ReviewOnly bool
 }
 
 type fleetRow struct {
+	RequiredProofs                                                   []string
+	AffectedRuntime                                                  string
+	ObservedAt                                                       string
+	ObservedFeatures                                                 map[string]int
 	Node, NodeUID, Group, Reason, Detail, Next, ChangedAt, Selection string
 	Activation                                                       uint64
 	Versions                                                         map[string]struct{ Revision, Digest string }
 	Witness                                                          *struct{ At, Proof, Body, AltSvc string }
 	Guard                                                            *FleetDrain
+	FrontDrain                                                       *FleetFrontDrain `json:"frontDrain"`
 	IdleSlot                                                         *struct {
 		Slot    string
 		Present bool
@@ -111,6 +161,7 @@ type fleetRow struct {
 type fleetState struct {
 	Schema, Commit, EngineDigest, PolicyDigest string
 	Generation                                 int64
+	DesiredFeatures                            map[string]int
 	Nodes                                      map[string]fleetRow
 	Attempts                                   map[string]fleetAttempt
 }
@@ -167,6 +218,56 @@ func (repo ActionsRepo) fleetReport(ctx context.Context, run actionsRun, id, dir
 }
 
 func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetReport, error) {
+	report, first, err := readFleetStep(dir, run, from, until)
+	if err != nil || first.Previous != nil {
+		if err == nil {
+			err = errors.New("unexpected predecessor on first dispatch")
+		}
+		return nil, err
+	}
+	nextDir := filepath.Join(dir, "continuation")
+	if _, err := os.Stat(filepath.Join(nextDir, "dispatch.json")); errors.Is(err, os.ErrNotExist) {
+		// A blocked preparation archives the failure before there is any
+		// dispatch. Never represent an incomplete second plan as a write.
+		if _, err := os.Stat(filepath.Join(nextDir, "result.json")); errors.Is(err, os.ErrNotExist) {
+			return report, nil
+		}
+	}
+	next, second, err := readFleetStep(nextDir, run, from, until)
+	if err != nil {
+		return nil, err
+	}
+	if first.Attempt == nil || first.StateUID == "" || report.EngineRevision != next.EngineRevision ||
+		report.EngineDigest != next.EngineDigest || report.PolicyDigest != next.PolicyDigest ||
+		report.Generation != next.Generation {
+		return nil, errors.New("Fleet continuation belongs to another policy or engine")
+	}
+	if second.Attempt == nil || second.Previous == nil || first.Key != second.Key ||
+		first.StateUID != second.StateUID || second.Previous.Key != first.Key ||
+		second.Attempt.Action != "handoff_worker" || !fleetDigest.MatchString(second.Attempt.Input) {
+		return nil, errors.New("incomplete or mismatched Fleet continuation, check the second plan before retrying")
+	}
+	for _, n := range report.Nodes {
+		if n.NodeUID != first.Key.NodeUID {
+			continue
+		}
+		if n.Phase != "verified" || (n.Action != "release_listener" && n.Action != "grant_listener_egress") ||
+			(!fleetDigest.MatchString(first.Attempt.Input) && !bodyDigest.MatchString(first.Attempt.Input)) ||
+			second.Previous.FleetStep != (FleetStep{n.Action, first.Attempt.Input, n.ActionObservedAt}) {
+			return nil, errors.New("Fleet continuation lacks the verified predecessor")
+		}
+		for i := range next.Nodes {
+			if next.Nodes[i].NodeUID == n.NodeUID {
+				next.Nodes[i].Previous = &second.Previous.FleetStep
+				return next, nil
+			}
+		}
+	}
+	return nil, errors.New("Fleet continuation lost the physical node")
+}
+
+func readFleetStep(dir string, run fleetBinding, from, until time.Time) (*FleetReport, fleetDispatch, error) {
+	var dispatch fleetDispatch
 	var s fleetState
 	stage := "result"
 	err := readFleetFile(dir, stage, &s)
@@ -176,48 +277,70 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	}
 	if err != nil || s.Schema != "fugue.edge-fleet-status/v1" || s.Generation <= 0 || !revisionSHA.MatchString(s.Commit) ||
 		!fleetDigest.MatchString(s.EngineDigest) || !fleetDigest.MatchString(s.PolicyDigest) || s.Nodes == nil || s.Attempts == nil {
-		return nil, errors.New("invalid fleet status")
+		return nil, dispatch, errors.New("invalid fleet status")
 	}
-	var dispatch fleetDispatch
 	err = readFleetFile(dir, "dispatch", &dispatch)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("invalid fleet dispatch")
+		return nil, dispatch, errors.New("invalid fleet dispatch")
 	}
-	out := &FleetReport{EngineRevision: s.Commit, Generation: s.Generation, Source: stage}
+	out := &FleetReport{EngineRevision: s.Commit, EngineDigest: s.EngineDigest, PolicyDigest: s.PolicyDigest,
+		Generation: s.Generation, Source: stage}
 	if !from.IsZero() && !until.Before(from) {
 		out.JobStartedAt, out.JobCompletedAt = from.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano)
+	}
+	if s.DesiredFeatures != nil && s.DesiredFeatures["verifiedAltSvc"] != edgeV1.VerifiedAltSvc {
+		return nil, dispatch, errors.New("unknown Fleet discovery contract")
 	}
 	if err == nil {
 		key := dispatch.Key
 		row, ok := s.Nodes[key.NodeUID]
 		if !ok || key.Node != row.Node || key.Group != row.Group {
-			return nil, errors.New("dispatch belongs to a different node")
+			return nil, dispatch, errors.New("dispatch belongs to a different node")
 		}
 	}
 	for uid, row := range s.Nodes {
 		if uid == "" || uid != row.NodeUID || row.Node == "" || !fleetCode.MatchString(row.Reason) || !fleetCode.MatchString(row.Next) {
-			return nil, errors.New("incomplete fleet node identity or decision")
+			return nil, dispatch, errors.New("incomplete fleet node identity or decision")
 		}
 		if _, err := time.Parse(time.RFC3339Nano, row.ChangedAt); err != nil {
-			return nil, errors.New("invalid fleet state timestamp")
+			return nil, dispatch, errors.New("invalid fleet state timestamp")
 		}
 		n := FleetNode{Node: row.Node, NodeUID: uid, Group: row.Group, Reason: row.Reason, Detail: row.Detail, Next: row.Next, ChangedAt: row.ChangedAt, Activation: row.Activation, PublicProbe: "unverified"}
+		if row.ObservedAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, row.ObservedAt); err != nil {
+				return nil, dispatch, errors.New("invalid observation timestamp")
+			}
+			n.ObservedAt = row.ObservedAt
+		}
+		n.Features = row.ObservedFeatures
+		if row.FrontDrain != nil {
+			if err := row.FrontDrain.bind(row.ObservedAt); err != nil {
+				return nil, dispatch, err
+			}
+			n.FrontDrain = row.FrontDrain
+		}
+		for _, code := range append([]string{row.AffectedRuntime}, row.RequiredProofs...) {
+			if code != "" && !fleetCode.MatchString(code) {
+				return nil, dispatch, errors.New("invalid planner evidence code")
+			}
+		}
+		n.RequiredProofs, n.AffectedRuntime = row.RequiredProofs, row.AffectedRuntime
 		if worker, ok := row.Versions["worker"]; ok {
 			if !revisionSHA.MatchString(worker.Revision) || !fleetDigest.MatchString(worker.Digest) {
-				return nil, errors.New("invalid selected Worker")
+				return nil, dispatch, errors.New("invalid selected Worker")
 			}
-			n.WorkerRevision = worker.Revision
+			n.WorkerRevision, n.WorkerDigest = worker.Revision, worker.Digest
 		}
 		if g := row.Guard; g != nil {
 			if err := g.bind(row.Activation); err != nil {
-				return nil, err
+				return nil, dispatch, err
 			}
 			n.Retained = g
 		}
 		if slot := row.IdleSlot; slot != nil && slot.Present {
 			if (slot.Slot != "a" && slot.Slot != "b") || slot.Version == nil ||
 				!revisionSHA.MatchString(slot.Version.Revision) || !fleetDigest.MatchString(slot.Version.Digest) {
-				return nil, errors.New("invalid idle Worker identity")
+				return nil, dispatch, errors.New("invalid idle Worker identity")
 			}
 			n.IdleSlot, n.IdleWorkerRevision = slot.Slot, slot.Version.Revision
 		}
@@ -225,7 +348,7 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 			at, err := time.Parse(time.RFC3339Nano, w.At)
 			if err != nil || row.Activation == 0 || n.WorkerRevision == "" || !fleetDigest.MatchString(row.Selection) ||
 				!fleetDigest.MatchString(w.Proof) || !bodyDigest.MatchString(w.Body) {
-				return nil, errors.New("invalid fleet witness")
+				return nil, dispatch, errors.New("invalid fleet witness")
 			}
 			n.WitnessAt, n.AltSvc = w.At, w.AltSvc
 			n.PublicProbe = "historical"
@@ -233,18 +356,24 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 				n.PublicProbe = "observed_in_job"
 			}
 		}
-		if row.Reason == "verified" && (n.WitnessAt == "" || n.AltSvc != `h3=":443"; ma=60` || n.Next != "observe") {
-			return nil, errors.New("verified fleet node lacks public discovery evidence")
+		if row.Reason == "verified" && (n.WitnessAt == "" || n.AltSvc != edgeV1.Announcement || n.Next != "observe") {
+			return nil, dispatch, errors.New("verified fleet node lacks public discovery evidence")
 		}
 		if uid == dispatch.Key.NodeUID && dispatch.Attempt != nil {
 			if err := n.bindAction(dispatch, s.Attempts[uid], stage, run); err != nil {
-				return nil, err
+				return nil, dispatch, err
 			}
 		}
+		if n.Action == "handoff_worker" && n.Phase == "verified" {
+			if err := n.readWorkerEvidence(dir, s.Attempts[uid]); err != nil {
+				return nil, dispatch, err
+			}
+		}
+		n.describeProgress()
 		out.Nodes = append(out.Nodes, n)
 	}
 	sort.Slice(out.Nodes, func(i, j int) bool { return out.Nodes[i].NodeUID < out.Nodes[j].NodeUID })
-	return out, nil
+	return out, dispatch, nil
 }
 
 // Legacy dispatch records lack an attempt binding. Preserve their node
@@ -285,6 +414,15 @@ func (n *FleetNode) bindAction(d fleetDispatch, actual fleetAttempt, stage strin
 	}
 	if n.Detail == "" && actual.Phase == "blocked" {
 		n.Detail = actual.Detail
+	}
+	if actual.Action == "handoff_worker" && actual.Phase == "verified" {
+		if !fleetDigest.MatchString(actual.Journal) || (actual.Drain != "complete" && actual.Drain != "retained") {
+			return errors.New("missing bound Worker outcome")
+		}
+		if n.Retained != nil && n.Retained.Journal != actual.Journal {
+			return errors.New("different retained Worker journal")
+		}
+		n.Drain, n.Journal = actual.Drain, actual.Journal
 	}
 	n.Phase, n.ActionObservedAt = actual.Phase, actual.ObservedAt
 	return nil

@@ -26,3 +26,7 @@ func (ActionsRepo) explainHandoff(_ context.Context, _ actionsRun, _, _, _ strin
 func (Explanation) ReadGuardian(context.Context, kubernetes.Interface, string) (Explanation, error) {
 	return Explanation{}, errors.New("use macOS or Linux to verify the Guardian handoff")
 }
+
+// The Unix-only journal validator cannot run here. Keep the Fleet observation
+// separate from the unavailable independent Guardian receipt.
+func (*FleetNode) readWorkerEvidence(string, fleetAttempt) error { return nil }

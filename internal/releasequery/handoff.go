@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"k8s.io/client-go/kubernetes"
 )
@@ -72,6 +73,7 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 	}}
 	a := &v.Attempt
 	if j := s.Journal; j != nil {
+		v.nodeUID, v.node = j.NodeUID, j.Recipient.Node
 		a.Group = j.Recipient.Group
 		a.Predecessor = j.Expected.WorkerSourceCommit
 		a.ObservedAt = j.CreatedAt.Format(time.RFC3339Nano)
@@ -90,8 +92,13 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 	selection := Stage{"consumer_selection", "unverified", "check the existing operation for a witnessed selection"}
 	drain := Stage{"connection_drain", "unverified", "check the drain receipt for this Front and generation"}
 	if r := s.Result; r != nil {
+		if r.DrainStart != nil {
+			v.DrainStart = r.DrainStart.UTC().Format(time.RFC3339Nano)
+			v.DrainDeadline = r.DrainStart.Add(edgegroupfront.WorkerDrainLimit).UTC().Format(time.RFC3339Nano)
+		}
 		a.Outcome = r.Outcome
 		v.ObservedRevision = r.Activation.WorkerSourceCommit
+		v.workerDigest = r.Activation.WorkerImageDigest
 		v.ObservedGeneration = r.Activation.Generation
 		var err error
 		if v.handoffResult, err = json.Marshal(r); err != nil {
@@ -127,6 +134,42 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 		{"traffic", "unverified", "verify business requests for the selected Worker revision separately from canary requests"}}
 	v.describeProgress()
 	return v, nil
+}
+
+// A Fleet job stores the same sealed evidence as an independent handoff.
+// A recovered dispatch may have no original submitter transcript. Preserve
+// its reported phase without inventing a verified Guardian readback.
+func (n *FleetNode) readWorkerEvidence(dir string, a fleetAttempt) error {
+	var raw json.RawMessage
+	err := readFleetFile(dir, "guardian", &raw)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	v, err := readHandoff(raw, a.Commit)
+	if err != nil {
+		return err
+	}
+	if v.Attempt.DeclarationDigest != a.Input || v.Attempt.RecordDigest != a.Journal ||
+		v.Attempt.Group != n.Group || v.nodeUID != n.NodeUID || v.node != n.Node ||
+		v.ObservedGeneration != n.Activation || v.ObservedRevision != n.WorkerRevision || v.workerDigest != n.WorkerDigest ||
+		v.Attempt.CommitState != "committed" {
+		return errors.New("Guardian handoff does not match Fleet dispatch and selection")
+	}
+	// A later status lookup may already see a receipt absent at submission.
+	if v.handoffDrain != nil && n.Drain != "complete" {
+		return errors.New("Fleet drain regressed after the Guardian receipt")
+	}
+	if g := n.Retained; g != nil && g.Start != nil {
+		observed, err := time.Parse(time.RFC3339Nano, v.DrainStart)
+		if err != nil || !observed.Equal(*g.Start) {
+			return errors.New("different Guardian cutover in drain projection")
+		}
+	}
+	n.Handoff = &v
+	return nil
 }
 
 // ReadGuardian uses only a caller-supplied client and the recorded submission.

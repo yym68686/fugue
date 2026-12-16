@@ -1236,13 +1236,9 @@ jobs:
         if: steps.fixture_build.outputs.cold == 'true'
         with: {name: cold-fixture, path: '${{ runner.temp }}/cold.test', if-no-files-found: error}
       - run: go test ./cmd/fugue-origin-vip-trust
-      - name: Check retry deadlines and PostgreSQL test selection
+      - name: Check retry deadlines and public Edge proof
         run: |
           go test -count=1 ./internal/store ./internal/operationqueue -run '^Test(RequeueWaitUsesDurableTransitionTime|RetryBackoffAndDurableAttemptIdentity)$'
-          python3 -B -m unittest scripts.test_select_postgres_regressions
-      - name: Check fleet policy, recovery and public Edge proof
-        run: |
-          python3 -B -m unittest scripts.test_edge_fleet scripts.test_check_http3_ingress scripts.test_http3_worker_access
           go test ./cmd/fugue-edge-fleet-probe
       - name: Run the repository prepush contract
         env:
@@ -1327,7 +1323,9 @@ jobs:
 
   postgres_regressions:
     needs: [release_plan, release_preflight]
-    if: *after-preflight
+    # A pure declaration has no store inputs. The fixture compiler must
+    # independently agree on that scope before the join accepts a skipped job.
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) && needs.release_plan.outputs.declaration_only != 'true' }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     services: &test-postgres
@@ -1382,7 +1380,11 @@ jobs:
 
   prepush:
     needs: [release_plan, repository_checks, postgres_regressions]
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' &&
+          (needs.postgres_regressions.result == 'success' ||
+           (github.ref_type != 'tag' && needs.postgres_regressions.result == 'skipped' &&
+            needs.release_plan.outputs.declaration_only == 'true' && needs.repository_checks.outputs.declaration_only == 'true')) }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     services: *test-postgres
@@ -4026,7 +4028,7 @@ jobs:
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Verify database protection writer safety
         if: needs.production_maintenance_plan.outputs.protection == 'true'
-        run: python3 -m unittest discover -s scripts -p test_reconcile_postgres_protection.py
+        run: python3 -B -m unittest scripts.test_reconcile_postgres_protection
       - name: Validate and reconcile durable database protection
         if: needs.production_maintenance_plan.outputs.protection == 'true'
         run: |
@@ -7334,7 +7336,10 @@ jobs:
     steps:
       - name: Inspect generated metadata before checkout
         working-directory: ${{ runner.temp }}
-        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+        run: |
+          set -euo pipefail
+          echo "FLEET_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
@@ -7364,11 +7369,33 @@ jobs:
         if: steps.fleet.outputs.selector == 'true'
         run: echo 'selector=true' >> "$GITHUB_OUTPUT"
       - name: Recheck the physical node and exact predecessor before execution and verify serving
+        id: applied
         if: steps.fleet.outputs.dispatch == 'true'
         env:
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet execute "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Reobserve all nodes before an eligible second step
+        id: followup
+        if: steps.applied.outputs.advance == 'true'
+        env:
+          FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
+          FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B -m scripts.reconcile_edge_fleet continue-plan "$FLEET_WORK/continuation" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Archive the independent second declaration before dispatch
+        if: steps.followup.outputs.dispatch == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-followup-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/continuation/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Revalidate both dispatches and the live Worker selection
+        if: steps.followup.outputs.dispatch == 'true'
+        env:
+          FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
+          FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B -m scripts.reconcile_edge_fleet continue-execute "$FLEET_WORK/continuation" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
       - name: Preserve the observations and terminal outcome
         if: always() && env.FLEET_WORK != '' && (failure() || steps.fleet.outputs.dispatch == 'true' || github.event_name == 'push')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

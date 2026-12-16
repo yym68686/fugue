@@ -43,6 +43,33 @@ fugue explain "$COMPONENT" --run "$RUN_ID" --json
 
 The repository defaults to the CLI release repository. Use `--repo OWNER/REPO`
 for a different installation. A successful query can describe a failed release.
+
+Run history lists each attempt separately. It never fills a missing receipt with
+evidence from another attempt. Select one attempt when tracing a particular
+write.
+
+```sh
+fugue explain --run "$RUN_ID" --history --json
+fugue explain --run "$RUN_ID" --attempt 3 --json
+fugue explain edge-fleet --run "$RUN_ID" --history --json
+fugue explain edge-fleet --generation "$GENERATION" --node "$NODE_UID"
+```
+
+The Fleet query without `--run` searches only the ten most recent main
+workflows. Use an exact run ID for older evidence. These reports
+describe release-time observations. Actual tenant traffic requires separate evidence. The Worker
+`--guardian-namespace` readback can compare either an independent handoff
+or a Fleet handoff with its specific current Guardian submission. Select
+the exact run, attempt and physical node for a Fleet comparison. This reads
+through the current kubeconfig without creating or retrying an operation.
+
+```sh
+fugue explain edge-fleet --run "$RUN_ID" --attempt "$ATTEMPT" --node "$NODE_UID" --guardian-namespace "$CONTROL_NAMESPACE" --json
+```
+
+Keep the historical `handoff` and later `guardianReadback` separate. If the
+submission is absent, investigate the original operation. Windows can show
+the Fleet action but needs a macOS or Linux reader to validate Guardian.
 For the current monitor, use the repository tool from the checkout with the
 normal read-only cluster context. This is a separate observation.
 
@@ -207,11 +234,24 @@ default build cache unless you set `GOCACHE`. The full prepush build links
 every command with `-ldflags=-w` to omit DWARF in the discarded binaries.
 Release packaging uses its own build flags.
 
+Add a normal script test as `scripts/test_<module>.py`. The same owner
+in `scripts/script_tests.py` discovers the full suite for `make test-scripts`
+and collects sibling and transitive consumers for prepush. Add explicit
+ownership there for data or dynamic imports. Unowned Python changes select
+the whole suite. CI includes the Fleet and database selection tests even
+on unrelated changes. Named safety and integration checks retain their
+separate receipts. Run `make release-check PREPUSH_BASE_REF=origin/main`
+against a clean committed change before publishing. Verify the selected
+component list and independent operations against the intended outcome.
+
 For Go changes, combine the runtime and test dependencies of every changed
 package, including declared source readers. Compare the result with the
 compiled Go test binaries. Unknown ownership, shared inputs or disagreement
 select the full batch. The database setup, migration, access and restart
-checks still run for a reduced batch. A tag can reuse only the matching
+checks still run for a reduced batch. With no graph consumer, keep the
+queue integration tests. Only a pure declaration independently classified
+by the planner and fixture compiler can omit the database job. The join
+still requires the hosted repository checks. A tag can reuse only the matching
 successful full step from the latest successful attempt of the same main
 push. Local `make test-postgres` always runs the complete batch.
 

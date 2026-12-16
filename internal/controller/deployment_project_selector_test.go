@@ -16,6 +16,10 @@ import (
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {
 	t.Parallel()
 	liveDeployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "app-demo", "namespace": "fg-tenant-demo"}, "spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: "demo", runtime.FugueLabelTenantID: "tenant-demo", runtime.FugueLabelProjectID: "project-old", runtime.FugueLabelAppID: "app-demo", runtime.FugueLabelOwnerAppID: "app-demo"}}}}
+	meta := objectMapField(liveDeployment, "metadata")
+	meta["uid"], meta["resourceVersion"] = "deployment", "77"
+	meta["labels"] = nestedObjectValue(liveDeployment, "spec", "selector", "matchLabels")
+
 	var requests []string
 	var patchedObjects []map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -25,7 +29,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedObjects = append(patchedObjects, body)
-			return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"app-demo\" is invalid: spec.selector: field is immutable"}`)), Header: make(http.Header)}, nil
+			return invalidDeployment("app-demo", "spec.selector", "FieldValueInvalid"), nil
 		case req.Method == http.MethodGet:
 			raw, _ := json.Marshal(liveDeployment)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil

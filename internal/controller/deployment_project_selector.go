@@ -1,13 +1,12 @@
 package controller
 
 import (
-	"context"
 	"strings"
 
 	"fugue/internal/runtime"
 )
 
-// preserveMovedProjectDeploymentSelector keeps an existing Deployment's
+// preserveMovedProjectDeploymentSelectorFromLive keeps an existing Deployment's
 // immutable spec.selector.matchLabels[fugue.pro/project-id] (and matching
 // Pod template label) when an app moved between projects within the same
 // tenant. Kubernetes forbids mutating spec.selector in place; deleting and
@@ -18,23 +17,6 @@ import (
 // Only the project-id label is allowed to differ: tenant, app, owner-app,
 // managed-by, workload/release role/id, and fencing epoch labels must still
 // match exactly so unrelated or fenced selector changes remain rejected.
-func (c *kubeClient) preserveMovedProjectDeploymentSelector(ctx context.Context, apiPath string, obj map[string]any) (bool, error) {
-	if !isDeploymentObject(obj) {
-		return false, nil
-	}
-	desiredSelector := objectStringMapValue(nestedObjectValue(obj, "spec", "selector", "matchLabels"))
-	if strings.TrimSpace(desiredSelector[runtime.FugueLabelProjectID]) == "" ||
-		strings.TrimSpace(desiredSelector[runtime.FugueLabelTenantID]) == "" ||
-		strings.TrimSpace(desiredSelector[runtime.FugueLabelAppID]) == "" {
-		return false, nil
-	}
-	current, found, err := c.getRawObject(ctx, apiPath)
-	if err != nil || !found {
-		return false, err
-	}
-	return preserveMovedProjectDeploymentSelectorFromLive(current, obj), nil
-}
-
 func preserveMovedProjectDeploymentSelectorFromLive(current, desired map[string]any) bool {
 	if !isDeploymentObject(desired) || current == nil {
 		return false

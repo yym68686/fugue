@@ -40,8 +40,7 @@ func TestKubernetesHTTPStatusIsTypedAndSurvivesWrapping(t *testing.T) {
 		t.Fatal("expected forbidden response error")
 	}
 	wrapped := fmt.Errorf("spec.selector immutable: read pod snapshot: %w", err)
-	deployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment"}
-	if shouldRecreateDeploymentAfterImmutableSelector(deployment, wrapped) {
+	if selectorRejected(deploymentCauses(wrapped, "/api/v1/pods", "demo")) {
 		t.Fatal("a forbidden request cannot authorize Deployment recreation")
 	}
 	if !isKubernetesForbidden(wrapped) {
@@ -600,32 +599,82 @@ func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 	}
 }
 
+func invalidDeployment(name, field, reason string) *http.Response {
+	body := fmt.Sprintf(`{"apiVersion":"v1","kind":"Status","code":422,"reason":"Invalid","status":"Failure","message":"校验未通过","details":{"name":%q,"kind":"Deployment","group":"apps","causes":[{"reason":%q,"field":%q}]}}`, name, reason, field)
+	return &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
+
+func repairFixture(name, version string) map[string]any {
+	labels := map[string]string{runtime.FugueLabelTenantID: "tenant", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: "app", "version": version}
+	return map[string]any{"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": name, "namespace": "tenant-demo", "labels": labels},
+		"spec": map[string]any{"selector": map[string]any{"matchLabels": labels},
+			"template": map[string]any{"metadata": map[string]any{"labels": labels}}}}
+}
+
 func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T) {
-	t.Parallel()
-	var requests []string
-	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		requests = append(requests, req.Method+" "+req.URL.Path)
-		switch {
-		case req.Method == http.MethodPatch && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo" && len(requests) == 1:
-			return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"sample-api-demo\" is invalid: spec.selector: Invalid value: map[string]string{\"app.kubernetes.io/name\":\"sample-api-demo\"}: field is immutable"}`)), Header: make(http.Header)}, nil
-		case req.Method == http.MethodDelete && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo":
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo":
-			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{"message":"not found"}`)), Header: make(http.Header)}, nil
-		case req.Method == http.MethodPatch && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo" && len(requests) == 4:
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"kind":"Deployment"}`)), Header: make(http.Header)}, nil
-		default:
-			t.Fatalf("unexpected request %s %s (sequence=%v)", req.Method, req.URL.Path, requests)
-			return nil, nil
+	for _, replacement := range []bool{false, true} {
+		live := repairFixture("demo", "old")
+		meta := objectMapField(live, "metadata")
+		meta["uid"], meta["resourceVersion"] = "original", "42"
+		raw, _ := json.Marshal(live)
+		app := deploymentAPIPath("tenant-demo", "demo")
+		count := 0
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			count++
+			if req.URL.Path != app && req.Method != http.MethodPost {
+				t.Fatal("wrong Deployment", req.URL.Path)
+			}
+			status, body := 200, "{}"
+			switch count {
+			case 1:
+				if req.Method != "PATCH" {
+					t.Fatal(req.Method)
+				}
+				return invalidDeployment("demo", "spec.selector", "FieldValueInvalid"), nil
+			case 2:
+				if req.Method != "GET" {
+					t.Fatal(req.Method)
+				}
+				body = string(raw)
+			case 3:
+				if req.Method != "DELETE" {
+					t.Fatal(req.Method)
+				}
+				var opts struct {
+					Preconditions struct{ UID, ResourceVersion string }
+				}
+				mustNoErr(t, json.NewDecoder(req.Body).Decode(&opts))
+				if opts.Preconditions.UID != "original" || opts.Preconditions.ResourceVersion != "42" {
+					t.Fatal("unfenced delete")
+				}
+			case 4:
+				if req.Method != "GET" {
+					t.Fatal(req.Method)
+				}
+				if replacement {
+					body = `{"metadata":{"uid":"other"}}`
+				} else {
+					status = 404
+				}
+			case 5:
+				if req.Method != "POST" || req.URL.Path != deploymentCollectionAPIPath("tenant-demo") {
+					t.Fatalf("blind overwrite %v", req.URL)
+				}
+			default:
+				t.Fatalf("unbounded recovery %v", req.URL)
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})
+		client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: "tenant-demo"}
+		err := client.applyObject(t.Context(), repairFixture("demo", "new"), nil)
+		if replacement {
+			if err == nil || count != 4 {
+				t.Fatalf("replaced object was not protected: %d %v", count, err)
+			}
+		} else if err != nil || count != 5 {
+			t.Fatalf("failed to recreate: %d %v", count, err)
 		}
-	})
-	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo"}}
-	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
-	expected := []string{"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo", "DELETE /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo", "GET /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo", "PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo"}
-	testkit.Requiref(t, len(requests) == len(expected), "expected request sequence %v, got %v", expected, requests)
-	for i, want := range expected {
-		testkit.Requiref(t, requests[i] == want, "expected request %d to be %q, got %q", i, want, requests[i])
 	}
 }
 
@@ -634,14 +683,22 @@ func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testi
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
+		if req.Method == "GET" {
+			live := repairFixture("sample-api-demo", "old")
+			meta := objectMapField(live, "metadata")
+			meta["uid"], meta["resourceVersion"] = "uid", "1"
+			raw, _ := json.Marshal(live)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil
+		}
 		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
-		return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"sample-api-demo\" is invalid: spec.selector: field is immutable"}`)), Header: make(http.Header)}, nil
+		return invalidDeployment("sample-api-demo", "spec.selector", "FieldValueInvalid"), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}}}
+	obj := repairFixture("sample-api-demo", "new")
+	objectMapField(obj, "metadata")["annotations"] = map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}
 	err := client.applyObject(context.Background(), obj, nil)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refusing deployment delete/recreate")), "expected zero-downtime recreate refusal, got %v", err)
-	testkit.Requiref(t, len(requests) == 1, "expected no destructive follow-up requests, got %v", requests)
+	testkit.Requiref(t, len(requests) == 2, "expected no destructive follow-up requests, got %v", requests)
 }
 
 func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *testing.T) {
@@ -650,7 +707,7 @@ func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
 		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
-		return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"sample-api-demo\" is invalid: spec.template.spec.containers[0].volumeMounts[0].name: Not found: \"app-files\""}`)), Header: make(http.Header)}, nil
+		return invalidDeployment("sample-api-demo", "spec.template.spec.containers[0].volumeMounts[0].name", "FieldValueNotFound"), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}}}
@@ -667,14 +724,14 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		requests = append(requests, req.Method+" "+req.URL.Path)
 		switch {
 		case req.Method == http.MethodPatch && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/demo" && len(requests) == 1:
-			return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"demo\" is invalid: spec.template.spec.containers[0].volumeMounts[0].name: Not found: \"app-files\""}`)), Header: make(http.Header)}, nil
+			return invalidDeployment("demo", "spec.template.spec.containers[0].volumeMounts[0].name", "FieldValueNotFound"), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/demo":
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body: io.NopCloser(strings.NewReader(`{
 					"apiVersion":"apps/v1",
 					"kind":"Deployment",
-					"metadata":{"name":"demo","namespace":"tenant-demo"},
+					"metadata":{"name":"demo","namespace":"tenant-demo","uid":"u","resourceVersion":"2","labels":{"app.kubernetes.io/managed-by":"fugue","fugue.pro/tenant-id":"tenant","fugue.pro/app-id":"app"}},
 					"spec":{"template":{"spec":{
 						"containers":[
 							{"name":"demo","volumeMounts":[
@@ -702,7 +759,7 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		case req.Method == http.MethodPatch && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/demo" && len(requests) == 3:
 			testkit.Equal(t, req.Header.Get("Content-Type"), "application/json-patch+json", "expected json patch content type, got")
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&cleanupPatch))
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"metadata":{"uid":"u","resourceVersion":"3"}}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch && req.URL.Path == "/apis/apps/v1/namespaces/tenant-demo/deployments/demo" && len(requests) == 4:
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"kind":"Deployment"}`)), Header: make(http.Header)}, nil
 		default:
@@ -711,17 +768,17 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "demo"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "demo", "volumeMounts": []map[string]any{}}}, "volumes": []map[string]any{}}}}}
+	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": repairFixture("demo", "current")["metadata"], "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "demo", "volumeMounts": []map[string]any{}}}, "volumes": []map[string]any{}}}}}
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 	expectedRequests := []string{"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo", "GET /apis/apps/v1/namespaces/tenant-demo/deployments/demo", "PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo", "PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo"}
 	testkit.Requiref(t, len(requests) == len(expectedRequests), "expected request sequence %v, got %v", expectedRequests, requests)
 	for i, want := range expectedRequests {
 		testkit.Requiref(t, requests[i] == want, "expected request %d to be %q, got %q", i, want, requests[i])
 	}
-	expectedPatch := []map[string]string{{"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/2"}, {"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/containers/1/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/initContainers/0/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/volumes/0"}}
+	expectedPatch := []map[string]string{{"op": "test", "path": "/metadata/uid", "value": "u"}, {"op": "test", "path": "/metadata/resourceVersion", "value": "2"}, {"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/2"}, {"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/containers/1/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/initContainers/0/volumeMounts/0"}, {"op": "remove", "path": "/spec/template/spec/volumes/0"}}
 	testkit.Requiref(t, len(cleanupPatch) == len(expectedPatch), "expected cleanup patch %#v, got %#v", expectedPatch, cleanupPatch)
 	for index, want := range expectedPatch {
-		testkit.Requiref(t, !(cleanupPatch[index]["op"] != want["op"] || cleanupPatch[index]["path"] != want["path"]), "expected cleanup patch %d to be %#v, got %#v", index, want, cleanupPatch[index])
+		testkit.Requiref(t, !(cleanupPatch[index]["op"] != want["op"] || cleanupPatch[index]["path"] != want["path"] || cleanupPatch[index]["value"] != want["value"]), "expected cleanup patch %d to be %#v, got %#v", index, want, cleanupPatch[index])
 	}
 }
 
@@ -890,4 +947,61 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 	testkit.Requiref(t, !(cs.State.Running == nil || cs.State.Running.StartedAt != "2026-07-23T09:41:05Z"), "unexpected resize running state: %+v", cs.State)
 	wantFinished := time.Date(2026, time.July, 23, 9, 40, 0, 123456000, time.UTC)
 	testkit.Requiref(t, !(cs.LastState.Terminated == nil || cs.LastState.Terminated.Reason != "OOMKilled" || !cs.LastState.Terminated.FinishedAt.Equal(wantFinished)), "unexpected resize terminated lastState: %+v", cs.LastState)
+}
+
+func TestRejectedDeploymentNeedsExactLiveFacts(t *testing.T) {
+	for _, scenario := range []string{"legacy", "wrong status", "wrong field", "wrong object", "different owner", "same selector", "missing uid", "foreign fence", "other mount", "missing mount", "live protected", "invalid selector", "wrong template"} {
+		t.Run(scenario, func(t *testing.T) {
+			desired := repairFixture("demo", "next")
+			live := repairFixture("demo", "old")
+			meta := objectMapField(live, "metadata")
+			meta["uid"], meta["resourceVersion"] = "exact", "42"
+			response := invalidDeployment("demo", "spec.selector", "FieldValueInvalid")
+			switch scenario {
+			case "legacy":
+				response.Body = io.NopCloser(strings.NewReader(`{"message":"spec.selector is immutable"}`))
+			case "wrong status":
+				response.StatusCode = 403
+			case "wrong field":
+				response = invalidDeployment("demo", "spec.template", "FieldValueInvalid")
+			case "wrong object":
+				response = invalidDeployment("other", "spec.selector", "FieldValueInvalid")
+			case "different owner":
+				meta["labels"].(map[string]string)[runtime.FugueLabelAppID] = "other"
+			case "same selector":
+				desired = repairFixture("demo", "old")
+			case "missing uid":
+				delete(meta, "uid")
+			case "foreign fence":
+				meta["labels"].(map[string]string)[runtime.FugueLabelFenceEpoch] = "3"
+			case "other mount", "missing mount":
+				response = invalidDeployment("demo", "spec.template.spec.containers[0].volumeMounts[0].name", "FieldValueNotFound")
+				if scenario == "other mount" {
+					objectMapField(objectMapField(live, "spec"), "template")["spec"] = map[string]any{"containers": []any{map[string]any{"volumeMounts": []any{map[string]any{"name": "data"}, map[string]any{"name": runtime.AppFilesVolumeName}}}}}
+				}
+			case "live protected":
+				meta["annotations"] = map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}
+			case "invalid selector":
+				objectMapField(desired, "spec")["selector"] = map[string]any{}
+			case "wrong template":
+				objectMapValue(nestedObjectValue(desired, "spec", "template", "metadata"))["labels"] = map[string]string{}
+			}
+			raw, _ := json.Marshal(live)
+			count := 0
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				count++
+				if count == 1 && req.Method == "PATCH" {
+					return response, nil
+				}
+				if count != 2 || req.Method != "GET" {
+					t.Fatalf("unproven recovery %s %s", req.Method, req.URL.Path)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil
+			})
+			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: "tenant-demo"}
+			if err := client.applyObject(t.Context(), desired, nil); err == nil {
+				t.Fatal("lost rejection")
+			}
+		})
+	}
 }

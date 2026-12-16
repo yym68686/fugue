@@ -327,6 +327,25 @@ Run the queue, storage and sample checks locally with
 The PostgreSQL suite also covers recovery after promotion and the transition
 from an inconclusive partial weight to the final gate.
 
+## Who can decide and what can change the decision
+
+| Decision | Rule owner and writer | Evidence that can advance it | Compatibility and removal |
+| --- | --- | --- | --- |
+| Fleet upgrade | `scripts.edge_fleet_plan` evaluates a node snapshot. The reconciler alone persists that snapshot with the ConfigMap identity and resource version. The selected writer repeats live checks. | Policy generation and digest, process and node UIDs, selected versions, feature evidence, standby isolation, issuer admission, paths, and the exact preceding release. The independent hosted job verifies public selectors. | Keep group-scoped image compatibility until both the old process and recovery references have gone. Require a versioned wire change before changing v1 observations. |
+| Worker activation and drain | Guardian owns the journal, grant and immutable receipt. The serving Front owns connection tracking. The Fleet observer and CLI never authorize a close. | A bound activation, verified cutover, fresh health proof, quiet window and matching receipt. The unselected Front has its own process pin, connection inventory and eviction conditions. | Keep natural retention and old evidence readers while a serving, draining or recoverable process needs them. Remove a reader only after its last supported archive has expired and recovery no longer uses it. |
+| Failed placement | Controller records a decision and attaches its ID and outcome to the failure. Store commits the link with the claimed operation. The operation view reconstructs the evidence for that operation and tenant. | Matching app, operation, Controller source, decision ID, outcome, execution window and complete, unique parts. Failure codes and retry delays are independent. | Old records without a link supply context only. Remove the unlinked read path after both live and archived history no longer contain those records. |
+| Deployment repair | The Kubernetes adapter decodes Status causes. Controller binds the requested object to a fresh managed Deployment before any repair. | Exact field and reason, selector or mount difference, immutable owner labels, UID and resource version. Preserve the existing selector on a project move. Zero-downtime policy vetoes destructive changes. Recreate uses create-only semantics. | Plain errors stay visible and cannot authorize mutation. A compatibility exception needs a structured server contract and negative tests for foreign, changed and missing objects. |
+
+For a long task, keep a short handoff in the current worktree using
+`git rev-parse --git-path progress.md`. Record the outcome to verify, current
+base and revision, rule owner, checks and artifact locations, first unmet
+condition, inputs that can change it and next action. Keep credentials and
+tenant payloads out. Before changing a rule, check the other worktrees, recent
+commits and outstanding release for the same owner. Resume from the last
+verified evidence. If the inputs are unchanged, wait for the expected event
+or deadline. After two failed fixes, review the dependency chain before
+another write. A private handoff is never execution authority.
+
 ## Shadow Go verification
 
 `make prepush-shadow` reports the proposed Go test/build scope for the working

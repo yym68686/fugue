@@ -1,4 +1,5 @@
 """Desired and observed capability versions for serving, node-local Edge transports."""
+from collections import defaultdict
 import hashlib
 import ipaddress
 import json
@@ -12,9 +13,12 @@ from scripts.check_http3_ingress import one, require, service_endpoint
 from scripts.http3_worker_access import COMPONENT, NODE, GROUP, PORTS, SLOT
 
 POLICY = Path("deploy/environments/production/edge-fleet/policy.json")
-FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": 1}
+# Versioned wire values are shared with the historical Actions reader.
+WIRE = "internal/releasequery/edge_v1.json"
+CONTRACT = json.loads((Path(__file__).resolve().parents[1] / WIRE).read_text())
+FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": CONTRACT["verifiedAltSvc"]}
 FIXED = "fugue.worker-transport-fixed/v2"
-ANNOUNCEMENT = 'h3=":443"; ma=60'
+ANNOUNCEMENT = CONTRACT["announcement"]
 
 
 def validate(policy):
@@ -32,7 +36,8 @@ def validate(policy):
         rollout = policy["rollout"]
         handoff.fields(rollout, "routes guardian" + (" frontDrainSeconds" if "frontDrainSeconds" in rollout else ""))
         if "frontDrainSeconds" in rollout:
-            require(type(rollout["frontDrainSeconds"]) is int and rollout["frontDrainSeconds"] == 600,
+            require(type(rollout["frontDrainSeconds"]) is int
+                    and rollout["frontDrainSeconds"] == CONTRACT["frontDrainSeconds"],
                     "bounded Front retirement requires a ten-minute grace period")
         actor = rollout["guardian"]
         handoff.fields(actor, "deployment proberDeployment source imageDigest")
@@ -163,6 +168,45 @@ def worker_discovery(env, service, namespace):
 
 def managed_name(node):
     return "fleet-" + hashlib.sha256(node["metadata"]["uid"].encode()).hexdigest()[:16]
+
+
+class FleetInventory:
+    """Index a single complete LIST. Preserve ambiguity and cross-node IP conflicts."""
+
+    def __init__(self, services, slices):
+        self.by_node = defaultdict(list)
+        self.by_address = defaultdict(list)
+        self.by_name = defaultdict(list)
+        self.endpoints = defaultdict(list)
+        for svc in services:
+            spec = svc["spec"]
+            self.by_node[spec.get("selector", {}).get(NODE)].append(svc)
+            self.by_name[svc["metadata"]["name"]].append(svc)
+            for address in spec.get("externalIPs", []):
+                self.by_address[address].append(svc)
+        for item in slices:
+            self.endpoints[item["metadata"]["labels"].get("kubernetes.io/service-name")].append(item)
+
+    def for_node(self, node):
+        # Include every public peer regardless of its selector and the
+        # readiness Service even when its selector is wrong. UID and owner
+        # validation stay with the original consumer.
+        name = node["metadata"]["name"]
+        services = list(self.by_node.get(name, ()))
+        serving = participation.node_service(services, name)
+        if not serving:
+            return services, []
+        address = one(serving["spec"]["externalIPs"], "public address")
+        public = self.by_address[address]
+        services.extend(s for s in public if s["spec"].get("selector", {}).get(NODE) != name)
+        names = {s["metadata"]["name"] for s in public}
+        names.add("fugue-edge-http3-" + managed_name(node))
+        for workload in names:
+            for health in self.by_name.get(workload + "-health", ()):
+                if health not in services:
+                    services.append(health)
+        slices = [item for svc in services for item in self.endpoints.get(svc["metadata"]["name"], ())]
+        return services, slices
 
 
 def node_view(policy, node, services, endpoints, pods, active, *, observe_listener=False):

@@ -1,6 +1,6 @@
 import copy
 import unittest
-from reconcile_postgres_protection import validate
+from scripts.reconcile_postgres_protection import validate
 
 
 class ProtectionSafetyTest(unittest.TestCase):

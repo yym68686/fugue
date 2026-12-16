@@ -19,10 +19,7 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 	observation := newSchedulingObservation(app, "app_placement")
 	ctx = context.WithValue(ctx, schedulingObservationKey{}, observation)
 	defer func() {
-		s.recordSchedulingObservation(ctx, app, observation, err)
-		if err != nil && observation.decision.Outcome == "observation_failed" {
-			err = schedulingObservationError{cause: err}
-		}
+		err = s.recordSchedulingObservation(ctx, app, observation, err)
 	}()
 	base, err := s.managedSchedulingConstraints(app.Spec.RuntimeID)
 	if err != nil {
@@ -67,6 +64,7 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 				return runtimepkg.SchedulingConstraints{}, err
 			}
 			if !found {
+				observation.decision.Outcome = "rejected"
 				return runtimepkg.SchedulingConstraints{}, fmt.Errorf("no eligible storage attachment node for runtime %s", app.Spec.RuntimeID)
 			}
 			return schedulingPinnedToNode(base, node), nil

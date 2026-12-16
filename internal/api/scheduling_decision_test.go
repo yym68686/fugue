@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"net/http"
@@ -21,9 +23,10 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 	t.Parallel()
 	state, server, key, app, op := setupOperationEvidenceAPITest(t)
 	server.auth = auth.New(state, "test-platform-bootstrap")
+	op = queuetest.MustStart(t, state.OperationQueue(), op)
 	d := schedulingAPIFixtureDecision()
-	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeSchedulingDecision, Confidence: model.OperationEvidenceConfidenceConfirmed, Severity: model.OperationEvidenceSeverityError, Summary: d.Summary(), Reason: "scheduling_rejected", Payload: map[string]any{"scheduling_decision_id": "decision-fixture", "scheduling_decision_part": 1, "scheduling_decision_parts": 1, "scheduling_decision": d, "scheduling_diagnostics": map[string]any{"node_name": "private-physical-node", "pv_name": "private-pv-identity", "required_selector": map[string]string{"private-label": "private-label-value"}, "node_affinity": "private-affinity-value"}}})))
-	testkit.NoErr(t, testkit.Err(queuetest.FailCurrent(state, op.ID, "no eligible storage attachment node matches runtime/capacity constraints: "+d.Summary())))
+	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeSchedulingDecision, Source: model.OperationEvidenceSourceController, ObservedAt: d.ObservedAt, Confidence: model.OperationEvidenceConfidenceConfirmed, Severity: model.OperationEvidenceSeverityError, Summary: d.Summary(), Reason: "scheduling_rejected", Payload: map[string]any{"scheduling_decision_id": "decision-fixture", "scheduling_decision_part": 1, "scheduling_decision_parts": 1, "scheduling_decision": d, "scheduling_diagnostics": map[string]any{"node_name": "private-physical-node", "pv_name": "private-pv-identity", "required_selector": map[string]string{"private-label": "private-label-value"}, "node_affinity": "private-affinity-value"}}})))
+	testkit.NoErr(t, testkit.Err(state.FailManagedOperationGuarded(op, &operationexecution.SchedulingError{OperationID: op.ID, Failure: model.SchedulingFailure{Outcome: "rejected", DecisionID: "decision-fixture"}, Cause: errors.New("容量条件不满足 (memory_request_budget_exceeded)")})))
 	for _, suffix := range []string{"", "/diagnosis", "/evidence?include_payload=true", "/timeline?include_payload=true", "/debug-bundle"} {
 		rec := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, key, nil, http.StatusOK)
 		body := rec.Body.String()

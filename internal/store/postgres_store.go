@@ -3576,6 +3576,11 @@ func (s *Store) pgFailOperationGuarded(expected model.Operation, cause error, wr
 	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusFailed
 	op.FailureCode = operationFailureCode(cause)
+	op.SchedulingFailure = nil
+	var scheduling *operationexecution.SchedulingError
+	if errors.As(cause, &scheduling) && scheduling.OperationID == op.ID && scheduling.Failure.DecisionID != "" {
+		op.SchedulingFailure = &scheduling.Failure
+	}
 	op.UpdatedAt = now
 	op.CompletedAt = &now
 	op.ErrorMessage = strings.TrimSpace(message)

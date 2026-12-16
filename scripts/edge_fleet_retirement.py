@@ -15,7 +15,7 @@ from scripts import retire_front_hostport as parking
 from scripts.edge_fleet import COMPONENT, bounded, eligibility, front, handoff, node_key, release_of, require
 from scripts.edge_fleet_ingress import owner
 
-ACTION = "retire_front"
+from scripts.edge_fleet_plan import RETIRE as ACTION
 
 
 def route_check(policy, v):

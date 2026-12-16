@@ -488,10 +488,7 @@ func (s *Service) validateAppStoragePlacement(ctx context.Context, client *kubeC
 	observation := newSchedulingObservation(app, "storage_validation")
 	observation.diagnostics["required_selector"] = scheduling.NodeSelector
 	defer func() {
-		s.recordSchedulingObservation(ctx, app, observation, err)
-		if err != nil && observation.decision.Outcome == "observation_failed" {
-			err = schedulingObservationError{cause: err}
-		}
+		err = s.recordSchedulingObservation(ctx, app, observation, err)
 	}()
 	live, found, err := client.getDeploymentObserved(ctx, runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppResourceName(app))
 	if err != nil {

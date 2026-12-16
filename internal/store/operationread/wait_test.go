@@ -40,3 +40,26 @@ func TestHistoricalFailureDoesNotInferRetryPolicyFromText(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulingLinkSurvivesOnlyFailedAttempt(t *testing.T) {
+	link := model.SchedulingFailure{DecisionID: "sched1", Outcome: "observation_failed"}
+	op := model.Operation{Status: model.OperationStatusFailed, FailureCode: model.OperationFailureCodeTransient, SchedulingFailure: &link}
+	for _, status := range []string{model.OperationStatusFailed, model.OperationStatusPending, model.OperationStatusRunning} {
+		op.Status = status
+		raw, err := MarshalControllerState(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := model.Operation{Status: status}
+		if err := readControllerState(&got, raw); err != nil {
+			t.Fatal(err)
+		}
+		if status == model.OperationStatusFailed {
+			if got.SchedulingFailure == nil || *got.SchedulingFailure != link || got.FailureCode != op.FailureCode {
+				t.Fatalf("lost failure or retry semantics %s", raw)
+			}
+		} else if got.SchedulingFailure != nil || got.FailureCode != "" {
+			t.Fatalf("reused prior failure %s", raw)
+		}
+	}
+}

@@ -194,3 +194,211 @@ func TestRetainedWorkerCountersAreBoundToTheSelection(t *testing.T) {
 		t.Fatalf("missing evidence was filled from a previous sample: %v %+v", err, out)
 	}
 }
+
+func TestFleetDrainProgressDoesNotGrantRetirement(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	deadline := start.Add(10 * time.Minute)
+	remaining, forced, done := uint64(6), uint64(0), false
+	healthy, sample := start, deadline.Add(-time.Second)
+	g := FleetDrain{Journal: "sha256:" + strings.Repeat("1", 64), Generation: 8, Since: start.Add(-time.Minute),
+		Start: &start, Deadline: &deadline, HealthyAt: &healthy, SampleAt: &sample, Remaining: &remaining, Forced: &forced, Completed: &done}
+	check := func(state, block string) {
+		t.Helper()
+		if err := g.bind(8); err != nil {
+			t.Fatal(err)
+		}
+		n := FleetNode{Reason: "worker_retained", Retained: &g}
+		n.describeProgress()
+		if g.State != state || n.FirstUnmet != block || n.Traffic != "unverified" || n.Reclamation != "retained" || n.Next != "wait_for_guardian_archive" {
+			t.Fatalf("expected %s / %s, got %+v %+v", state, block, g, n)
+		}
+	}
+	check("draining", "connection_drain")
+	sample = deadline
+	check("waiting_health_proof", "serving_health_proof")
+	healthy = deadline.Add(-30 * time.Second)
+	check("waiting_front", "connection_drain")
+	sample = deadline.Add(time.Nanosecond)
+	check("waiting_health_proof", "serving_health_proof")
+	healthy = deadline
+	forced = 1
+	check("closing_previous", "connection_drain")
+	remaining = 0
+	check("waiting_quiet_window", "connection_drain")
+	done = true
+	check("waiting_archive", "guardian_archive")
+	deadline = deadline.Add(time.Second)
+	if err := g.bind(8); err == nil {
+		t.Fatal("accepted deadline shifted from exact cutover")
+	}
+}
+
+func TestFleetVerifiedFeaturesDoNotEraseHandoff(t *testing.T) {
+	run := fleetBinding{"42", "3", strings.Repeat("a", 40)}
+	planned := fleetAttempt{fleetBinding: run, Action: "handoff_worker", Input: "sha256:" + strings.Repeat("b", 64)}
+	actual := planned
+	actual.Drain, actual.Journal = "retained", "sha256:"+strings.Repeat("c", 64)
+	actual.Phase, actual.ObservedAt = "verified", "2026-01-02T00:01:00Z"
+	n := FleetNode{Reason: "verified", Next: "observe"}
+	d := fleetDispatch{Attempt: &planned}
+	if err := n.bindAction(d, actual, "result", run); err != nil {
+		t.Fatal(err)
+	}
+	n.describeProgress()
+	if n.Phase != "verified" || n.FirstUnmet != "connection_drain" || n.Journal != actual.Journal || n.Drain != "retained" || n.Traffic != "unverified" || n.Handoff != nil {
+		t.Fatalf("reported action cannot invent a Guardian receipt %+v", n)
+	}
+	n.Retained = &FleetDrain{Journal: planned.Input}
+	if err := n.bindAction(d, actual, "result", run); err == nil {
+		t.Fatal("mixed two separate journals")
+	}
+}
+
+func TestFleetHistoryNeverBorrowsAnotherAttempt(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+    "run view 41 "*)
+        n=3
+        case "$*" in *"--attempt 1 "*) n=1;; *"--attempt 2 "*) n=2;; esac
+        echo '{"attempt":'"${OVERRIDE:-$n}"',"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","jobs":[]}'
+        ;;
+    *) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	repo := ActionsRepo("example/project")
+	q := RunQuery{Run: "41", History: true, FleetOnly: true}
+	reports, err := repo.Reports(t.Context(), q)
+	if err != nil || len(reports) != 3 {
+		t.Fatalf("history %v %v", reports, err)
+	}
+	for i, r := range reports {
+		if r.Attempt != i+1 || r.Fleet != nil || len(r.Gaps) == 0 {
+			t.Fatalf("lost gap %+v", r)
+		}
+	}
+	q.Attempt, q.History = 1, false
+	t.Setenv("OVERRIDE", "3")
+	if _, err := repo.Reports(t.Context(), q); err == nil {
+		t.Fatal("wrong attempt was accepted")
+	}
+}
+
+func TestFleetFrontDrainReportsTheDeadlineWithoutGrantingEviction(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	pin := "sha256:" + strings.Repeat("d", 64)
+	commit := strings.Repeat("a", 40)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	row := map[string]any{
+		"node": "edge-one", "nodeUID": "node-uid-one", "group": "edge-group",
+		"reason": "front_draining", "next": "wait_for_front_idle",
+		"changedAt": start.Format(time.RFC3339Nano), "observedAt": start.Add(5 * time.Minute).Format(time.RFC3339Nano),
+		"frontDrain": map[string]any{
+			"pin": pin, "start": start.Format(time.RFC3339Nano),
+			"deadline":        start.Add(10 * time.Minute).Format(time.RFC3339Nano),
+			"sessionsAtStart": uint64(3), "scope": map[string]any{"podUID": "old-front"},
+		},
+	}
+	dir := t.TempDir()
+	run := fleetBinding{"42", "1", commit}
+	read := func() (*FleetReport, error) {
+		return readFleet(dir, run, time.Time{}, time.Time{})
+	}
+	write := func() {
+		t.Helper()
+		writeFleetSample(t, dir, "observations", map[string]any{
+			"schema": "fugue.edge-fleet-status/v1", "generation": int64(8),
+			"engineDigest": digest, "policyDigest": digest, "commit": commit,
+			"nodes": map[string]any{"node-uid-one": row}, "attempts": map[string]any{},
+		})
+	}
+	write()
+	report, err := read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := report.Nodes[0]
+	if n.FrontDrain == nil || n.FrontDrain.State != "draining" || n.FrontDrain.SessionsAtStart != 3 ||
+		n.FirstUnmet != "previous_front_connections" || !strings.Contains(n.ContinueWhen, "wait until the isolated Front deadline") {
+		t.Fatalf("lost the historical Front drain or overstated its result: %+v", n)
+	}
+
+	row["observedAt"] = start.Add(10 * time.Minute).Format(time.RFC3339Nano)
+	write()
+	report, err = read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n = report.Nodes[0]
+	if n.FrontDrain.State != "deadline_elapsed_revalidation_required" ||
+		!strings.Contains(n.ContinueWhen, "UID/resourceVersion") || n.Reclamation != "unverified" || n.Traffic != "unverified" {
+		t.Fatalf("expiry became an eviction or traffic receipt: %+v", n)
+	}
+
+	delete(row, "observedAt")
+	write()
+	report, err = read()
+	if err != nil || report.Nodes[0].FrontDrain.State != "unknown" {
+		t.Fatalf("missing observation must not imply permission to evict: %v %+v", err, report)
+	}
+	row["frontDrain"].(map[string]any)["deadline"] = start.Add(9 * time.Minute).Format(time.RFC3339Nano)
+	write()
+	if _, err = read(); err == nil {
+		t.Fatal("accepted a deadline that disagrees with the versioned contract")
+	}
+}
+
+func TestFleetContinuationRequiresAnExactFirstReceipt(t *testing.T) {
+	dir := t.TempDir()
+	next := filepath.Join(dir, "continuation")
+	if err := os.Mkdir(next, 0700); err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.Repeat("a", 40)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	key := fleetKey{"node", "uid", "group"}
+	binding := fleetBinding{"7", "2", commit}
+	at := "2026-01-02T03:04:05Z"
+	row := fleetRow{Node: key.Node, NodeUID: key.NodeUID, Group: key.Group, Reason: "worker_ready", Next: "handoff_worker", ChangedAt: at}
+	first := fleetAttempt{fleetBinding: binding, Action: "grant_listener_egress", Input: digest, Phase: "verified", ObservedAt: at}
+	state := fleetState{Schema: "fugue.edge-fleet-status/v1", Commit: commit, Generation: 2, EngineDigest: digest,
+		PolicyDigest: digest, Nodes: map[string]fleetRow{key.NodeUID: row}, Attempts: map[string]fleetAttempt{key.NodeUID: first}}
+	writeFleetSample(t, dir, "result", state)
+	writeFleetSample(t, dir, "dispatch", fleetDispatch{Key: key, StateUID: "fleet", Attempt: &first})
+	previous := map[string]any{"key": key, "action": first.Action, "input": first.Input, "observedAt": at}
+	second := fleetAttempt{fleetBinding: binding, Action: "handoff_worker", Input: "sha256:" + strings.Repeat("c", 64)}
+	dispatch := map[string]any{"key": key, "previous": previous, "stateUID": "fleet", "attempt": second}
+	read := func() (*FleetReport, error) {
+		writeFleetSample(t, next, "observations", state)
+		writeFleetSample(t, next, "dispatch", dispatch)
+		return readFleet(dir, binding, time.Time{}, time.Time{})
+	}
+	report, err := read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := report.Nodes[0]
+	if n.Previous == nil || n.Previous.Input != first.Input || n.Phase != "planned" || n.FirstUnmet != "action_receipt" {
+		t.Fatalf("second plan inherited an unverified outcome: %+v", n)
+	}
+	for key, value := range previous {
+		previous[key] = "wrong"
+		if _, err := read(); err == nil {
+			t.Errorf("accepted mismatched predecessor %s", key)
+		}
+		previous[key] = value
+	}
+	dispatch["stateUID"] = "replacement"
+	if _, err := read(); err == nil {
+		t.Error("accepted replaced Fleet state")
+	}
+	dispatch["stateUID"] = "fleet"
+	state.PolicyDigest = "sha256:" + strings.Repeat("f", 64)
+	if _, err := read(); err == nil {
+		t.Error("accepted changed policy with the same generation")
+	}
+}

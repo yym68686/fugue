@@ -2,7 +2,7 @@ package operationview
 
 import (
 	"encoding/json"
-	"strings"
+	"reflect"
 
 	"fugue/internal/model"
 )
@@ -42,9 +42,18 @@ func latestSchedulingDecision(items []model.OperationEvidence) (*model.Schedulin
 			continue
 		}
 		part := decode(e)
-		if part.ID == p.ID && part.Parts == p.Parts && part.Part > 0 && part.Part <= part.Parts && part.Decision != nil && part.Decision.ObservedAt.Equal(p.Decision.ObservedAt) && part.Decision.Stage == p.Decision.Stage && part.Decision.Outcome == p.Decision.Outcome {
-			parts[part.Part] = part
+		if part.ID != p.ID {
+			continue
 		}
+		if part.Parts != p.Parts || part.Part < 1 || part.Part > p.Parts || part.Decision == nil {
+			return nil, latest.ID, false
+		}
+		a, b := *part.Decision, *p.Decision
+		a.Nodes, b.Nodes = nil, nil
+		if _, duplicate := parts[part.Part]; duplicate || !reflect.DeepEqual(a, b) {
+			return nil, latest.ID, false
+		}
+		parts[part.Part] = part
 	}
 	out := *p.Decision
 	out.Nodes = nil
@@ -60,14 +69,27 @@ func latestSchedulingDecision(items []model.OperationEvidence) (*model.Schedulin
 }
 
 func attachSchedulingDecisionDiagnosis(op model.Operation, evidence []model.OperationEvidence, diagnosis *model.OperationDiagnosis) bool {
-	decision, evidenceID, complete := latestSchedulingDecision(evidence)
+	// Historical operations have no link. Show their observation as
+	// context, never infer the cause of a failed operation from its text.
+	items := make([]model.OperationEvidence, 0, len(evidence))
+	for _, e := range evidence {
+		if e.Type != model.OperationEvidenceTypeSchedulingDecision || e.OperationID != op.ID ||
+			e.AppID != op.AppID || e.TenantID != op.TenantID {
+			continue
+		}
+		if op.SchedulingFailure != nil {
+			if e.Source != model.OperationEvidenceSourceController || e.ID == "" ||
+				e.Payload["scheduling_decision_id"] != op.SchedulingFailure.DecisionID {
+				continue
+			}
+		}
+		items = append(items, e)
+	}
+	decision, evidenceID, complete := latestSchedulingDecision(items)
 	diagnosis.SchedulingDecision = decision
-	message := strings.TrimSpace(op.ErrorMessage)
-	isSchedulingFailure := op.Status == model.OperationStatusFailed && (strings.Contains(message, "storage placement rejected") ||
-		strings.Contains(message, "new storage placement blocked:") || strings.Contains(message, "storage placement has no eligible node") || strings.Contains(message, "no eligible storage attachment node") ||
-		strings.Contains(message, "zero-downtime rollout blocked: no ") ||
-		strings.Contains(message, "scheduling observation failed:"))
-	if !isSchedulingFailure {
+	failure := op.SchedulingFailure
+	if op.Status != model.OperationStatusFailed || failure == nil || failure.DecisionID == "" ||
+		(failure.Outcome != "rejected" && failure.Outcome != "observation_failed") {
 		return false
 	}
 	diagnosis.Category = "scheduling-rejected"
@@ -77,7 +99,7 @@ func attachSchedulingDecisionDiagnosis(op model.Operation, evidence []model.Oper
 	diagnosis.MissingEvidence = []string{"scheduling_decision"}
 	diagnosis.Hint = "Inspect this operation's scheduling evidence. Preserve existing volumes; do not rebuild or blindly retry without a confirmed placement-state change."
 	diagnosis.RecommendedNextActions = []string{"inspect per-candidate resource requests, policy budgets, runtime constraints and storage affinity in operation evidence"}
-	if strings.Contains(message, "scheduling observation failed:") {
+	if failure.Outcome == "observation_failed" {
 		diagnosis.Category = "scheduling-observation-failed"
 	}
 	if decision == nil {
@@ -87,7 +109,8 @@ func attachSchedulingDecisionDiagnosis(op model.Operation, evidence []model.Oper
 	if !complete {
 		diagnosis.MissingEvidence = appendUniqueStrings(diagnosis.MissingEvidence, "scheduling_decision_parts")
 	}
-	if decision.Outcome != "rejected" || !complete || !strings.Contains(message, decision.Summary()) {
+	if !complete || failure.Outcome != "rejected" || decision.Outcome != failure.Outcome ||
+		op.StartedAt == nil || op.CompletedAt == nil || decision.ObservedAt.Before(*op.StartedAt) || decision.ObservedAt.After(*op.CompletedAt) {
 		if len(diagnosis.MissingEvidence) == 0 {
 			diagnosis.MissingEvidence = []string{"matching_scheduling_failure_decision"}
 		}

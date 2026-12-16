@@ -309,40 +309,11 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 		return nil
 	}
 	c.recordWrite(ctx, "apply_attempted", obj)
-	if err := c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out); err == nil {
-		return nil
-	} else if shouldRetryDeploymentAfterStaleAppFilesVolumeMounts(obj, err) {
-		if deploymentRequiresZeroDowntimeForApply(ctx, obj) {
-			return fmt.Errorf("refusing destructive deployment volume repair because zero downtime is required: %w", err)
-		}
-		name, namespace := objectNameAndNamespace(c.namespace, obj)
-		if cleanupErr := c.removeDeploymentVolumeReferencesByName(ctx, namespace, name, runtime.AppFilesVolumeName); cleanupErr != nil {
-			return fmt.Errorf("remove stale app file volume references after deployment apply failure: %w (original apply error: %v)", cleanupErr, err)
-		}
-		if retryErr := c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out); retryErr != nil {
-			return fmt.Errorf("%w (after removing stale app file volume references)", retryErr)
-		}
-		return nil
-	} else if !shouldRecreateDeploymentAfterImmutableSelector(obj, err) {
+	err = c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out)
+	if err == nil || !isDeploymentObject(obj) {
 		return err
-	} else {
-		if preserved, preserveErr := c.preserveMovedProjectDeploymentSelector(ctx, apiPath, obj); preserveErr != nil {
-			return fmt.Errorf("read live deployment after immutable selector apply failure: %w (original apply error: %v)", preserveErr, err)
-		} else if preserved {
-			return c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out)
-		}
-		if deploymentRequiresZeroDowntimeForApply(ctx, obj) {
-			return fmt.Errorf("refusing deployment delete/recreate after immutable selector failure because zero downtime is required: %w", err)
-		}
-		name, namespace := objectNameAndNamespace(c.namespace, obj)
-		if err := c.deleteDeployment(ctx, namespace, name); err != nil {
-			return fmt.Errorf("delete deployment %s/%s after immutable selector apply failure: %w", namespace, name, err)
-		}
-		if err := c.waitForDeploymentDeleted(ctx, namespace, name); err != nil {
-			return fmt.Errorf("wait for deployment %s/%s deletion after immutable selector apply failure: %w", namespace, name, err)
-		}
-		return c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out)
 	}
+	return c.repairDeployment(ctx, apiPath, obj, out, err)
 }
 
 func (c *kubeClient) shouldSkipApply(ctx context.Context, apiPath string, obj map[string]any) (string, bool, error) {
@@ -771,17 +742,20 @@ func kubernetesApplyRetryDelay(attempt int) time.Duration {
 	return time.Duration(attempt) * kubernetesApplyBaseDelay
 }
 
-func (c *kubeClient) waitForDeploymentDeleted(ctx context.Context, namespace, name string) error {
+func (c *kubeClient) waitForDeploymentDeleted(ctx context.Context, namespace, name, uid string) error {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
-		_, found, err := c.getDeployment(ctx, namespace, name)
+		current, found, err := c.getDeployment(ctx, namespace, name)
 		if err != nil {
 			return err
 		}
 		if !found {
 			return nil
+		}
+		if current.Metadata.UID != uid {
+			return errKubeConflict
 		}
 		select {
 		case <-ctx.Done():
@@ -991,12 +965,22 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 	}}
 	c.recordWrite(ctx, "replace_spec_attempted", obj)
 	_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
-	if err != nil && shouldRecreateDeploymentAfterImmutableSelector(obj, err) {
-		if preserved, preserveErr := c.preserveMovedProjectDeploymentSelector(ctx, apiPath, obj); preserveErr != nil {
-			return fmt.Errorf("read live deployment after immutable selector replace failure: %w (original replace error: %v)", preserveErr, err)
-		} else if preserved {
-			ops[0]["value"] = obj["spec"]
-			_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
+	if err != nil && isDeploymentObject(obj) {
+		name, _ := objectNameAndNamespace(c.namespace, obj)
+		if selectorRejected(deploymentCauses(err, apiPath, name)) {
+			current, _, readErr := c.getRawObject(ctx, apiPath)
+			if readErr != nil {
+				return readErr
+			}
+			if ownedDeployment(current, obj, c.namespace) && preserveMovedProjectDeploymentSelectorFromLive(current, obj) {
+				ops[0]["value"] = obj["spec"]
+				meta := objectMapField(current, "metadata")
+				tests := []map[string]any{
+					{"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+					{"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
+				}
+				_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", append(tests, ops...), nil)
+			}
 		}
 	}
 	return err
@@ -1869,57 +1853,9 @@ func isKubernetesResourceNotFound(err error) bool {
 	return kubestatus.Code(err) == http.StatusNotFound
 }
 
-func shouldRecreateDeploymentAfterImmutableSelector(obj map[string]any, err error) bool {
-	if err == nil {
-		return false
-	}
-	apiVersion, _ := obj["apiVersion"].(string)
-	kind, _ := obj["kind"].(string)
-	if apiVersion != "apps/v1" || kind != "Deployment" {
-		return false
-	}
-	message := kubestatus.InvalidMessage(err)
-	return strings.Contains(message, "spec.selector") && strings.Contains(message, "immutable")
-}
-
 func deploymentRequiresZeroDowntime(obj map[string]any) bool {
 	annotations := objectStringMapValue(nestedObjectValue(obj, "metadata", "annotations"))
 	return strings.EqualFold(strings.TrimSpace(annotations[runtime.FugueAnnotationZeroDowntimeRequired]), "true")
-}
-
-func shouldRetryDeploymentAfterStaleAppFilesVolumeMounts(obj map[string]any, err error) bool {
-	if err == nil {
-		return false
-	}
-	apiVersion, _ := obj["apiVersion"].(string)
-	kind, _ := obj["kind"].(string)
-	if apiVersion != "apps/v1" || kind != "Deployment" {
-		return false
-	}
-	if podSpecVolumeNamed(obj, runtime.AppFilesVolumeName) {
-		return false
-	}
-	message := kubestatus.InvalidMessage(err)
-	return strings.Contains(message, "volumemounts") &&
-		strings.Contains(message, "not found") &&
-		strings.Contains(message, strings.ToLower(runtime.AppFilesVolumeName))
-}
-
-func (c *kubeClient) removeDeploymentVolumeReferencesByName(ctx context.Context, namespace, name, volumeName string) error {
-	var deployment map[string]any
-	apiPath := deploymentAPIPath(c.effectiveNamespace(namespace), name)
-	status, err := c.doJSON(ctx, http.MethodGet, apiPath, nil, &deployment)
-	if err != nil {
-		if status == http.StatusNotFound {
-			return nil
-		}
-		return err
-	}
-	ops := deploymentVolumeReferenceRemoveOps(deployment, volumeName)
-	if len(ops) == 0 {
-		return nil
-	}
-	return c.patchDeploymentJSONPatch(ctx, namespace, name, ops)
 }
 
 func deploymentVolumeReferenceRemoveOps(deployment map[string]any, volumeName string) []map[string]string {

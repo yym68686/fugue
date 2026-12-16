@@ -3098,6 +3098,7 @@ type Operation struct {
 	ManifestPath             string                             `json:"manifest_path,omitempty"`
 	AssignedRuntimeID        string                             `json:"assigned_runtime_id,omitempty"`
 	ErrorMessage             string                             `json:"error_message,omitempty"`
+	SchedulingFailure        *SchedulingFailure                 `json:"-"`
 	FailureCode              string                             `json:"-"`
 	ControllerTimingSegments []OperationControllerTimingSegment `json:"controller_timing_segments,omitempty"`
 	CreatedAt                time.Time                          `json:"created_at"`

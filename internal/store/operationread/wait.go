@@ -14,7 +14,8 @@ import (
 type controllerState struct {
 	Status string `json:"status"`
 	model.OperationWait
-	FailureCode string `json:"failure_code,omitempty"`
+	SchedulingFailure *model.SchedulingFailure `json:"scheduling_failure,omitempty"`
+	FailureCode       string                   `json:"failure_code,omitempty"`
 }
 
 func MarshalControllerState(op model.Operation) ([]byte, error) {
@@ -24,6 +25,7 @@ func MarshalControllerState(op model.Operation) ([]byte, error) {
 		state.OperationWait = op.OperationWait
 	case model.OperationStatusFailed:
 		state.FailureCode = op.FailureCode
+		state.SchedulingFailure = op.SchedulingFailure
 	}
 	return json.Marshal(state)
 }
@@ -48,6 +50,7 @@ func readControllerState(op *model.Operation, raw []byte) error {
 	}
 	if op.Status == model.OperationStatusFailed {
 		op.FailureCode = saved.FailureCode
+		op.SchedulingFailure = saved.SchedulingFailure
 	} else {
 		op.OperationWait = saved.OperationWait
 	}

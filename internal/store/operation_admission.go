@@ -432,6 +432,7 @@ func (s *Store) insertQueuedOperationTx(ctx context.Context, tx *sql.Tx, app mod
 	op.ID = model.NewID("op")
 	op.OperationWait = model.OperationWait{}
 	op.FailureCode = ""
+	op.SchedulingFailure = nil
 	op.Status = model.OperationStatusPending
 	op.ExecutionMode = model.ExecutionModeManaged
 	op.ResultMessage = defaultInFlightOperationMessage(op)

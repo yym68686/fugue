@@ -93,11 +93,19 @@ def verified_run(read, repository, revision, name):
                 or run["head_branch"] != "main" or run["event"] != "push" or run["head_sha"] != revision
                 or run["status"] != "completed" or run["conclusion"] != "success"):
             continue
-        jobs = read(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
-        for job in jobs["jobs"]:
-            if (job["name"] == "postgres_regressions" and job["head_sha"] == revision and job["conclusion"] == "success"
-                    and any(step["name"] == name and step["conclusion"] == "success" for step in job["steps"])):
-                return run["id"]
+        path = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
+        # A workflow has more than 100 jobs. The target may be on a later page.
+        for page in range(1, 6):
+            batch = read(path if page == 1 else f"{path}&page={page}")
+            for job in batch["jobs"]:
+                if job["name"] != "postgres_regressions":
+                    continue
+                if (job["head_sha"] == revision and job["conclusion"] == "success"
+                        and any(step["name"] == name and step["conclusion"] == "success" for step in job["steps"])):
+                    return run["id"]
+                return None
+            if len(batch["jobs"]) < 100 or batch.get("total_count", 501) <= page * 100:
+                break
     return None
 
 
@@ -132,6 +140,7 @@ def postgres_input(path):
         "go.mod", "go.sum", ".github/workflows/ci.yml", "scripts/test_postgres_store.sh",
         "scripts/select_postgres_regressions.py", "scripts/rehearse_postgres_cold_direct.sh",
         "scripts/prepush.py", "scripts/prepush_shadow.py", "scripts/test_select_postgres_regressions.py",
+        "scripts/script_tests.py", "scripts/production_synthetic_ci_build.sh", "scripts/check_release_plan.sh",
         "scripts/test_provision_guardian_route_recovery_preview.py", "scripts/test_passive_asn_comparison_access.py",
         "scripts/test_provision_automation_shadow_worker.py", "scripts/provision_automation_shadow_worker.py",
         "scripts/provision_guardian_route_recovery_preview.py", "scripts/passive_asn_comparison_access.py",
@@ -143,12 +152,16 @@ def main(base, suites=()):
         if suites and os.environ.get("GITHUB_REF_TYPE") == "branch":
             from scripts.select_production_maintenance import changed_paths
             changes = changed_paths(base, os.environ["GITHUB_SHA"])
-            if not any(postgres_input(path) for path in changes):
+            if changes and not any(postgres_input(path) for path in changes):
                 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as result:
                     print("unaffected=true", file=result)
                 return
             selected = scoped_suites(changes, suites)
             print(f"PostgreSQL package batch: full={len(suites)}, affected={len(selected)}")
+            if not selected and "./internal/operationqueue/integration" in suites:
+                # Both complete graphs found no consumer. Keep an independent
+                # transaction and claim smoke test alongside the rehearsals.
+                selected = ["./internal/operationqueue/integration"]
             if selected and len(selected) < len(suites):
                 # A narrower run never publishes the full step name eligible for tag reuse.
                 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as result:

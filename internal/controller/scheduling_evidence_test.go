@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
@@ -151,10 +152,16 @@ func TestSurgeDecisionUsesRenderedDemandWithoutSubtractingServingPod(t *testing.
 	serving.Status.Phase = "Running"
 	f.pods = []kubePod{serving}
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
-	message, err := svc.observeZeroDowntimeCapacity(ctx, app, f.client, deployment)
-	testkit.Requiref(t, !(err != nil || !strings.Contains(message, "memory_request_budget_exceeded")), "missing surge rejection: %q %v", message, err)
+	err := svc.observeZeroDowntimeCapacity(ctx, app, f.client, deployment)
+	var cause *operationexecution.SchedulingError
+	if !errors.As(err, &cause) || cause.Failure.Outcome != "rejected" || cause.OperationID != op.ID {
+		t.Fatalf("unbound surge rejection %v", err)
+	}
 	items, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
 	testkit.Requiref(t, len(items) == 1, "missing surge evidence: %+v", items)
+	if items[0].Payload["scheduling_decision_id"] != cause.Failure.DecisionID {
+		t.Fatal("surge failure did not reference the persisted observation")
+	}
 	b, _ := json.Marshal(items[0].Payload)
 	var p struct {
 		Decision model.SchedulingDecision `json:"scheduling_decision"`

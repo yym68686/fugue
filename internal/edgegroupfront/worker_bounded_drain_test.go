@@ -150,3 +150,19 @@ func TestNaturalDrainRequiresPinnedProjection(t *testing.T) {
 	cfg.WorkerDrainMode = "invalid"
 	testkit.WantErr(t, cfg.validateWorkerDrain(), "unknown mode must not enable force-close")
 }
+
+func TestFleetV1WireContract(t *testing.T) {
+	raw, err := os.ReadFile("../releasequery/edge_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct{ DrainSeconds, FrontDrainSeconds, WitnessSeconds int }
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(wire.DrainSeconds)*time.Second != WorkerDrainLimit ||
+		time.Duration(wire.WitnessSeconds)*time.Second != workerDrainMaxWitnessAge ||
+		wire.FrontDrainSeconds != 10*60 {
+		t.Fatalf("runtime no longer implements the archived v1 contract %+v", wire)
+	}
+}

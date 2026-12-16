@@ -1,8 +1,10 @@
 package edge
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +249,19 @@ func TestExternalHTTP3DecisionLabelsAndProofExpiry(t *testing.T) {
 	s.advertiseHTTP3Proof(rec.Header(), now, now)
 	if rec.Header().Get("Alt-Svc") != "" || s.discovery.proofs[routeExpired].total.Load() != 1 {
 		t.Fatal("an expired route proof must not advertise a healthy listener")
+	}
+}
+
+func TestFleetV1WireContract(t *testing.T) {
+	raw, err := os.ReadFile("../releasequery/edge_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct{ Announcement string }
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Announcement != externalHTTP3Announcement {
+		t.Fatalf("runtime no longer implements the archived v1 contract %+v", wire)
 	}
 }

@@ -72,6 +72,27 @@ def require_verified(result, journal, state, witnessed):
             raise ValueError("Guardian receipt did not retain both exact connection identities")
 
 
+def current_grant(grant, journal, state, front_uid, *, started=None, previous=None):
+    """A delayed projection for an older generation cannot prove this cutover."""
+    if grant is None:
+        return None
+    serving = grant.get("serving")
+    if (previous is None and grant.get("schema") == "edge-worker-bounded-drain/v1"
+            and grant.get("node") == journal["recipient"]["node"] and isinstance(serving, dict)
+            and type(serving.get("generation")) is int and 0 < serving["generation"] < state["generation"]):
+        return None
+    start = front.timestamp(grant["start"])
+    healthy = front.timestamp(grant["healthy_at"])
+    if (set(grant) != {"schema", "front_uid", "node", "previous", "serving", "start", "deadline", "healthy_at"}
+            or grant["schema"] != "edge-worker-bounded-drain/v1" or grant["front_uid"] != front_uid
+            or grant["node"] != journal["recipient"]["node"] or grant["previous"] != journal["expected"]
+            or serving != state or started is not None and start != started
+            or front.timestamp(grant["deadline"]) != start + DRAIN_WINDOW or healthy < start
+            or previous is not None and healthy < front.timestamp(previous["healthy_at"])):
+        raise ValueError("Guardian drain grant did not bind the immutable cutover and both Worker releases")
+    return grant
+
+
 def verify_drain(adapter, journal, result, state, old, check_old, check_new, now, pause, record):
     """Keep the same real connection until the exact Front reports forcing it."""
     started = front.timestamp(result["drain_start"])
@@ -94,26 +115,8 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
                     raise ValueError("the witnessed old connection was lost without a verified near-deadline drain")
         check_new()
         grant = adapter.drain_grant()
-        # The per-node ConfigMap retains the preceding cutover's grant until
-        # Guardian projects the new witness. It proves nothing about this
-        # cutover. Once this generation is observed, any regression is an
-        # error, as is a mismatched grant at the same or a newer generation.
-        if grant is not None and observed_grant is None:
-            serving = grant.get("serving")
-            if (grant.get("schema") == "edge-worker-bounded-drain/v1"
-                    and grant.get("node") == journal["recipient"]["node"]
-                    and isinstance(serving, dict) and type(serving.get("generation")) is int
-                    and 0 < serving["generation"] < state["generation"]):
-                grant = None
+        grant = current_grant(grant, journal, state, old["front_uid"], started=started, previous=observed_grant)
         if grant is not None:
-            healthy = front.timestamp(grant["healthy_at"])
-            if (set(grant) != {"schema", "front_uid", "node", "previous", "serving", "start", "deadline", "healthy_at"}
-                    or grant["schema"] != "edge-worker-bounded-drain/v1" or grant["front_uid"] != old["front_uid"]
-                    or grant["node"] != journal["recipient"]["node"] or grant["previous"] != journal["expected"]
-                    or grant["serving"] != state or front.timestamp(grant["start"]) != started
-                    or front.timestamp(grant["deadline"]) != deadline or healthy < started
-                    or observed_grant is not None and healthy < front.timestamp(observed_grant["healthy_at"])):
-                raise ValueError("Guardian drain grant did not bind the immutable cutover and both Worker releases")
             observed_grant = grant
             metrics = adapter.drain_metrics()
             if metrics.get("capability") != 1:

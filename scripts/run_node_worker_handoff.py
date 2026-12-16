@@ -376,6 +376,23 @@ class GuardianCommandError(ValueError):
     """The exec channel returned no successful Guardian reply."""
 
 
+def drain_projection(obj, namespace, recipient):
+    name = front.node_worker_drain_name(recipient["group"], recipient["node"])
+    if obj is None:
+        return None
+    meta = obj["metadata"]
+    labels = meta.get("labels", {})
+    require(meta["name"] == name and meta["namespace"] == namespace and meta.get("uid")
+            and meta.get("resourceVersion") and not meta.get("deletionTimestamp")
+            and labels.get("app.kubernetes.io/managed-by") == "fugue-release-guardian"
+            and labels.get("fugue.pro/authority-store") == "true"
+            and labels.get("fugue.pro/authority-kind") == "node-worker-drain"
+            and labels.get("fugue.pro/group") == recipient["group"]
+            and meta.get("annotations", {}).get("fugue.io/edge-node") == recipient["node"]
+            and not obj.get("binaryData") and set(obj.get("data", {})) == {"grant.json"},
+            "unexpected Guardian Worker drain projection metadata")
+    return json.loads(obj["data"]["grant.json"])
+
 def read_drain_metrics(selected):
     client = http.client.HTTPConnection(selected["status"]["podIP"], 7831, timeout=5)
     try:
@@ -801,20 +818,7 @@ class ClaimedHandoff:
         recipient = self.journal["recipient"]
         name = front.node_worker_drain_name(recipient["group"], recipient["node"])
         obj = self.cluster.get_config(name)
-        if obj is None:
-            return None
-        meta = obj["metadata"]
-        labels = meta.get("labels", {})
-        require(meta["name"] == name and meta["namespace"] == self.cluster.ns and meta.get("uid")
-                and meta.get("resourceVersion") and not meta.get("deletionTimestamp")
-                and labels.get("app.kubernetes.io/managed-by") == "fugue-release-guardian"
-                and labels.get("fugue.pro/authority-store") == "true"
-                and labels.get("fugue.pro/authority-kind") == "node-worker-drain"
-                and labels.get("fugue.pro/group") == recipient["group"]
-                and meta.get("annotations", {}).get("fugue.io/edge-node") == recipient["node"]
-                and not obj.get("binaryData") and set(obj.get("data", {})) == {"grant.json"},
-                "unexpected Guardian Worker drain projection metadata")
-        return json.loads(obj["data"]["grant.json"])
+        return drain_projection(obj, self.cluster.ns, recipient)
 
     def drain_metrics(self):
         return read_drain_metrics(self.selected)

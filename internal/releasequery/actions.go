@@ -56,36 +56,48 @@ func boundedOutput(cmd *exec.Cmd) ([]byte, error) {
 // ExplainRun reads only artifacts for the selected run attempt. No cluster
 // context, release writer, or current serving state participates in this query.
 func (repo ActionsRepo) ExplainRun(parent context.Context, key, id string) (Explanation, error) {
-	if strings.TrimSpace(string(repo)) == "" {
-		return Explanation{}, errors.New("--repo must name the GitHub release repository")
-	}
-	return repo.explainRun(parent, key, id)
+	return repo.ExplainAttempt(parent, key, id, 0)
 }
 
 // ExplainCheckoutRun resolves the repository from the release tool's Git checkout.
 func ExplainCheckoutRun(ctx context.Context, key, id string) (Explanation, error) {
-	return ActionsRepo("").explainRun(ctx, key, id)
+	return ActionsRepo("").explainRun(ctx, key, id, 0)
 }
 
-func (repo ActionsRepo) explainRun(parent context.Context, key, id string) (Explanation, error) {
+// ExplainAttempt pins both job metadata and receipts. Zero means the latest attempt.
+func (repo ActionsRepo) ExplainAttempt(parent context.Context, key, id string, attempt int) (Explanation, error) {
+	if strings.TrimSpace(string(repo)) == "" {
+		return Explanation{}, errors.New("--repo must name the GitHub release repository")
+	}
+	return repo.explainRun(parent, key, id, attempt)
+}
+
+func (repo ActionsRepo) explainRun(parent context.Context, key, id string, attempt int) (Explanation, error) {
 	if !componentName.MatchString(key) {
 		return Explanation{}, errors.New("invalid component identity")
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
-	run, err := repo.resolve(ctx, id)
+	run, err := repo.resolve(ctx, id, attempt)
 	if err != nil {
 		return Explanation{}, err
 	}
 	return repo.readComponent(ctx, key, id, run)
 }
 
-func (repo ActionsRepo) resolve(ctx context.Context, id string) (actionsRun, error) {
+func (repo ActionsRepo) resolve(ctx context.Context, id string, attempt int) (actionsRun, error) {
 	var run actionsRun
 	if n, err := strconv.ParseUint(id, 10, 64); err != nil || n == 0 || strconv.FormatUint(n, 10) != id {
 		return run, errors.New("expected numeric Actions run ID")
 	}
-	metadata, err := boundedOutput(repo.command(ctx, "view", id, "--json", "headSha,attempt,status,conclusion,jobs"))
+	if attempt < 0 {
+		return run, errors.New("invalid Actions attempt")
+	}
+	args := []string{"view", id, "--json", "headSha,attempt,status,conclusion,jobs"}
+	if attempt > 0 {
+		args = append(args, "--attempt", strconv.Itoa(attempt))
+	}
+	metadata, err := boundedOutput(repo.command(ctx, args...))
 	if errors.Is(err, exec.ErrNotFound) {
 		return run, errors.New("GitHub CLI (gh) is required to read Actions release evidence")
 	}
@@ -94,6 +106,9 @@ func (repo ActionsRepo) resolve(ctx context.Context, id string) (actionsRun, err
 	}
 	if err != nil || json.Unmarshal(metadata, &run) != nil || !revisionSHA.MatchString(run.HeadSHA) || run.Attempt <= 0 {
 		return run, fmt.Errorf("cannot resolve Actions run %s and attempt, check gh access in the release repository", id)
+	}
+	if attempt > 0 && run.Attempt != attempt {
+		return actionsRun{}, fmt.Errorf("requested attempt %d, received %d", attempt, run.Attempt)
 	}
 	return run, nil
 }

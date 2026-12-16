@@ -42,6 +42,13 @@ class PostgresRegressionsTest(unittest.TestCase):
                 with self.subTest(field=field, value=value), patch.dict(record, {field: value}):
                     self.assertIsNone(self.verified())
 
+    def test_large_workflow_finds_the_exact_successful_job_on_the_next_page(self):
+        pages = Mock(side_effect=[{"workflow_runs": [self.workflow]},
+                                  {"jobs": [{"name": "other"}] * 100, "total_count": 101},
+                                  {"jobs": [self.job]}])
+        self.assertEqual(verified_run(pages, self.repo, self.sha, self.name), 20)
+        self.assertTrue(pages.call_args.args[0].endswith("/attempts/2/jobs?per_page=100&page=2"))
+
     def test_every_input_matters(self):
         for index in range(len(self.inputs)):
             inputs = self.inputs.copy()
@@ -82,6 +89,24 @@ class PostgresScopeTests(unittest.TestCase):
             receipt = output.read().decode()
             self.assertIn("suites=./internal/api", receipt)
             self.assertNotIn("Run store-backed regressions", receipt)
+
+    def test_no_graph_consumer_still_runs_transaction_checks_and_uncertain_scope_runs_full(self):
+        suites = ["./internal/store", "./internal/operationqueue/integration"]
+        for changes, selected, full_required in [
+            ({"internal/worker/a_test.go": "M"}, [], False),
+            ({"internal/model/m.go": "M"}, suites, True),
+            ({}, suites, True),
+        ]:
+            with self.subTest(changes=changes), tempfile.NamedTemporaryFile() as out:
+                env = dict(GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=out.name, GITHUB_SHA="a"*40)
+                with (patch.dict(os.environ, env),
+                      patch("scripts.select_production_maintenance.changed_paths", return_value=changes),
+                      patch("scripts.select_postgres_regressions.scoped_suites", return_value=selected),
+                      patch("scripts.select_postgres_regressions.select") as full):
+                    main("b"*40, suites)
+                self.assertEqual(full.called, full_required)
+                if not full_required:
+                    self.assertIn("suites=./internal/operationqueue/integration", out.read().decode())
 
     def test_unknown_and_shared_inputs_keep_the_full_batch(self):
         from scripts.select_postgres_regressions import local_edits, postgres_input

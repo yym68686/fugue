@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -31,28 +32,22 @@ func (s *Service) preflightManagedAppZeroDowntimeRolloutCapacity(ctx context.Con
 	if !found {
 		return nil
 	}
-	message, err := s.observeZeroDowntimeCapacity(ctx, app, client, deployment)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(message) != "" {
-		return fmt.Errorf("%s", message)
-	}
-	return nil
+	return s.observeZeroDowntimeCapacity(ctx, app, client, deployment)
 }
 
-func (s *Service) observeZeroDowntimeCapacity(ctx context.Context, app model.App, client *kubeClient, deployment kubeDeployment) (message string, err error) {
+func (s *Service) observeZeroDowntimeCapacity(ctx context.Context, app model.App, client *kubeClient, deployment kubeDeployment) (err error) {
 	observation := newSchedulingObservation(app, "surge_capacity")
 	observation.decision.MemoryRequestRatio, observation.decision.CPUOvercommitRatio = 1, 1
 	observation.decision.RequiredPodAddresses = 1
 	ctx = context.WithValue(ctx, schedulingObservationKey{}, observation)
 	defer func() {
-		s.recordSchedulingObservation(ctx, app, observation, err)
-		if err != nil && observation.decision.Outcome == "observation_failed" {
-			err = schedulingObservationError{cause: err}
-		}
+		err = s.recordSchedulingObservation(ctx, app, observation, err)
 	}()
-	return zeroDowntimeRolloutCapacityBlockMessage(ctx, client, deployment, app.Spec.Replicas)
+	message, err := zeroDowntimeRolloutCapacityBlockMessage(ctx, client, deployment, app.Spec.Replicas)
+	if err == nil && observation.decision.Outcome == "rejected" {
+		return errors.New(message)
+	}
+	return err
 }
 
 func zeroDowntimeRolloutCapacityBlockMessage(ctx context.Context, client *kubeClient, deployment kubeDeployment, desiredReplicas int) (string, error) {

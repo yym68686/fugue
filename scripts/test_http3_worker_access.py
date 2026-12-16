@@ -332,7 +332,7 @@ class FixedPathRecovery(unittest.TestCase):
                 access.before_handoff(cfg, commit)
 
     def test_unready_listener_cannot_trigger_release_or_handoff_without_a_known_gap(self):
-        with patch.object(loop, "status", return_value={}), patch.object(loop, "listener_action") as replace:
+        with patch.object(loop, "status", return_value={}), patch.object(loop, "listener_check") as replace:
             v = {**self.v, "listenerUnready": True, "active": {"active_slot": "a"}}
             with self.assertRaisesRegex(ValueError, "verified fixed transport"):
                 loop.decide({}, v, {"followsActivation": False}, {}, None)

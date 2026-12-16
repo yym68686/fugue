@@ -826,10 +826,8 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		if !expectedDeploymentFound {
 			return model.App{}, fmt.Errorf("rendered serving workload has no deployment for capacity preflight")
 		}
-		if message, err := s.observeZeroDowntimeCapacity(ctx, desired, client, expectedDeployment); err != nil {
+		if err := s.observeZeroDowntimeCapacity(ctx, desired, client, expectedDeployment); err != nil {
 			return model.App{}, err
-		} else if strings.TrimSpace(message) != "" {
-			return model.App{}, fmt.Errorf("%s", message)
 		}
 	}
 	return desired, nil

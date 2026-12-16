@@ -17,6 +17,11 @@ import threading
 import time
 
 
+if __package__:
+    from scripts import script_tests
+else:
+    import script_tests
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TIMEOUT_SECONDS = 55.0
 DEFAULT_MAX_ELAPSED_SECONDS = 60.0
@@ -731,7 +736,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         go_dependent_tasks["snapshot-native-fold-tests"] = ["go", "-C", "tests/snapshot-native-fold", "test", "-count=1", "./..."]
     if any(name in {"scripts/cnpg_backup_retention.py", "scripts/test_cnpg_backup_retention.py", "scripts/cnpg_backup_history.py", "scripts/test_cnpg_backup_history.py", "scripts/reconcile_postgres_protection.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/control-plane-backup-retention/") for name in paths):
         non_go_tasks["cnpg-count-retention-tests"] = ["python3", "-m", "unittest", "scripts.test_cnpg_backup_retention", "scripts.test_cnpg_backup_history"]
-        non_go_tasks["postgres-protection-writer-tests"] = ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_reconcile_postgres_protection.py"]
+        non_go_tasks["postgres-protection-writer-tests"] = ["python3", "-m", "unittest", "scripts.test_reconcile_postgres_protection"]
     if any(name in {"scripts/configure_postgres_bootstrap.py", "scripts/test_configure_postgres_bootstrap.py", ".github/workflows/ci.yml", "deploy/environments/production/managed-postgres/bootstrap-cpu.json"} for name in paths):
         non_go_tasks["postgres-bootstrap-cpu-tests"] = ["python3", "-m", "unittest", "scripts.test_configure_postgres_bootstrap"]
     if any(name in {"scripts/observe_dns_failure_timeline.py", "scripts/test_observe_dns_failure_timeline.py"} for name in paths):
@@ -790,25 +795,9 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["route-recovery-schedule-comparison-tests"] = [
             "python3", "-B", "-m", "unittest", "scripts.test_verify_route_recovery_schedule_comparison",
         ]
-    if any(name in {".github/workflows/ci.yml", "scripts/node_worker_handoff.py", "scripts/run_node_worker_handoff.py",
-                    "scripts/test_node_worker_handoff.py", "scripts/test_run_node_worker_handoff.py",
-                    "scripts/http3_worker_access.py", "scripts/check_http3_ingress.py", "scripts/replace_idle_worker_slot.py",
-                    "scripts/passive_asn_backend_policy.py"}
-           or name.startswith("deploy/environments/production/node-worker-handoff/") for name in paths):
-        non_go_tasks["node-worker-handoff-tests"] = ["python3", "-m", "unittest", "scripts.test_node_worker_handoff", "scripts.test_run_node_worker_handoff"]
     if any(name in {".github/workflows/ci.yml", "scripts/retire_front_hostport.py", "scripts/test_retire_front_hostport.py"}
            or name.startswith("deploy/environments/production/front-hostport-retirement/") for name in paths):
         non_go_tasks["front-hostport-retirement-tests"] = ["python3", "-m", "unittest", "scripts.test_retire_front_hostport"]
-    if any(name in {".github/actions/deploy-declarative-component/action.yml", "scripts/check_http3_ingress.py",
-                    "scripts/test_check_http3_ingress.py", "scripts/http3_worker_access.py",
-                    "scripts/test_http3_worker_access.py", "scripts/passive_asn_backend_policy.py"}
-           or name.startswith("deploy/releases/edge-client-http3-") for name in paths):
-        non_go_tasks["http3-ingress-tests"] = ["python3", "-m", "unittest", "scripts.test_check_http3_ingress",
-                                             "scripts.test_http3_worker_access"]
-    if any("edge_fleet" in name or name in {"scripts/http3_worker_access.py", "scripts/check_http3_ingress.py",
-            "scripts/run_node_worker_handoff.py", "scripts/replace_idle_worker_slot.py",
-            "deploy/environments/production/edge-fleet/policy.json"} for name in paths):
-        non_go_tasks["edge-fleet-tests"] = ["python3", "-B", "-m", "unittest", "scripts.test_edge_fleet"]
     if any(name in {".github/actions/deploy-declarative-component/action.yml", "scripts/check_unselected_front_roll.py",
                     "scripts/test_check_unselected_front_roll.py", "scripts/verify_front_rollout_images.py",
                     "scripts/test_verify_front_rollout_images.py"} or name.endswith("/unselected-front.json") for name in paths):
@@ -864,8 +853,6 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["cell-member-enrollment-tests"] = ["python3", "-m", "unittest", "scripts.test_enroll_cell_member", "scripts.test_bootstrap_cell_inventory"]
     if any(name in {"scripts/promote_cell_routes.py", "scripts/test_promote_cell_routes.py", "scripts/bootstrap_cell_inventory.py"} or name.startswith("deploy/environments/production/cell-route-promotion/") for name in paths):
         non_go_tasks["cell-route-promotion-tests"] = ["python3", "-m", "unittest", "scripts.test_promote_cell_routes"]
-    if any(name in {"scripts/prepush.py", "scripts/test_prepush.py"} for name in paths):
-        non_go_tasks["prepush-receipt-tests"] = ["python3", "-m", "unittest", "scripts.test_prepush"]
     if any(name in {"scripts/test_verify_registry_image.py", "scripts/verify_registry_image.py"} for name in paths):
         non_go_tasks["registry-verifier-tests"] = [
             "python3", "-m", "unittest", "scripts.test_verify_registry_image",
@@ -892,6 +879,17 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                     "deploy/releases/automation-shadow-worker/writer-handoff.json"} for name in paths):
         non_go_tasks["automation-shadow-handoff-tests"] = [sys.executable, "-m", "unittest",
             "scripts.test_apply_automation_shadow_handoff", "scripts.test_verify_automation_shadow_continuity"]
+
+    # Existing explicit tasks also exercise non-Python inputs and keep their
+    # stable receipt names. Run each additional consumer only once.
+    covered = {arg for cmd in non_go_tasks.values() if cmd for arg in cmd if arg.startswith("scripts.test_")}
+    selected = set(script_tests.affected(paths))
+    if os.environ.get("GITHUB_ACTIONS") == "true" or ".github/workflows/ci.yml" in paths:
+        selected.update(script_tests.FLEET)
+        selected.add("scripts.test_select_postgres_regressions")
+    extra = sorted(selected - covered)
+    if extra:
+        non_go_tasks["script-consumers"] = [sys.executable, "-B", "-m", "unittest", *extra]
 
     declarative_tests = declarative_test_command(declarative_engine_changed, declarative_data_changed)
     if declarative_tests:
