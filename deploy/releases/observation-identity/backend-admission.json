@@ -52,7 +52,7 @@
         "name": "fugue-edge-front-public-a-quality",
         "uid": "20d6ef69-23e2-42cd-8d8b-373572c89147",
         "container": "edge-front",
-        "image": "ghcr.io/yym68686/fugue-edge@sha256:542a04a6343e940a5e9d0636812e4a7a1ab8d6c9a44e427a29206ad7bb848cfc",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3",
         "role": "front"
       },
       "selector": {
@@ -188,12 +188,12 @@
     }
   ],
   "rotation": {
-    "component": "edge-client-front-public-b-primary-drain",
-    "name": "fugue-edge-front-public-b-primary-drain",
-    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:b441f0700fbcab0a199832522de23db0f665290c0a152bc5de8ab3fa8aaa3e1c",
-    "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
-    "receiptDigest": "sha256:bde8911e8df7b92fbc244afd7e4bee1273781731bf647aad6352ef76648a0715",
-    "planDigest": "sha256:7d56fc4149aa757671cdb481f957bf9d15601e3a1dea88c990759ab7c04523fe",
+    "component": "edge-client-front-public-a-quality",
+    "name": "fugue-edge-front-public-a-quality",
+    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:542a04a6343e940a5e9d0636812e4a7a1ab8d6c9a44e427a29206ad7bb848cfc",
+    "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
+    "receiptDigest": "sha256:039d6fadd3cc83c0790eeb7a97cb59a3060585ac23a6dac51f83860198ac342d",
+    "planDigest": "sha256:8bba6d4b2d8a6955f381e31edd6d39de4a3ea7ea174c101a898f7a2e4e9a5c14",
     "generation": 9
   }
 }
