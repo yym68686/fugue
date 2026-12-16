@@ -50,7 +50,8 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 	case "issuer":
 		addr := flags.String("listen", "", "TLS bind address")
 		denyAll := flags.Bool("deny-all", false, "refuse all requests without loading a signer or a Kubernetes client")
-		bindings := flags.String("bindings", "", "admitted workload declarations")
+		bindings := flags.String("bindings", "", "admitted workload declarations file")
+		bindingJSON := flags.String("bindings-json", "", "public binding document pinned by the Pod template")
 		tlsCert := flags.String("tls-cert", "", "issuer server certificate chain")
 		tlsKey := flags.String("tls-key", "", "issuer server key")
 		caCert := flags.String("signing-ca", "", "dedicated diagnostic leaf signing CA")
@@ -58,7 +59,18 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *addr == "" {
 			return errors.New("invalid diagnostic issuer arguments")
 		}
-		return serveIssuer(ctx, *addr, *bindings, *tlsCert, *tlsKey, *caCert, *caKey, *denyAll)
+		if *denyAll && (*bindings != "" || *bindingJSON != "") {
+			return errors.New("standby cannot load credentials or bindings")
+		}
+		var admitted []issuer.Binding
+		if !*denyAll {
+			var err error
+			admitted, err = loadBindings(*bindings, *bindingJSON)
+			if err != nil {
+				return err
+			}
+		}
+		return serveIssuer(ctx, *addr, admitted, *tlsCert, *tlsKey, *caCert, *caKey, *denyAll)
 	case "renew":
 		origin := flags.String("issuer-origin", "", "trusted HTTPS issuer origin")
 		ca := flags.String("issuer-tls-ca", "", "issuer HTTPS trust bundle")
@@ -123,6 +135,21 @@ func readFile(path string, limit int64) ([]byte, error) {
 	return out, nil
 }
 
+func loadBindings(path, inline string) ([]issuer.Binding, error) {
+	const limit = 64 << 10
+	if (path == "") == (inline == "") || len(inline) > limit {
+		return nil, errors.New("expected one bounded diagnostic binding document")
+	}
+	if path == "" {
+		return parseBindings([]byte(inline))
+	}
+	raw, err := readFile(path, limit)
+	if err != nil {
+		return nil, err
+	}
+	return parseBindings(raw)
+}
+
 func parseBindings(data []byte) ([]issuer.Binding, error) {
 	const schema = "fugue.passive-asn-diagnostic-binding/v1"
 	var config struct {
@@ -169,8 +196,8 @@ func readSigner(certPath, keyPath string) (*x509.Certificate, crypto.Signer, err
 	return ca, signer, nil
 }
 
-func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath, caPath, keyPath string, denyAll bool) error {
-	if denyAll && (bindingPath != "" || caPath != "" || keyPath != "" || tlsCertPath != "" || tlsKeyPath != "") {
+func serveIssuer(ctx context.Context, addr string, bindings []issuer.Binding, tlsCertPath, tlsKeyPath, caPath, keyPath string, denyAll bool) error {
+	if denyAll && (len(bindings) != 0 || caPath != "" || keyPath != "" || tlsCertPath != "" || tlsKeyPath != "") {
 		return errors.New("deny-all diagnostic issuer cannot load credentials or bindings")
 	}
 	enrollment := issuer.NewDenyAll()
@@ -186,7 +213,7 @@ func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath
 		if err != nil {
 			return err
 		}
-		enrollment, err = configuredIssuer(bindingPath, caPath, keyPath, tlsPair.Leaf)
+		enrollment, err = configuredIssuer(bindings, caPath, keyPath, tlsPair.Leaf)
 		if err != nil {
 			return err
 		}
@@ -264,15 +291,7 @@ func readTLSPair(certPath, keyPath string) (tls.Certificate, error) {
 	return pair, nil
 }
 
-func configuredIssuer(bindingPath, caPath, keyPath string, tlsLeaf *x509.Certificate) (*issuer.Issuer, error) {
-	raw, err := readFile(bindingPath, 64<<10)
-	if err != nil {
-		return nil, err
-	}
-	bindings, err := parseBindings(raw)
-	if err != nil {
-		return nil, err
-	}
+func configuredIssuer(bindings []issuer.Binding, caPath, keyPath string, tlsLeaf *x509.Certificate) (*issuer.Issuer, error) {
 	ca, key, err := readSigner(caPath, keyPath)
 	if err != nil {
 		return nil, err

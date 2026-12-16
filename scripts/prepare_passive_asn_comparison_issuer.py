@@ -2,6 +2,7 @@
 
 import argparse
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -23,6 +24,8 @@ BACKEND_FIELDS = {"namespace", "serviceAccount", "serviceAccountUID", "kind", "n
 CONTAINERS = {"front": "edge-front", "dns": "dns"}
 DECLARATION = "backend-admission.json"
 MAX_PRIOR_ADMISSIONS = 32
+LEGACY = "fugue.passive-asn-backend-admission/v1"
+POD_BOUND = "fugue.passive-asn-backend-admission/v2"
 COMPARISON_BINDING_PREFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
 
 
@@ -49,10 +52,13 @@ def overlaps(left, right):
 
 
 def load_declaration(raw):
-    if (not isinstance(raw, dict) or raw.keys() - {"rotation"} != {"schema", "bindingName", "renewerImage", "backends"}
+    if not isinstance(raw, dict) or raw.get("schema") not in (LEGACY, POD_BOUND):
+        raise ProvisionError("invalid exact diagnostic backend admission declaration")
+    legacy = raw["schema"] == LEGACY
+    source = "bindingName" if legacy else "anchorRevision"
+    if (raw.keys() - {"rotation"} != {"schema", source, "renewerImage", "backends"}
             or ("rotation" in raw and not isinstance(raw["rotation"], dict))
-            or raw["schema"] != "fugue.passive-asn-backend-admission/v1"
-            or not isinstance(raw["bindingName"], str)
+            or not matches(raw[source], DNS_NAME if legacy else COMMIT)
             or not matches(raw["renewerImage"], HELPER)
             or not isinstance(raw["backends"], list) or not 2 <= len(raw["backends"]) <= 62):
         raise ProvisionError("invalid exact diagnostic backend admission declaration")
@@ -62,7 +68,7 @@ def load_declaration(raw):
             raise ProvisionError("backend admission must identify an exact workload and selector")
         valid_backend(row["binding"], row["selector"], issuer.NAMESPACE)
         entries.append((row["binding"], row["selector"]))
-    return raw["bindingName"], raw["renewerImage"], entries
+    return raw.get("bindingName"), raw["renewerImage"], entries
 
 
 def verify_running_backend(binding, selector, namespace, account, daemonset, pods, renewer_image):
@@ -265,27 +271,49 @@ def resource_index(manifest):
     return {(item["kind"], item["metadata"]["name"]): item for item in manifest["items"]}
 
 
+def binding_source(manifest):
+    indexed = resource_index(manifest)
+    spec = indexed["Deployment", issuer.WORKLOAD]["spec"]["template"]["spec"]
+    raw = issuer.inline_binding(spec)
+    if raw is not None:
+        return None, raw
+    name = next(v for v in spec["volumes"] if v["name"] == "bindings")["configMap"]["name"]
+    return name, indexed["ConfigMap", name]["data"]["bindings.json"]
+
+
 def mounted_binding(manifest):
-    deployment = resource_index(manifest)["Deployment", issuer.WORKLOAD]
-    volumes = deployment["spec"]["template"]["spec"]["volumes"]
-    return next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"]
+    return binding_source(manifest)[0]
+
+
+def template_binding(manifest):
+    name, raw = binding_source(manifest)
+    return {"binding_name": name, "binding_json": raw if name is None else None}
 
 
 def add_backends(previous, network, *, binding_name, backends, retained=(), rotation=None):
     """Retain every immutable binding. Admission and rotation are disjoint operations."""
-    if (not DNS_NAME.fullmatch(binding_name) or not binding_name.startswith(issuer.WORKER_V2_BINDINGS + "-")
-            or binding_name.startswith(COMPARISON_BINDING_PREFIX)
-            or type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62):
-        raise ProvisionError("backend admission requires a separate immutable binding and a bounded fleet")
+    if rotation is not None:
+        validate_rotation(rotation, retained, backends)
+    elif len(backends) <= len(retained) or any(entry not in backends for entry in retained):
+        raise ProvisionError("backend admission must retain existing identities and add at least one")
+    return render_members(previous, network, binding_name, retained, backends)
 
+
+def render_members(previous, network, binding_name, retained, backends):
+    """Render a complete membership from an independently checked predecessor."""
+    if binding_name is not None:
+        if (not DNS_NAME.fullmatch(binding_name) or not binding_name.startswith(issuer.WORKER_V2_BINDINGS + "-")
+                or binding_name.startswith(COMPARISON_BINDING_PREFIX) or mounted_binding(previous) is None):
+            raise ProvisionError("backend admission requires a separate immutable binding")
+    if type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62:
+        raise ProvisionError("backend admission requires a bounded fleet")
     forward = deepcopy(previous)
     by_key = resource_index(forward)
     ns = issuer.NAMESPACE
     baseline = by_key["ConfigMap", issuer.WORKER_V2_BINDINGS]
     document = json.loads(baseline["data"]["bindings.json"])
     incumbent = document["bindings"][0]
-    active = by_key["ConfigMap", mounted_binding(previous)]
-    installed = json.loads(active["data"]["bindings.json"])
+    installed = json.loads(binding_source(previous)[1])
     worker = installed["bindings"][0]
     expected_worker = incumbent
     if "rollbackImage" in worker:
@@ -300,10 +328,6 @@ def add_backends(previous, network, *, binding_name, backends, retained=(), rota
 
     if ("ConfigMap", binding_name) in by_key:
         raise ProvisionError("backend admission must use a new immutable binding name")
-    if rotation is not None:
-        validate_rotation(rotation, retained, backends)
-    elif len(backends) <= len(retained) or any(entry not in backends for entry in retained):
-        raise ProvisionError("backend admission must retain existing identities and add at least one")
     policy = by_key["NetworkPolicy", issuer.WORKLOAD]["spec"] = issuer.policy(network)
     peers = policy["ingress"][0]["from"]
     binding_ids = {worker["uid"], worker["serviceAccountUID"]}
@@ -325,15 +349,22 @@ def add_backends(previous, network, *, binding_name, backends, retained=(), rota
     if roles != set(CONTAINERS):
         raise ProvisionError("backend admission must include both Front and DNS roles")
 
+    raw = json.dumps(document, separators=(",", ":"), sort_keys=True)
+    spec = by_key["Deployment", issuer.WORKLOAD]["spec"]["template"]["spec"]
+    if binding_name is None:
+        signer = spec["containers"][0]
+        spec["volumes"] = [v for v in spec["volumes"] if v["name"] != "bindings"]
+        signer["volumeMounts"] = [m for m in signer["volumeMounts"] if m["name"] != "bindings"]
+        signer["args"] = issuer.bound_args(raw)
+        return forward
+
     replacement = deepcopy(baseline)
     replacement["metadata"]["name"] = binding_name
-    replacement["data"]["bindings.json"] = json.dumps(document, separators=(",", ":"), sort_keys=True)
+    replacement["data"]["bindings.json"] = raw
     forward["items"].append(replacement)
     forward["items"].sort(key=lambda obj: (obj["apiVersion"], obj["kind"], obj["metadata"].get("namespace", ""),
                                           obj["metadata"]["name"]))
-    deployment = by_key["Deployment", issuer.WORKLOAD]
-    volumes = deployment["spec"]["template"]["spec"]["volumes"]
-    next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"] = binding_name
+    next(v for v in spec["volumes"] if v["name"] == "bindings")["configMap"]["name"] = binding_name
     return forward
 
 
@@ -350,6 +381,29 @@ def read_predecessor(revision, previous, standby, network, admission):
     path = issuer.BASE / "resources.json"
     if not matches(revision, COMMIT) or git_json(revision, path) != previous:
         raise ProvisionError("issuer predecessor must match its exact Git manifest")
+    if mounted_binding(previous) is None:
+        # Only the finite, historical ConfigMap chain is replayed. Every Pod-bound
+        # release is a full snapshot. New changes still validate one transition
+        # against the exact verified live predecessor, including image receipts.
+        raw = git_json(revision, issuer.BASE / DECLARATION)
+        name, renewer, members = load_declaration(raw)
+        if name is not None:
+            raise ProvisionError("missing issuer snapshot anchor")
+        anchor = raw["anchorRevision"]
+        baseline = git_json(anchor, path)
+        if mounted_binding(baseline) is None:
+            raise ProvisionError("issuer anchor must be a legacy immutable binding")
+        retained, helper = read_predecessor(anchor, baseline, standby, network, admission)
+        by_uid = {b["uid"]: (b, selector) for b, selector in members}
+        for old, selector in retained:
+            binding, peer = by_uid.get(old["uid"], ({}, None))
+            if (selector != peer or {**binding, "image": old["image"]} != old
+                    or binding["image"].split("@")[0] != old["image"].split("@")[0]):
+                raise ProvisionError("issuer snapshot lost a retained identity or peer")
+        if helper != renewer or render_members(baseline, network, None, retained, members) != previous:
+            raise ProvisionError("issuer snapshot exceeds its anchored declaration")
+        return members, renewer
+
     history = []
     seen = set()
     manifest = previous
@@ -407,21 +461,22 @@ def hydrate_live(provision, previous, forward, standby, network, worker_admissio
     if objects[policy_key]["spec"] != expected[policy_key]["spec"]:
         raise ProvisionError("issuer NetworkPolicy admits peers outside the exact diagnostic declaration")
 
+    active = template_binding(forward)
+    if active["binding_name"] != binding_name:
+        raise ProvisionError("issuer binding source differs from release")
+
     def bound_template(template, _):
-        issuer.active_template(template, None, binding_name=binding_name)
+        issuer.active_template(template, None, **active)
 
     deployment = objects[deploy_key]
     bound_template(deployment["spec"]["template"], candidate)
     original = objects["ConfigMap", issuer.BINDINGS]
     issuer.check_binding(original, standby)
-    # Normalize only the two checked changes and reuse the enrollment isolation
-    # proof for the retained Worker, service, account and RBAC objects.
-    clean = deepcopy(objects)
-    clean[policy_key]["spec"] = issuer.policy(network)
-    volumes = clean[deploy_key]["spec"]["template"]["spec"]["volumes"]
-    next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"] = issuer.WORKER_V2_BINDINGS
+    # Reuse the enrollment isolation proof for the baseline Worker, signer
+    # inputs, service, account and RBAC after checking the expanded network.
+    clean = {**objects, policy_key: {"spec": issuer.policy(network)}}
     issuer.check_objects(clean, existing.binding_release(standby, worker_admission), network,
-                         live=True, binding_name=issuer.WORKER_V2_BINDINGS)
+                         live=True, binding_name=issuer.WORKER_V2_BINDINGS, active_binding=active)
     issuer.verify_network_peer(provision, network)
     live = issuer.running_identity(provision, candidate, bound_template)
     meta = deployment["metadata"]
@@ -429,9 +484,13 @@ def hydrate_live(provision, previous, forward, standby, network, worker_admissio
             or meta.get("annotations", {}).get("fugue.pro/production-config-sha") != candidate["revision"]):
         raise ProvisionError("active issuer revision changed during backend admission")
     trust = issuer.verified_public_trust_object(provision)
+    previous_name, previous_raw = binding_source(previous)
+    _, raw = binding_source(forward)
     return {"deploymentUID": live[0], "generation": live[1], "podUID": live[2][0][1],
-            "originalBindingUID": original["metadata"]["uid"], "previousBindingUID": binding_uids[mounted_binding(previous)],
-            "activeBindingUID": binding_uids[binding_name], "bindingUIDs": binding_uids, "trustUID": trust["metadata"]["uid"],
+            "originalBindingUID": original["metadata"]["uid"], "previousBindingUID": binding_uids.get(previous_name),
+            "previousBindingDigest": hashlib.sha256(previous_raw.encode()).hexdigest(),
+            "activeBindingDigest": hashlib.sha256(raw.encode()).hexdigest(),
+            "activeBindingUID": binding_uids.get(binding_name), "bindingUIDs": binding_uids, "trustUID": trust["metadata"]["uid"],
             "serviceUID": existing.verify_service_endpoint(provision, objects["Service", issuer.WORKLOAD], live[2][0])}
 
 
@@ -451,6 +510,8 @@ def main():
         worker_admission = existing.load_declaration(read(issuer.BASE / "worker-binding-v2.json"))
         raw = read(issuer.BASE / DECLARATION)
         name, renewer, backends = load_declaration(raw)
+        if name is None:
+            raise ProvisionError("Pod-bound releases require the comparison Worker admission lane")
         rotation = raw.get("rotation")
         predecessor = issuer.standby_predecessor(read(issuer.BASE / "intent.json"))
         previous = read(args.rollback_manifest)

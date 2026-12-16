@@ -24,14 +24,21 @@ class IssuerReleaseCase(TestCase):
             )
         }
         if binding_file.exists():
-            later_bindings.add(json.loads(binding_file.read_text())["bindingName"])
+            later_bindings.add(json.loads(binding_file.read_text()).get("bindingName"))
         if comparison_file.exists():
             later_bindings.add(json.loads(comparison_file.read_text())["bindingName"])
         if any(obj["metadata"]["name"] in later_bindings for obj in self.manifest["items"]):
             self.manifest["items"] = [obj for obj in self.manifest["items"]
                                       if not (obj["kind"] == "ConfigMap" and obj["metadata"]["name"] in later_bindings)]
             template = next(obj for obj in self.manifest["items"] if obj["kind"] == "Deployment")["spec"]["template"]["spec"]
-            next(obj for obj in template["volumes"] if obj["name"] == "bindings")["configMap"]["name"] = run.BINDINGS
+            if run.inline_binding(template) is not None:
+                signer = template["containers"][0]
+                signer["args"] = list(run.ARGS)
+                signer["volumeMounts"].insert(0, {"name": "bindings", "mountPath": run.PATHS["bindings"], "readOnly": True})
+                template["volumes"].insert(0, {"name": "bindings", "configMap": {"name": run.BINDINGS,
+                    "items": [{"key": "bindings.json", "path": "bindings.json"}]}})
+            else:
+                next(obj for obj in template["volumes"] if obj["name"] == "bindings")["configMap"]["name"] = run.BINDINGS
             if binding_file.exists():
                 policy = next(obj for obj in self.manifest["items"] if obj["kind"] == "NetworkPolicy")
                 policy["spec"]["ingress"][0]["from"] = run.policy(self.network)["ingress"][0]["from"]

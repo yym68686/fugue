@@ -103,10 +103,16 @@ def render(previous, worker_release, backends, *, name, image):
 
 
 def verify_issuer_replacement(before, after, binding_name):
+    if binding_name is None:
+        if (after["bindingUIDs"] != before["bindingUIDs"] or after["activeBindingUID"] is not None
+                or after["previousBindingDigest"] != before["activeBindingDigest"]
+                or after["activeBindingDigest"] == before["activeBindingDigest"]):
+            raise ProvisionError("Pod-bound release changed retained bindings or failed to rotate")
+    elif (after["activeBindingUID"] in before["bindingUIDs"].values()
+          or after["bindingUIDs"] != {**before["bindingUIDs"], binding_name: after["activeBindingUID"]}):
+        raise ProvisionError("comparison binding changed the issuer lineage or immutable resources")
     if (any(after[key] != before[key] for key in ("deploymentUID", "originalBindingUID", "trustUID", "serviceUID"))
             or after["previousBindingUID"] != before["activeBindingUID"]
-            or after["activeBindingUID"] in before["bindingUIDs"].values()
-            or after["bindingUIDs"] != {**before["bindingUIDs"], binding_name: after["activeBindingUID"]}
             or after["generation"] <= before["generation"] or after["podUID"] == before["podUID"]):
         raise ProvisionError("comparison binding changed the issuer lineage, trust, or serving boundary")
 
@@ -153,11 +159,11 @@ def observe_worker(provision, *, template, rollback_template, release, candidate
             "comparisonRead": False, "checkpointWrite": False, "continuousCredentialRenewal": "skipped"}
 
 
-def check_issuer_floor(provision, live, previous_name, binding_name, predecessor):
+def check_issuer_floor(provision, live, previous, forward, predecessor):
     floor = checked_rollback(
         provision, issuer.standby.COMPONENT, live,
-        verify_template=lambda obj, _: issuer.active_template(obj, None, binding_name=binding_name),
-        verify_lkg_template=lambda obj, _: issuer.active_template(obj, None, binding_name=previous_name),
+        verify_template=lambda obj, _: issuer.active_template(obj, None, **comparison.template_binding(forward)),
+        verify_lkg_template=lambda obj, _: issuer.active_template(obj, None, **comparison.template_binding(previous)),
     )
     if floor != (predecessor["revision"], predecessor["image"]):
         raise ProvisionError("comparison issuer rollback differs from its exact predecessor")
@@ -175,14 +181,20 @@ def release_manifest(previous, predecessor, original, network, admission, declar
     # the commit selecting the next batch.
     indexed = comparison.resource_index(previous)
     origin = indexed["ConfigMap", declaration["bindingName"]]
-    active = indexed["ConfigMap", comparison.mounted_binding(previous)]
+    prior, active = comparison.binding_source(previous)
     worker = issuer.binding_map(release)["bindings"][0]
     worker = {**worker, "image": declaration["workerImage"], "rollbackImage": worker["image"]}
-    for configmap in (origin, active):
-        if json.loads(configmap["data"]["bindings.json"])["bindings"][0] != worker:
+    for raw in (origin["data"]["bindings.json"], active):
+        if json.loads(raw)["bindings"][0] != worker:
             raise ProvisionError("backend extension must preserve the admitted Worker and enrollment rollback")
 
     name, renewer, complete = comparison.load_declaration(backend_declaration)
+    if name is None:
+        anchor = predecessor["revision"]
+        if prior is None:
+            anchor = comparison.git_json(anchor, issuer.BASE / comparison.DECLARATION)["anchorRevision"]
+        if backend_declaration["anchorRevision"] != anchor:
+            raise ProvisionError("issuer snapshot must retain the exact original rollback anchor")
     if renewer != helper:
         raise ProvisionError("backend extension must preserve the admitted renewer image")
     rotation = backend_declaration.get("rotation")
@@ -373,7 +385,7 @@ def main():
         if args.mode == "preflight":
             live = issuer_snapshot(previous, prior_name, predecessor)
             worker = observe_worker(provision, **worker_inputs, usable=args.extend_backends)
-            if provision.get("configmap", name, optional=True) is not None:
+            if name is not None and provision.get("configmap", name, optional=True) is not None:
                 raise ProvisionError("comparison binding exists outside the checked predecessor")
             if issuer_snapshot(previous, prior_name, predecessor) != live:
                 raise ProvisionError("issuer changed while gathering the comparison admission baseline")
@@ -384,13 +396,13 @@ def main():
             delivered = issuer.standby.exact_component(read(args.receipt), args.revision)
             live = issuer_snapshot(forward, name, delivered)
             verify_issuer_replacement(before["issuer"], live, name)
-            check_issuer_floor(provision, delivered, prior_name, name, predecessor)
+            check_issuer_floor(provision, delivered, previous, forward, predecessor)
             worker = observe_worker(provision, **worker_inputs, usable=True)
             if any(worker[key] != before["worker"][key] for key in ("podUID", "generation", "revision", "runtime")):
                 raise ProvisionError("issuer release changed the exact staged Worker process")
             if issuer_snapshot(forward, name, delivered) != live:
                 raise ProvisionError("issuer changed after verifying current credential availability")
-            check_issuer_floor(provision, delivered, prior_name, name, predecessor)
+            check_issuer_floor(provision, delivered, previous, forward, predecessor)
 
         if extended and backend_snapshot() != backends:
             raise ProvisionError("diagnostic backends changed while verifying the issuer")

@@ -207,6 +207,32 @@ class BackendStageTest(unittest.TestCase):
         binding["data"] = {"bindings.json": raw}
         declaration["issuerBinding"] = {"name": binding["metadata"]["name"], "sha256": hashlib.sha256(raw.encode()).hexdigest()}
 
+    def test_stage_with_pod_binding_pins_exact_document_and_forbids_shadow_projection(self):
+        from scripts import test_deploy_passive_asn_enrollment as fixture
+        previous, declaration, ds, pods, policies, account, issuer, trust, binding = self.admitted_fixture()
+        enrollment = fixture.IssuerReleaseCase()
+        enrollment.setUp()
+        deploy = next(item for item in enrollment.manifest["items"] if item["kind"] == "Deployment")
+        template = issuer["spec"]["template"] = deploy["spec"]["template"]
+        spec = template["spec"]
+        signer = spec["containers"][0]
+        signer["image"] = declaration["issuerImage"]
+        raw = json.dumps(json.loads(binding["data"]["bindings.json"]), sort_keys=True, separators=(",", ":"))
+        signer["args"] = stage.enrollment.bound_args(raw)
+        signer["volumeMounts"] = [m for m in signer["volumeMounts"] if m["name"] != "bindings"]
+        spec["volumes"] = [v for v in spec["volumes"] if v["name"] != "bindings"]
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        declaration["issuerBinding"] = {"name": None, "sha256": digest}
+        args = previous, declaration, ds, pods, policies, account, issuer, trust
+        _, evidence = stage.plan(*args)
+        self.assertEqual(evidence["issuerBindingDigest"], digest)
+        self.assertNotIn("issuerBindingUID", evidence)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            stage.plan(*args, binding)
+        declaration["issuerBinding"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "exact reviewed immutable"):
+            stage.plan(*args)
+
     def test_stage_after_an_exact_issuer_admission_keeps_the_reviewed_renewer(self):
         previous, *state = self.admitted_fixture()
         desired, evidence = stage.plan(previous, *state)

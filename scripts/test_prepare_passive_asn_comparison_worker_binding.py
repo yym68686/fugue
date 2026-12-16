@@ -138,6 +138,89 @@ class ComparisonWorkerBindingTest(TestCase):
             with self.assertRaisesRegex(ProvisionError, "exceeds its exact declaration"):
                 backend_admission.read_predecessor(extension, final, *options)
 
+    def test_pod_bound_rotation_reuses_resources_and_replays_only_the_legacy_chain(self):
+        issuer = worker_admission.issuer
+        base, first, anchor = (str(i) * 40 for i in range(1, 4))
+        previous = self.render()
+        before = backend_admission.resource_index(previous)
+        path = issuer.BASE / "resources.json"
+        declared = issuer.BASE / backend_admission.DECLARATION
+        files = {(base, path): self.setup.previous, (first, path): self.previous, (anchor, path): previous,
+                 (first, declared): self.backend_declaration(self.setup.name, self.backends),
+                 (anchor, issuer.BASE / worker_admission.DECLARATION): self.declaration}
+        for rev, prior in ((first, base), (anchor, first)):
+            files[rev, issuer.BASE / "intent.json"] = {
+                "component": "observation-identity", "generation": 5, "expectedPreviousPresent": True,
+                "expectedPreviousConfigSha": prior, "expectedPreviousOciRevision": prior,
+                "expectedPreviousManifestSha": prior, "expectedPreviousImageDigest": "sha256:" + "1" * 64,
+                "rollback": "previous-git-lkg"}
+        revision, members = anchor, self.backends
+        options = self.setup.standby, self.setup.network, self.setup.admission
+        with (patch.object(backend_admission, "git_json", side_effect=lambda *key: files[key]),
+              patch.object(backend_admission.subprocess, "check_output", side_effect=lambda argv, **_: argv[-3] + "\n") as history,
+              patch.object(enrolled, "read_binding_origin", return_value=self.setup.original)):
+            for step in range(1, backend_admission.MAX_PRIOR_ADMISSIONS + 4):
+                current = deepcopy(members)
+                target = current[step % 2][0]
+                proof = {"component": "edge-client-generic", "name": target["name"], "previousImage": target["image"],
+                         "revision": "a" * 40, "receiptDigest": "sha256:" + "b" * 64,
+                         "planDigest": "sha256:" + "c" * 64, "generation": step}
+                target["image"] = target["image"].split("@")[0] + f"@sha256:{step:064x}"
+                declaration = self.backend_declaration(None, current)
+                del declaration["bindingName"]
+                declaration.update(schema=backend_admission.POD_BOUND, anchorRevision=anchor, rotation=proof)
+                history.reset_mock()
+                name, forward, _, _ = worker_admission.release_manifest(
+                    previous, {"revision": revision}, *options, self.declaration, declaration)
+                self.assertEqual(history.call_count, 2, "new rotations must not extend historical replay")
+                self.assertIsNone(name)
+                after = backend_admission.resource_index(forward)
+                self.assertEqual(before.keys(), after.keys())
+                for key in before:
+                    if key[0] != "Deployment":
+                        self.assertEqual(before[key], after[key])
+                template = after["Deployment", issuer.WORKLOAD]["spec"]["template"]
+                issuer.active_template(template, None, **backend_admission.template_binding(forward))
+                with self.assertRaises(ProvisionError):
+                    issuer.active_template(template, None, **backend_admission.template_binding(previous))
+                revision = f"{step:040x}"
+                files[revision, path] = forward
+                files[revision, declared] = declaration
+                previous, members = forward, current
+            self.assertEqual(backend_admission.read_predecessor(revision, previous, *options), (members, self.helper))
+            with self.assertRaisesRegex(ProvisionError, "rollback anchor"):
+                worker_admission.release_manifest(previous, {"revision": revision}, *options, self.declaration,
+                                                  {**declaration, "anchorRevision": first})
+            files[revision, declared] = {**declaration, "anchorRevision": revision}
+            with self.assertRaisesRegex(ProvisionError, "legacy immutable binding"):
+                backend_admission.read_predecessor(revision, previous, *options)
+
+    def test_inline_document_is_single_bounded_and_not_expanded_by_kubernetes(self):
+        issuer = worker_admission.issuer
+        raw = '{"bindings":[]}'
+        for invalid in ("", '{"x":"$(EXPAND)"}', '{"x":"@@SOURCE@@"}', raw + " ", '"' + "a" * 65536 + '"'):
+            with self.assertRaises(ProvisionError):
+                issuer.bound_args(invalid)
+        spec = {"containers": [{"args": issuer.bound_args(raw)}]}
+        self.assertEqual(issuer.inline_binding(spec), raw)
+        with self.assertRaisesRegex(ProvisionError, "ambiguous"):
+            issuer.inline_binding({**spec, "volumes": [{"name": "bindings"}]})
+        spec["containers"][0]["args"].append(issuer.ARGS[2])
+        with self.assertRaisesRegex(ProvisionError, "ambiguous"):
+            issuer.inline_binding(spec)
+
+    def test_pod_receipt_pins_previous_digest_and_retained_map_owners(self):
+        before = dict(deploymentUID="deployment", originalBindingUID="original", trustUID="trust", serviceUID="service",
+                      activeBindingUID="old", bindingUIDs={"old": "old"}, activeBindingDigest="a" * 64,
+                      generation=7, podUID="first")
+        after = {**before, "previousBindingUID": "old", "activeBindingUID": None, "previousBindingDigest": "a" * 64,
+                 "activeBindingDigest": "b" * 64, "generation": 8, "podUID": "second"}
+        worker_admission.verify_issuer_replacement(before, after, None)
+        for drift in ({"previousBindingDigest": "c" * 64}, {"activeBindingDigest": "a" * 64},
+                      {"bindingUIDs": {}}, {"activeBindingUID": "untracked"}, {"trustUID": "other"}):
+            with self.subTest(drift=drift), self.assertRaises(ProvisionError):
+                worker_admission.verify_issuer_replacement(before, {**after, **drift}, None)
+
     def test_installed_stage_is_fenced_to_verified_image_and_unchanged_grants(self):
         revision = "e" * 40
         base = worker_admission.issuer.BASE

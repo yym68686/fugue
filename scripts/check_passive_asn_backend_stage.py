@@ -137,8 +137,9 @@ def load_declaration(declaration):
         return enrollment.WORKER_V2_BINDINGS, declaration["renewerImage"], None
     binding = declaration["issuerBinding"]
     if (not matches(declaration["issuerImage"], HELPER) or not isinstance(binding, dict)
-            or binding.keys() != {"name", "sha256"} or not matches(binding["name"], DNS_NAME)
-            or not binding["name"].startswith(enrollment.WORKER_V2_BINDINGS + "-")
+            or binding.keys() != {"name", "sha256"}
+            or (binding["name"] is not None and (not matches(binding["name"], DNS_NAME)
+                or not binding["name"].startswith(enrollment.WORKER_V2_BINDINGS + "-")))
             or not matches(binding["sha256"], SHA256)):
         raise ValueError("invalid diagnostic backend stage issuer binding")
     return binding["name"], declaration["issuerImage"], binding["sha256"]
@@ -150,8 +151,14 @@ def verify_issuer_binding(binding, name, digest, namespace, workload, workload_u
     raw = data.get("bindings.json")
     if (binding.get("kind") != "ConfigMap" or (metadata["namespace"], metadata["name"]) != (namespace, name)
             or metadata.get("deletionTimestamp") or not matches(metadata.get("uid"), UID) or binding.get("immutable") is not True
-            or binding.get("binaryData") or data.keys() != {"bindings.json"} or not isinstance(raw, str)
-            or len(raw) > 65536 or hashlib.sha256(raw.encode("utf-8")).hexdigest() != digest):
+            or binding.get("binaryData") or data.keys() != {"bindings.json"}):
+        raise ValueError("deployed issuer binding is not the exact reviewed immutable projection")
+    verify_binding_document(raw, digest, namespace, workload, workload_uid)
+    return metadata["uid"]
+
+
+def verify_binding_document(raw, digest, namespace, workload, workload_uid):
+    if not isinstance(raw, str) or len(raw.encode()) > 65536 or hashlib.sha256(raw.encode()).hexdigest() != digest:
         raise ValueError("deployed issuer binding is not the exact reviewed immutable projection")
     payload = json.loads(raw)
     entries = payload["bindings"]
@@ -162,7 +169,6 @@ def verify_issuer_binding(binding, name, digest, namespace, workload, workload_u
                 or row["serviceAccount"] == workload)
                 for row in entries)):
         raise ValueError("diagnostic backend is already admitted or the issuer binding is invalid")
-    return metadata["uid"]
 
 
 def add_acme_reader(spec, reader):
@@ -214,10 +220,16 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
             or [(c["name"], c["image"]) for c in issuer_spec["containers"]] !=
                [("observation-identity", issuer_image)]
             or [volume["configMap"]["name"] for volume in issuer_spec["volumes"] if volume["name"] == "bindings"] !=
-               [binding_name]):
+               ([] if binding_name is None else [binding_name])):
         raise ValueError("diagnostic helper is not the verified deployed issuer image")
     binding_uid = None
-    if binding_digest is not None:
+    if binding_name is None:
+        if binding is not None:
+            raise ValueError("ambiguous diagnostic issuer binding")
+        raw = enrollment.inline_binding(issuer_spec)
+        verify_binding_document(raw, binding_digest, namespace, workload, meta["uid"])
+        enrollment.active_template(issuer["spec"]["template"], None, binding_name=None, binding_json=raw)
+    elif binding_digest is not None:
         if binding is None:
             raise ValueError("exact deployed issuer binding is missing")
         binding_uid = verify_issuer_binding(binding, binding_name, binding_digest, namespace, workload, meta["uid"])
@@ -283,6 +295,8 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
                 "trustUID": trust["metadata"]["uid"], "accountUID": account["metadata"]["uid"] if account is not None else None}
     if binding_uid is not None:
         evidence["issuerBindingUID"] = binding_uid
+    elif binding_name is None:
+        evidence["issuerBindingDigest"] = binding_digest
     return expected, evidence
 
 
@@ -295,6 +309,12 @@ def verify(previous, forward, declaration, daemonset, pods, policies, account, i
 
 def verify_reviewed_issuer(declaration, backend_admission, comparison_admission=None):
     binding_name, _, _ = load_declaration(declaration)
+    if binding_name is None:
+        from scripts import prepare_passive_asn_comparison_issuer as admission
+        name, helper, _ = admission.load_declaration(backend_admission)
+        if name is not None or helper != declaration["renewerImage"]:
+            raise ValueError("expected a reviewed Pod-bound issuer and exact diagnostic helper")
+        return
     if (not isinstance(backend_admission, dict)
             or backend_admission.get("schema") != "fugue.passive-asn-backend-admission/v1"
             or backend_admission.get("renewerImage") != declaration["renewerImage"]):
@@ -341,7 +361,7 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
                                 workload, daemonset["metadata"]["uid"], existing)
         return verify(previous, forward, declaration, daemonset, pod_list["items"], policy_list["items"],
                       next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST),
-                      get("configmap", binding_name) if binding_digest is not None else None)
+                      get("configmap", binding_name) if binding_digest is not None and binding_name is not None else None)
 
     accounts.no_access(namespace, workload, access)
     first = snapshot()

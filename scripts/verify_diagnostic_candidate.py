@@ -23,13 +23,12 @@ def issuer_release(cluster):
             or target["manifestDigest"] != record["forwardManifestDigest"]):
         raise ProvisionError("issuer release manifest differs from the verified artifact")
     manifest = json.loads(data["forward.json"])
-    name = admission.mounted_binding(manifest)
-    expected = admission.resource_index(manifest)["ConfigMap", name]
+    name, expected = admission.binding_source(manifest)
     return pointer, version, identity, name, expected
 
 
-def admitted_image(config, binding):
-    rows = json.loads(config["data"]["bindings.json"])["bindings"]
+def admitted_image(raw, binding):
+    rows = json.loads(raw)["bindings"]
     matched = [row for row in rows if row["name"] == binding["name"] or row["uid"] == binding["uid"]]
     if len(matched) != 1 or {**matched[0], "image": binding["image"]} != binding:
         raise ProvisionError("candidate lacks a unique current issuer binding")
@@ -48,15 +47,16 @@ def released_image(binding):
 
 def mounted_admission(cluster, binding):
     pointer, version, identity, name, expected = issuer_release(cluster)
-    config = cluster.get("configmap", name)
-    if (config.get("immutable") is not True or config.get("binaryData") or not config["metadata"].get("uid")
-            or config["metadata"].get("deletionTimestamp") or config["data"] != expected["data"]):
-        raise ProvisionError("deployed diagnostic binding differs from the immutable release")
-    if admitted_image(config, binding) != binding["image"]:
+    if name is not None:
+        config = cluster.get("configmap", name)
+        if (config.get("immutable") is not True or config.get("binaryData") or not config["metadata"].get("uid")
+                or config["metadata"].get("deletionTimestamp") or config["data"] != {"bindings.json": expected}):
+            raise ProvisionError("deployed diagnostic binding differs from the immutable release")
+    if admitted_image(expected, binding) != binding["image"]:
         raise ProvisionError("candidate lacks a unique current issuer binding")
 
     def bound_template(template, _):
-        issuer.active_template(template, None, binding_name=name)
+        issuer.active_template(template, None, binding_name=name, binding_json=expected if name is None else None)
 
     live = issuer.running_identity(cluster, identity, bound_template)
     service = cluster.get("service", issuer.WORKLOAD)

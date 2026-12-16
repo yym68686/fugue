@@ -64,7 +64,7 @@ class TrialPreflight:
         live = server_binding.hydrate_live(self.provision, self.issuer_rollback, self.issuer_manifest,
                                            self.original, self.network, self.admission, name, self.issuer_target)
         worker_binding.check_issuer_floor(self.provision, self.issuer_target,
-                                         server_binding.mounted_binding(self.issuer_rollback), name, self.issuer_predecessor)
+                                         self.issuer_rollback, self.issuer_manifest, self.issuer_predecessor)
         return live
 
     def ready_fleet(self):
@@ -225,13 +225,12 @@ def prepare(*, issuer_revision, issuer_receipt, worker_stage,
     previous = git_json(predecessor["revision"], base / "resources.json")
     backends, backend_helper = server_binding.read_predecessor(issuer_revision, manifest, original, network, admission)
     binding_set = server_binding.resource_index(manifest)
-    active_name = server_binding.mounted_binding(manifest)
-    origin_name = compare["bindingName"]
+    _, active = server_binding.binding_source(manifest)
+    origin = binding_set.get(("ConfigMap", compare["bindingName"]))
     recipient = issuer.binding_map(release)["bindings"][0]
     expected = {**recipient, "image": worker["image"], "rollbackImage": incumbent["image"]}
-    for name in (active_name, origin_name):
-        configmap = binding_set.get(("ConfigMap", name))
-        if configmap is None or json.loads(configmap["data"]["bindings.json"])["bindings"][0] != expected:
+    for raw in (active, origin and origin["data"]["bindings.json"]):
+        if not raw or json.loads(raw)["bindings"][0] != expected:
             raise ProvisionError("Passive ASN trial issuer does not admit the exact Worker and enrollment-only rollback")
     dns_nodes = read(WORKER / "comparison-stage.json")["dnsNodes"]
     return TrialPreflight(provision, issuer_target=issuer_target, issuer_predecessor=predecessor,

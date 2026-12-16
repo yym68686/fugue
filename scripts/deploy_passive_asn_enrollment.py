@@ -140,18 +140,50 @@ def exact_keys(items, files):
     return len(items) == len(files) and all(item.keys() == {"key", "path"} and item["key"] == item["path"] for item in items) and {item["key"] for item in items} == files
 
 
-def active_template(template, _, *, binding_name=BINDINGS):
+INLINE = "--bindings-json="
+
+
+def bound_args(raw):
+    # Only public identities go here. Kubelet expands $(...) in container args.
+    if (not isinstance(raw, str) or not 0 < len(raw.encode()) <= 65536 or "$" in raw or "@@" in raw
+            or json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":")) != raw):
+        raise ProvisionError("expected one bounded canonical public issuer binding")
+    return [*ARGS[:2], INLINE + raw, *ARGS[3:]]
+
+
+def inline_binding(spec):
+    containers = spec.get("containers", [])
+    values = [arg[len(INLINE):] for c in containers for arg in c.get("args", []) if arg.startswith(INLINE)]
+    if not values:
+        return None
+    if (len(values) != 1 or len(containers) != 1 or containers[0]["args"] != bound_args(values[0])
+            or any(v["name"] == "bindings" for v in spec.get("volumes", []))
+            or any(m["name"] == "bindings" for m in containers[0].get("volumeMounts", []))):
+        raise ProvisionError("issuer has ambiguous or unexpected binding inputs")
+    return values[0]
+
+
+def active_template(template, _, *, binding_name=BINDINGS, binding_json=None):
     spec = template["spec"]
+    if (binding_name is None) != (binding_json is not None):
+        raise ProvisionError("expected exactly one issuer binding source")
+    args, paths = ARGS, PATHS
+    sources = {"signer": "secret", "kubernetes": "projected"}
+    if binding_json is None:
+        sources["bindings"] = "configMap"
+    else:
+        args = bound_args(binding_json)
+        paths = {k: PATHS[k] for k in sources}
     containers = spec["containers"]
     if (any(template["metadata"].get("labels", {}).get(k) != v for k, v in ACTIVE_LABELS.items())
             or spec.get("automountServiceAccountToken") is not False or spec.get("serviceAccountName") != WORKLOAD
             or any(spec.get(k) for k in ("initContainers", "ephemeralContainers", "hostNetwork", "hostPID", "hostIPC", "imagePullSecrets"))
-            or len(containers) != 1 or len(spec["volumes"]) != 3):
+            or len(containers) != 1 or len(spec["volumes"]) != len(paths)):
         raise ProvisionError("signer Pod does not have the declared isolation")
     container = containers[0]
     security = spec.get("securityContext", {})
     limits = container.get("securityContext", {})
-    if (container.get("name") != standby.COMPONENT or container.get("args") != ARGS
+    if (container.get("name") != standby.COMPONENT or container.get("args") != args
             or any(container.get(k) for k in ("command", "env", "envFrom", "volumeDevices"))
             or security.get("runAsNonRoot") is not True or any(security.get(k) != 65532 for k in ("runAsUser", "runAsGroup", "fsGroup"))
             or security.get("seccompProfile") != {"type": "RuntimeDefault"} or limits.get("privileged")
@@ -159,16 +191,18 @@ def active_template(template, _, *, binding_name=BINDINGS):
             or limits.get("capabilities") != {"drop": ["ALL"]}):
         raise ProvisionError("signer process receives an unexpected capability or credential")
     mounts = container.get("volumeMounts", [])
-    if (len(mounts) != len(PATHS) or {m["name"] for m in mounts} != PATHS.keys()
-            or any(m != {"name": m["name"], "mountPath": PATHS[m["name"]], "readOnly": True} for m in mounts)):
+    if (len(mounts) != len(paths) or {m["name"] for m in mounts} != paths.keys()
+            or any(m != {"name": m["name"], "mountPath": paths[m["name"]], "readOnly": True} for m in mounts)):
         raise ProvisionError("signer mounts must be exact, read-only and unshared")
     volumes = {v["name"]: v for v in spec["volumes"]}
-    if set(volumes) != PATHS.keys() or any(v.keys() != {"name", kind} for name, kind in (
-            ("bindings", "configMap"), ("signer", "secret"), ("kubernetes", "projected")) for v in [volumes[name]]):
+    if set(volumes) != sources.keys() or any(volumes[name].keys() != {"name", kind} for name, kind in sources.items()):
         raise ProvisionError("signer has an undeclared volume")
-    conf, secret, token = (volumes["bindings"]["configMap"], volumes["signer"]["secret"], volumes["kubernetes"]["projected"])
-    if (conf.get("name") != binding_name or conf.get("optional") or not exact_keys(conf["items"], FILES)
-            or secret.get("secretName") != TRUST or secret.get("optional") or secret.get("defaultMode") != 288
+    if binding_json is None:
+        conf = volumes["bindings"]["configMap"]
+        if conf.get("name") != binding_name or conf.get("optional") or not exact_keys(conf["items"], FILES):
+            raise ProvisionError("signer must project only its exact public binding")
+    secret, token = volumes["signer"]["secret"], volumes["kubernetes"]["projected"]
+    if (secret.get("secretName") != TRUST or secret.get("optional") or secret.get("defaultMode") != 288
             or not exact_keys(secret["items"], SIGNER_FILES) or token != {"defaultMode": 288, "sources": [
                 {"serviceAccountToken": {"expirationSeconds": 600, "path": "token"}},
                 {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}},
@@ -176,7 +210,7 @@ def active_template(template, _, *, binding_name=BINDINGS):
         raise ProvisionError("signer must project only its CA, keys, binding and Kubernetes API identity")
 
 
-def check_objects(resources, release, network, live=False, *, binding_name=BINDINGS):
+def check_objects(resources, release, network, live=False, *, binding_name=BINDINGS, active_binding=None):
     for (kind, name), fields in ROLES.items():
         obj = resources[kind, name]
         if any(obj.get(k) != v for k, v in fields.items()) or obj.get("aggregationRule") is not None:
@@ -192,7 +226,8 @@ def check_objects(resources, release, network, live=False, *, binding_name=BINDI
     if resources["NetworkPolicy", WORKLOAD]["spec"] != policy(network):
         raise ProvisionError("issuer ingress or egress is outside the exact declared peers")
     check_binding(resources["ConfigMap", binding_name], release)
-    active_template(resources["Deployment", WORKLOAD]["spec"]["template"], None, binding_name=binding_name)
+    active_template(resources["Deployment", WORKLOAD]["spec"]["template"], None,
+                    **(active_binding or {"binding_name": binding_name}))
 
 
 def check_binding(config, release):

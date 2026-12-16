@@ -46,6 +46,39 @@ class DiagnosticSelectionTest(unittest.TestCase):
             endpoint.assert_called_once_with(self.cluster, {}, ("pod", "uid"))
             return result
 
+    def test_pod_binding_requires_exact_running_args_and_unchanged_pointer(self):
+        from scripts import test_deploy_passive_asn_enrollment as fixture
+        enrollment = fixture.IssuerReleaseCase()
+        enrollment.setUp()
+        deploy = next(item for item in enrollment.manifest["items"] if item["kind"] == "Deployment")
+        spec = deploy["spec"]["template"]["spec"]
+        raw = json.dumps({"schema": "fugue.passive-asn-diagnostic-binding/v1", "bindings": [self.binding]},
+                         sort_keys=True, separators=(",", ":"))
+        spec["volumes"] = [v for v in spec["volumes"] if v["name"] != "bindings"]
+        signer = spec["containers"][0]
+        signer["volumeMounts"] = [m for m in signer["volumeMounts"] if m["name"] != "bindings"]
+        signer["args"] = guard.issuer.bound_args(raw)
+        manifest = json.dumps({"items": [deploy, self.config]})
+        self.data["forward.json"] = manifest
+        self.execution["forward"]["manifestDigest"] = self.record["forwardManifestDigest"] = guard.digest(manifest)
+        current = ("monitor", "22", self.data, self.record, self.execution)
+
+        def running(_, identity, validate):
+            validate(deploy["spec"]["template"], identity)
+            return "deployment", 1, [("pod", "uid")]
+
+        with (patch.object(guard, "verified_record", return_value=current),
+              patch.object(guard.issuer, "running_identity", side_effect=running),
+              patch.object(guard.admission.existing, "verify_service_endpoint")):
+            self.assertEqual(guard.released_image(self.binding), self.binding["image"])
+            guard.mounted_admission(self.cluster, self.binding)
+            self.assertNotIn(self.name, [call.args[1] for call in self.cluster.get.call_args_list])
+            with patch.dict(signer, args=guard.issuer.ARGS), self.assertRaises(guard.ProvisionError):
+                guard.mounted_admission(self.cluster, self.binding)
+            self.objects["monitor"]["metadata"]["resourceVersion"] = "23"
+            with self.assertRaisesRegex(guard.ProvisionError, "changed"):
+                guard.mounted_admission(self.cluster, self.binding)
+
     def test_binding_must_be_current_immutable_and_served(self):
         self.assertEqual(self.verify(), self.name)
         with patch.dict(self.config, immutable=False), self.assertRaisesRegex(guard.ProvisionError, "immutable"):

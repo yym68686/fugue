@@ -38,10 +38,25 @@ case "$phase" in
     test "$(git rev-parse HEAD^)" = "$BASE_SHA"
     printf '%s\n' "$SELECTED" | jq -e '. == ["observation-identity"]' >/dev/null
     grants=internal/declarativerelease/public_configmaps.json
-    changed=$(git diff --name-only "$BASE_SHA" HEAD -- . \
-      ":(exclude)$grants" \
-      ':(exclude)scripts/observation_issuer_release.sh' \
-      ':(exclude)scripts/test_prepare_passive_asn_comparison_worker_binding.py')
+    # A legacy-to-Pod migration must install the reader and its checks
+    # atomically. It cannot grant ownership of any additional resources.
+    migration=false
+    exclude=(":(exclude)$grants" ':(exclude)scripts/observation_issuer_release.sh'
+             ':(exclude)scripts/test_prepare_passive_asn_comparison_worker_binding.py')
+    if [[ -f "$backend" ]] && jq -e '.schema == "fugue.passive-asn-backend-admission/v2"' "$backend" >/dev/null; then
+      previous=$(jq -er '.expectedPreviousManifestSha | strings | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")
+      git merge-base --is-ancestor "$previous" "$BASE_SHA"
+      git diff --quiet "$previous" HEAD -- "$grants"
+      if git show "$previous:$backend" | jq -e '.schema == "fugue.passive-asn-backend-admission/v1"' >/dev/null; then
+        for path in cmd/fugue-observation-identity/{main,main_test}.go \
+          scripts/{deploy_passive_asn_enrollment,prepare_passive_asn_comparison_issuer,prepare_passive_asn_comparison_worker_binding,prepare_passive_asn_trial,verify_diagnostic_candidate,check_passive_asn_backend_stage}.py \
+          scripts/test_{deploy_passive_asn_enrollment,verify_diagnostic_candidate,check_passive_asn_backend_stage}.py; do
+          exclude+=(":(exclude)$path")
+        done
+        migration=true
+      fi
+    fi
+    changed=$(git diff --name-only "$BASE_SHA" HEAD -- . "${exclude[@]}")
     if [[ "$changed" == "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")" ]]; then
       mode=worker
       binding=$declaration
@@ -65,7 +80,7 @@ case "$phase" in
       exit 1
     fi
     # Only the exact new immutable binding may acquire ownership in this change.
-    if ! git diff --quiet "$BASE_SHA" HEAD -- "$grants"; then
+    if [[ "$migration" == false ]] && ! git diff --quiet "$BASE_SHA" HEAD -- "$grants"; then
       test -f "$grants" && test ! -L "$grants"
       name=$(jq -er '.bindingName | strings | select(length > 0)' "$binding")
       git show "$BASE_SHA:$grants" | jq -es --arg name "$name" '

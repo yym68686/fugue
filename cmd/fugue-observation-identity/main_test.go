@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,20 @@ func TestBindingsRequireOneStrictDeclaration(t *testing.T) {
  "image":"registry.example/observer@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","role":"worker"}`
 	const prefix = `{"schema":"fugue.passive-asn-diagnostic-binding/v1","bindings":`
 	valid := prefix + "[" + entry + "]}"
+	path := filepath.Join(t.TempDir(), "bindings.json")
+	testkit.NoErr(t, os.WriteFile(path, []byte(valid), 0600))
+	file, err := loadBindings(path, "")
+	testkit.NoErr(t, err)
+	inline, err := loadBindings("", valid)
+	testkit.NoErr(t, err)
+	if !reflect.DeepEqual(file, inline) {
+		t.Fatal("file and Pod bindings differ")
+	}
+	for _, pair := range [][2]string{{path, valid}, {"", ""}, {"", valid + strings.Repeat(" ", 65536)}, {"", valid + "{}"}} {
+		if _, err := loadBindings(pair[0], pair[1]); err == nil {
+			t.Fatal("issuer accepted an ambiguous, oversized or malformed binding source")
+		}
+	}
 	got, err := parseBindings([]byte(valid))
 	testkit.Require(t, !(err != nil || len(got) != 1 || got[0].ServiceAccountUID != "identity" || got[0].Role != "worker"), "strict declaration failed")
 	for _, invalid := range []string{prefix + "[]}", valid + "{}", strings.Replace(valid, `"bindings":`, `"bindings":[],"bindings":`, 1), strings.Replace(valid, `"namespace":`, `"unknown":`, 1)} {
