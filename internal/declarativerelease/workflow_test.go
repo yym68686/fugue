@@ -384,7 +384,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
 		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
 		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_finish", "edge_member_recovery",
-		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust",
+		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust", "edge_placement",
 		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
 		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",
 		"front_observation", "front_probe_transport", "front_public_recovery", "front_public_verification",
@@ -998,6 +998,9 @@ func checkConfigurationAndDiagnostics(t *testing.T, jobs *yaml.Node, source stri
 	protection := yamlMappingValue(t, jobs, "postgres_protection")
 	testkit.Require(t, yamlMappingValue(t, protection, "environment").Value == "production", "database protection must use the protected production environment")
 	observabilityConfig := yamlMappingValue(t, jobs, "observability_configuration")
+	placement := yamlMappingValue(t, jobs, "edge_placement")
+	testkit.ContainsAll(t, yamlMappingValue(t, placement, "if").Value, "needs.prepush.result == 'success'", "needs.production_maintenance_plan.outputs.jobs", "'edge_placement'")
+	testkit.Equal(t, yamlMappingValue(t, yamlMappingValue(t, placement, "concurrency"), "group").Value, "fugue-production-front-executor-replacement")
 	for _, name := range []string{"deploy_observation_worker", "deploy_storage_audit_worker"} {
 		job := yamlMappingValue(t, jobs, name)
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, job, "if").Value, "needs.production_maintenance_plan.result == 'success'"), "%s must fail closed when the hosted maintenance selector fails", name)

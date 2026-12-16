@@ -1,0 +1,47 @@
+{
+  "schema": "fugue.edge-placement/v1",
+  "generation": 1,
+  "dnsZone": "fugue.pro",
+  "nodes": [
+    {
+      "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+      "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+      "machine": "machine_1791687416_50fd3159d028",
+      "group": "edge-group-country-us",
+      "dns": false,
+      "app": true,
+      "builds": false,
+      "lightweight": true
+    },
+    {
+      "node": "bwg",
+      "nodeUID": "275836a4-5739-4cf7-a051-4b9be9bce79f",
+      "machine": "machine_1781734599_0279cce993dc",
+      "group": "edge-group-country-us",
+      "dns": false,
+      "app": false,
+      "builds": false,
+      "lightweight": true
+    },
+    {
+      "node": "vps-591f4447",
+      "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+      "machine": "machine_1778408670_cb8c5b559408",
+      "group": "edge-group-country-us",
+      "dns": true,
+      "app": true,
+      "builds": false,
+      "lightweight": true
+    },
+    {
+      "node": "vps-84c8f0a9",
+      "nodeUID": "5fc22742-672c-48e3-b847-60726919f16c",
+      "machine": "machine_1778533061_0e93aa1fe68f",
+      "group": "edge-group-country-de",
+      "dns": true,
+      "app": true,
+      "builds": false,
+      "lightweight": true
+    }
+  ]
+}

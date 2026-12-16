@@ -49,6 +49,7 @@ FRONT_TRANSPORT_INTENT = ROOT + '/front-transport-transition/intent.json'
 OBSERVABILITY = ROOT + '/observability/'
 STORAGE_POLICY = ROOT + '/storage-policy/'
 RUNNER_JOB_INPUTS = {
+    'edge_placement': (ROOT + '/edge-placement/intent.json',),
     'managed_ssh_identity_maintenance': (
         SSH_IDENTITY_MAINTENANCE, 'scripts/run_ssh_identity_maintenance.py',
         'scripts/test_run_ssh_identity_maintenance.py', 'cmd/fugue-ssh-identity-maintenance/',

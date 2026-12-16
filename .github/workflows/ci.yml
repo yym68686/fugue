@@ -4089,6 +4089,30 @@ jobs:
             kubectl auth can-i get pods --subresource=proxy --all-namespaces --as=system:serviceaccount:fugue-system:fugue-fugue-control-plane-sa
           fi
 
+  edge_placement:
+    needs: [production_maintenance_plan, prepush, deploy_api, deploy_edge_control]
+    if: ${{ !cancelled() && needs.prepush.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'edge_placement') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build direct HTTP/2 and HTTP/3 probe
+        run: go build -trimpath -o "$RUNNER_TEMP/placement-probe" ./cmd/fugue-edge-fleet-probe
+      - name: Reconcile Edge placement without changing traffic or DNS roles
+        env:
+          FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
+          BASE_SHA: ${{ github.event.before }}
+        run: python3 -B -m scripts.apply_edge_placement "$RUNNER_TEMP/placement-probe"
+
   observability_configuration:
     needs: production_maintenance_plan
     if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') }}
