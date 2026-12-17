@@ -672,7 +672,13 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 						}
 						return nil, err
 					}
+					// Stage the same persisted deadline while the source is
+					// still running. Downward API refresh is asynchronous.
 					for _, pod := range sourceWorkload.Pods {
+						if err := client.stageCanonicalBudget(probeCtx, namespace, pod.Name, pod.UID, pod.canonicalBudget, *handoff.DrainDeadline); err != nil {
+							endProbe()
+							return nil, err
+						}
 						if q := time.Duration(pod.QuietMS) * time.Millisecond; q > quiet {
 							quiet = q
 						}

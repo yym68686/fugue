@@ -4825,7 +4825,7 @@ jobs:
             base="$(git rev-parse HEAD^)"
           fi
           changed=false
-          if ! git diff --quiet "$base" HEAD -- Dockerfile.drain-agent cmd/fugue-drain-agent internal/drainprotocol scripts/smoke_drain_agent.py go.mod go.sum ':!*_test.go'; then
+          if ! git diff --quiet "$base" HEAD -- Dockerfile.drain-agent cmd/fugue-drain-agent internal/drainbudget internal/drainprotocol scripts/smoke_drain_agent.py go.mod go.sum ':!*_test.go'; then
             changed=true
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"

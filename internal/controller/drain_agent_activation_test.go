@@ -21,10 +21,14 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			objects := svc.Renderer.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
 			desired := firstManagedAppDeploymentObject(objects, runtime.RuntimeAppResourceName(app))
 			live := cloneKubeMap(desired)
+			// Existing serving Pods predate the projected canonical deadline.
+			legacy := objectMapValue(nestedObjectValue(live, "spec", "template", "spec"))
+			legacy["volumes"] = []any{}
 			found := false
 			for _, c := range mapSlice(nestedObjectValue(live, "spec", "template", "spec", "initContainers")) {
 				if c["name"] == "fugue-drain-agent" {
 					c["image"] = "ghcr.io/example/drain:previous"
+					delete(c, "volumeMounts")
 					found = true
 				}
 			}

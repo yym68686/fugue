@@ -68,6 +68,17 @@ func (s *Store) RollbackObsoleteProducedGrayContext(ctx context.Context, id, con
 	return s.rollbackPlatformArtifact(ctx, id, req, principal, guard)
 }
 
+// RollbackReboundProducedTrafficContext requires a fresh, locked origin
+// check in the rollback transaction, including for unverified full releases.
+func (s *Store) RollbackReboundProducedTrafficContext(ctx context.Context, candidate model.PlatformArtifact, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	guard, err := producedRollbackIntent(failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req)
+	if err != nil || !platformproducer.ValidDigest(candidate.ContentHash) {
+		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
+	}
+	guard.ReboundOriginHash = candidate.ContentHash
+	return s.rollbackPlatformArtifact(ctx, candidate.ID, req, principal, guard)
+}
+
 func producerActivePublication(state *storeProjection, scope, channel string) (model.PlatformArtifactRelease, bool) {
 	lane, ok := platformReleaseLaneByKey(state.PlatformReleaseLanes, platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, scope, channel))
 	if !ok || lane.Frozen || lane.ActiveReleaseID == "" {
@@ -204,10 +215,22 @@ func validateProducerServingPhase(state *storeProjection, parent model.PlatformA
 		if hasGray && gray.ReleasedAt.After(full.ReleasedAt) {
 			latest = gray
 		}
-		if guard.ObsoleteGrayHash != "" && (failed.ReleaseChannel != model.PlatformArtifactReleaseChannelGray || full.ArtifactID != lkg.ArtifactID || parent.ContentHash != guard.ObsoleteGrayHash || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass) {
-			return fail("obsolete withdrawal must match the inspected gray candidate and verified full baseline")
+		if parent.ID == lkg.ArtifactID || failed.VerificationState == model.PlatformArtifactVerificationStateVerified || failed.ID != latest.ID || !owned(failed) || failed.PinnedRollbackGeneration != lkg.Generation || req.ReleaseChannel != failed.ReleaseChannel {
+			return fail("only the current serving candidate may recover")
 		}
-		if parent.ID == lkg.ArtifactID || failed.VerificationState == model.PlatformArtifactVerificationStateVerified || failed.ID != latest.ID || !owned(failed) || failed.PinnedRollbackGeneration != lkg.Generation || req.ReleaseChannel != failed.ReleaseChannel || (guard.ObsoleteGrayHash == "" && parent.Metadata[platformproducer.PolicyReleaseMetadata] == guard.PolicyReleaseID && now.Before(failed.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second))) {
+		switch {
+		case guard.ReboundOriginHash != "":
+			if failed.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
+				parent.ContentHash != guard.ReboundOriginHash || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass ||
+				parent.Metadata[platformproducer.PolicyReleaseMetadata] != guard.PolicyReleaseID ||
+				(failed.ReleaseChannel == model.PlatformArtifactReleaseChannelGray && full.ArtifactID != lkg.ArtifactID) {
+				return fail("rebound origin must match the inspected serving candidate and policy")
+			}
+		case guard.ObsoleteGrayHash != "":
+			if failed.ReleaseChannel != model.PlatformArtifactReleaseChannelGray || full.ArtifactID != lkg.ArtifactID || parent.ContentHash != guard.ObsoleteGrayHash || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass {
+				return fail("obsolete withdrawal must match the inspected gray candidate and verified full baseline")
+			}
+		case parent.Metadata[platformproducer.PolicyReleaseMetadata] == guard.PolicyReleaseID && now.Before(failed.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second)):
 			return fail("only a timed-out or obsolete current serving candidate may recover under the same policy")
 		}
 	default:

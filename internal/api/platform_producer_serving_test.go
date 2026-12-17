@@ -40,6 +40,161 @@ func TestSignedInputDeferralPreservesRealPendingRecoveryAndObservation(t *testin
 	testServingProducerProgressesRecovers(t, true, false, true, servingProducerTestOptions{signedInputGate: true})
 }
 
+func TestReboundOriginRecoversWithoutRetryingUntilTimeout(t *testing.T) {
+	for _, channel := range []string{"gray", "full", "gray_missing_ack", "full_missing_ack"} {
+		t.Run(channel, func(t *testing.T) {
+			app, revision, _ := releaseReadinessFixture(t, false, true)
+			_, canonical, _ := releaseReadinessFixture(t, false)
+			revision.RevisionWorkload = &model.AppReleaseWorkload{Namespace: runtimepkg.NamespaceForTenant(app.TenantID), ServiceName: revision.ServiceName, DeploymentName: revision.DeploymentName}
+			server, input, _, fixture := retainedTrafficAPIFixture(t, func(input *platformconfig.CompileRequest) {
+				input.Intent.Routes[0].UpstreamURL = revision.UpstreamURL
+				input.RuntimeSnapshot.Releases[0].UpstreamURL = revision.UpstreamURL
+				input.RuntimeSnapshot.Releases[0].ID = revision.ID
+				input.Policy.TrafficConstraints[0].StableReleaseID = revision.ID
+			})
+			db := openStoreTestSQL(t, fixture)
+			persistHandoffBusiness(t, db, store.RouteBusinessSnapshot{Apps: []model.App{app}, Releases: []model.AppRelease{revision}})
+			producer, authority := installHandoffProducer(t, server)
+			state, ctx, principal := server.store, t.Context(), platformProducerPrincipal()
+			publishGray := func(generation, url, digest string, ack bool) model.PlatformArtifact {
+				t.Helper()
+				input.Intent.Generation, input.Policy.Generation = generation, generation
+				input.Intent.Routes[0].UpstreamURL, input.RuntimeSnapshot.Releases[0].UpstreamURL = url, url
+				bound, err := platformproducer.BindCompilationInput(producer, authority.ID, "sha256:"+strings.Repeat(digest, 64), input)
+				mustNoErr(t, err)
+				compiled, err := platformconfig.Compile(bound)
+				mustNoErr(t, err)
+				stored, err := server.materializePlatformCompilation(ctx, compiled, principal, nil)
+				mustNoErr(t, err)
+				parent := stored.ReleaseArtifact
+				_, shadow, _, _, err := state.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
+				mustNoErr(t, err)
+				reportServingProducerAPI(t, server, parent, shadow)
+				mustNoErr(t, server.stageProducedTraffic(ctx, producer, authority, parent))
+				current, err := server.producedTrafficState("global")
+				mustNoErr(t, err)
+				testkit.Equal(t, current.gray.ArtifactID, parent.ID)
+				if ack {
+					reportServingProducerAPI(t, server, parent, current.gray)
+				}
+				return parent
+			}
+			read := func() producedTrafficState {
+				t.Helper()
+				state, err := server.producedTrafficState("global")
+				mustNoErr(t, err)
+				return state
+			}
+			advance := func(id string) producedTrafficState {
+				t.Helper()
+				// Move the test clock past the watch window, preserving publication order.
+				_, err := db.Exec("UPDATE fugue_platform_artifact_releases SET released_at=released_at-interval '2 seconds' WHERE released_at <= (SELECT released_at FROM fugue_platform_artifact_releases WHERE id=$1)", id)
+				mustNoErr(t, err)
+				pending, err := server.reconcilePendingProducedTraffic(ctx, producer, authority)
+				mustNoErr(t, err)
+				testkit.Require(t, pending, "lost pending publication")
+				return read()
+			}
+			promote := func(parent model.PlatformArtifact, ack bool) model.PlatformArtifactRelease {
+				t.Helper()
+				current := advance(read().gray.ID)
+				testkit.Equal(t, current.full.ArtifactID, parent.ID)
+				if ack {
+					reportServingProducerAPI(t, server, parent, current.full)
+				}
+				return current.full
+			}
+			verify := func(full model.PlatformArtifactRelease) {
+				t.Helper()
+				current := advance(full.ID)
+				testkit.Equal(t, current.lkg.ArtifactID, full.ArtifactID)
+				testkit.Equal(t, current.lkg.VerifiedByReleaseID, full.ID)
+			}
+			// The pinned baseline can itself still reference the independent Service.
+			// Only exact recovery can serve it while a fresh publication is prepared.
+			baseline := publishGray("baseline", revision.UpstreamURL, "c", true)
+			verify(promote(baseline, true))
+			candidate := publishGray("before-rebind", revision.UpstreamURL, "a", channel != "gray_missing_ack")
+			pending := read().gray
+			if strings.HasPrefix(channel, "full") {
+				pending = promote(candidate, channel != "full_missing_ack")
+			}
+			// The caller cannot authorize early recovery with a reason string or
+			// an inspection made before a concurrent update.
+			reject := func(inspected model.PlatformArtifact) {
+				t.Helper()
+				current := read()
+				req := model.PlatformArtifactRollbackRequest{ReleaseChannel: "full", ToGeneration: current.lkg.Generation, Reason: store.ErrReboundReleaseOrigin.Error()}
+				_, _, _, _, err := state.RollbackReboundProducedTrafficContext(ctx, inspected, pending.ID, authority.ID, current.full.ID, baseline.ID, req, principal)
+				testkit.Requiref(t, errors.Is(err, store.ErrConflict), "expected guarded rejection, got %v", err)
+				testkit.Equal(t, read().full.ID, current.full.ID)
+			}
+			reject(candidate)
+			if strings.HasSuffix(channel, "_missing_ack") {
+				before := read()
+				held := advance(pending.ID)
+				testkit.Require(t, held.full.ID == before.full.ID && held.gray.ID == before.gray.ID && held.lkg.ArtifactID == baseline.ID, "missing ACK changed the verified baseline")
+				empty, err := state.GetPlatformArtifactRelease(pending.ID)
+				mustNoErr(t, err)
+				testkit.Equal(t, empty.VerificationState, model.PlatformArtifactVerificationStateServingUnverified)
+			}
+			_, err := db.Exec("UPDATE fugue_app_releases SET service_name=$2,deployment_name=$3,upstream_url=$4 WHERE id=$1", revision.ID, canonical.ServiceName, canonical.DeploymentName, canonical.UpstreamURL)
+			mustNoErr(t, err)
+			wrong := candidate
+			wrong.ContentHash = baseline.ContentHash
+			reject(wrong)
+			after := advance(pending.ID)
+			failed, err := state.GetPlatformArtifactRelease(pending.ID)
+			mustNoErr(t, err)
+			testkit.Equal(t, failed.VerificationState, model.PlatformArtifactVerificationStateFailed)
+			testkit.Equal(t, after.full.ArtifactID, baseline.ID)
+			testkit.Require(t, after.full.ID != after.lkg.VerifiedByReleaseID && after.lkg.ArtifactID == baseline.ID, "expected unverified recovery of exact baseline")
+			reportServingProducerAPI(t, server, baseline, after.full)
+			verify(after.full)
+			verify(promote(publishGray("after-rebind", canonical.UpstreamURL, "b", true), true))
+		})
+	}
+}
+
+func saveProducerFixture(t *testing.T, state *store.Store, kind, scope, gen string, value any) model.PlatformArtifact {
+	t.Helper()
+	raw := testkit.Must(json.Marshal(value))(t)
+	var content map[string]any
+	testkit.NoErr(t, json.Unmarshal(raw, &content))
+	a := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content}))(t)
+	a = testkit.Must(state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}))(t)
+	return a
+}
+func servingProducerInputs(input platformproducer.ProjectionPolicyInput, consumers []platformconfig.DNSConsumerIntent, save func(string, string, string, any) model.PlatformArtifact) (platformproducer.ProjectionPolicyInput, model.PlatformArtifact, platformproducer.Policy) {
+	minimum, stale := 1, 120
+	rules := []platformconfig.RoutePolicyConstraint{}
+	states := []platformconfig.DNSRouteStateConstraint{}
+	input.MinimumHealthyEdges = &minimum
+	input.MaxStaleSeconds = &stale
+	input.RouteConstraints = &rules
+	input.DNSRouteStateConstraints = &states
+	input.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
+	input.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []platformconfig.DNSOrderOverride{}}}
+	source := save(model.PlatformArtifactKindPolicySnapshot, "global", input.Generation, input)
+	base := save(model.PlatformArtifactKindPlatformIntent, "global", "static", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static", ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, Routes: []platformconfig.RouteIntent{{Hostname: "static.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}, DNSConsumers: consumers})
+	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "producer", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300, RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}}
+	return input, source, p
+}
+
+func installHandoffProducer(t *testing.T, server *Server) (platformproducer.Policy, model.PlatformArtifactRelease) {
+	t.Helper()
+	state, principal := server.store, platformProducerPrincipal()
+	input, consumers, _ := pinnedDNSFixture()
+	_, _, p := servingProducerInputs(input, consumers, func(kind, scope, gen string, value any) model.PlatformArtifact {
+		return saveProducerFixture(t, state, kind, scope, gen, value)
+	})
+	p.Serving.RolloutTimeoutSeconds = 600
+	a := saveProducerFixture(t, state, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, p.Generation, p)
+	_, r, _, _, err := state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
+	mustNoErr(t, err)
+	return p, r
+}
+
 func TestImportEraWithdrawalCannotServeOrWaitForGrayTimeout(t *testing.T) {
 	app, release, _ := releaseReadinessFixture(t, false)
 	app.Status = model.AppStatus{Phase: "deployed", LastOperationID: "image-import"}
@@ -54,19 +209,8 @@ func TestImportEraWithdrawalCannotServeOrWaitForGrayTimeout(t *testing.T) {
 	policy := model.AppTrafficPolicy{ID: "traffic-a", TenantID: app.TenantID, AppID: app.ID, StableReleaseID: release.ID, Mode: model.AppTrafficModeSingle, StableWeight: 100}
 	b := store.RouteBusinessSnapshot{Apps: []model.App{app}, Releases: []model.AppRelease{release}, TrafficPolicies: []model.AppTrafficPolicy{policy}}
 	persistHandoffBusiness(t, db, b)
-	producer := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "withdrawal-producer", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300,
-		StaticIntentArtifactID: "fixture-intent", StaticIntentDigest: full.ContentHash, DNSPolicyArtifactID: "fixture-dns", DNSPolicyDigest: full.ContentHash,
-		RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 60, FullMinSeconds: 10, RolloutTimeoutSeconds: 600}}
-	raw, _ := json.Marshal(producer)
-	var content map[string]any
-	mustNoErr(t, json.Unmarshal(raw, &content))
+	producer, authority := installHandoffProducer(t, server)
 	state, principal, ctx := server.store, platformProducerPrincipal(), t.Context()
-	a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: producer.Generation, Content: content})
-	mustNoErr(t, err)
-	a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
-	_, authority, _, _, err := state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
-	mustNoErr(t, err)
 	input.Intent.Generation, input.Policy.Generation = "import-era-intent", "import-era-policy"
 	input.Intent.Routes[0].DeploymentGeneration = app.Status.LastOperationID
 	input.Intent.Routes[1].Enabled = false // an unrelated explicit disable is not a readiness withdrawal
@@ -201,27 +345,10 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	principal := platformProducerPrincipal()
 	ctx := context.Background()
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
-		t.Helper()
-		raw := testkit.Must(json.Marshal(value))(t)
-		var content map[string]any
-		testkit.NoErr(t, json.Unmarshal(raw, &content))
-		a := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content}))(t)
-		a = testkit.Must(state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}))(t)
-		return a
+		return saveProducerFixture(t, state, kind, scope, gen, value)
 	}
 	input, consumers, nodes := pinnedDNSFixture()
-	minimum, stale := 1, 120
-	rules := []platformconfig.RoutePolicyConstraint{}
-	states := []platformconfig.DNSRouteStateConstraint{}
-	input.MinimumHealthyEdges = &minimum
-	input.MaxStaleSeconds = &stale
-	input.RouteConstraints = &rules
-	input.DNSRouteStateConstraints = &states
-	input.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
-	input.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []platformconfig.DNSOrderOverride{}}}
-	source := save(model.PlatformArtifactKindPolicySnapshot, "global", input.Generation, input)
-	base := save(model.PlatformArtifactKindPlatformIntent, "global", "static", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static", ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, Routes: []platformconfig.RouteIntent{{Hostname: "static.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}, DNSConsumers: consumers})
-	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "producer", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300, RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}}
+	input, source, p := servingProducerInputs(input, consumers, save)
 	activate := func() model.PlatformArtifactRelease {
 		a := save(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, p.Generation, p)
 		_, r, _, _, err := state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
@@ -325,6 +452,8 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			t.Fatal("missing reader evidence did not block gray", err)
 		}
 		waiting, selected := active("shadow")
+		// Global DNS still reports its serving assignment while Edge preflights.
+		report(first, full)
 		report(waiting, selected)
 		testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(ctx, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 			t.Fatal("arriving shadow evidence was superseded by a new capture")
@@ -557,15 +686,25 @@ func reportServingProducerAPI(t *testing.T, s *Server, parent model.PlatformArti
 	for _, set := range sets {
 		child, err := s.store.GetPlatformArtifactByIdentity(set.ArtifactKind, set.ScopeKey, set.ExpectedGeneration)
 		mustNoErr(t, err)
-		previous, err := s.store.ListPlatformConsumers(child.ArtifactKind, "global")
+		// Edge preflight uses its own cursor and must not overwrite serving
+		// evidence. Global DNS stages only when it has no serving assignment.
+		shadowEdge := r.ReleaseChannel == "shadow" && (set.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle || set.ArtifactKind == model.PlatformArtifactKindCaddyRouteConfig)
+		list := s.store.ListPlatformConsumers
+		if shadowEdge {
+			list = s.store.ListPlatformShadowConsumers
+		}
+		previous, err := list(child.ArtifactKind, set.ScopeKey)
 		mustNoErr(t, err)
+		byID := make(map[string]model.PlatformConsumerInstance, len(previous))
+		for _, old := range previous {
+			byID[old.ConsumerID] = old
+		}
 		for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
-			seq := int64(1)
-			for _, old := range previous {
-				if old.ConsumerID == member.ConsumerID {
-					seq = max(seq, old.Sequence+1)
-				}
+			old := byID[member.ConsumerID]
+			if r.ReleaseChannel == "shadow" && member.Component == model.PlatformConsumerComponentDNSServer && set.ScopeKey == "global" && old.ActualGeneration != "" {
+				continue
 			}
+			seq := old.Sequence + 1
 			now := time.Now().UTC()
 			keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-producer-identity"}}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
@@ -587,7 +726,12 @@ func reportServingProducerAPI(t *testing.T, s *Server, parent model.PlatformArti
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			mustNoErr(t, err)
-			if _, err = s.store.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
+			if shadowEdge {
+				_, err = s.store.AcceptPlatformShadowConsumerHeartbeat(claims, h, now, trustedHeartbeatAuditTestKeyring())
+			} else {
+				_, err = s.store.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
+			}
+			if err != nil {
 				t.Fatalf("accept %s %s consumer report for %s: %v", member.Component, set.ArtifactKind, r.ReleaseChannel, err)
 			}
 		}

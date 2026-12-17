@@ -40,7 +40,7 @@ func validateShadowObservation(state *storeProjection, set model.PlatformExpecte
 		}
 	}
 	lane, found := platformReleaseLaneByKey(state.PlatformReleaseLanes, release.LaneKey)
-	childID, memberErr := shadowObservationMember(parent, set.ArtifactKind)
+	childID, memberErr := releaseSetMemberID(parent, set.ArtifactKind)
 	if memberErr != nil || dns && !dnsOnlyPublication(parent) || parent.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass || parent.ScopeKey != set.ScopeKey || platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil ||
 		release.ArtifactID != parent.ID || release.ArtifactKind != parent.ArtifactKind || release.ScopeKey != parent.ScopeKey || release.ReleaseChannel != "shadow" || release.Status != model.PlatformArtifactReleaseStatusActive || release.LaneKey != platformsafety.ReleaseLaneKey(parent.ArtifactKind, parent.ScopeKey, "shadow") || !found || lane.Frozen || lane.ActiveReleaseID != release.ID || lane.FencingToken != release.FencingToken || h.FencingToken != release.FencingToken {
 		return ErrConflict
@@ -71,7 +71,7 @@ func validateShadowObservation(state *storeProjection, set model.PlatformExpecte
 
 // Resolve a kind only through the signed complete parent composition. Group
 // bundle generations and string prefixes never identify an artifact member.
-func shadowObservationMember(parent model.PlatformArtifact, kind string) (string, error) {
+func releaseSetMemberID(parent model.PlatformArtifact, kind string) (string, error) {
 	if _, err := platformconfig.ValidateReleaseComposition(parent); err != nil {
 		return "", ErrConflict
 	}
@@ -220,7 +220,7 @@ func (s *Store) pgAcceptPlatformShadowConsumerHeartbeatInTransaction(ctx context
 		return model.PlatformConsumerInstance{}, err
 	}
 	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{parent}, PlatformArtifactReleases: []model.PlatformArtifactRelease{release}, PlatformReleaseLanes: []model.PlatformReleaseLane{lane}, ExpectedConsumerSets: []model.PlatformExpectedConsumerSet{set}}
-	childID, err := shadowObservationMember(parent, set.ArtifactKind)
+	childID, err := releaseSetMemberID(parent, set.ArtifactKind)
 	if err != nil {
 		return model.PlatformConsumerInstance{}, err
 	}
@@ -271,7 +271,7 @@ func (s *Store) pgAcceptPlatformShadowConsumerHeartbeatInTransaction(ctx context
 // A shadow record can supply executable capability only for the exact selected
 // candidate. It is never appended to serving convergence or LKG inputs.
 func trafficCapabilityObservations(state *storeProjection, parent, child model.PlatformArtifact, set model.PlatformExpectedConsumerSet, now time.Time) []model.PlatformConsumerInstance {
-	if id, err := shadowObservationMember(parent, child.ArtifactKind); err != nil || id != child.ID {
+	if id, err := releaseSetMemberID(parent, child.ArtifactKind); err != nil || id != child.ID {
 		return state.PlatformConsumerInstances
 	}
 	out := append([]model.PlatformConsumerInstance(nil), state.PlatformConsumerInstances...)

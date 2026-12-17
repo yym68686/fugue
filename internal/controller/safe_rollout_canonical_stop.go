@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/controller/internal/releaseinventory"
+	"fugue/internal/drainbudget"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
@@ -22,7 +23,7 @@ const (
 	canonicalDrainStopReserve = time.Minute
 	// The kubelet can extend an overrunning preStop by two seconds. Leave
 	// room for that and for rounding the requested grace to a whole second.
-	canonicalDrainKubeletBuffer = 4 * time.Second
+	canonicalDrainKubeletBuffer = drainbudget.KubernetesStopBuffer
 )
 
 func canonicalDrainDue(handoff safeCanonicalHandoff, now time.Time) bool {
@@ -242,8 +243,15 @@ func (s *Service) stopWithdrawnCanonicalPods(ctx context.Context, client *kubeCl
 				if err != nil {
 					return err
 				}
-				if !canonicalPodHasDrainHook(full) {
+				agent, ok := canonicalPodDrainHook(full)
+				if !ok {
 					return fmt.Errorf("canonical Pod has no connection-aware preStop before deadline")
+				}
+				// Cover a replacement Pod or a controller resuming straight in
+				// the stop reserve. Never move the existing deadline forward.
+				pm := objectMapField(full, "metadata")
+				if err := client.stageCanonicalBudget(ctx, namespace, objectStringField(pm, "name"), objectStringField(pm, "uid"), canonicalBudgetForAgent(pm, agent), *handoff.DrainDeadline); err != nil {
+					return err
 				}
 			}
 		}
@@ -289,16 +297,16 @@ func (s *Service) stopWithdrawnCanonicalPods(ctx context.Context, client *kubeCl
 	return &canonicalDrainInProgress{deadline: *handoff.DrainDeadline, detail: fmt.Sprintf("stage=canonical_drain_terminating pod_count=%d drain_deadline=%s", len(pods), handoff.DrainDeadline.Format(time.RFC3339))}
 }
 
-func canonicalPodHasDrainHook(pod map[string]any) bool {
+func canonicalPodDrainHook(pod map[string]any) (map[string]any, bool) {
 	apps := mapSlice(nestedObjectValue(pod, "spec", "containers"))
 	if len(apps) == 0 {
-		return false
+		return nil, false
 	}
 	hook := objectMapValue(nestedObjectValue(apps[0], "lifecycle", "preStop", "httpGet"))
 	port, numeric := hook["port"].(float64)
 	if !numeric || port < 1 || port > 65535 || port != float64(int(port)) || hook["path"] != "/drain/prestop" ||
 		objectStringField(hook, "host") != "" || (hook["scheme"] != nil && hook["scheme"] != "HTTP") {
-		return false
+		return nil, false
 	}
 	for _, agent := range mapSlice(nestedObjectValue(pod, "spec", "initContainers")) {
 		if agent["name"] == "fugue-drain-agent" && agent["restartPolicy"] == "Always" {
@@ -306,14 +314,14 @@ func canonicalPodHasDrainHook(pod map[string]any) bool {
 				if p["name"] == "drain-agent" && p["containerPort"] == port {
 					for _, env := range mapSlice(agent["env"]) {
 						if env["name"] == "FUGUE_DRAIN_FAIL_CLOSED" && env["value"] == "true" {
-							return true
+							return agent, true
 						}
 					}
 				}
 			}
 		}
 	}
-	return false
+	return nil, false
 }
 
 func canonicalStoppingPods(inv *releaseinventory.Inventory, app model.App, name string, handoff safeCanonicalHandoff) ([]map[string]any, error) {

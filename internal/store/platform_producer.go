@@ -75,6 +75,7 @@ type platformProducerReleaseGuard struct {
 	PreviousFullReleaseID string
 	FailedReleaseID       string
 	ObsoleteGrayHash      string
+	ReboundOriginHash     string
 }
 
 func (s *Store) ReleaseProducedPlatformArtifact(id, policyReleaseID, previousReleaseID string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
@@ -398,7 +399,12 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 	state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, release)
 	state.PlatformArtifacts = append(state.PlatformArtifacts, artifact)
 	if producerRecoveryPhase(guard) {
-		return validateProducerReleaseGuardWithTrace(state, parent, req, principal, s.platformArtifactSigningKeyring(), guard, trace)
+		if err := validateProducerReleaseGuardWithTrace(state, parent, req, principal, s.platformArtifactSigningKeyring(), guard, trace); err != nil || guard.ReboundOriginHash == "" {
+			return err
+		}
+		// Admission and recovery are distinct transactions. Re-read only the
+		// candidate's route member and lock the matching release rows.
+		return s.pgConfirmReboundReleaseOrigin(ctx, tx, parent)
 	}
 	policy, err := platformproducer.Decode(artifact)
 	if err != nil {

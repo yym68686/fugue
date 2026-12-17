@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/drainbudget"
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue/queuetest"
@@ -213,6 +214,8 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 					delete(legacy, runtime.FugueLabelAppWorkload)
 				}
 			}
+			projectBudget := scenario == "idle" || scenario == "busy" || scenario == "deadline" || scenario == "deadline_worker_pending" || scenario == "deadline_source_rerouted" || scenario == "deadline_stale_endpoints" || scenario == "deadline_wrong_pod"
+			budgetPatches := 0
 			sourcePods := []map[string]any{}
 			for i, p := range f.pods {
 				objectMapField(p, "status")["podIP"] = fmt.Sprintf("10.0.0.%d", i+10)
@@ -229,6 +232,13 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				for _, init := range mapSlice(nestedObjectValue(old, "spec", "initContainers")) {
 					if init["name"] == "fugue-drain-agent" {
 						init["restartPolicy"] = "Always"
+						if projectBudget {
+							m["resourceVersion"] = "13"
+							init["volumeMounts"] = []map[string]any{{"name": drainbudget.VolumeName, "mountPath": drainbudget.MountPath, "readOnly": true}}
+							if scenario == "deadline_source_rerouted" {
+								objectMapField(m, "annotations")[drainbudget.Annotation] = drainbudget.PodBudget(objectStringField(m, "uid"), time.Now().Add(time.Second))
+							}
+						}
 					}
 				}
 				sourcePods = append(sourcePods, old)
@@ -466,6 +476,27 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"items": append(append([]map[string]any{}, f.pods...), sourcePods...)})
 					return true
+				case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/pods/original-"):
+					var patch map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&patch)
+					var saved safeCanonicalHandoff
+					_ = json.Unmarshal([]byte(objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation]), &saved)
+					if !projectBudget || saved.DrainDeadline == nil || saved.Stopping || scales != 0 || budgetPatches >= len(sourcePods) {
+						t.Errorf("unexpected budget write to %s: %+v", r.URL.Path, saved)
+						http.Error(w, "not withdrawn", http.StatusConflict)
+						return true
+					}
+					pod := sourcePods[budgetPatches]
+					meta := objectMapField(pod, "metadata")
+					uid := objectStringField(meta, "uid")
+					value := drainbudget.PodBudget(uid, *saved.DrainDeadline)
+					expected := map[string]any{"metadata": map[string]any{"uid": uid, "resourceVersion": "13", "annotations": map[string]any{drainbudget.Annotation: value}}}
+					testkit.Checkf(t, reflect.DeepEqual(patch, expected) && strings.HasSuffix(r.URL.Path, "/pods/"+objectStringField(meta, "name")), "incorrect budget patch %v", patch)
+					objectMapField(meta, "annotations")[drainbudget.Annotation] = value
+					meta["resourceVersion"] = "14"
+					budgetPatches++
+					_ = json.NewEncoder(w).Encode(pod)
+					return true
 				case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/pods/original-"):
 					podStops++
 					var options struct {
@@ -545,6 +576,13 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				return
 			}
 			got, err := call(ctx)
+			if projectBudget {
+				expected := len(sourcePods)
+				if scenario == "deadline_wrong_pod" || scenario == "deadline_stale_endpoints" {
+					expected = 0
+				}
+				testkit.Equal(t, budgetPatches, expected, "budget staging")
+			}
 			testkit.Requiref(t, !(scenario == "vip_dispatch_absent" && (vipChecks != 1 || servicePatches != 0 || !errors.Is(err, errSafeCanonicalHandoffPending))), "publication without dispatch advanced handoff: checks=%d selector writes=%d, err=%v", vipChecks, servicePatches, err)
 			testkit.Requiref(t, !(scenario == "vip_dispatch_lost" && (vipChecks != 2 || sourceProbes < len(sourcePods) || !errors.Is(err, errSafeCanonicalHandoffPending))), "expected lost dispatch proof to hold immediately before stop: checks=%d probes=%d, err=%v", vipChecks, sourceProbes, err)
 			testkit.Requiref(t, !(scenario == "vip_dispatch_current" && vipChecks != 2), "old Pods stopped without a final check of the current dispatch proof: checks=%d", vipChecks)

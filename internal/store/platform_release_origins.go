@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -13,6 +14,11 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/apprelease"
 )
+
+// ErrReboundReleaseOrigin identifies a signed publication that names a
+// release's original Service after that release has moved to its canonical
+// Service. Such a publication cannot converge by retrying the same inputs.
+var ErrReboundReleaseOrigin = errors.New("original revision origin has been rebound")
 
 // CheckAlignedRevisionUnreferenced is the rollback side of the controller's
 // drain proof. A fresh Edge ACK is not proof that another serving scope or
@@ -148,6 +154,48 @@ func platformReleaseRouteTargets(parent model.PlatformArtifact, state *storeProj
 	return targets, nil
 }
 
+// A missing ACK is not a reason to roll back. Read only this pending
+// publication's route member and recheck it under lock before recovery.
+func (s *Store) CheckPendingRouteOrigins(ctx context.Context, parent model.PlatformArtifact) error {
+	if parent.Content["publication_role"] == platformconfig.PublicationRoleCellDNS {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	targets, err := s.pendingRouteTargets(ctx, s.db, parent, false)
+	if err != nil {
+		return err
+	}
+	return reboundOriginError(apprelease.ReadReboundRouteService(ctx, s.db, targets))
+}
+
+func (s *Store) pendingRouteTargets(ctx context.Context, db platformStateDB, parent model.PlatformArtifact, lock bool) ([]apprelease.RouteServiceTarget, error) {
+	id, err := releaseSetMemberID(parent, model.PlatformArtifactKindEdgeRouteBundle)
+	if err != nil {
+		return nil, err
+	}
+	child, err := pgGetPlatformArtifactForUpdate(ctx, db, id, lock)
+	if err != nil {
+		return nil, err
+	}
+	if child.ID != id || child.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle ||
+		child.ScopeKey != parent.ScopeKey || child.Metadata["release_set_generation"] != parent.Generation ||
+		child.Status != model.PlatformArtifactStatusValidated || s.VerifyPlatformArtifactIntegrity(child) != nil {
+		return nil, ErrConflict
+	}
+	return platformReleaseRouteTargets(child, nil)
+}
+
+func reboundOriginError(id string, err error) error {
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		return fmt.Errorf("%w: %w (release=%s)", ErrConflict, ErrReboundReleaseOrigin, id)
+	}
+	return nil
+}
+
 // Ordinary admission cannot reintroduce an original revision after the
 // release was rebound. Lock just the matching release rows through the
 // publication commit, including a row still in the process of being rebound.
@@ -158,12 +206,20 @@ func pgRejectReboundReleaseOrigins(ctx context.Context, tx *sql.Tx, parent model
 	if err != nil || len(targets) == 0 {
 		return err
 	}
+	return reboundOriginError(apprelease.LockReboundRouteServiceTargets(ctx, tx, targets))
+}
+
+func (s *Store) pgConfirmReboundReleaseOrigin(ctx context.Context, tx *sql.Tx, parent model.PlatformArtifact) error {
+	targets, err := s.pendingRouteTargets(ctx, tx, parent, true)
+	if err != nil {
+		return err
+	}
 	id, err := apprelease.LockReboundRouteServiceTargets(ctx, tx, targets)
 	if err != nil {
 		return err
 	}
-	if id != "" {
-		return fmt.Errorf("%w: original revision origin has been rebound (release=%s)", ErrConflict, id)
+	if id == "" {
+		return fmt.Errorf("%w: candidate no longer references a rebound origin", ErrConflict)
 	}
 	return nil
 }

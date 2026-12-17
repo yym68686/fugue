@@ -22,6 +22,10 @@ import (
 type kubeSafeRolloutDrainObserver struct{ service *Service }
 
 type releaseDrainPod struct {
+	// Transient metadata for the canonical stop only. It is never part of
+	// a release retirement receipt.
+	canonicalBudget *canonicalPodBudget
+
 	Name              string            `json:"name"`
 	IP                string            `json:"ip,omitempty"`
 	HostNetwork       bool              `json:"host_network,omitempty"`
@@ -410,6 +414,9 @@ func (s *Service) captureDrainWorkloadState(ctx context.Context, client *kubeCli
 			for _, c := range mapSlice(nestedObjectValue(pod, "spec", field)) {
 				if c["name"] != "fugue-drain-agent" {
 					continue
+				}
+				if canonical && field == "initContainers" {
+					p.canonicalBudget = canonicalBudgetForAgent(pm, c)
 				}
 				for _, port := range mapSlice(c["ports"]) {
 					if port["name"] == "drain-agent" && (port["protocol"] == nil || port["protocol"] == "TCP") {

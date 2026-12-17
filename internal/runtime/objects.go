@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"fugue/internal/drainbudget"
 	"fugue/internal/model"
 )
 
@@ -693,7 +694,13 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 	}
 	if rollout.strictDrain && options.StrictDrain.ConnectionAwareEnabled() {
 		podSpec["shareProcessNamespace"] = true
-		initContainers = append([]map[string]any{buildStrictZeroDowntimeDrainAgentContainer(app, options.StrictDrain)}, initContainers...)
+		agent := buildStrictZeroDowntimeDrainAgentContainer(app, options.StrictDrain)
+		if options.Revision.Role == AppRevisionRoleDefault && model.AppSafeZeroDowntimeRolloutEnabled(app.Spec) {
+			// Only canonical Pods have a withdrawal-anchored termination cap.
+			podSpec["volumes"] = append(volumes, canonicalDrainBudgetVolume())
+			agent["volumeMounts"] = []map[string]any{{"name": drainbudget.VolumeName, "mountPath": drainbudget.MountPath, "readOnly": true}}
+		}
+		initContainers = append([]map[string]any{agent}, initContainers...)
 	}
 	if grace := rollout.terminationGrace(app.Spec.TerminationGracePeriodSeconds, options.StrictDrain); grace > 0 {
 		podSpec["terminationGracePeriodSeconds"] = grace
@@ -839,6 +846,19 @@ func buildStrictZeroDowntimeDrainLifecycle(config StrictDrainConfig) map[string]
 		"preStop": map[string]any{
 			"sleep": map[string]any{
 				"seconds": config.DrainTimeoutSeconds(),
+			},
+		},
+	}
+}
+
+func canonicalDrainBudgetVolume() map[string]any {
+	return map[string]any{
+		"name": drainbudget.VolumeName,
+		"downwardAPI": map[string]any{
+			"defaultMode": 0o444,
+			"items": []map[string]any{
+				{"path": drainbudget.UIDFile, "fieldRef": map[string]any{"apiVersion": "v1", "fieldPath": "metadata.uid"}},
+				{"path": drainbudget.DeadlineFile, "fieldRef": map[string]any{"apiVersion": "v1", "fieldPath": "metadata.annotations['" + drainbudget.Annotation + "']"}},
 			},
 		},
 	}
@@ -1378,6 +1398,15 @@ func deploymentTemplateSpecForRuntimeKey(spec map[string]any) map[string]any {
 			continue
 		}
 		out[key] = value
+	}
+	// Platform-only drain metadata must not create a new application
+	// release key or replace an existing serving Pod during rollout.
+	volumes := agentObjectSlice(spec["volumes"])
+	for i, volume := range volumes {
+		if volume["name"] == drainbudget.VolumeName && volume["downwardAPI"] != nil {
+			out["volumes"] = append(append([]map[string]any{}, volumes[:i]...), volumes[i+1:]...)
+			break
+		}
 	}
 	if containers := containersForRuntimeKey(spec["containers"]); containers != nil {
 		out["containers"] = containers

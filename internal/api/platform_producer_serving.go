@@ -106,7 +106,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, fmt.Errorf("automatic publication waits for the current operator release")
 	}
 	settings := policy.Serving
-	recoverBaseline := func(reason string, obsoleteGray bool) (bool, error) {
+	recoverBaseline := func(reason string, cause error) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
@@ -114,9 +114,12 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		var artifact model.PlatformArtifact
 		var release model.PlatformArtifactRelease
 		var err error
-		if obsoleteGray {
+		switch {
+		case errors.Is(cause, store.ErrReboundReleaseOrigin):
+			artifact, release, _, _, err = s.store.RollbackReboundProducedTrafficContext(ctx, parent, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
+		case errors.Is(cause, errObsoleteWithdrawal):
 			artifact, release, _, _, err = s.store.RollbackObsoleteProducedGrayContext(ctx, parent.ID, parent.ContentHash, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
-		} else {
+		default:
 			artifact, release, _, _, err = s.store.RollbackProducedTrafficContext(ctx, parent.ID, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
 		}
 		if err != nil {
@@ -135,15 +138,15 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, nil
 	}
 	if parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID {
-		return recoverBaseline("producer policy revision changed", false)
+		return recoverBaseline("producer policy revision changed", nil)
 	}
 	if version, err := platformconfig.AppVersionPublicationFromArtifact(parent); err != nil {
 		return true, err
 	} else if version != nil && !version.ValidUntil.After(time.Now().Add(time.Duration(2*policy.IntervalSeconds)*time.Second)) {
-		return recoverBaseline("application version evidence is about to expire", false)
+		return recoverBaseline("application version evidence is about to expire", nil)
 	}
 	if time.Since(current.ReleasedAt) >= time.Duration(settings.RolloutTimeoutSeconds)*time.Second {
-		handled, err := recoverBaseline(trafficPublicationTimeoutReason, false)
+		handled, err := recoverBaseline(trafficPublicationTimeoutReason, nil)
 		// A disconnected reader may need a new, executable shadow to report
 		// capability. A rollback requires evidence for its own parent, so never
 		// transfer the shadow observation to the LKG. Capture current input
@@ -164,7 +167,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		// when the candidate hasn't passed its minimum duration or received ACKs.
 		if err := s.recheckWithdrawalApps(ctx, parent, withdrawals); err != nil {
 			if errors.Is(err, errObsoleteWithdrawal) {
-				return recoverBaseline(err.Error(), true)
+				return recoverBaseline(err.Error(), err)
 			}
 			return true, err
 		}
@@ -180,7 +183,11 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, nil
 	}
 	if result := s.validateReleaseSetConvergence(ctx, parent); !result.Pass {
-		return true, nil
+		err := s.store.CheckPendingRouteOrigins(ctx, parent)
+		if errors.Is(err, store.ErrReboundReleaseOrigin) {
+			return recoverBaseline(err.Error(), err)
+		}
+		return true, err
 	}
 	if err := ctx.Err(); err != nil {
 		return true, err
@@ -188,7 +195,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
 		if err := s.recheckWithdrawalApps(ctx, parent, withdrawals); err != nil {
 			if errors.Is(err, errObsoleteWithdrawal) {
-				return recoverBaseline(err.Error(), true)
+				return recoverBaseline(err.Error(), err)
 			}
 			return true, err
 		}
@@ -197,6 +204,9 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 			return true, err
 		}
 		artifact, release, _, _, err := s.store.ReleaseProducedTrafficArtifactContext(ctx, parent.ID, authority.ID, model.PlatformArtifactReleaseChannelFull, state.full.ID, state.full.ID, state.lkg.ArtifactID, "", principal)
+		if errors.Is(err, store.ErrReboundReleaseOrigin) {
+			return recoverBaseline(err.Error(), err)
+		}
 		if err != nil {
 			return true, err
 		}
@@ -211,6 +221,9 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, err
 	}
 	_, _, _, _, err = s.store.VerifyProducedTrafficLKGContext(ctx, current.ID, authority.ID, state.lkg.ArtifactID, model.PlatformArtifactVerifyLKGRequest{FencingToken: current.FencingToken, Reason: "producer full publication verified by fresh actual consumer evidence", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{parent.ID, current.ID}}}, principal)
+	if errors.Is(err, store.ErrReboundReleaseOrigin) {
+		return recoverBaseline(err.Error(), err)
+	}
 	if err == nil {
 		s.appendAudit(principal, "platform_config.serving_verified", "platform_release_set", parent.ID, "", map[string]string{"policy_release_id": authority.ID, "release_id": current.ID})
 	}
