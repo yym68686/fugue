@@ -367,6 +367,11 @@ func shadowEdgeGrantsMatchPolicy(payload platformRouteCandidatePayload) bool {
 	return len(seen) == len(constraints)
 }
 
+func matchesRouteArtifact(b *model.TrafficReleaseBinding, artifact model.PlatformArtifact) bool {
+	return b != nil && b.RouteArtifactID == artifact.ID && b.RouteArtifactDigest == artifact.ContentHash &&
+		b.RouteArtifactGeneration == artifact.Generation && b.RouteArtifactSequence == artifact.GenerationSequence
+}
+
 func materializePlatformRouteCandidate(artifact model.PlatformArtifact, group string, snapshots ...model.EdgeRouteIntentSnapshot) (model.EdgeRouteBundle, error) {
 	if len(snapshots) == 0 {
 		return routeartifact.MaterializeForGroup(artifact, group)
@@ -375,8 +380,7 @@ func materializePlatformRouteCandidate(artifact model.PlatformArtifact, group st
 		return model.EdgeRouteBundle{}, errors.New("ambiguous traffic projection")
 	}
 	snapshot := snapshots[0]
-	b := snapshot.TrafficRelease
-	if b == nil || b.RouteArtifactID != artifact.ID || b.RouteArtifactDigest != artifact.ContentHash || b.RouteArtifactGeneration != artifact.Generation || b.RouteArtifactSequence != artifact.GenerationSequence {
+	if !matchesRouteArtifact(snapshot.TrafficRelease, artifact) {
 		return model.EdgeRouteBundle{}, errors.New("traffic projection child differs")
 	}
 	return routeartifact.MaterializeSnapshotForGroup(snapshot, group)

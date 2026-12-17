@@ -179,11 +179,7 @@ func (s *Service) tlsReadinessHostAuthorized(ref platformconfig.TLSIntent, expec
 	return matched > 0
 }
 
-func (s *Service) observePlatformTLSReadiness(ctx context.Context, candidate edgePlatformCandidate, route model.PlatformArtifact, payload platformTLSCandidatePayload) (*platformTLSReadinessReceipt, error) {
-	return s.observePlatformTLSReadinessWithProbe(ctx, candidate, route, payload, probePlatformTLS)
-}
-
-func (s *Service) observePlatformTLSReadinessWithProbe(ctx context.Context, candidate edgePlatformCandidate, route model.PlatformArtifact, payload platformTLSCandidatePayload, probe platformTLSProbe) (*platformTLSReadinessReceipt, error) {
+func (s *Service) observePlatformTLSReadiness(ctx context.Context, candidate edgePlatformCandidate, route model.PlatformArtifact, serving *platformServingProjection, payload platformTLSCandidatePayload, probe platformTLSProbe) (*platformTLSReadinessReceipt, error) {
 	policy := payload.Policy.TLSReadiness
 	if policy == nil {
 		return nil, nil
@@ -209,6 +205,20 @@ func (s *Service) observePlatformTLSReadinessWithProbe(ctx context.Context, cand
 	if status.CaddyAppliedVersion != bundle.Version {
 		return nil, errors.New("TLS readiness Caddy bundle is not current")
 	}
+	// Serving already materialized the exact signed group during this observation.
+	// Recheck the live binding before reusing even a fresh TLS receipt.
+	if serving == nil {
+		if candidate.Assignment.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow {
+			return nil, errors.New("TLS readiness requires a verified serving projection")
+		}
+	} else {
+		expected := serving.bundle
+		if expected.EdgeGroupID != s.Config.EdgeGroupID || !matchesRouteArtifact(expected.TrafficRelease, route) ||
+			expected.TrafficRelease.ReleaseChannel != candidate.Assignment.ReleaseChannel ||
+			!reflect.DeepEqual(expected.TrafficRelease, bundle.TrafficRelease) {
+			return nil, errors.New("TLS readiness serving projection changed")
+		}
+	}
 	policyDigest, err := platformconfig.Digest(policy)
 	if err != nil {
 		return nil, err
@@ -221,12 +231,19 @@ func (s *Service) observePlatformTLSReadinessWithProbe(ctx context.Context, cand
 	if previous != nil && reflect.DeepEqual(previous.Assignment, receipt.Assignment) && previous.RouteArtifactID == receipt.RouteArtifactID && previous.RouteDigest == receipt.RouteDigest && previous.NodeID == receipt.NodeID && previous.EdgeGroupID == receipt.EdgeGroupID && previous.PolicyDigest == policyDigest && previous.BundleVersion == bundle.Version && previous.BundleValidUntil.Equal(bundle.ValidUntil) && !previous.CheckedAt.After(now) && now.Sub(previous.CheckedAt) < time.Duration(policy.ProbeIntervalSeconds)*time.Second {
 		return previous, nil
 	}
-	candidateBundle, err := routeartifact.MaterializeForGroup(route, s.Config.EdgeGroupID)
-	if err != nil {
-		return nil, err
+	var routes []model.EdgeRouteBinding
+	if serving != nil {
+		routes = serving.bundle.Routes
+	} else {
+		// A shadow assignment can describe routes different from the live bundle.
+		shadow, err := routeartifact.MaterializeForGroup(route, s.Config.EdgeGroupID)
+		if err != nil {
+			return nil, err
+		}
+		routes = shadow.Routes
 	}
-	localHosts := make(map[string]bool, len(candidateBundle.Routes))
-	for _, r := range candidateBundle.Routes {
+	localHosts := make(map[string]bool, len(routes))
+	for _, r := range routes {
 		localHosts[r.Hostname] = true
 	}
 	refs := make([]platformconfig.TLSIntent, 0, len(payload.Certificates))
@@ -246,7 +263,7 @@ func (s *Service) observePlatformTLSReadinessWithProbe(ctx context.Context, cand
 			for i := range jobs {
 				ref := refs[i]
 				fact := platformTLSFact{Hostname: ref.Hostname, CheckedAt: time.Now().UTC()}
-				if !s.tlsReadinessHostAuthorized(ref, candidateBundle.Routes, bundle) {
+				if !s.tlsReadinessHostAuthorized(ref, routes, bundle) {
 					fact.Reason = "hostname_not_authorized_by_serving_bundle"
 					facts[i] = fact
 					continue

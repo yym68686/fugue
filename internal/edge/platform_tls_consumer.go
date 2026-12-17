@@ -210,7 +210,7 @@ func (s *Service) SyncPlatformTLSShadowOnce(ctx context.Context) error {
 		}
 		c.ReleaseSet, c.TrafficRelease = &parent, projection.TrafficRelease
 	} else {
-		readiness, err = s.observePlatformTLSReadiness(ctx, c, route, payload)
+		readiness, err = s.observePlatformTLSReadiness(ctx, c, route, nil, payload, probePlatformTLS)
 		if err != nil {
 			return err
 		}

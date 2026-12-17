@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/routebinding"
 	"fugue/internal/trafficbinding"
 )
@@ -17,7 +18,9 @@ func MaterializeForGroup(artifact model.PlatformArtifact, groupID string) (model
 	if !platformRouteArtifactGroupID.MatchString(groupID) || strings.TrimSpace(artifact.Generation) == "" {
 		return model.EdgeRouteBundle{}, fmt.Errorf("route materialization requires group and artifact generation")
 	}
-	snapshot, err := Project(artifact)
+	// A detached execution owns one group view. It does not need to retain
+	// this publication in the compiler's cross-release history.
+	snapshot, err := platformconfig.ProjectRouteArtifactOnce(artifact)
 	if err != nil {
 		return model.EdgeRouteBundle{}, err
 	}

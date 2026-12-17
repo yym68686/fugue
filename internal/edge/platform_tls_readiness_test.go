@@ -118,13 +118,13 @@ func TestTLSReadinessFreshnessBindingAndRestart(t *testing.T) {
 		calls++
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 	}
-	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe)
+	receipt, err := s.observePlatformTLSReadiness(context.Background(), candidate, route, nil, payload, probe)
 	mustNoErr(t, err)
 	testkit.Require(t, !(calls != 1 || len(receipt.Facts) != 1 || !receipt.Facts[0].Ready || receipt.Facts[0].ValidUntil.After(receipt.BundleValidUntil)), "unbound TLS fact", receipt)
 	s.platformTLSReadiness = receipt
 	s.platformTLSCandidate.State = "shadow_verified"
 	original, _ := json.Marshal(receipt)
-	reused, err := s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe)
+	reused, err := s.observePlatformTLSReadiness(context.Background(), candidate, route, nil, payload, probe)
 	testkit.Require(t, !(err != nil || reused != receipt || calls != 1), "fresh in-process observation was not reused", err)
 	current := s.Status().PlatformTLSCandidate
 	testkit.Require(t, !(!current.TLSVerified || current.Serving || current.Readiness.Serving || current.Readiness.ReadyProbes != 1), "fresh TLS evidence misreported", current)
@@ -135,13 +135,13 @@ func TestTLSReadinessFreshnessBindingAndRestart(t *testing.T) {
 	after, _ := json.Marshal(receipt)
 	testkit.Require(t, string(original) == string(after), "summary renewed original evidence")
 	candidate.Assignment.FencingToken++
-	if _, err = s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe); err != nil || calls != 2 {
+	if _, err = s.observePlatformTLSReadiness(context.Background(), candidate, route, nil, payload, probe); err != nil || calls != 2 {
 		t.Fatal("new assignment reused old observation", err)
 	}
 	// A restarted process has no in-memory receipt, even if a saved candidate
 	// file contains old observations. It must perform a real handshake again.
 	s.platformTLSReadiness = nil
-	if _, err = s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe); err != nil || calls != 3 {
+	if _, err = s.observePlatformTLSReadiness(context.Background(), candidate, route, nil, payload, probe); err != nil || calls != 3 {
 		t.Fatal("restart skipped observation", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestTLSReadinessFailsClosedWithoutChangingServing(t *testing.T) {
 				}
 				return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 			}
-			receipt, err := s.observePlatformTLSReadinessWithProbe(ctx, c, r, p, probe)
+			receipt, err := s.observePlatformTLSReadiness(ctx, c, r, nil, p, probe)
 			if scenario == "untrusted TLS" || scenario == "foreign tenant" || scenario == "missing allowlist" {
 				testkit.Require(t, !(err != nil || receipt == nil || len(receipt.Facts) != 1 || receipt.Facts[0].Ready || receipt.Facts[0].Reason == ""), "failure did not remain a negative fact", err, receipt)
 				testkit.Require(t, !(scenario != "untrusted TLS" && calls.Load() != 0), "unauthorized hostname was probed")
@@ -272,7 +272,7 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 	s.recordSyncSuccess(bundle, "", time.Now(), false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
 	var calls atomic.Int32
-	receipt := testkit.Must(s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
+	receipt := testkit.Must(s.observePlatformTLSReadiness(context.Background(), c, r, nil, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
 		calls.Add(1)
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 	}))(t)
@@ -294,7 +294,7 @@ func TestTLSReadinessSkipsHostnamesPinnedToAnotherGroup(t *testing.T) {
 	remote["hostname"], remote["edge_group_mode"], remote["edge_group_id"] = other.Hostname, model.PlatformRouteEdgeGroupModePinned, "edge-group-other"
 	r.Content["routes"] = append(rows, remote)
 	calls := 0
-	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(_ context.Context, _, host string, _ bool, _ time.Duration) (*platformTLSCertificate, error) {
+	receipt, err := s.observePlatformTLSReadiness(context.Background(), c, r, nil, p, func(_ context.Context, _, host string, _ bool, _ time.Duration) (*platformTLSCertificate, error) {
 		calls++
 		testkit.Check(t, host != other.Hostname, "foreign group hostname was probed")
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
@@ -305,11 +305,70 @@ func TestTLSReadinessSkipsHostnamesPinnedToAnotherGroup(t *testing.T) {
 func TestTLSReadinessCannotOutliveVerifiedChain(t *testing.T) {
 	s, c, r, p, leaf := tlsReadinessFixture(t)
 	trustUntil := time.Now().Add(20 * time.Second).UTC()
-	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
+	receipt, err := s.observePlatformTLSReadiness(context.Background(), c, r, nil, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: trustUntil}, nil
 	})
 	testkit.Require(t, !(err != nil || receipt == nil), err)
 	fact := receipt.Facts[0]
 	testkit.Require(t, !(!fact.Ready || !fact.ValidUntil.Equal(trustUntil) || !fact.NotAfter.After(trustUntil)), "chain expiry was not preserved", fact)
 	testkit.Require(t, summarizePlatformTLSReadiness(receipt, receipt.BundleVersion, trustUntil).ReadyProbes == 0, "expired chain remained ready")
+}
+
+func TestTLSReadinessBindsPreparedGroupBeforeReusingFacts(t *testing.T) {
+	s, candidate, route, payload, leaf := tlsReadinessFixture(t)
+	candidate.Assignment.ReleaseChannel = model.PlatformArtifactReleaseChannelFull
+	live, _ := s.Bundle()
+	binding := model.TrafficReleaseBinding{
+		RouteArtifactID: route.ID, RouteArtifactSequence: route.GenerationSequence, RouteArtifactDigest: route.ContentHash,
+		RouteArtifactGeneration: route.Generation, ReleaseChannel: candidate.Assignment.ReleaseChannel, FencingToken: 1,
+	}
+	live.TrafficRelease = &binding
+	s.recordSyncSuccess(live, "", time.Now(), false)
+	prepared := platformServingProjection{bundle: live}
+	calls := 0
+	probe := func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
+		calls++
+		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
+	}
+	// The signed input has already been validated and projected. A second
+	// compilation would require the original, no longer needed content.
+	route.Content = nil
+	receipt, err := s.observePlatformTLSReadiness(t.Context(), candidate, route, &prepared, payload, probe)
+	if err != nil || receipt == nil || len(receipt.Facts) != 1 || !receipt.Facts[0].Ready || calls != 1 {
+		t.Fatalf("prepared route did not authorize the expected certificate: %v, %+v", err, receipt)
+	}
+	s.platformTLSReadiness = receipt
+	for _, change := range []string{"group", "digest", "sequence", "fence", "channel", "missing projection"} {
+		t.Run(change, func(t *testing.T) {
+			copy := prepared
+			other := binding
+			copy.bundle.TrafficRelease = &other
+			view := &copy
+			switch change {
+			case "group":
+				copy.bundle.EdgeGroupID = "edge-group-other"
+			case "digest":
+				other.RouteArtifactDigest = "other"
+			case "sequence":
+				other.RouteArtifactSequence++
+			case "fence":
+				other.FencingToken++
+			case "channel":
+				other.ReleaseChannel = model.PlatformArtifactReleaseChannelGray
+			case "missing projection":
+				view = nil
+			}
+			got, err := s.observePlatformTLSReadiness(t.Context(), candidate, route, view, payload, probe)
+			if err == nil || got != nil || calls != 1 {
+				t.Fatalf("changed %s reused readiness or probed without authority", change)
+			}
+		})
+	}
+	s.platformTLSReadiness = nil
+	prepared.bundle.Routes = append([]model.EdgeRouteBinding(nil), live.Routes...)
+	prepared.bundle.Routes[0].TenantID = "other"
+	denied, err := s.observePlatformTLSReadiness(t.Context(), candidate, route, &prepared, payload, probe)
+	if err != nil || denied == nil || len(denied.Facts) != 1 || denied.Facts[0].Ready || calls != 1 {
+		t.Fatalf("unrelated tenant authorized by the live bundle alone: %v, %+v", err, denied)
+	}
 }

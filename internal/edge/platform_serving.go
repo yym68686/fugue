@@ -292,7 +292,7 @@ func (s *Service) syncPlatformServingOnce(ctx context.Context, routeProbe platfo
 			return err
 		}
 		observation.Stage = "tls_probes"
-		tlsEvidence, err = s.observePlatformTLSReadinessWithProbe(ctx, tlsCandidate, artifact, payload, tlsProbe)
+		tlsEvidence, err = s.observePlatformTLSReadiness(ctx, tlsCandidate, artifact, &verifiedProjection, payload, tlsProbe)
 		if err != nil {
 			return err
 		}
