@@ -178,6 +178,7 @@ defaults
   timeout queue 5s
 frontend event
   bind %s ssl crt tls.pem strict-sni alpn h2,http/1.1
+  filter fugue-body
   filter lua.meter
   http-request deny unless { req.hdr_cnt(host) eq 1 }
   http-request deny if { req.hdr(early-data) -m found } or { req.hdr(upgrade) -m found }

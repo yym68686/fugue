@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-// Opt in with a local HAProxy 3.2 binary built with Lua. All traffic stays
+// Opt in with the pinned HAProxy build from tests/edge-event. All traffic stays
 // on loopback. Exercise the shipped config, filters, TLS and drain together.
 func TestEventPlaneLoopback(t *testing.T) {
 	bin := os.Getenv("FUGUE_TEST_HAPROXY_BINARY")
@@ -52,12 +52,13 @@ func TestEventPlaneLoopback(t *testing.T) {
 			return
 		}
 		body, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(payload, body) || r.ProtoMajor != 2 || r.Host != "origin.example.test" ||
+		if err != nil || !bytes.Equal(payload, body) || r.Trailer.Get("X-Upload-Checksum") != "body-only" || r.ProtoMajor != 2 || r.Host != "origin.example.test" ||
 			r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(edgeRequestIDHeader) == "" {
 			t.Error("lost request integrity, protocol or release identity")
 		}
 		w.Header().Set("Alt-Svc", "h3=\":443\"")
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Trailer", "X-Stream-Checksum")
 		_, _ = io.WriteString(w, "data: one\n\n")
 		w.(http.Flusher).Flush()
 		select {
@@ -66,6 +67,7 @@ func TestEventPlaneLoopback(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(w, "data: two\n\n")
+		w.Header().Set("X-Stream-Checksum", "body-only")
 		close(done)
 	}))
 	leaf, priv := testCaddyTLSKeyPair(t, "instance-a.origin.example.test")
@@ -130,6 +132,7 @@ func TestEventPlaneLoopback(t *testing.T) {
 		if extra != "" {
 			req.Header.Set(extra, "invalid")
 		}
+		req.Trailer = http.Header{"X-Upload-Checksum": []string{"body-only"}}
 		req.GetBody = nil
 		resp, err := client.Do(req)
 		if err != nil {
@@ -147,12 +150,27 @@ func TestEventPlaneLoopback(t *testing.T) {
 	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || resp.Header.Get("Alt-Svc") != "" {
 		t.Fatalf("unexpected response %d %s or unverified announcement", resp.StatusCode, resp.Proto)
 	}
+	// The origin is holding its response open. The upload reservation
+	// should already be available to the next request.
+	for {
+		s.flows.mu.Lock()
+		released := s.flows.uploadReleased
+		s.flows.mu.Unlock()
+		if released == eventBufferBytes {
+			break
+		}
+		select {
+		case <-time.After(10 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("streaming response pinned its completed upload")
+		}
+	}
 	if p.stopAdmission() != 1 {
 		t.Fatal("no outstanding stream")
 	}
 	close(release)
 	body, err := io.ReadAll(resp.Body)
-	if err != nil || string(body) != "data: one\n\ndata: two\n\n" {
+	if err != nil || string(body) != "data: one\n\ndata: two\n\n" || resp.Trailer.Get("X-Stream-Checksum") != "body-only" {
 		t.Fatalf("stream interrupted: %v", err)
 	}
 	<-done

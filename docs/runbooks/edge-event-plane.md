@@ -4,7 +4,15 @@ The production Worker continues to serve ordinary HTTP, QUIC, cache and policy t
 
 ## Running the isolated path
 
-Use a finite Linux memory cgroup shared by the policy process and its HAProxy 3.2 child with Lua enabled. The cgroup mount must expose their combined memory and pressure counters. The lab supplies the binary on PATH. The regular production image has no dependency on HAProxy. Mount the usual Edge identity, signed route cache and route verifier keyring. Provide the following private files under a dedicated directory with mode 0600.
+Build the qualification binary from the [HAProxy 3.2.28 archive](https://www.haproxy.org/download/3.2/src/haproxy-3.2.28.tar.gz) on Alpine with build-base, openssl-dev, lua5.4-dev, linux-headers and pcre2-dev installed. The offline script checks the source digest, links the GPL-2.0-or-later body filter and verifies its registration. Stock builds lack the filter and fail config validation. Requalify the HTX filter on any HAProxy source change.
+
+```sh
+mkdir -p "$private_dir/bin"
+tests/edge-event/build.sh haproxy-3.2.28.tar.gz "$private_dir/bin/haproxy"
+export PATH="$private_dir/bin:$PATH"
+```
+
+Use an absolute path for the private directory and a finite Linux memory cgroup shared by the policy process and its HAProxy child. The cgroup mount must expose their combined memory and pressure counters. The lab supplies the binary on PATH. The regular production image has no dependency on HAProxy. Mount the usual Edge identity, signed route cache and route verifier keyring. Provide the following private files under a dedicated directory with mode 0600.
 
 | File | Authority |
 | --- | --- |
@@ -20,7 +28,7 @@ FUGUE_TEST_HAPROXY_BINARY="$(command -v haproxy)" go test -count=1 ./internal/ed
 
 Both signatures are required. A grant binds the node, group, route proof, route generation, decision, immutable endpoint UID, address, TLS instance name, CA digest, issue time and expiry. The TLS issuer must enforce per-instance names. Do not assign a shared wildcard leaf to the origin. Grant lifetimes and the clock margin follow the existing origin binding policy. Only a current, single-release, streaming HTTPS mesh target without a cache or upload policy is eligible. Direct Service routes, candidate bundles, excluded nodes, hosted reservations, ambiguous paths and internal forwarding headers fail closed. Use disposable, synthetic routes and test data.
 
-HAProxy terminates TLS and multiplexes directly to a verified HTTP/2 backend. Its Lua filter never copies request payloads into the policy socket. The private metadata protocol returns a pool identifier and a unique transaction ID. Resource grants are shared fairly across tenants. Upload completion releases one buffer charge, final origin headers return dispatch capacity and the terminal receipt settles byte usage once. Delivery retries carry only receipt metadata. There is no application retry or fallback after dispatch. On authority changes the old pool stops admitting new work and allows existing work to drain within the Worker deadline. A changed instance or TLS generation needs a fresh process. A lost final receipt remains outstanding and causes drain failure. This in-memory qualification protocol cannot substitute for durable billing or activation evidence.
+HAProxy terminates TLS and multiplexes directly to a verified HTTP/2 backend. A native filter counts only HTTP data blocks in each direction. It observes message completion separately from channel shutdown so a response held open cannot pin a complete upload. These are bytes forwarded at the filter, excluding trailers, framing and TLS overhead. They do not prove delivery to the client. The Lua callbacks only handle metadata at admission and phase changes. The private metadata protocol returns a pool identifier and a unique transaction ID. Resource grants are shared fairly across tenants. Upload completion releases one buffer charge, final origin headers return dispatch capacity and the terminal receipt settles byte usage once. Delivery retries carry only receipt metadata. There is no application retry or fallback after dispatch. On authority changes the old pool stops admitting new work and allows existing work to drain within the Worker deadline. A changed instance or TLS generation needs a fresh process. A lost final receipt remains outstanding and causes drain failure. This in-memory qualification protocol cannot substitute for durable billing or activation evidence.
 
 ## Qualification gates
 

@@ -156,7 +156,7 @@ func TestEventReleaseIdentityAndLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"retries 0", "strict-sni", "verify required", "verifyhost " + e.ServerName, "proto h2", "http-reuse always"} {
+	for _, required := range []string{"retries 0", "strict-sni", "verify required", "verifyhost " + e.ServerName, "proto h2", "http-reuse always", "filter fugue-body\n  filter lua.meter"} {
 		if !strings.Contains(cfg, required) {
 			t.Fatalf("missing proxy requirement %q", required)
 		}

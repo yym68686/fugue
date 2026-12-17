@@ -10,30 +10,32 @@ local function post(path, data)
 end
 local meter = {id="fugue-meter",flags=filter.FLT_CFG_FL_HTX}
 function meter:new()
-    return setmetatable({up=0,down=0}, {__index=self})
+    return setmetatable({}, {__index=self})
 end
+-- The native filter counts DATA in both directions without Lua callbacks
+-- on payloads. A response may finish before a client finishes uploading.
 function meter:start_analyze(txn,chn)
-    filter.register_data_filter(self,chn)
-end
-function meter:http_payload(txn,msg)
-    local n = msg:input()
-    if msg:is_resp() then self.down = self.down + n else self.up = self.up + n end
+    if not chn:is_resp() then filter.register_data_filter(self,chn) end
 end
 function meter:http_end(txn,msg)
-    if msg:is_resp() then
-        self.complete = true
-    else
-        local key = txn:get_var("txn.token")
-        if key then updates:push(key .. " upload " .. self.up .. " 0") end
+    local key = txn:get_var("txn.token")
+    if key and txn:get_var("txn.fugue_up_eom") == 1 then
+        updates:push(key .. " upload " .. txn:get_var("txn.fugue_up") .. " 0")
     end
 end
 function meter:end_analyze(txn,chn)
-    if not chn:is_resp() or self.ended then return end
-    self.ended = true
     local key = txn:get_var("txn.token")
-    if key then
-        updates:push(table.concat({key, self.complete and "ok" or "abort", self.up, self.down}, " "))
+    if not key or self.ended then return end
+    local up = txn:get_var("txn.fugue_up")
+    local down = txn:get_var("txn.fugue_down")
+    if up == nil or down == nil then return end
+    local complete = txn:get_var("txn.fugue_down_eom")
+    if complete == nil or txn:get_var("txn.fugue_up_eom") == nil then
+        core.Alert("Body accounting unavailable, retaining outstanding grant")
+        return
     end
+    self.ended = true
+    updates:push(table.concat({key, complete == 1 and "ok" or "abort", up, down}, " "))
 end
 core.register_filter("meter", meter, function(f,args) return f end)
 core.register_action("admission", {"http-req"}, function(txn)
