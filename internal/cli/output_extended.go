@@ -561,15 +561,16 @@ func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNode
 		return strings.Compare(sorted[i].NodeName, sorted[j].NodeName) < 0
 	})
 	return writeTabTable(w,
-		"NODE\tRUNTIME\tAPP\tBUILD\tSHARED\tEDGE\tDNS\tINTERNAL\tDEDICATED\tCP\tREADY\tDISK\tFS\tHEALTH\tRECONCILED\tBLOCK\tGATE\tREASONS", func(tw *errWriter) {
+		"NODE\tRUNTIME\tAPP\tBUILD\tSHARED\tEDGE\tLIGHTWEIGHT\tDNS\tINTERNAL\tDEDICATED\tCP\tREADY\tDISK\tFS\tHEALTH\tRECONCILED\tBLOCK\tGATE\tREASONS", func(tw *errWriter) {
 			for _, status := range sorted {
-				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					status.NodeName,
 					firstNonEmpty(status.RuntimeID, "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowAppRuntime }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveAppRuntime }), "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveEdge }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.LightweightEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveLightweightEdge }), "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowDNS }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveDNS }), "-"),
 					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowInternalMaintenance }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveInternalMaintenance }), "-"),
 					firstNonEmpty(clusterNodePolicyDedicatedMode(status.Policy), "-"),

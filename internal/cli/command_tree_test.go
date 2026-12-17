@@ -3017,7 +3017,7 @@ func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{name: "ls", args: []string{"admin", "cluster", "node-policy", "ls"}, want: []string{"NODE", "EDGE", "RECONCILED", "gcp1", "on/on", "node policy labels drift"}},
+		{name: "ls", args: []string{"admin", "cluster", "node-policy", "ls"}, want: []string{"NODE", "EDGE", "LIGHTWEIGHT", "DNS", "RECONCILED", "gcp1", "on/on", "node policy labels drift"}},
 		{name: "get", args: []string{"admin", "cluster", "node-policy", "get", "gcp1"}, want: []string{"node=gcp1", "[policy]", "edge=on/on", "[labels]", "fugue.io/role.edge=true", "[taints]", "fugue.io/dedicated"}},
 		{name: "status", args: []string{"admin", "cluster", "node-policy", "status"}, want: []string{"total=1", "drifted=1", "[node_policies]", "gcp1"}},
 	} {

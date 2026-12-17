@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
 	"github.com/spf13/cobra"
 	"io"
 	"strconv"
@@ -721,12 +722,6 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 			if response.ReconcileError != "" {
 				return fmt.Errorf("node policy saved but reconciliation failed: %s", response.ReconcileError)
 			}
-			if request.LightweightEdge != nil && !enrollEdge {
-				p := response.ClusterNode.Policy
-				if p == nil || p.LightweightEdge != *request.LightweightEdge || p.EffectiveLightweightEdge != *request.LightweightEdge {
-					return fmt.Errorf("lightweight Edge placement is not confirmed on %s", args[0])
-				}
-			}
 			if opts.Builds != "" && request.AllowBuilds != nil {
 				policy := response.ClusterNode.Policy
 				if policy == nil || policy.AllowBuilds != *request.AllowBuilds || policy.EffectiveBuilds != *request.AllowBuilds {
@@ -746,13 +741,16 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					if current.Policy == nil || !current.Policy.EffectiveEdge || !current.Reconciled {
+					if current.NodeName != args[0] || !current.Reconciled || current.Labels[runtimepkg.EdgeGroupIDLabelKey] != edgeGroup {
 						return fmt.Errorf("Edge policy changed after readiness verification")
 					}
 					response.ClusterNode.Policy = current.Policy
 					response.NodeReconciled = current.Reconciled
 					edgeReady = true
 				}
+			}
+			if err := confirmNodeRoles(args[0], request, response.ClusterNode, wait); err != nil {
+				return err
 			}
 			if c.wantsJSON() {
 				result := map[string]any{"cluster_node": response.ClusterNode, "node_reconciled": response.NodeReconciled, "reconcile_error": response.ReconcileError}

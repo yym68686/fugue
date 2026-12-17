@@ -971,9 +971,11 @@ Show one node's desired roles, actual Kubernetes labels and taints, health gate 
 	},
 	"fugue admin cluster node-policy set": {
 		Long: strings.TrimSpace(`
-Update explicit node roles. Enabling Edge on a new node requires an Edge authority binding and a healthy node updater. It preserves tenant ownership and sharing; --edge-group never derives an authority from geography.
+Update explicit node roles. Enabling Edge on a new node requires an Edge authority binding and a healthy node updater. A new Edge defaults to lightweight placement. Leave a shared pool before selecting this mode. Use --lightweight-edge off to restore the previous workload permissions.
 
-The command queues node preparation and waits for both worker slots, Front, fresh runtime health, route/TLS readiness and public reachability. A timeout or reconciliation error is incomplete enrollment and exits unsuccessfully. Rerunning the same intent reuses its authority and acknowledged credentials. --wait=false only submits intent and reports edge_ready=false.
+Edge and DNS can run together. Use --dns on or --dns off to change only DNS. Use --edge off to remove Edge while preserving DNS. Withdraw traffic and drain existing consumers or retire the DNS delegation before removing a serving role. Role confirmation checks saved policy and observed placement. Public serving status requires separate verification.
+
+With --edge on, the command queues node preparation and waits for both worker slots, Front, fresh runtime health, route/TLS readiness and public reachability. A timeout or reconciliation error is incomplete enrollment and exits unsuccessfully. Rerunning the same intent reuses its authority and acknowledged credentials. --wait=false only submits intent and reports edge_ready=false.
 `),
 		Example: "fugue admin cluster node-policy set worker-new --edge on --edge-group edge-group-example",
 	},

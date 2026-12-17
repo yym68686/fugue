@@ -15,6 +15,42 @@ import (
 	"time"
 )
 
+// A successful PATCH may still describe earlier Kubernetes labels. Check only
+// requested roles. An asynchronous enrollment confirms saved intent alone.
+func confirmNodeRoles(name string, req setClusterNodePolicyRequest, node model.ClusterNode, wait bool) error {
+	if req.AllowEdge == nil && req.AllowDNS == nil && req.LightweightEdge == nil {
+		return nil
+	}
+	p := node.Policy
+	if node.Name != name || p == nil {
+		return fmt.Errorf("cannot confirm role policy for %s", name)
+	}
+	intentOnly := !wait && req.AllowEdge != nil && *req.AllowEdge
+	for _, role := range []struct {
+		label            string
+		want             *bool
+		saved, effective bool
+	}{
+		{"Edge", req.AllowEdge, p.AllowEdge, p.EffectiveEdge},
+		{"lightweight Edge", req.LightweightEdge, p.LightweightEdge, p.EffectiveLightweightEdge},
+		{"DNS", req.AllowDNS, p.AllowDNS, p.EffectiveDNS},
+	} {
+		if role.want == nil {
+			continue
+		}
+		if role.saved != *role.want {
+			return fmt.Errorf("%s policy on %s does not match the request", role.label, name)
+		}
+		if !intentOnly && role.effective != *role.want {
+			return fmt.Errorf("%s policy saved on %s but effective placement still differs, inspect node-policy get %s", role.label, name, name)
+		}
+	}
+	if req.AllowEdge != nil && !*req.AllowEdge && (p.LightweightEdge || p.EffectiveLightweightEdge) {
+		return fmt.Errorf("lightweight Edge placement still present after disabling Edge on %s", name)
+	}
+	return nil
+}
+
 func prepareEdgePolicyEnrollment(client *Client, node, group string, request setClusterNodePolicyRequest) (setClusterNodePolicyRequest, string, error) {
 	policy, err := client.GetClusterNodePolicy(node)
 	if err != nil {
