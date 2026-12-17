@@ -171,7 +171,7 @@ func (s *Service) syncPlatformServingOnce(ctx context.Context, routeProbe platfo
 		return err
 	}
 	observation.Stage = "route_projection"
-	projection, err := routeartifact.ProjectRelease(parent, artifact, a, release, keys)
+	projection, err := s.releases.ProjectRelease(parent, artifact, a, release, keys)
 	if err != nil {
 		return err
 	}

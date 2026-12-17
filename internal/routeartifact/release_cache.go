@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 
 	"golang.org/x/sync/singleflight"
@@ -16,27 +17,24 @@ import (
 // projection digest. Artifact integrity, signing keys, active release selection,
 // fencing tokens, gray canary resolution and expected consumer membership are
 // always verified fresh on every ProjectRelease call.
-var releaseProjectionCache = newReleaseProjectCache(64)
+var sharedReleaseProjector = ReleaseProjector{limit: 64}
 
 type cachedReleaseProjection struct {
 	snapshot         model.EdgeRouteIntentSnapshot
 	projectionDigest string
 }
 
-type releaseProjectCache struct {
+// ReleaseProjector caches the verified immutable transformation. Its zero
+// value remembers one publication for a single consumer. A rollback or a
+// concurrent older observation can only cause recomputation. Selection,
+// signatures, expiry and fencing are always checked by ProjectRelease.
+type ReleaseProjector struct {
 	mu      sync.RWMutex
 	entries map[[32]byte]cachedReleaseProjection
 	ring    [][32]byte
 	next    int
 	limit   int
 	flights singleflight.Group
-}
-
-func newReleaseProjectCache(limit int) *releaseProjectCache {
-	return &releaseProjectCache{
-		entries: make(map[[32]byte]cachedReleaseProjection, limit),
-		limit:   limit,
-	}
 }
 
 func releaseProjectionCacheKey(parent, child model.PlatformArtifact, scopeKey string) ([32]byte, bool) {
@@ -67,42 +65,37 @@ func releaseProjectionCacheKey(parent, child model.PlatformArtifact, scopeKey st
 	return key, true
 }
 
-func (c *releaseProjectCache) get(key [32]byte) (cachedReleaseProjection, bool) {
+func (c *ReleaseProjector) get(key [32]byte) (cachedReleaseProjection, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	entry, ok := c.entries[key]
-	if !ok {
-		return cachedReleaseProjection{}, false
-	}
-	entry.snapshot = cloneSnapshotForRelease(entry.snapshot)
-	return entry, true
+	return entry, ok
 }
 
-func (c *releaseProjectCache) put(key [32]byte, entry cachedReleaseProjection) {
-	if c.limit <= 0 {
-		return
-	}
-	stored := cachedReleaseProjection{
-		snapshot:         cloneSnapshotForRelease(entry.snapshot),
-		projectionDigest: entry.projectionDigest,
-	}
+// put takes ownership of the projection. Both the cache and the flight
+// hold the same immutable value. Only the caller receives a mutable copy.
+func (c *ReleaseProjector) put(key [32]byte, entry cachedReleaseProjection) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	limit := max(1, c.limit)
+	if c.entries == nil {
+		c.entries = make(map[[32]byte]cachedReleaseProjection, limit)
+	}
 	if _, exists := c.entries[key]; exists {
 		return
 	}
-	if len(c.ring) < c.limit {
+	if len(c.ring) < limit {
 		c.ring = append(c.ring, key)
 	} else {
 		delete(c.entries, c.ring[c.next])
 		c.ring[c.next] = key
-		c.next = (c.next + 1) % c.limit
+		c.next = (c.next + 1) % limit
 	}
-	c.entries[key] = stored
+	c.entries[key] = entry
 }
 
-func (c *releaseProjectCache) load(parent, child model.PlatformArtifact, scopeKey string, compute func() (cachedReleaseProjection, error)) (cachedReleaseProjection, error) {
-	if c == nil || c.limit <= 0 {
+func (c *ReleaseProjector) load(parent, child model.PlatformArtifact, scopeKey string, compute func() (cachedReleaseProjection, error)) (cachedReleaseProjection, error) {
+	if c == nil {
 		return compute()
 	}
 	key, ok := releaseProjectionCacheKey(parent, child, scopeKey)
@@ -110,6 +103,7 @@ func (c *releaseProjectCache) load(parent, child model.PlatformArtifact, scopeKe
 		return compute()
 	}
 	if cached, found := c.get(key); found {
+		cached.snapshot = platformconfig.CloneRouteProjection(cached.snapshot)
 		return cached, nil
 	}
 	value, err, _ := c.flights.Do(string(key[:]), func() (any, error) {
@@ -121,66 +115,12 @@ func (c *releaseProjectCache) load(parent, child model.PlatformArtifact, scopeKe
 			return cachedReleaseProjection{}, err
 		}
 		c.put(key, computed)
-		return cachedReleaseProjection{
-			snapshot:         cloneSnapshotForRelease(computed.snapshot),
-			projectionDigest: computed.projectionDigest,
-		}, nil
+		return computed, nil
 	})
 	if err != nil {
 		return cachedReleaseProjection{}, err
 	}
 	out := value.(cachedReleaseProjection)
-	out.snapshot = cloneSnapshotForRelease(out.snapshot)
+	out.snapshot = platformconfig.CloneRouteProjection(out.snapshot)
 	return out, nil
-}
-
-func cloneSnapshotForRelease(in model.EdgeRouteIntentSnapshot) model.EdgeRouteIntentSnapshot {
-	out := in
-	out.TrafficRelease = nil
-	if in.Routes != nil {
-		out.Routes = make([]model.EdgeRouteIntent, len(in.Routes))
-		for i, route := range in.Routes {
-			cloned := route
-			if route.Upstreams != nil {
-				cloned.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
-			}
-			if route.RequestBodyPolicies != nil {
-				cloned.RequestBodyPolicies = model.CloneEdgeRequestBodyPolicies(route.RequestBodyPolicies)
-			}
-			if route.ExcludedEdgeIDs != nil {
-				cloned.ExcludedEdgeIDs = append([]string(nil), route.ExcludedEdgeIDs...)
-			}
-			if route.ExcludedEdgeGroupIDs != nil {
-				cloned.ExcludedEdgeGroupIDs = append([]string(nil), route.ExcludedEdgeGroupIDs...)
-			}
-			if route.ExclusionExpiresAt != nil {
-				ts := *route.ExclusionExpiresAt
-				cloned.ExclusionExpiresAt = &ts
-			}
-			out.Routes[i] = cloned
-		}
-	}
-	if in.TLSAllowlist != nil {
-		out.TLSAllowlist = append([]model.EdgeTLSAllowlistEntry(nil), in.TLSAllowlist...)
-	}
-	if in.CachePolicies != nil {
-		out.CachePolicies = make([]model.CachePolicy, len(in.CachePolicies))
-		for i, cp := range in.CachePolicies {
-			cloned := cp
-			if cp.PathPatterns != nil {
-				cloned.PathPatterns = append([]string(nil), cp.PathPatterns...)
-			}
-			if cp.MethodAllowlist != nil {
-				cloned.MethodAllowlist = append([]string(nil), cp.MethodAllowlist...)
-			}
-			if cp.StatusAllowlist != nil {
-				cloned.StatusAllowlist = append([]int(nil), cp.StatusAllowlist...)
-			}
-			if cp.VaryAllowlist != nil {
-				cloned.VaryAllowlist = append([]string(nil), cp.VaryAllowlist...)
-			}
-			out.CachePolicies[i] = cloned
-		}
-	}
-	return out
 }

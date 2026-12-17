@@ -18,7 +18,6 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
-	"fugue/internal/routeartifact"
 )
 
 // An operator-projected bootstrap permission enrolls one private executor's
@@ -77,7 +76,7 @@ func (s *Service) selectInventoryEpoch(ctx context.Context, cfg config.EdgeConfi
 		return inventoryEpochSelection{}, err
 	}
 	keys := bundleauth.NewKeyring(cfg.BundleSigningKey, cfg.BundleSigningKeyID, cfg.BundleSigningPreviousKey, cfg.BundleSigningPreviousKeyID, cfg.BundleRevokedKeyIDs)
-	if _, err = routeartifact.ProjectRelease(parent, route, assignment, release, keys); err != nil {
+	if _, err = s.releases.ProjectRelease(parent, route, assignment, release, keys); err != nil {
 		return inventoryEpochSelection{}, err
 	}
 	topology, err := platformconfig.TrafficConsumersFromRelease(parent)

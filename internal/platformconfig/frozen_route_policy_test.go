@@ -71,6 +71,10 @@ func TestFrozenRoutePolicyMatchesOrdinaryValidationAndErrorOrder(t *testing.T) {
 			}
 			ordinary.Content["policy"] = policy
 			want, wantErr := ProjectRouteArtifact(ordinary)
+			once, onceErr := ProjectRouteArtifactOnce(ordinary)
+			if !reflect.DeepEqual(want, once) || fmt.Sprint(onceErr) != fmt.Sprint(wantErr) {
+				t.Fatalf("enclosing release projection differs from ordinary projection: %v, %v", onceErr, wantErr)
+			}
 			project := NewFrozenPolicyRouteProjector(policy)
 			for range 2 {
 				got, err := project(artifact)

@@ -18,6 +18,12 @@ import (
 // membership before attaching provenance. The mutable release is authenticated
 // by assignment transport; consumers must re-read it before reporting/applying.
 func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsumerAssignment, r model.PlatformArtifactRelease, keys bundleauth.Keyring) (model.EdgeRouteIntentSnapshot, error) {
+	return sharedReleaseProjector.ProjectRelease(parent, child, a, r, keys)
+}
+
+// ProjectRelease verifies the live assignment and produces a caller-owned
+// snapshot using only this consumer's projection history.
+func (projector *ReleaseProjector) ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsumerAssignment, r model.PlatformArtifactRelease, keys bundleauth.Keyring) (model.EdgeRouteIntentSnapshot, error) {
 	fail := func() (model.EdgeRouteIntentSnapshot, error) {
 		return model.EdgeRouteIntentSnapshot{}, errors.New("traffic ReleaseSet or route binding invalid")
 	}
@@ -34,7 +40,7 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 		return fail()
 	}
 	lineage := platformconfig.LineageFromArtifact(child)
-	projected, err := releaseProjectionCache.load(parent, child, a.ScopeKey, func() (cachedReleaseProjection, error) {
+	projected, err := projector.load(parent, child, a.ScopeKey, func() (cachedReleaseProjection, error) {
 		var set platformconfig.ReleaseSet
 		raw, err := json.Marshal(parent.Content)
 		if err != nil {
@@ -78,7 +84,7 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 		if err != nil || policyDigest != lineage.PolicyDigest || payload.Policy.Generation != lineage.PolicyGeneration || payload.Policy.Scope != a.ScopeKey || platformconfig.ValidateTrafficCohortProjection(parent, child) != nil {
 			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
 		}
-		snapshot, err := Project(child)
+		snapshot, err := platformconfig.ProjectRouteArtifactOnce(child)
 		if err != nil {
 			return cachedReleaseProjection{}, err
 		}

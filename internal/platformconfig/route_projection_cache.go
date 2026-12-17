@@ -70,14 +70,14 @@ func (c *routeArtifactProjectionCache) get(key [32]byte) (model.EdgeRouteIntentS
 	if !ok {
 		return model.EdgeRouteIntentSnapshot{}, false
 	}
-	return cloneEdgeRouteIntentSnapshot(snapshot), true
+	return CloneRouteProjection(snapshot), true
 }
 
 func (c *routeArtifactProjectionCache) put(key [32]byte, snapshot model.EdgeRouteIntentSnapshot) {
 	if c.limit <= 0 {
 		return
 	}
-	stored := cloneEdgeRouteIntentSnapshot(snapshot)
+	stored := CloneRouteProjection(snapshot)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, exists := c.entries[key]; exists {
@@ -94,12 +94,19 @@ func (c *routeArtifactProjectionCache) put(key [32]byte, snapshot model.EdgeRout
 }
 
 func (c *routeArtifactProjectionCache) load(artifact model.PlatformArtifact, compute func() (model.EdgeRouteIntentSnapshot, error)) (model.EdgeRouteIntentSnapshot, error) {
-	if c == nil || c.limit <= 0 {
-		return compute()
-	}
 	key, ok := routeProjectionCacheKey(artifact)
 	if !ok {
 		return compute()
+	}
+	// Non-JSON inputs above retain the ordinary direct compiler semantics.
+	// JSON artifacts always cross the same copy boundary, including the
+	// established distinction between null and empty lists in signed JSON.
+	if c.limit <= 0 {
+		snapshot, err := compute()
+		if err != nil {
+			return model.EdgeRouteIntentSnapshot{}, err
+		}
+		return CloneRouteProjection(snapshot), nil
 	}
 	if cached, found := c.get(key); found {
 		return cached, nil
@@ -113,22 +120,31 @@ func (c *routeArtifactProjectionCache) load(artifact model.PlatformArtifact, com
 			return model.EdgeRouteIntentSnapshot{}, err
 		}
 		c.put(key, computed)
-		return cloneEdgeRouteIntentSnapshot(computed), nil
+		return CloneRouteProjection(computed), nil
 	})
 	if err != nil {
 		return model.EdgeRouteIntentSnapshot{}, err
 	}
-	return cloneEdgeRouteIntentSnapshot(value.(model.EdgeRouteIntentSnapshot)), nil
+	return CloneRouteProjection(value.(model.EdgeRouteIntentSnapshot)), nil
 }
 
-func cloneEdgeRouteIntentSnapshot(in model.EdgeRouteIntentSnapshot) model.EdgeRouteIntentSnapshot {
+// CloneRouteProjection gives each consumer its own mutable routes. The
+// caller must bind the current release after reading the projection.
+func CloneRouteProjection(in model.EdgeRouteIntentSnapshot) model.EdgeRouteIntentSnapshot {
 	out := in
+	out.TrafficRelease = nil
 	if in.Routes != nil {
 		out.Routes = make([]model.EdgeRouteIntent, len(in.Routes))
 		for i, route := range in.Routes {
 			cloned := route
 			if route.Upstreams != nil {
 				cloned.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
+				for j, upstream := range route.Upstreams {
+					if upstream.OriginBinding != nil {
+						binding := *upstream.OriginBinding
+						cloned.Upstreams[j].OriginBinding = &binding
+					}
+				}
 			}
 			if route.RequestBodyPolicies != nil {
 				cloned.RequestBodyPolicies = model.CloneEdgeRequestBodyPolicies(route.RequestBodyPolicies)

@@ -189,7 +189,7 @@ func (s *Service) SyncPlatformShadowOnce(ctx context.Context) error {
 	if assignment.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow {
 		return errors.New("edge shadow observation requires a shadow assignment")
 	}
-	projection, err := routeartifact.ProjectRelease(parent, artifact, assignment, release, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
+	projection, err := s.releases.ProjectRelease(parent, artifact, assignment, release, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
 	if err != nil {
 		return err
 	}

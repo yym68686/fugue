@@ -94,7 +94,7 @@ func (s *Service) syncHostedRoutes(ctx context.Context) error {
 		return e
 	}
 	keys := bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs)
-	snapshot, e := routeartifact.ProjectRelease(parent, child, a, release, keys)
+	snapshot, e := s.releases.ProjectRelease(parent, child, a, release, keys)
 	if e != nil {
 		return e
 	}

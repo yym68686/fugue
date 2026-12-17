@@ -22,7 +22,6 @@ import (
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
-	"fugue/internal/routeartifact"
 )
 
 // TLS shadow evidence never attests artifact apply or changes serving authority.
@@ -191,7 +190,7 @@ func (s *Service) SyncPlatformTLSShadowOnce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		projection, err := routeartifact.ProjectRelease(parent, route, ra, rr, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
+		projection, err := s.releases.ProjectRelease(parent, route, ra, rr, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
 		if err != nil {
 			return err
 		}

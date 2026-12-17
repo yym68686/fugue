@@ -39,6 +39,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/originbinding"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/routeartifact"
 	"fugue/internal/routeproof"
 	"fugue/internal/tcpdiag"
 	"fugue/internal/trafficbinding"
@@ -105,6 +106,7 @@ const (
 )
 
 type Service struct {
+	releases            routeartifact.ReleaseProjector
 	lastBusinessSuccess time.Time // Protected by mu, ordered by request start.
 	Config              config.EdgeConfig
 	PlatformTokenFile   string

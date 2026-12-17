@@ -36,7 +36,7 @@ func (s *Service) fetchCellTLSCertificate(ctx context.Context, hostname string) 
 	if err != nil {
 		return nil, err
 	}
-	projection, err := routeartifact.ProjectRelease(parent, route, ra, rr, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
+	projection, err := s.releases.ProjectRelease(parent, route, ra, rr, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
 	if err != nil {
 		return nil, err
 	}

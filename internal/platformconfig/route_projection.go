@@ -22,7 +22,18 @@ var platformRouteArtifactGroupID = regexp.MustCompile(edgetopology.AuthorityIDPa
 // ProjectRouteArtifact preserves the established RouteIntent wire semantics for a verified
 // artifact. It never reads business state or grants serving authorization.
 func ProjectRouteArtifact(artifact model.PlatformArtifact) (model.EdgeRouteIntentSnapshot, error) {
-	return routeProjectionCache.load(artifact, func() (model.EdgeRouteIntentSnapshot, error) {
+	return routeProjectionCache.project(artifact)
+}
+
+// ProjectRouteArtifactOnce uses the same compiler and wire representation
+// when an enclosing release already owns the projected snapshot.
+func ProjectRouteArtifactOnce(artifact model.PlatformArtifact) (model.EdgeRouteIntentSnapshot, error) {
+	var transient routeArtifactProjectionCache
+	return transient.project(artifact)
+}
+
+func (cache *routeArtifactProjectionCache) project(artifact model.PlatformArtifact) (model.EdgeRouteIntentSnapshot, error) {
+	return cache.load(artifact, func() (model.EdgeRouteIntentSnapshot, error) {
 		readPolicy := func() (routeProjectionPolicy, error) {
 			// Preserve the ordinary entry point's lookup order even when a custom
 			// route encoder changes the input map while encoding routes.
