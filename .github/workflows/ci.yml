@@ -1146,6 +1146,7 @@ jobs:
       verify_candidate: ${{ steps.release.outputs.verify_candidate }}
       traffic_safety_changed: ${{ steps.release.outputs.traffic_safety_changed }}
       declaration_only: ${{ steps.release.outputs.declaration_only }}
+      edge_event: ${{ steps.release.outputs.edge_event }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {fetch-depth: 0, persist-credentials: false}
@@ -1285,6 +1286,18 @@ jobs:
         env:
           FUGUE_TEST_OCI_CANDIDATE: "1"
         run: go test -count=1 -run '^TestCandidateRoundTrip$' -v ./cmd/fugue-declarative-release
+      - name: Check Edge qualification against the real loopback proxy
+        id: edge_event
+        if: needs.release_plan.outputs.edge_event != ''
+        timeout-minutes: 10
+        run: bash tests/edge-event/qualify.sh "$RUNNER_TEMP/edge-event"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.edge_event.outcome != 'skipped' && needs.release_plan.outputs.edge_event != ''
+        with:
+          name: edge-event-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edge-event/
+          if-no-files-found: error
+          retention-days: 30
       - name: Rehearse PostgreSQL fast drain on the pinned production operator
         timeout-minutes: 8
         env:
@@ -1398,7 +1411,9 @@ jobs:
 
   prepush:
     needs: [release_plan, release_preflight, repository_checks, postgres_regressions, static_edge_checks]
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
+    # A pure lab push still runs make prepush in repository_checks. Never open
+    # the production gates or advance Fleet from that validation-only push.
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.release_plan.outputs.edge_event != 'isolated' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     outputs:

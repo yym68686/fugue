@@ -6,6 +6,24 @@ from scripts import script_tests
 
 
 class ScriptOwnership(unittest.TestCase):
+    def test_relative_consumers_and_unresolved_dynamic_imports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "tool.py").write_text("")
+            (scripts / "reader.py").write_text("from . import tool")
+            consumer = scripts / "test_reader.py"
+            consumer.write_text("from .reader import check\nTEST_ENVIRONMENT = 'unit'")
+            self.assertEqual(script_tests.impact(["scripts/tool.py"], root),
+                             {"scripts.test_reader": ("scripts/tool.py", "scripts.reader", "scripts.test_reader")})
+            for src in ("import importlib as loader\nloader.import_module(variable)",
+                        "from importlib import import_module as load\nload(variable)",
+                        "__import__(variable)"):
+                with self.subTest(src=src):
+                    consumer.write_text("from .reader import check\nTEST_ENVIRONMENT = 'unit'\n" + src)
+                    self.assertIsNone(script_tests.impact(["scripts/tool.py"], root))
+
     def test_sibling_and_indirect_imports_are_selected_and_unknown_inputs_run_all(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

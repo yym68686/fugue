@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -11,9 +10,7 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
-spec = importlib.util.spec_from_file_location('capacity_observer', Path(__file__).with_name('observe_capacity_recovery.py'))
-observer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(observer)
+from scripts import observe_capacity_recovery as observer
 
 
 class Response(io.BytesIO):

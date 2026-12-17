@@ -1115,7 +1115,7 @@ class FleetRotation(unittest.TestCase):
                 cm = save(None, state, cm)
         self.assertEqual(chosen, ["uid-a", "uid-b", "uid-c", "uid-a"])
 
-    def test_rank_is_bound_to_membership_across_policies(self):
+    def test_rank_is_bound_to_policy_and_physical_membership(self):
         state = loop.load_state(policy(), None, "push", "commit", "engine")
         state.pop("rotation")
         state.update(nodes=self.rows, attempts={"uid-a": {"at": loop.utc(), "phase": "verified"}})
@@ -1123,7 +1123,7 @@ class FleetRotation(unittest.TestCase):
         history = loop.load_state(policy(), cm, "push", "new", "other")["rotation"]
         self.assertEqual(loop.planner.schedule(self.rows, history)["selected"], "uid-b")
         advanced = loop.load_state(dict(policy(), generation=3), cm, "push", "new", "other")
-        self.assertEqual(advanced["rotation"], history)
+        self.assertEqual(advanced["rotation"], [])
         self.assertFalse(advanced["attempts"])
         with patch.dict(self.rows["uid-a"], group="new-group"):
             self.assertFalse(loop.planner.retained(history, self.rows))
@@ -1141,7 +1141,7 @@ class FleetRotation(unittest.TestCase):
             ["uid-a", "uid-b", "uid-a", None, "uid-c"])]
         samples[-1][0].update(generation=3, policyDigest="next")
         self.assertEqual([d["selected"] for d in loop.planner.replay_rounds(samples)],
-                         ["uid-a", "uid-b", "uid-c", "uid-c", "uid-c"])
+                         ["uid-a", "uid-b", "uid-c", "uid-c", "uid-a"])
 
     def test_extra_turn_requires_unchanged_archived_outcome_and_no_other_unsettled_work(self):
         from types import SimpleNamespace

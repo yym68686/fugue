@@ -203,11 +203,11 @@ def load_state(policy, cm, event, commit, engine):
         # A new runner or image policy must not restart every grace period.
         # Only the exact process, ingress identities and probe routes can reuse it.
         drains = {uid: {"frontDrain": row["frontDrain"]} for uid, row in old["nodes"].items() if row.get("frontDrain")}
-        # Neither desired features nor a new engine can grant a second first turn.
-        # Re-observation below removes departed UIDs and changed groups.
-        rotation = planner.rotation(old)
         if old["generation"] == policy["generation"]:
             require(old["policyDigest"] == digest, "policy bytes changed without generation advance")
+            # Fairness belongs to this campaign. Only pending writes and
+            # protected drains survive a change of the requested objective.
+            rotation = planner.rotation(old)
             if old["engineDigest"] == engine:
                 return {**old, "rotation": rotation}
     if event != "push":

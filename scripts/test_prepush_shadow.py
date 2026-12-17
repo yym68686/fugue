@@ -21,6 +21,27 @@ def repository_consumers():
 
 
 class SelectionTest(unittest.TestCase):
+    def test_real_edge_qualification_has_no_shipping_consumers(self):
+        from scripts.select_postgres_regressions import local_edits
+        paths = sorted(p.relative_to(prepush.ROOT).as_posix()
+                       for pattern in ("internal/edge/event_*_test.go", "tests/edge-event/**/*")
+                       for p in prepush.ROOT.glob(pattern) if p.is_file())
+        self.assertIn("tests/edge-event/assets/event_meter.lua", paths)
+        self.assertIn("internal/edge/event_runtime_test.go", paths)
+        self.assertEqual(local_edits(dict.fromkeys(paths, "M")), [])
+        self.assertIsNone(local_edits({paths[0]: "D"}))
+        self.assertIsNone(local_edits({paths[0]: "M", "internal/store/machines.go": "M"}))
+        with patch.object(shadow, "go_impact") as graph, patch.object(subprocess, "check_output", return_value=""):
+            graph.return_value.compiled = {"fugue/tests/edge-event/assets", "fugue/cmd/fugue-edge"}
+            with self.assertRaisesRegex(ValueError, "escaped its test boundary"):
+                shadow.edge_event_scope(paths)
+        self.assertEqual(shadow.edge_event_scope(["internal/edge/flow_phases.go"]), "shared")
+        for other in ("internal/store/store.go", "deploy/releases/api/intent.json",
+                      "tests/edge-event/unknown", "Dockerfile.edge"):
+            with self.subTest(path=other):
+                self.assertEqual(shadow.edge_event_scope([*paths, other]), "shared")
+        self.assertEqual(shadow.edge_event_scope(["internal/cli/explain.go"]), "")
+
     def setUp(self):
         self.graph = [pkg("domain"), pkg("facade", Imports=["demo/domain"]), pkg("cmd", Imports=["demo/facade"]), pkg("contract", XTestImports=["demo/facade"]), pkg("extra", TestImports=["demo/domain"]), pkg("unrelated")]
 

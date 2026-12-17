@@ -530,7 +530,7 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		}
 	}
 	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "release_preflight", "repository_checks", "postgres_regressions", "static_edge_checks"}) ||
-		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}" {
+		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.release_plan.outputs.edge_event != 'isolated' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}" {
 		t.Fatal("prepush must require successful regression selection and a successful main preflight")
 	}
 	if !reflect.DeepEqual(candidate.Permissions, map[string]string{"contents": "read", "actions": "read"}) || candidate.Steps[0].With["persist-credentials"] != "false" {
@@ -554,6 +554,8 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		}
 	}
 	repositorySteps := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "repository_checks")))(t))
+	testkit.Require(t, reflect.DeepEqual(repo.Permissions, map[string]string{"contents": "read"}), "qualification belongs on the read-only test runner")
+	testkit.ContainsAll(t, repositorySteps, "needs.release_plan.outputs.edge_event != ''", "tests/edge-event/qualify.sh", "edge-event-qualification-")
 	testkit.ContainsAll(t, repositorySteps, "check_source_guards", "needs.release_plan.outputs.verify_candidate", "FUGUE_TEST_OCI_CANDIDATE", "TestCandidateRoundTrip")
 	compileIndex, gateIndex := -1, -1
 	for i, s := range repo.Steps {

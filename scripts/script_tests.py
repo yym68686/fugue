@@ -18,13 +18,23 @@ def modules(root):
 
 def dependencies(file):
     for node in ast.walk(ast.parse(file.read_bytes(), filename=str(file))):
-        if isinstance(node, ast.ImportFrom) and node.module == "scripts":
-            for item in node.names:
-                yield "scripts." + item.name
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("scripts."):
-            yield node.module
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "__import__":
+            raise ValueError("dynamic import in " + file.name)
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level == 1:
+                module = "scripts." + module if module else "scripts"
+            if node.level > 1 or module == "importlib":
+                raise ValueError("unresolved import in " + file.name)
+            if module == "scripts":
+                for item in node.names:
+                    yield "scripts." + item.name
+            elif module.startswith("scripts."):
+                yield module
         elif isinstance(node, ast.Import):
             for item in node.names:
+                if item.name == "importlib":
+                    raise ValueError("dynamic imports in " + file.name)
                 if item.name.startswith("scripts."):
                     yield item.name
 

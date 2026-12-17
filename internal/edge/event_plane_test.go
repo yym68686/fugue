@@ -100,6 +100,42 @@ func TestEventStreamReceiptsOnlyReleaseOnce(t *testing.T) {
 	}
 }
 
+func TestEventLateReceiptsCannotSettleAnotherStream(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	s := p.service
+	s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	admit := func() string {
+		t.Helper()
+		grant, code := p.admit(t.Context(), streamRequest)
+		if code != 200 {
+			t.Fatalf("expected admission, got %d", code)
+		}
+		return strings.Fields(grant)[0]
+	}
+	first := admit()
+	if !p.receipt(first + " abort 41 0") {
+		t.Fatal("cancellation before upload and origin headers went unacknowledged")
+	}
+	checkFlowDrained(t, &s.flows)
+	second := admit()
+	for _, late := range []string{" upload 256 0", " headers 200 0", " ok 256 42", " abort 41 0"} {
+		if !p.receipt(first + late) {
+			t.Fatal("duplicate receipt would cause a delivery retry")
+		}
+	}
+	if s.flows.activeBytes != 2*eventBufferBytes || s.flows.dispatching != 1 || s.activeProxyRequests != 1 ||
+		s.metrics.proxyObservations != 1 || !s.lastBusinessSuccess.IsZero() {
+		t.Fatal("late receipt overrode the abort or released another stream's capacity")
+	}
+	if !p.receipt(second+" upload 256 0") || !p.receipt(second+" headers 200 0") || !p.receipt(second+" ok 256 42") {
+		t.Fatal("next stream did not settle")
+	}
+	checkFlowDrained(t, &s.flows)
+	if s.metrics.proxyObservations != 2 || s.activeProxyRequests != 0 || s.lastBusinessSuccess.IsZero() {
+		t.Fatal("expected exactly one cancellation and one complete response")
+	}
+}
+
 func TestEventReleaseIdentityAndLease(t *testing.T) {
 	p, g, k := fixtureEventPlane(t)
 	key := k.Public().(ed25519.PublicKey)

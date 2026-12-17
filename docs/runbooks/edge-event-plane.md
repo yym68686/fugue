@@ -2,6 +2,12 @@
 
 The production Worker continues to serve ordinary HTTP, QUIC, cache and policy traffic. The separate qualification command runs an isolated HTTPS listener on loopback. It never registers itself with Front, emits a production readiness receipt or makes a DNS change. No live Service is moved to this path. Public selection requires a production endpoint issuer, verified certificate lifecycle, live release and consumer evidence, drain and rollback. A Service address alone cannot authorize a persistent origin connection.
 
+## Reproduce the CI check
+
+Run `bash tests/edge-event/qualify.sh /tmp/edge-event-result` from the checkout with a new output directory. Set `HAPROXY_ARCHIVE` to a local copy of the pinned source for an offline proxy build. The Linux test executable, HAProxy, TLS client and synthetic HTTP/2 origin use a container without external networking. The job checks upload release, cancellation, replay, metering and drain. It fails on a skipped loopback test.
+
+The read-only repository job publishes `edge-event-qualification-RUN-ATTEMPT` with the commit, toolchain, checksums, build log and test events. For a pure lab change, the impact check follows Go imports and embedded resources for Linux amd64 and arm64. Only the lab asset package and Edge tests may consume those inputs. A zero-component plan is also required. This path runs repository checks without opening the production release gate or advancing Fleet. The scheduled reconciler remains independent. Shared changes follow the normal release and database checks.
+
 ## Running the isolated path
 
 Build the qualification binary from the [HAProxy 3.2.28 archive](https://www.haproxy.org/download/3.2/src/haproxy-3.2.28.tar.gz) on Alpine with build-base, openssl-dev, lua5.4-dev, linux-headers and pcre2-dev installed. The offline script checks the source digest, links the GPL-2.0-or-later body filter and verifies its registration. Stock builds lack the filter and fail config validation. Requalify the HTX filter on any HAProxy source change.

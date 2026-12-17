@@ -178,6 +178,8 @@ def replay_rounds(snapshots):
             require(current[0] > scope[0] or current == scope, "inconsistent policy sequence")
         if history is None:
             history = rotation(snapshot)
+        elif current != scope:
+            history = []
         scope = current
         history = retained(history, rows)
         decision = schedule(rows, history)

@@ -106,9 +106,15 @@ attempt. In its source checkout run the following read-only commands.
 
 ```sh
 python3 -B -m scripts.edge_fleet_plan "$ARCHIVE/observations.json"
+python3 -B -m scripts.edge_fleet_plan --rounds "$FIRST_ARCHIVE" "$NEXT_ARCHIVE"
+fugue explain --runs "$FIRST_RUN,$NEXT_RUN" --json
 python3 -B -m scripts.script_tests fleet
 go test ./internal/releasequery ./internal/edgegroupfront ./internal/releaseguardian ./cmd/fugue-release-guardian
 ```
+
+Pass archive directories in execution order. Replay ranks the observed candidates and advances the queue only for recorded primary turns. It cannot predict how a different selection would have changed the next observation. Compare the policy generation and digest, physical node UID and group before following a node across jobs. Engine updates refresh execution proofs within that policy. A new policy starts a new rotation while uncertain writes and existing drain protection stay in force.
+
+The schedule records the ready set and choice. A verified primary action may also produce a budget decision. An extra job can prepare at most one independent idle slot after it reacquires the production lock and confirms the archived predecessor. It cannot move traffic or retire a process. Inspect the stop reason before waiting for the next scheduled observation.
 
 Compare `reason`, `next`, `affectedRuntime` and `requiredProofs`. A pending
 write takes precedence over the computed next action. Earlier snapshots
