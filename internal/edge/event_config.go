@@ -1,0 +1,235 @@
+package edge
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/originbinding"
+	"fugue/internal/routeproof"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+//go:embed event_meter.lua
+var eventMeter []byte
+
+const eventBufferBytes = 16 << 10
+
+// Endpoint authority is independent of the route signature. A Service IP,
+// generic service certificate, or caller-supplied Host is never an endpoint.
+// The origin CA must issue one name per immutable workload instance.
+type eventEndpoint struct {
+	Node       string         `json:"node"`
+	Group      string         `json:"group"`
+	Proof      string         `json:"route_proof"`
+	Generation string         `json:"route_generation"`
+	Decision   string         `json:"decision"`
+	UID        string         `json:"uid"`
+	Address    netip.AddrPort `json:"address"`
+	ServerName string         `json:"server_name"`
+	CA         string         `json:"ca_sha256"`
+	Issued     time.Time      `json:"issued"`
+	Until      time.Time      `json:"until"`
+}
+
+type eventGrant struct {
+	Endpoint  eventEndpoint `json:"endpoint"`
+	Signature []byte        `json:"signature"`
+}
+
+func (e eventEndpoint) signingBytes() ([]byte, error) {
+	return json.Marshal(struct {
+		Domain   string        `json:"domain"`
+		Endpoint eventEndpoint `json:"endpoint"`
+	}{"fugue.edge.h2-endpoint/v1", e})
+}
+
+type eventPool struct {
+	name, authority string
+	route           model.EdgeRouteBinding
+	endpoint        eventEndpoint
+	until           time.Time
+}
+
+var eventID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+func eventHash(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Service) eventPoolFor(route model.EdgeRouteBinding, g eventGrant, key ed25519.PublicKey, ca []byte, now time.Time) (*eventPool, error) {
+	e := g.Endpoint
+	raw, err := e.signingBytes()
+	if err != nil || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, raw, g.Signature) ||
+		e.Node == "" || e.Node != s.Config.EdgeID || e.Group == "" || e.Group != s.Config.EdgeGroupID ||
+		e.CA != eventHash(ca) || len(ca) == 0 || e.Issued.After(now) || !e.Until.After(now.Add(originbinding.ClockMargin)) ||
+		e.Until.Sub(e.Issued) > originbinding.MaxLifetime {
+		return nil, errors.New("invalid or expired endpoint grant")
+	}
+	ip := e.Address.Addr()
+	if !(ip.IsGlobalUnicast() || ip.IsLoopback()) || ip.Zone() != "" || ip.Is4In6() || e.Address.Port() == 0 ||
+		len(validation.IsDNS1123Label(e.UID)) != 0 || len(validation.IsDNS1123Subdomain(e.ServerName)) != 0 ||
+		!strings.HasPrefix(e.ServerName, e.UID+".") {
+		return nil, errors.New("endpoint must have an instance-specific TLS name and exact address")
+	}
+	digest, err := routeproof.Digest(route)
+	if err != nil || digest != e.Proof || e.Generation == "" || e.Generation != route.RouteGeneration ||
+		e.Decision == "" || e.Decision != route.DecisionID ||
+		route.Status != model.EdgeRouteStatusActive || route.RoutePolicy != model.EdgeRoutePolicyEnabled ||
+		s.routeExcluded(route) || route.EdgeGroupID != e.Group || !route.Streaming ||
+		route.CachePolicyID != "" || len(route.RequestBodyPolicies) != 0 || len(route.Upstreams) != 1 ||
+		len(validation.IsDNS1123Subdomain(route.Hostname)) != 0 ||
+		route.RouteKind != model.EdgeRouteKindCustomDomain && route.RouteKind != model.EdgeRouteKindPlatformDomain {
+		return nil, errors.New("route is not eligible for direct streaming")
+	}
+	u := route.Upstreams[0]
+	r := edgeRouteWithUpstream(route, u)
+	target, err := url.Parse(r.UpstreamURL)
+	if err != nil || target.User != nil || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" ||
+		target.EscapedPath() != "" && target.EscapedPath() != "/" || target.Scheme != "https" ||
+		len(validation.IsDNS1123Subdomain(target.Hostname())) != 0 || target.Hostname() == "" ||
+		r.UpstreamKind != model.EdgeRouteUpstreamKindMesh || r.UpstreamScope != model.EdgeRouteUpstreamScopeMesh ||
+		route.UpstreamURL != "" && route.UpstreamURL != u.UpstreamURL ||
+		u.OriginBinding != nil || s.originDirectApplication(r) || u.Weight <= 0 ||
+		u.Status != "" && u.Status != model.EdgeRouteStatusActive ||
+		r.RuntimeID == "" || r.DeploymentGeneration == "" || r.TenantID == "" ||
+		!eventID.MatchString(r.AppID) || !eventID.MatchString(u.ReleaseID) || !eventID.MatchString(u.Role) {
+		return nil, errors.New("origin does not have an eligible immutable release")
+	}
+	// Keep pool identity stable across lease refreshes, never across an
+	// instance, trust root, route, deployment, address or release change.
+	identity := e
+	identity.Until, identity.Issued = time.Time{}, time.Time{}
+	b, err := identity.signingBytes()
+	if err != nil {
+		return nil, err
+	}
+	return &eventPool{name: "p" + eventHash(b), authority: target.Host, route: r, endpoint: e,
+		until: e.Until.Add(-originbinding.ClockMargin)}, nil
+}
+
+func (s *Service) newEventPlane(grants []eventGrant, key ed25519.PublicKey, ca []byte, now time.Time) (*eventPlane, error) {
+	bundle, ok := s.Bundle()
+	if !ok || bundle.EdgeGroupID != s.Config.EdgeGroupID || bundle.EdgeID != "" && bundle.EdgeID != s.Config.EdgeID ||
+		s.verifyBundle(bundle, now) != nil || !bundle.ValidUntil.After(now) || len(grants) == 0 {
+		return nil, errors.New("event plane needs signed routes and endpoint grants")
+	}
+	routes := map[string]model.EdgeRouteBinding{}
+	for _, r := range bundle.Routes {
+		digest, err := routeproof.Digest(r)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := routes[digest]; dup {
+			return nil, errors.New("ambiguous route proof")
+		}
+		routes[digest] = r
+	}
+	p := &eventPlane{service: s, pools: make(map[string]*eventPool), active: make(map[string]*eventStream)}
+	for _, g := range grants {
+		digest := g.Endpoint.Proof
+		if p.pools[digest] != nil {
+			return nil, errors.New("ambiguous endpoint grant")
+		}
+		pool, err := s.eventPoolFor(routes[digest], g, key, ca, now)
+		if err != nil {
+			return nil, err
+		}
+		p.pools[digest] = pool
+	}
+	return p, nil
+}
+
+// All inputs to the HAProxy grammar are numeric, validated identifiers or
+// derived hex. Files are relative to a private per-generation directory.
+func (p *eventPlane) render(listener netip.AddrPort) (string, error) {
+	if !listener.Addr().IsLoopback() || listener.Port() == 0 || listener.Addr().Zone() != "" {
+		return "", errors.New("event plane qualification requires an isolated loopback listener")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `global
+  nbthread 1
+  tune.lua.bool-sample-conversion normal
+  lua-load meter.lua
+  tune.bufsize %d
+  tune.ssl.cachesize 512
+  tune.h2.be.max-concurrent-streams 200
+  tune.h2.fe.max-concurrent-streams 200
+defaults
+  mode http
+  retries 0
+  timeout connect 3s
+  timeout http-request 60s
+  timeout client 140s
+  timeout server 140s
+  timeout queue 5s
+frontend event
+  bind %s ssl crt tls.pem strict-sni alpn h2,http/1.1
+  filter lua.meter
+  http-request deny unless { req.hdr_cnt(host) eq 1 }
+  http-request deny if { req.hdr(early-data) -m found } or { req.hdr(upgrade) -m found }
+  http-request deny if { req.hdr_cnt(content-length) gt 1 }
+  http-request deny if { req.hdr(transfer-encoding) -m found } or { req.hdr(expect) -m found }
+  http-request deny unless { req.hdr(accept) -i text/event-stream }
+  http-request lua.admission
+  http-request deny deny_status 503 unless { var(txn.token) -m found }
+  http-request del-header forwarded
+  http-request del-header x-forwarded-port
+  http-request del-header x-real-ip
+  http-request set-header x-forwarded-for %%[src]
+  http-request set-header x-forwarded-proto https
+  http-request set-header x-forwarded-host %%[req.hdr(host)]
+  http-request set-header x-fugue-edge-request-id %%[var(txn.token)]
+  http-request set-header x-fugue-trace-id %%[var(txn.token)]
+  http-response lua.origin
+  http-response del-header alt-svc
+  http-response set-header x-fugue-edge-request-id %%[var(txn.token)]
+  http-response set-header x-fugue-trace-id %%[var(txn.token)]
+  use_backend %%[var(txn.pool)]
+`, eventBufferBytes, listener)
+	names := make([]string, 0, len(p.pools))
+	for k := range p.pools {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		pool := p.pools[name]
+		u := pool.route.Upstreams[0]
+		fmt.Fprintf(&b, `backend %s
+  http-reuse always
+  http-request set-header host %s
+  http-request set-header x-fugue-edge-app-id %s
+  http-request set-header x-fugue-edge-route %s
+  http-request set-header x-fugue-release-id %s
+  http-request set-header x-fugue-release-role %s
+  server origin %s ssl verify required ca-file ca.pem sni str(%s) verifyhost %s alpn h2 proto h2
+`, pool.name, pool.authority, pool.route.AppID, pool.route.Hostname, u.ReleaseID, u.Role, pool.endpoint.Address, pool.endpoint.ServerName, pool.endpoint.ServerName)
+	}
+	return b.String(), nil
+}
+
+func (p *eventPlane) stage(dir string, listener netip.AddrPort, ca, pem []byte) error {
+	cfg, err := p.render(listener)
+	if err != nil {
+		return err
+	}
+	for name, data := range map[string][]byte{"meter.lua": eventMeter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "tls.pem": pem} {
+		if err := os.WriteFile(dir+"/"+name, data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}

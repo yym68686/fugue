@@ -1,0 +1,192 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Opt in with a local HAProxy 3.2 binary built with Lua. All traffic stays
+// on loopback. Exercise the shipped config, filters, TLS and drain together.
+func TestEventPlaneLoopback(t *testing.T) {
+	bin := os.Getenv("FUGUE_TEST_HAPROXY_BINARY")
+	if bin == "" {
+		t.Skip("set FUGUE_TEST_HAPROXY_BINARY to exercise HAProxy")
+	}
+	if !filepath.IsAbs(bin) {
+		t.Fatal("HAProxy path must be absolute")
+	}
+	dir, err := os.MkdirTemp("", "hep-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Symlink(bin, filepath.Join(dir, "haproxy")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	var calls atomic.Int32
+	done := make(chan struct{})
+	release := make(chan struct{})
+	payload := bytes.Repeat([]byte("v"), 1456108)
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) != 1 {
+			t.Error("POST replay")
+			w.WriteHeader(409)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(payload, body) || r.ProtoMajor != 2 || r.Host != "origin.example.test" ||
+			r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(edgeRequestIDHeader) == "" {
+			t.Error("lost request integrity, protocol or release identity")
+		}
+		w.Header().Set("Alt-Svc", "h3=\":443\"")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: one\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "data: two\n\n")
+		close(done)
+	}))
+	leaf, priv := testCaddyTLSKeyPair(t, "instance-a.origin.example.test")
+	pair, err := tls.X509KeyPair([]byte(leaf), []byte(priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin.EnableHTTP2 = true
+	origin.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	origin.StartTLS()
+	defer origin.Close()
+	ca := []byte(leaf + "\n")
+	s, g, key := eventFixture(t, netip.MustParseAddrPort(origin.Listener.Addr().String()), ca)
+	var records recoveryLog
+	s.Logger = log.New(&records, "", 0)
+	s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	p, err := s.newEventPlane([]eventGrant{g}, key.Public().(ed25519.PublicKey), ca, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, k := testCaddyTLSKeyPair(t, "app.example.test")
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(cert))
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := netip.MustParseAddrPort(l.Addr().String())
+	l.Close()
+	if err := p.stage(dir, listener, ca, []byte(cert+"\n"+k+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- p.run(ctx, dir, func() error { return nil }) }()
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "tcp4", listener.String())
+		}}}
+	defer client.CloseIdleConnections()
+	for {
+		conn, e := net.DialTimeout("tcp", listener.String(), time.Second)
+		if e == nil {
+			conn.Close()
+			break
+		}
+		select {
+		case e := <-ended:
+			t.Fatal(e)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	send := func(extra string) *http.Response {
+		req, err := http.NewRequestWithContext(ctx, "POST", "https://app.example.test/v1/tasks", bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		if extra != "" {
+			req.Header.Set(extra, "invalid")
+		}
+		req.GetBody = nil
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	bad := send("X-Fugue-Edge-Route-Host")
+	bad.Body.Close()
+	if bad.StatusCode < 400 || calls.Load() != 0 {
+		t.Fatal("accepted an untrusted routing header")
+	}
+	resp := send("")
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || resp.Header.Get("Alt-Svc") != "" {
+		t.Fatalf("unexpected response %d %s or unverified announcement", resp.StatusCode, resp.Proto)
+	}
+	if p.stopAdmission() != 1 {
+		t.Fatal("no outstanding stream")
+	}
+	close(release)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "data: one\n\ndata: two\n\n" {
+		t.Fatalf("stream interrupted: %v", err)
+	}
+	<-done
+	client.CloseIdleConnections()
+	cancel()
+	select {
+	case e := <-ended:
+		if !errors.Is(e, context.Canceled) {
+			t.Fatal(e)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("proxy failed to drain")
+	}
+	if calls.Load() != 1 || s.metrics.proxyObservations != 1 || s.flows.active != 0 || s.lastBusinessSuccess.IsZero() {
+		t.Fatalf("stream not settled, calls %d observations %d active %d", calls.Load(), s.metrics.proxyObservations, s.flows.active)
+	}
+	// The buffered-upload histogram only covers disk spooling. Streaming
+	// usage belongs to the same per-request traffic fact as Go forwarding.
+	summary := recoverySummary(t, &records)
+	if summary["request_body_read_bytes"] != float64(len(payload)) || summary["request_body_complete"] != true {
+		t.Fatal("incorrect streaming upload usage")
+	}
+	var facts int
+	for line := range strings.SplitSeq(records.String(), "\n") {
+		var fact map[string]any
+		if json.Unmarshal([]byte(line), &fact) != nil || fact["event_type"] != "request_fact" {
+			continue
+		}
+		if fact["bytes_in"] != float64(len(payload)) || fact["bytes_out"] != float64(len(body)) || fact["release_id"] != "release-a" {
+			t.Fatal("incorrect release or usage")
+		}
+		facts++
+	}
+	if facts != 1 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatal("missing usage fact or media type")
+	}
+}

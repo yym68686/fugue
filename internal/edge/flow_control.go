@@ -23,6 +23,9 @@ import (
 // Streaming responses still count against process resources until completion.
 // Queues are keyed by the route owner, never a client-supplied header or host.
 type edgeFlowControl struct {
+	// The dedicated multiplexing proxy shares buffers between streams.
+	// A zero value retains the Go reverse proxy's per-request reservation.
+	streamBytes                              int64
 	transferPath, node                       string
 	originReductions                         uint64
 	recoverWindow                            bool
@@ -312,9 +315,9 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	// tenant request the next turn even when one tenant borrowed all
 	// dispatch slots. A full queue can never consume the last working slot.
 	c.queueLimit = int(min(c.budgetBytes/16, 4<<20) / edgeWaiterBytes)
-	c.capacity = int((c.budgetBytes - int64(c.queueLimit)*edgeWaiterBytes) / edgeFlowWorkingSet)
+	c.capacity = int((c.budgetBytes - int64(c.queueLimit)*edgeWaiterBytes) / c.streamReservation())
 	c.capacityLimit = flowAvailable
-	if free < edgeFlowWorkingSet {
+	if free < c.streamReservation() {
 		c.capacityLimit = limit
 		c.capacity = 0
 	} else if r.descriptorLimit > 0 {
@@ -332,6 +335,13 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	c.queueLimit = min(c.queueLimit, c.capacity, int(max(0, c.budgetBytes-c.activeBytes-c.cacheBytes)/edgeWaiterBytes))
 	_, slow := c.stalledLocked(now, true)
 	c.tuneWindowLocked(slow)
+}
+
+func (c *edgeFlowControl) streamReservation() int64 {
+	if c.streamBytes > 0 {
+		return c.streamBytes
+	}
+	return edgeFlowWorkingSet
 }
 
 func (c *edgeFlowControl) reservedLocked() int64 {
@@ -428,7 +438,7 @@ func (c *edgeFlowControl) admissionLimit(now time.Time) flowLimit {
 }
 
 func (c *edgeFlowControl) hasSpaceLocked() bool {
-	return c.active < c.capacity && c.availableBytesLocked() >= edgeFlowWorkingSet
+	return c.active < c.capacity && c.availableBytesLocked() >= c.streamReservation()
 }
 
 func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow, error) {

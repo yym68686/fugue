@@ -14,7 +14,7 @@ func (f *edgeFlow) uploadDone() {
 	c := f.control
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, active := c.running[f]; active && f.cost > edgeFlowWorkingSet {
+	if _, active := c.running[f]; active && f.cost > c.streamReservation() {
 		f.releaseUploadLocked()
 		c.refreshLocked(time.Now())
 		c.dispatchLocked()
@@ -22,11 +22,12 @@ func (f *edgeFlow) uploadDone() {
 }
 
 func (f *edgeFlow) releaseUploadLocked() {
-	if f.cost <= edgeFlowWorkingSet {
+	floor := f.control.streamReservation()
+	if f.cost <= floor {
 		return
 	}
-	delta := f.cost - edgeFlowWorkingSet
-	f.cost = edgeFlowWorkingSet
+	delta := f.cost - floor
+	f.cost = floor
 	f.control.activeBytes -= delta
 	f.control.uploadReleased += uint64(delta)
 	f.setSlowUploadLocked(false)
