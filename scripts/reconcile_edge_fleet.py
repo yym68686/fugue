@@ -581,6 +581,19 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
     write(work / "schedule.json", selection)
     uid = selection["selected"]
     report(work, state, "observations")
+    if uid and rows[uid]["next"] == "release_worker":
+        # Generated Worker installations require the current main commit,
+        # even when a newer change is outside the Fleet engine inputs.
+        # ensure_current fetched main for this observation. The writer
+        # fetches it independently just before the execution fence.
+        head = release.command(["git", "rev-parse", "FETCH_HEAD"])
+        if head != state["commit"]:
+            write(work / "superseded.json", {
+                "schema": "fugue.edge-fleet-superseded/v1", "commit": state["commit"],
+                "main": head, "action": "release_worker", "writes": 0,
+                "next": "use the current main workflow"})
+            print("A newer main commit superseded the Worker installation before preparation.")
+            return
     cm = store(ns, state, cm)
     if not uid:
         require(not any(row["reason"] in ("unresolved_attempt", "observation_failed", "prepare_blocked")

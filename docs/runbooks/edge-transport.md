@@ -61,7 +61,11 @@ that group's previous handoff and drain are verified.
 The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.
 The schedule cannot activate changed inputs. Each run inventories all Edge
-nodes and plans one primary transition. A verified idle Worker release may
+nodes and plans one primary transition. Generated Worker installations also
+require the current main checkout. If main has advanced, the planner records
+the two revisions in `superseded.json` without consuming a turn. Use the
+next run at the current revision. The writer checks main again before the
+installation. A verified idle Worker release may
 complete that same process's missing listener-egress grant. This leaves
 the serving slot unchanged. A replaced process, changed path or unresolved
 operation ends the turn. After a verified listener release or
