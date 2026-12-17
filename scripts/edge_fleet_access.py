@@ -60,7 +60,7 @@ def declaration(policy, v, gap, tool):
             and member["status"]["hostIP"] == listener["status"]["hostIP"] == v["address"]
             and not listener["spec"].get("hostNetwork") and handoff.process(member, "caddy")["ready"],
             "unverified Worker or listener on the serving node")
-    prior, forward = workers.verified_worker(policy, member, tool)
+    prior, forward, _ = workers.verified_worker(policy, member, tool)
     target = prior["workerTarget"]
     require(target["slot"] == slot and target["scope"] == "node"
             and all(target[k] == v[k] for k in ("node", "nodeUID", "group")),

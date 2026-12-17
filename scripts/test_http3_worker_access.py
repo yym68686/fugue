@@ -187,7 +187,7 @@ class FixedPathRecovery(unittest.TestCase):
                 (access, "inventory", self.policies), (paths.handoff, "worker_process", "worker-process"),
                 (paths.handoff, "process", {"ready": True}), (paths, "release_of", {}), (paths, "accepts", True),
                 (paths.release, "predecessor", ({}, self.source)),
-                (paths.workers, "verified_worker", (self.target, self.destination))):
+                (paths.workers, "verified_worker", (self.target, self.destination, {}))):
             active = patch.object(obj, name, return_value=value)
             active.start()
             self.addCleanup(active.stop)

@@ -126,6 +126,12 @@ def slot_state(policy, v, *, history):
     if not pod and journal.get("overlap_predecessor"):
         pod = handoff.ActiveCluster(v).worker_at(v["local"], 38443)
         info["overlap"] = handoff.obj_uid(pod)
+    # An installation after activation may never have owned a socket.
+    # The archive closes the last rotation only. It cannot clear this Pod.
+    if (info["present"] and journal["expected"]["active_slot"] == slot
+            and journal["predecessor_worker_uid"] != info["podUID"]
+            and front.timestamp(pod["metadata"]["creationTimestamp"]) > front.timestamp(v["active"]["updated_at"])):
+        return {**info, "drain": ids, "checkUnprepared": True}
     if (not pod or journal["predecessor_worker_uid"] != handoff.obj_uid(pod)
             or journal["predecessor_process"] != handoff.worker_process(pod)
             or journal["expected"]["active_slot"] != slot):
@@ -133,9 +139,12 @@ def slot_state(policy, v, *, history):
     return {**info, "drain": ids}
 
 
-def guard_for(policy, v, info, template_release):
+def guard_for(policy, v, info, template_release, record, tool):
     slot, proof = info["slot"], info["drain"]
-    suffix = transport.digest([v["nodeUID"], slot, proof["journalDigest"], policy["target"]])[7:27]
+    identity = [v["nodeUID"], slot, proof["journalDigest"], policy["target"]]
+    if info.get("checkUnprepared"):
+        identity.append(info["podUID"])
+    suffix = transport.digest(identity)[7:27]
     component = "edge-worker-fleet-" + suffix
     cfg = {**ingress(v), "schema": "fugue.idle-fixed-worker-replacement/v1", "slot": slot, "peers": {},
            "host": policy["probe"]["host"], "next": {"component": component, "controller": "fugue-" + component},
@@ -163,9 +172,15 @@ def guard_for(policy, v, info, template_release):
         raw = idle.installation_bytes(cfg, installation)
         require(handoff.sha(raw) == template_release["workerTarget"]["idleSlotDigest"], "idle installation drift")
         installation["declarationDigest"] = transport.digest(json.loads(raw))
-        cfg["drainedHandoff"] = {**proof, "installation": installation}
+        if info.get("checkUnprepared"):
+            proxy = handoff.process(pod, "caddy")
+            cfg["unpreparedInstallation"] = {**installation, **record, "process": info["process"],
+                                             "caddyDigest": proxy["image"].split("@")[-1]}
+            idle.verify_idle(cfg, pod, tool, v["active"], cluster)
+        else:
+            cfg["drainedHandoff"] = {**proof, "installation": installation}
+            idle.verify_drained_handoff(cfg, ds, cluster, pod, handoff.worker_process(v["worker"]))
         idle.parked_patch(cfg, ds)
-        idle.verify_drained_handoff(cfg, ds, cluster, pod, handoff.worker_process(v["worker"]))
     else:
         declaration = json.loads(RETIREMENT.read_text())
         cfg["retirement"] = {**proof, "vacant": True, "drainedOverlap": {"podUID": info["overlap"]},
@@ -290,8 +305,8 @@ def declaration(policy, v, info, tool):
     version = release_of(template, "edge", policy)
     release.require_upgrade(policy, version)
     release.require_upgrade(policy, v["versions"]["worker"])
-    prior, forward = verified_worker(policy, template, tool)
-    cfg = guard_for(policy, v, info, prior)
+    prior, forward, record = verified_worker(policy, template, tool)
+    cfg = guard_for(policy, v, info, prior, record, tool)
     workload, health, manifest, targets = render(v, cfg, prior, forward)
     return release.component_files(policy, v, cfg["next"]["component"], workload, health, manifest, cfg,
                                    None, None, targets=targets)
@@ -316,7 +331,8 @@ def verified_worker(policy, pod, tool, *, plan_digest=None):
                "recordDigest": json.loads(pointer["data"]["state.json"])["recordDigest"], "data": data}
     subprocess.run([str(tool), "verify-idle-installation"], input=front.canonical(witness),
                    text=True, check=True, timeout=20)
-    return prior, forward
+    return prior, forward, {"recordUID": record["metadata"]["uid"], "recordDigest": witness["recordDigest"],
+                            "releaseDigest": witness["releaseDigest"]}
 
 
 def canary(actor, group, namespace):
@@ -357,7 +373,7 @@ def handoff_config(policy, v, info, tool, *, pinned=None):
     members = {v["active"]["active_slot"]: v["worker"], info["slot"]: candidate}
     access.require_paths(access.inventory(v["namespace"]), [], members, v["tcp"]["metadata"]["labels"],
                          v["listener"]["metadata"]["labels"])
-    prior, _ = verified_worker(policy, candidate, tool)
+    prior, _, _ = verified_worker(policy, candidate, tool)
     release.require_upgrade({"target": info["version"]}, v["versions"]["worker"])
     version = publication(v, policy["probe"]["host"], pinned)
     actor = policy["rollout"]["guardian"]

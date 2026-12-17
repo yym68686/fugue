@@ -125,6 +125,8 @@ def plan(facts):
     """A plan describes the prerequisites. Only the live writer can satisfy them."""
     reason, action = next_transition(facts)
     runtime, proofs = PROOFS.get(action, ("none", []))
+    if action == "release_worker" and facts["idleSlot"].get("checkUnprepared"):
+        proofs = [*proofs, "unprepared_installation", "no_slot_sockets"]
     return {"reason": reason, "next": action, "affectedRuntime": runtime, "requiredProofs": list(proofs)}
 
 

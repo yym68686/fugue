@@ -46,6 +46,37 @@ def capabilities():
 
 
 class WorkerHealth(unittest.TestCase):
+    def test_later_installation_requires_a_separate_non_serving_proof(self):
+        v = view()
+        v.update(local=[])
+        v["active"]["updated_at"] = "2026-06-09T11:00:00Z"
+        meta = {"uid": "new", "creationTimestamp": "2026-06-09T11:05:00Z",
+                "labels": {worker.GROUP: v["group"], worker.NODE: v["node"]}}
+        pod = {"metadata": meta, "spec": {}}
+        archive = {"journalDigest": "previous"}
+        journal = {"predecessor_worker_uid": "drained", "predecessor_process": "original",
+                   "expected": {"active_slot": "a"}}
+        with (patch.object(worker, "fixed_workers", return_value=[pod]),
+              patch.object(worker.idle, "owns_fixed_ports", return_value=True),
+              patch.object(worker, "release_of", return_value=version("c")),
+              patch.object(worker.handoff, "worker_process", return_value="new-process"),
+              patch.object(worker, "head", return_value=(archive, journal)) as head):
+            slot = worker.slot_state(policy(), v, history=True)
+            self.assertTrue(slot["checkUnprepared"])
+            self.assertEqual(slot["drain"], archive)
+            caps = {**capabilities(), "discoveryWorker": False}
+            facts = dict(rolloutDeclared=True, listenerReady=True, listenerUnready=False, capabilities=caps,
+                         probe={"follows": True}, staticStandby=False, witness={"altSvc": fleet.ANNOUNCEMENT},
+                         idleSlot=slot, guard=None)
+            decision = loop.planner.plan(facts)
+            self.assertIn("unprepared_installation", decision["requiredProofs"])
+            self.assertIn("no_slot_sockets", decision["requiredProofs"])
+            for key, value in (("uid", "drained"), ("creationTimestamp", v["active"]["updated_at"])):
+                with patch.dict(meta, {key: value}):
+                    self.assertEqual(worker.slot_state(policy(), v, history=True)["waiting"], "predecessor_changed")
+            head.return_value = None
+            self.assertEqual(worker.slot_state(policy(), v, history=True)["waiting"], "drain_receipt_missing")
+
     def test_isolated_rotation_uses_local_observer_without_rewriting_the_receipt(self):
         prior = {"workload": {"namespace": "test", "name": "before"},
                  "health": [{"name": "before", "type": "daemonset"},
