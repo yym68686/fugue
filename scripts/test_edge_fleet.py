@@ -515,6 +515,20 @@ class FrontRetirement(unittest.TestCase):
 
 
 class FleetTransitions(unittest.TestCase):
+    def test_front_requires_edge_independently_of_dns_and_preserves_hostname(self):
+        spec = {"nodeSelector": {"kubernetes.io/hostname": "node"}}
+        for _ in range(2):
+            loop.fronts.require_edge_placement(spec, "node")
+            self.assertEqual(spec["nodeSelector"], {"kubernetes.io/hostname": "node"})
+            rule = spec["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+            self.assertEqual(rule["nodeSelectorTerms"], [{"matchExpressions": [
+                {"key": "fugue.io/role.edge", "operator": "In", "values": ["true"]}]}])
+        with self.assertRaisesRegex(ValueError, "enrolled node"):
+            loop.fronts.require_edge_placement(spec, "other")
+        rule["nodeSelectorTerms"][0]["matchExpressions"][0]["key"] = "fugue.io/role.dns"
+        with self.assertRaisesRegex(ValueError, "constraint"):
+            loop.fronts.require_edge_placement(spec, "node")
+
     def test_standby_health_checks_are_independent_of_old_worker_authority(self):
         server = {"name": "edge-front", "readinessProbe": {"httpGet": {"path": "/readyz", "port": "health"}}}
         pod = {"spec": {"containers": [server]}}

@@ -146,6 +146,18 @@ def isolation_guard(v, old, ds, probe):
              "probe": service_id(probe), "probeFollowsServing": True, "verifyImagesBeforeRoll": True}
 
 
+def require_edge_placement(spec, node):
+    # The hostname is also the release and image-verification boundary.
+    # Use required affinity so the DaemonSet controller withdraws this
+    # executor when Edge is disabled, independently of authoritative DNS.
+    require(spec.get("nodeSelector") == {"kubernetes.io/hostname": node},
+            "standby placement differs from the enrolled node")
+    role = {"key": "fugue.io/role.edge", "operator": "In", "values": ["true"]}
+    affinity = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [{"matchExpressions": [role]}]}}}
+    require(spec.setdefault("affinity", affinity) == affinity, "unrecognized standby placement constraint")
+
+
 def render(policy, v, previous, old, ds, probe, policies, retained=None):
     meta = ds["metadata"]
     binding, listeners = binding_for(policy, v, policies)
@@ -163,6 +175,7 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
     require(desired["spec"]["selector"] == ds["spec"]["selector"], "standby controller selector changed")
     retain_diagnostic_selector(ds, manifest, policies, v["node"])
     pod = desired["spec"]["template"]
+    require_edge_placement(pod["spec"], v["node"])
     server = container(pod, "edge-front")
     separate_liveness(server)
     # Fleet transitions require the Front's default deadline handling. Only
