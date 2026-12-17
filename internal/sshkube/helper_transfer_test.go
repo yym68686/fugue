@@ -125,6 +125,23 @@ func TestHelperTransfer(t *testing.T) {
 	}
 }
 
+func TestTransferWritesOnlySelectedHelper(t *testing.T) {
+	for _, tc := range []struct{ selection, want string }{{"Z", "packed"}, {"R", "plain"}} {
+		input := strings.NewReader(tc.selection + helperReady + "next")
+		var output bytes.Buffer
+		stream := struct {
+			io.Reader
+			io.Writer
+		}{input, &output}
+		if err := transferHelper(stream, []byte("plain"), []byte("packed")); err != nil {
+			t.Fatal(err)
+		}
+		if output.String() != tc.want || input.Len() != len("next") {
+			t.Fatalf("invalid %q selection or payload boundary: %q, %d", tc.selection, output.String(), input.Len())
+		}
+	}
+}
+
 func TestHelperRefusesInvalidNegotiation(t *testing.T) {
 	for _, encoding := range []string{"Z", "?"} {
 		executor := Kubernetes{helper: []byte("original"), compressed: []byte("small")}

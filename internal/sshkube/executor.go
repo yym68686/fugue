@@ -427,11 +427,11 @@ type StreamBootstrap func(context.Context, []string, io.Reader, io.Writer) error
 
 func (executor *Kubernetes) startHelper(ctx, setup context.Context, target managedssh.Target, direct bool, bootstrap StreamBootstrap) (*helperStream, error) {
 	// The direct executor is already on the workload node.
-	compressedSize := len(executor.compressed)
+	compressed := executor.compressed
 	if direct {
-		compressedSize = 0
+		compressed = nil
 	}
-	command := []string{executor.shell, "-c", helperBootstrap, "fugue-ssh", strconv.Itoa(len(executor.helper)), executor.digest, strconv.Itoa(compressedSize)}
+	command := []string{executor.shell, "-c", helperBootstrap, "fugue-ssh", strconv.Itoa(len(executor.helper)), executor.digest, strconv.Itoa(len(compressed))}
 	if direct {
 		payload, err := json.Marshal(target)
 		if err != nil {
@@ -469,30 +469,8 @@ func (executor *Kubernetes) startHelper(ctx, setup context.Context, target manag
 		}
 		return nil, runtimeCheckFailure("transport_open", err)
 	}
-	var encoding [1]byte
-	if _, err := io.ReadFull(stream, encoding[:]); err != nil {
+	if err := transferHelper(stream, executor.helper, compressed); err != nil {
 		return failure(err)
-	}
-	helper := executor.helper
-	switch encoding[0] {
-	case 'Z':
-		if compressedSize == 0 {
-			return failure(managedssh.ErrCapabilities)
-		}
-		helper = executor.compressed
-	case 'R':
-	default:
-		return failure(managedssh.ErrCapabilities)
-	}
-	if _, err := stream.Write(helper); err != nil {
-		return failure(err)
-	}
-	marker := make([]byte, len(helperReady))
-	if _, err := io.ReadFull(stream, marker); err != nil {
-		return failure(err)
-	}
-	if string(marker) != helperReady {
-		return failure(managedssh.ErrCapabilities)
 	}
 	if !direct {
 		if _, err := executor.boundPod(setup, target); err != nil {
@@ -504,6 +482,38 @@ func (executor *Kubernetes) startHelper(ctx, setup context.Context, target manag
 		return failure(setup.Err())
 	}
 	return stream, nil
+}
+
+// The bootstrap may select only an offered representation. Do not let a
+// failed transfer consume any bytes of the subsequent session protocol.
+func transferHelper(stream io.ReadWriter, raw, compressed []byte) error {
+	var encoding [1]byte
+	if _, err := io.ReadFull(stream, encoding[:]); err != nil {
+		return err
+	}
+	var payload []byte
+	switch encoding[0] {
+	case 'R':
+		payload = raw
+	case 'Z':
+		payload = compressed
+	}
+	if len(payload) == 0 {
+		return managedssh.ErrCapabilities
+	}
+	if n, err := stream.Write(payload); err != nil {
+		return err
+	} else if n != len(payload) {
+		return io.ErrShortWrite
+	}
+	var marker [len(helperReady)]byte
+	if _, err := io.ReadFull(stream, marker[:]); err != nil {
+		return err
+	}
+	if string(marker[:]) != helperReady {
+		return managedssh.ErrCapabilities
+	}
+	return nil
 }
 
 func (executor *Kubernetes) stream(ctx context.Context, target managedssh.Target, command []string, input io.Reader, output, diagnostic io.Writer) error {
