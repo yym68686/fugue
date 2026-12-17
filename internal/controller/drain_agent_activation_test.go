@@ -29,6 +29,12 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 				if c["name"] == "fugue-drain-agent" {
 					c["image"] = "ghcr.io/example/drain:previous"
 					delete(c, "volumeMounts")
+					// API server defaulting is absent from a local render.
+					for _, env := range mapSlice(c["env"]) {
+						if ref := objectMapValue(nestedObjectValue(env, "valueFrom", "fieldRef")); ref != nil {
+							ref["apiVersion"] = "v1"
+						}
+					}
 					found = true
 				}
 			}
@@ -38,6 +44,11 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			liveData := testkit.Must(json.Marshal(live))(t)
 			var liveDeployment kubeDeployment
 			mustNoErr(t, json.Unmarshal(liveData, &liveDeployment))
+			var desiredDeployment, prior kubeDeployment
+			mustNoErr(t, json.Unmarshal(liveData, &prior))
+			mustNoErr(t, json.Unmarshal(testkit.Must(json.Marshal(desired))(t), &desiredDeployment))
+			testkit.Checkf(t, managedDeploymentDrainAgentImageOnlyChanged(liveDeployment, desiredDeployment), "defaulted fieldRef changed the drain contract")
+			testkit.Require(t, normalizedKubeValueEqual(liveDeployment, prior), "comparing the drain contract mutated the live object")
 			managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
 			guardClient := managedAppLiveGuardClient(t, managed, liveDeployment, true, true, nil)
@@ -46,6 +57,14 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			got := svc.preserveManagedAppServingDeploymentTemplate(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app, objects)
 			prepared := firstManagedAppDeploymentObject(got, runtime.RuntimeAppResourceName(app))
 			testkit.Require(t, normalizedKubeValueEqual(nestedObjectValue(prepared, "spec", "template"), nestedObjectValue(live, "spec", "template")), "same serving release would replace its Pods")
+			// A second reconciliation compares the defaulted live helper with
+			// an identical desired helper. No restart decision is justified.
+			for i := range prior.Spec.Template.Spec.InitContainers {
+				if prior.Spec.Template.Spec.InitContainers[i].Name == "fugue-drain-agent" {
+					prior.Spec.Template.Spec.InitContainers[i].Image = desiredDeployment.Spec.Template.Spec.InitContainers[i].Image
+				}
+			}
+			testkit.Require(t, !managedDeploymentAuxiliaryTemplateChanged(prior, desiredDeployment), "API defaults alone triggered a restart")
 			// A real restart has a different executable key and must render the
 			// new helper; preserving a template must not swallow desired work.
 			restarted := app
@@ -65,7 +84,7 @@ func TestDrainAgentImageOnlyChangeDoesNotRelaxOtherLifecycleGuards(t *testing.T)
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "missing expected deployment")
 	raw, _ := json.Marshal(live)
-	for _, scenario := range []string{"image_only", "quiet_period", "missing_agent", "termination_grace"} {
+	for _, scenario := range []string{"image_only", "quiet_period", "missing_agent", "termination_grace", "wrong_version", "wrong_field", "fail_open", "resources"} {
 		t.Run(scenario, func(t *testing.T) {
 			var desired kubeDeployment
 			_ = json.Unmarshal(raw, &desired)
@@ -74,6 +93,23 @@ func TestDrainAgentImageOnlyChangeDoesNotRelaxOtherLifecycleGuards(t *testing.T)
 				c := &desired.Spec.Template.Spec.InitContainers[i]
 				if c.Name == "fugue-drain-agent" {
 					c.Image = "ghcr.io/example/drain:new"
+					for j, env := range c.Env {
+						if env.Name == "POD_NAME" {
+							ref := objectMapField(env.ValueFrom, "fieldRef")
+							switch scenario {
+							case "wrong_version":
+								ref["apiVersion"] = "v2"
+							case "wrong_field":
+								ref["fieldPath"] = "metadata.namespace"
+							}
+						}
+						if scenario == "fail_open" && env.Name == "FUGUE_DRAIN_FAIL_CLOSED" {
+							c.Env[j].Value = "false"
+						}
+					}
+					if scenario == "resources" {
+						c.Resources.Limits["memory"] = "128Mi"
+					}
 					found = true
 				}
 			}

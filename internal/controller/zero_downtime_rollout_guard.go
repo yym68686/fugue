@@ -1147,7 +1147,7 @@ func liveDeploymentStrategyMatchesDesired(live kubeDeployment, desired map[strin
 
 type managedDeploymentAuxiliaryTemplateFingerprint struct {
 	DrainAnnotations              map[string]string
-	DrainAgent                    *kubeContainerSpec
+	DrainAgent                    map[string]any
 	ContainerLifecycles           map[string]map[string]any
 	TerminationGracePeriodSeconds *int64
 	ShareProcessNamespace         *bool
@@ -1163,11 +1163,11 @@ func managedDeploymentAuxiliaryTemplateChanged(live, desired kubeDeployment) boo
 func managedDeploymentDrainAgentImageOnlyChanged(live, desired kubeDeployment) bool {
 	current := managedDeploymentAuxiliaryTemplateFingerprintFor(live)
 	expected := managedDeploymentAuxiliaryTemplateFingerprintFor(desired)
-	if current.DrainAgent == nil || expected.DrainAgent == nil || current.DrainAgent.Image == "" ||
-		expected.DrainAgent.Image == "" || current.DrainAgent.Image == expected.DrainAgent.Image {
+	from, to := objectStringField(current.DrainAgent, "image"), objectStringField(expected.DrainAgent, "image")
+	if from == "" || to == "" || from == to {
 		return false
 	}
-	current.DrainAgent.Image = expected.DrainAgent.Image
+	current.DrainAgent["image"] = to
 	return reflect.DeepEqual(current, expected)
 }
 
@@ -1194,8 +1194,11 @@ func managedDeploymentAuxiliaryTemplateFingerprintFor(deployment kubeDeployment)
 		if strings.TrimSpace(container.Name) != "fugue-drain-agent" {
 			continue
 		}
-		copy := container
-		fingerprint.DrainAgent = &copy
+		// Compare the same representation as the no-op apply path. The
+		// apiserver adds fieldRef.apiVersion=v1 to downward API env vars.
+		// Normalize a deep copy so comparison never edits the applied Pod.
+		fingerprint.DrainAgent = normalizeKubeMap(container)
+		normalizeManagedContainer(fingerprint.DrainAgent)
 		break
 	}
 	for _, container := range deployment.Spec.Template.Spec.Containers {
