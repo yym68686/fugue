@@ -7132,6 +7132,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClusterNodePolicyResponse"
+        '400':
+          $ref: "#/components/responses/ErrorResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/cluster/control-plane:
@@ -27581,6 +27585,14 @@ components:
           effective_control_plane_role
         ]
       properties:
+        policy_revision:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: Opaque revision of the stored machine policy, independent of inventory freshness and heartbeats. Absent without a saved machine policy.
+        placement_operation:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: Digest of the placement operation saved with this policy. Absent after another policy edit. This records intent only and does not prove effective placement.
         allow_app_runtime:
           type: boolean
         allow_builds:
@@ -32922,6 +32934,18 @@ components:
         are independent of this placement policy. Withdraw traffic before
         disabling a serving role.
       properties:
+        expected_policy_revision:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: Required with placement_operation. Compare the saved revision under the machine policy lock. Stale revisions return 409.
+        placement_operation:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: >-
+            Correlation digest for a single lightweight_edge transition. Requires
+            expected_machine_id and expected_policy_revision. No other updates
+            can accompany this request. Read the current policy after a lost
+            response. A matching value alone does not identify an operation.
         expected_machine_id:
           type: string
           minLength: 1

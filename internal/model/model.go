@@ -749,7 +749,14 @@ type RuntimeDataCacheMetadata struct {
 	UpdatedAt            time.Time `json:"updated_at"`
 }
 
+// PolicyReceipt belongs to the saved edit, independent of role equality.
+type PolicyReceipt struct {
+	EditID             string `json:"edit_id,omitempty"`
+	PlacementOperation string `json:"placement_operation,omitempty"`
+}
+
 type Machine struct {
+	PolicyReceipt     PolicyReceipt     `json:"-"`
 	ID                string            `json:"id"`
 	TenantID          string            `json:"tenant_id,omitempty"`
 	Name              string            `json:"name"`
@@ -1055,6 +1062,8 @@ type ClusterNodeMachine struct {
 }
 
 type ClusterNodePolicy struct {
+	PolicyRevision               string `json:"policy_revision,omitempty"`
+	PlacementOperation           string `json:"placement_operation,omitempty"`
 	LightweightEdge              bool   `json:"lightweight_edge"`
 	EffectiveLightweightEdge     bool   `json:"effective_lightweight_edge"`
 	AllowAppRuntime              bool   `json:"allow_app_runtime"`

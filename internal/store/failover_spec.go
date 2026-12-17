@@ -1,11 +1,11 @@
 package store
 
 import (
-	"fugue/internal/storagerecovery"
 	"strings"
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/storagerecovery"
 )
 
 // FailoverDesiredSpec moves the app to the failover target and consumes the
@@ -62,38 +62,6 @@ func operationAppliesDesiredSpecBackingServices(op model.Operation) bool {
 		model.OperationTypeDatabaseResume,
 		model.OperationTypeDatabaseResize,
 		model.OperationTypeFailover:
-		return true
-	default:
-		return false
-	}
-}
-
-func isManagedPostgresServiceOperation(operationType string) bool {
-	switch operationType {
-	case model.OperationTypeProjectTransfer, model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType:
-		return true
-	case model.OperationTypeDatabaseSwitchover,
-		model.OperationTypeDatabaseLocalize, storagerecovery.OperationType,
-		model.OperationTypeDatabaseSuspend,
-		model.OperationTypeDatabaseResume,
-		model.OperationTypeDatabaseResize:
-		return true
-	default:
-		return false
-	}
-}
-
-func operationRequiresManagedController(operationType string) bool {
-	switch operationType {
-	case model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType:
-		return true
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize, model.OperationTypeAppStorageUnmount:
-		return true
-	case model.OperationTypeImport,
-		storagerecovery.OperationType,
-		model.OperationTypeDatabaseSuspend,
-		model.OperationTypeDatabaseResume,
-		model.OperationTypeDatabaseResize:
 		return true
 	default:
 		return false

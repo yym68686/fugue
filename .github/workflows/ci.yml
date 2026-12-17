@@ -65,7 +65,7 @@ jobs:
   production_maintenance_plan:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    permissions: {contents: read}
+    permissions: {contents: read, actions: read}
     outputs:
       control_plane_cpu: ${{ steps.selected.outputs.control_plane_cpu }}
       expansion: ${{ steps.selected.outputs.expansion }}
@@ -82,13 +82,23 @@ jobs:
       managed_ssh_transport: ${{ steps.selected.outputs.managed_ssh_transport }}
       fixed_node_retention: ${{ steps.selected.outputs.fixed_node_retention }}
       jobs: ${{ steps.selected.outputs.runner_jobs }}
+      worker: ${{ steps.selected.outputs.worker }}
+      placement_mode: ${{ steps.selected.outputs.placement_mode }}
+      placement_digest: ${{ steps.selected.outputs.placement_digest }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
       - name: Select only explicit production maintenance declarations
         id: selected
-        env: {BASE_SHA: '${{ github.event.before }}'}
-        run: python3 -m scripts.select_production_maintenance "$BASE_SHA" "$GITHUB_SHA" --github-output
+        env: {BASE_SHA: '${{ github.event.before }}', GH_TOKEN: '${{ github.token }}'}
+        run: python3 -B -m scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT" >"$RUNNER_TEMP/fugue-production-operations.json"
+      - name: Retain the read-only runtime operation selection
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-production-operations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-production-operations.json
+          if-no-files-found: error
+          retention-days: 30
 
   longhorn_cleanup_executor_release:
     # CI publishes a host service. Reclamation and retries happen online.
@@ -1151,7 +1161,7 @@ jobs:
         id: release
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          RELEASE_OPERATIONS_FILE: ${{ runner.temp }}/fugue-production-operations.json
+          RELEASE_OPERATIONS_FILE: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/main') && format('{0}/fugue-production-operations.json', runner.temp) || '' }}
         run: bash scripts/check_release_plan.sh "$BASE_SHA" "$GITHUB_OUTPUT" >"$RUNNER_TEMP/fugue-production-release-plan.json"
       - name: Upload the immutable release plan
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -1162,12 +1172,13 @@ jobs:
           retention-days: 7
 
       - name: Retain the read-only runtime operation selection
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: fugue-production-operations-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-production-operations.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
   release_preflight:
     needs: release_plan
@@ -3084,31 +3095,16 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  node_worker_handoff_plan:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {contents: read}
-    outputs:
-      config: ${{ steps.selected.outputs.config }}
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with: {ref: '${{ github.sha }}', fetch-depth: 0}
-      - name: Select one explicit node Worker handoff
-        id: selected
-        env: {BASE_SHA: '${{ github.event.before }}'}
-        run: python3 -B -m scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --worker-output "$GITHUB_OUTPUT"
-
   node_worker_handoff:
-    needs: [prepush, node_worker_handoff_plan]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.node_worker_handoff_plan.outputs.config != '' }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.production_maintenance_plan.outputs.worker != '' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
     timeout-minutes: 22
     permissions: {contents: read}
     env:
-      CONFIG: ${{ needs.node_worker_handoff_plan.outputs.config }}
+      CONFIG: ${{ needs.production_maintenance_plan.outputs.worker }}
     steps:
       - name: Inspect generated metadata before checkout
         working-directory: ${{ runner.temp }}
@@ -4096,7 +4092,10 @@ jobs:
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
     timeout-minutes: 15
-    permissions: {contents: read}
+    permissions: {contents: read, actions: read}
+    env:
+      BASE_SHA: ${{ github.event.before }}
+      PLACEMENT_DIGEST: ${{ needs.production_maintenance_plan.outputs.placement_digest }}
     steps:
       - name: Inspect generated metadata before checkout
         working-directory: ${{ runner.temp }}
@@ -4105,13 +4104,35 @@ jobs:
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with: {go-version-file: go.mod, cache: false}
+      - name: Restore the bound first-attempt evidence for explicit recovery
+        if: needs.production_maintenance_plan.outputs.placement_mode == 'resume'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: fugue-production-operations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/placement-source
+      - name: Bind all placement targets before any request
+        run: python3 -B -m scripts.apply_edge_placement plan "$RUNNER_TEMP/placement.json"
+      - name: Archive the reviewed scope before execution
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-placement-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/placement.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Build direct HTTP/2 and HTTP/3 probe
         run: go build -trimpath -o "$RUNNER_TEMP/placement-probe" ./cmd/fugue-edge-fleet-probe
       - name: Reconcile Edge placement without changing traffic or DNS roles
         env:
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
-          BASE_SHA: ${{ github.event.before }}
-        run: python3 -B -m scripts.apply_edge_placement "$RUNNER_TEMP/placement-probe"
+        run: python3 -B -m scripts.apply_edge_placement execute "$RUNNER_TEMP/placement.json" "$RUNNER_TEMP/placement-probe"
+      - name: Preserve per-node results including incomplete operations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-placement-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/placement.json
+          if-no-files-found: error
+          retention-days: 30
 
   observability_configuration:
     needs: production_maintenance_plan
@@ -7396,6 +7417,7 @@ jobs:
     needs: [prepush, deploy_edge_client, deploy_edge_worker, deploy_observation_identity]
     outputs:
       selector: ${{ steps.baseline.outputs.selector }}
+      extra: ${{ steps.applied.outputs.extra || steps.continued.outputs.extra }}
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.prepush.result == 'success' && !contains(needs.*.result, 'failure') || github.event_name == 'schedule' && github.event.schedule == '*/5 * * * *') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -7403,17 +7425,21 @@ jobs:
     permissions: {contents: read, packages: read}
     timeout-minutes: 30
     steps:
-      - name: Inspect generated metadata before checkout
+      - &fleet-workspace
+        name: Inspect generated metadata before checkout
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
           echo "FLEET_STARTED=$(date +%s)" >> "$GITHUB_ENV"
           python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - &fleet-checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - &fleet-go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with: {go-version-file: go.mod, cache: false}
-      - name: Build the production writer and direct client probe
+      - &fleet-tools
+        name: Build the production writer and direct client probe
         run: |
           set -euo pipefail
           go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-writer" ./cmd/fugue-declarative-release
@@ -7460,6 +7486,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Revalidate both dispatches and the live Worker selection
+        id: continued
         if: steps.followup.outputs.dispatch == 'true'
         env:
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
@@ -7471,7 +7498,51 @@ jobs:
         with:
           name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.FLEET_WORK }}/
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 30
+
+  edge_fleet_extra:
+    needs: [edge_fleet]
+    if: ${{ !cancelled() && needs.edge_fleet.result == 'success' && needs.edge_fleet.outputs.extra == 'true' && needs.edge_fleet.outputs.selector != 'true' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
+    permissions: {contents: read, actions: read, packages: read}
+    timeout-minutes: 30
+    steps:
+      - *fleet-workspace
+      - *fleet-checkout
+      - *fleet-go
+      - *fleet-tools
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/parent/
+      - name: Reobserve the next independent idle slot after reacquiring the lock
+        id: extra
+        env: &fleet-registry
+          FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
+          FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B -m scripts.reconcile_edge_fleet extra-plan "$FLEET_WORK/extra" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Archive this turn before dispatch
+        if: steps.extra.outputs.dispatch == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-extra-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/extra/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Recheck and prepare at most one other idle slot
+        if: steps.extra.outputs.dispatch == 'true'
+        env: *fleet-registry
+        run: python3 -B -m scripts.reconcile_edge_fleet extra-execute "$FLEET_WORK/extra" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
+      - name: Preserve the independent result or the reason for stopping
+        if: always() && env.FLEET_WORK != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-fleet-extra-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.FLEET_WORK }}/extra/
+          if-no-files-found: error
           retention-days: 30
 
   edge_fleet_external:

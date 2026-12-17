@@ -10,39 +10,19 @@ import time
 from scripts import edge_fleet as fleet, edge_fleet_retirement as retirement, platform_acme_dns_wire as wire
 from scripts.check_http3_ingress import kubectl, require
 from scripts.publish_node_resource_policy import API, version_number
-from scripts.reconcile_edge_fleet import STATE, LABELS, SCHEMA, probe_public, release
+from scripts import edge_fleet_release as release
+from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
 
-INTENT = Path("deploy/environments/production/edge-placement/intent.json")
+from scripts.edge_placement import INTENT, DIGEST, digest, plan, validate
+
 TARGETS = INTENT.parents[1] / "node-resource-policy/targets.json"
 INPUTS = [str(INTENT), str(TARGETS), str(fleet.POLICY), "scripts/apply_edge_placement.py",
-          "scripts/reconcile_edge_fleet.py", "scripts/edge_fleet.py", "cmd/fugue-edge-fleet-probe",
-          "scripts/edge_fleet_retirement.py", "scripts/reconcile_front_probe_transport.py",
-          "scripts/observe_front_candidate.py", "scripts/edge_fleet_release.py", ".github/workflows/ci.yml"]
+          "scripts/edge_fleet*.py", "scripts/edge_placement.py", "scripts/publish_node_resource_policy.py",
+          "scripts/platform_acme_dns_wire.py", ".github/workflows/ci.yml", "cmd/fugue-edge-fleet-probe",
+          "scripts/reconcile_front_probe_transport.py", "scripts/observe_front_candidate.py"]
 DEDICATED = "fugue.io/dedicated"
 LVM_DRIVER = "local.csi.openebs.io"
 DRIVER_CONTAINERS = {"csi-node-driver-registrar", "openebs-lvm-plugin"}
-
-
-def validate(intent):
-    require(set(intent) == {"schema", "generation", "dnsZone", "nodes"} and
-            intent["schema"] == "fugue.edge-placement/v1" and type(intent["generation"]) is int and
-            intent["generation"] > 0 and isinstance(intent["nodes"], list) and intent["nodes"],
-            "invalid Edge placement intent")
-    require(re.fullmatch(r"[a-z0-9][-a-z0-9.]{0,251}[a-z0-9]", intent["dnsZone"]), "invalid DNS zone")
-    for target in intent["nodes"]:
-        if "runtime" in target:
-            require(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target["runtime"]), "invalid runtime")
-        if "retireIdleDriver" in target:
-            require(target["fromLightweight"] is True and target["lightweight"] is True and
-                    re.fullmatch(r"sha256:[0-9a-f]{64}", target["retireIdleDriver"]),
-                    "driver retirement requires a pinned, already lightweight Edge")
-        require(set(target) - {"runtime", "retireIdleDriver"} == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
-                                "fromLightweight"}
-                and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight", "fromLightweight"))
-                and all(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target[k])
-                        for k in ("node", "nodeUID", "machine", "updater", "group")), "invalid placement target")
-    for key in ("node", "nodeUID", "machine", "updater"):
-        require(len({t[key] for t in intent["nodes"]}) == len(intent["nodes"]), "duplicate " + key)
 
 
 def assert_current():
@@ -84,13 +64,18 @@ def check_policy(target, status, light, *, permit_cached=False):
     return check_roles(target, policy, "effective_", light)
 
 
-def read_placement(api, target, expected):
+def read_placement(api, target, expected, *, operation=None, revision=None):
     # Policy comes from the store, effective roles from each API replica's
     # inventory (90 s fresh). Only wait for the exact pre-write snapshot.
     for delay in (0, 15, 30, 60):
         if delay:
             time.sleep(delay)
         status = api("GET", "/v1/cluster/node-policies/" + target["node"])["node_policy"]
+        policy = status["policy"]
+        if operation:
+            require(policy.get("placement_operation") == operation, "operation changed during verification")
+        if revision:
+            require(policy.get("policy_revision") == revision, "policy changed during verification")
         active = target["fromLightweight"] if expected is None else expected
         mode = check_policy(target, status, active, permit_cached=expected is not None)
         if mode is not None:
@@ -106,8 +91,8 @@ def ready_identity(target, policy):
     require(fleet.node_key(node) == {k: target[k] for k in ("node", "nodeUID", "group")} and
             labels["fugue.io/machine-id"] == target["machine"], "node incarnation or authority changed")
     reason = fleet.eligibility(node)
-    if reason == "held":
-        return None
+    if reason in ("held", "offline"):
+        raise Unavailable(reason)
     require(not reason, "node not admitted for placement " + reason)
     cm = kubectl("get", "configmap", STATE, "-n", policy["namespace"], "-o", "json")
     state = json.loads(cm["data"]["state.json"])
@@ -210,17 +195,15 @@ def dns_authority(address, zone):
     return values[0]
 
 
-def observe(api, target, policy, probe, zone, expected=None):
-    if expected is not None:
-        active, mode = read_placement(api, target, expected)
-    live = ready_identity(target, policy)
-    if live is None:
-        require(expected is None, "node held during placement")
-        return None
-    node, address, selection = live
+class Unavailable(Exception):
+    pass
+
+
+def observe(api, target, policy, probe, zone, expected, revision, operation, row):
+    active, mode = read_placement(api, target, expected, operation=operation, revision=revision)
+    row.update(lastConfirmed="effective_policy", firstUnmet="live_placement", next="check_node_identity_and_taints")
+    node, address, selection = ready_identity(target, policy)
     name = target["node"]
-    if expected is None:
-        active, mode = read_placement(api, target, None)
     taints = node["spec"].get("taints", [])
     require([t for t in taints if t["key"] == DEDICATED] ==
             ([{"key": DEDICATED, "value": "edge", "effect": "NoSchedule"}] if mode == "edge" else []),
@@ -231,14 +214,20 @@ def observe(api, target, policy, probe, zone, expected=None):
     if active:
         require(not any(labels.get("fugue.io/" + key) == "true" for key in ("role.app-runtime", "role.builder", "build")),
                 "application or build placement still enabled")
+    row.update(lastConfirmed="live_placement", firstUnmet="storage_and_processes", next="inspect_storage_and_processes")
     check_storage(name, policy["namespace"])
     pods = inventory("pods", "-A", "--field-selector", "spec.nodeName=" + name)
     running = processes(pods, policy["namespace"])
+    row.update(lastConfirmed="storage_and_processes", firstUnmet="dns_authority", next="verify_dns_tcp_udp")
     dns = dns_authority(address, zone) if target["dns"] else None
+    row.update(dns="verified" if dns else "not_applicable", firstUnmet="public_routes", next="verify_http2_http3_alt_svc")
+    if dns:
+        row["lastConfirmed"] = "dns_authority"
     public = probe_public(policy, {**target, "address": address}, probe)
     require(public["altSvc"] == fleet.ANNOUNCEMENT, "missing HTTP/3 discovery")
-    return active, (address, selection, running, dns, public["proof"], public["body"],
-                    [t for t in taints if t["key"] != DEDICATED])
+    row.update(routes="verified", lastConfirmed="public_routes", firstUnmet="continuity", next="compare_predecessor")
+    return (address, selection, digest([address, selection, running, dns, public["proof"], public["body"],
+                                        [t for t in taints if t["key"] != DEDICATED]]))
 
 
 def driver_pin(ds, pod):
@@ -266,9 +255,9 @@ def driver_state(target, namespace):
     return (drivers[0] if drivers else None), bool(registrations)
 
 
-def driver_request(api, target, policy, witnesses):
+def driver_request(api, target, policy, witnesses, revision):
     name, ns = target["node"], policy["namespace"]
-    read_placement(api, target, None)
+    read_placement(api, target, None, revision=revision)
     live = ready_identity(target, policy)
     require(live and live[1:] == witnesses[:2], "Edge selection changed during driver retirement")
     node = live[0]
@@ -302,15 +291,22 @@ def driver_request(api, target, policy, witnesses):
     return retirement.eviction(pod)
 
 
-def retire_driver(api, intent, policy, probe, target, witnesses):
+def retire_driver(api, target, policy, witnesses, row, checkpoint):
     name, ns = target["node"], policy["namespace"]
-    updater_ready(api, target)
-    request = driver_request(api, target, policy, witnesses)
+    require(os.environ["GITHUB_RUN_ATTEMPT"] == "1", "no automatic eviction retry")
+    revision = row["policyRevision"]
+    row.update(baseline=witnesses[2], firstUnmet="driver_preflight", next="check_storage_owner")
+    request = driver_request(api, target, policy, witnesses, revision)
     retirement.submit(request, preview=True)
     assert_current()
-    require(driver_request(api, target, policy, witnesses) == request, "driver changed after preflight")
+    require(driver_request(api, target, policy, witnesses, revision) == request, "driver changed after preflight")
     print(name, "retiring unused driver", target["retireIdleDriver"], flush=True)
+    row.update(status="unknown", write="unknown", firstUnmet="eviction_receipt", next="inspect_driver", attemptedAt=now())
+    checkpoint()
     retirement.submit(request, preview=False)
+    row.update(status="evicting", write="evicted", lastConfirmed="eviction_accepted", savedAt=now(),
+               firstUnmet="driver_deregistration", next="inspect_driver")
+    checkpoint()
     for delay in (2, 5, 10, 20, 30, 45):
         time.sleep(delay)
         pod, registered = driver_state(target, ns)
@@ -321,60 +317,144 @@ def retire_driver(api, intent, policy, probe, target, witnesses):
                     "driver was replaced during retirement")
     else:
         raise ValueError("driver or CSI registration still present after eviction")
-    require(observe(api, target, policy, probe, intent["dnsZone"]) == (True, witnesses),
-            "Edge processes, selection or public evidence changed during retirement")
-    print(name, "driver removed, CSI unregistered, serving processes verified", flush=True)
 
 
-def reconcile(api, intent, policy, probe, target):
-    name = target["node"]
-    before = observe(api, target, policy, probe, intent["dnsZone"])
-    if before is None:
-        print(name, "held, preserving placement and traffic hold", flush=True)
-        return
-    active, witnesses = before
-    desired = target["lightweight"]
-    if "retireIdleDriver" in target:
-        require(active and desired, "cannot combine driver retirement and a role change")
-        retire_driver(api, intent, policy, probe, target, witnesses)
-        return
-    if active != desired:
-        updater_ready(api, target)
-        assert_current()
-        latest = ready_identity(target, policy)
-        require(latest is not None and latest[1:] == witnesses[:2], "consumer selection changed")
-        print(name, "verified predecessor, changing only lightweight_edge", flush=True)
-        response = api("PATCH", "/v1/cluster/nodes/" + name + "/policy",
-                       {"expected_machine_id": target["machine"], "lightweight_edge": desired})
-        require(not response.get("reconcile_error") and response["cluster_node"]["policy"]["lightweight_edge"] is desired,
-                "placement write not confirmed, inspect current state before recovery")
-        _, after = observe(api, target, policy, probe, intent["dnsZone"], desired)
-        require(witnesses == after, "placement changed a serving process, authority, proof, tenant taint or consumer")
-    print(name, "verified lightweight", desired, "DNS", target["dns"], "processes", len(witnesses[2]),
-          "HTTP/2 HTTP/3 Alt-Svc verified", flush=True)
+def now():
+    return fleet.front.now().isoformat()
 
 
-def main(probe):
+def reconcile(api, intent, policy, probe, target, row, operation, prior, checkpoint):
+    """Only an untouched, pinned predecessor can write. A matching operation is observation-only."""
+    name, desired = target["node"], target["lightweight"]
+    row.update(status="checking", firstUnmet="identity", next="check_admission")
+    ready_identity(target, policy)
+    updater_ready(api, target)
+    row.update(lastConfirmed="identity", firstUnmet="policy_revision", next="review_current_policy")
+    status = api("GET", "/v1/cluster/node-policies/" + name)["node_policy"]
+    require(status["machine_id"] == target["machine"] and status["node_name"] == name, "machine changed")
+    stored = status["policy"]
+    revision = stored.get("policy_revision", "")
+    require(DIGEST.fullmatch(revision), "missing policy revision")
+    row.update(policyRevision=revision)
+    if intent["mode"] in ("verify", "retire"):
+        row.update(firstUnmet="inventory", next="check_effective_policy")
+        before = observe(api, target, policy, probe, intent["dnsZone"], None, revision, None, row)
+        if intent["mode"] == "retire":
+            retire_driver(api, target, policy, before, row, checkpoint)
+            row.update(firstUnmet="inventory", next="check_effective_policy", dns="unknown", routes="unknown")
+            after = observe(api, target, policy, probe, intent["dnsZone"], None, revision, None, row)
+            require(before == after, "Edge processes, selection or public evidence changed during retirement")
+            row.update(witness=after[2], lastConfirmed="continuity")
+        else:
+            row.update(witness=before[2], lastConfirmed="public_routes")
+    else:
+        saved = stored.get("placement_operation") == operation
+        if saved:
+            # Never invent the continuity baseline from a post-write sample.
+            require(intent["mode"] == "resume", "already saved, use an explicit recovery with the original baseline")
+            row.update(status="saved", write="observed", lastConfirmed="policy_saved",
+                       firstUnmet="predecessor_evidence", next="recover_baseline")
+            require(prior and DIGEST.fullmatch(prior.get("baseline", "")) and revision != target["expectedRevision"]
+                    and prior.get("savedRevision", revision) == revision,
+                    "cannot prove placement continuity without the original baseline")
+            row["baseline"] = prior["baseline"]
+        else:
+            row.update(status="conflict", next="review_new_intent")
+            require(revision == target["expectedRevision"], "changed policy revision")
+            require(os.environ["GITHUB_RUN_ATTEMPT"] == "1", "workflow retries can only observe")
+            if intent["mode"] == "resume":
+                row.update(status="unknown", firstUnmet="write_receipt", next="inspect_original_write")
+                require(prior and prior["untouched"] is True and "baseline" not in prior,
+                        "only a proven unstarted target can resume writing")
+            row.update(status="checking", firstUnmet="predecessor", next="check_before_write")
+            address, selection, baseline = observe(api, target, policy, probe, intent["dnsZone"], None, revision, None, row)
+            row.update(baseline=baseline, lastConfirmed="predecessor", firstUnmet="current_inputs", next="check_predecessor")
+            assert_current()
+            require(ready_identity(target, policy)[1:] == (address, selection), "consumer selection changed")
+            row.update(status="unknown", write="unknown", firstUnmet="write_receipt", next="inspect_original_write",
+                       dns="unknown", routes="unknown",
+                       attemptedAt=now())
+            checkpoint()
+            response = api("PATCH", "/v1/cluster/nodes/" + name + "/policy",
+                           {"expected_machine_id": target["machine"], "lightweight_edge": desired,
+                            "expected_policy_revision": revision, "placement_operation": operation})
+            result = response["cluster_node"]["policy"]
+            revision = result["policy_revision"]
+            require(result.get("placement_operation") == operation and result["lightweight_edge"] is desired
+                    and DIGEST.fullmatch(revision) and revision != target["expectedRevision"], "unconfirmed placement write")
+            row.update(status="saved", write="confirmed", policyRevision=revision, lastConfirmed="policy_saved",
+                       firstUnmet="reconciliation", next="inspect_reconciliation", savedAt=now())
+            checkpoint()
+            require(not response.get("reconcile_error"), "placement saved but reconciliation failed")
+        row.update(firstUnmet="inventory", next="observe_saved_revision", dns="unknown", routes="unknown")
+        _, _, sample = observe(api, target, policy, probe, intent["dnsZone"], desired, revision, operation, row)
+        row["witness"] = sample
+        require(row["baseline"] == sample, "serving process, authority, route or tenant taint changed")
+        row["lastConfirmed"] = "continuity"
+    row.update(status="verified", firstUnmet="", next="none")
+
+
+def record(file, result):
+    staging = file.with_suffix(".tmp")
+    staging.write_text(fleet.front.canonical(result) + "\n")
+    staging.replace(file)
+
+
+def execute(api, intent, policy, probe, result, file, prior):
+    def checkpoint():
+        row["observedAt"] = now()
+        record(file, result)
+
+    for row in result["nodes"]:
+        target = row["target"]
+        try:
+            reconcile(api, intent, policy, probe, target, row, result["operation"], prior.get(target["nodeUID"]), checkpoint)
+        except Unavailable as exc:
+            row.update(status=exc.args[0], firstUnmet="admission", next="wait_for_admission")
+            if row["write"] != "none":
+                raise
+        finally:
+            checkpoint()
+            print(target["node"], row["status"], row["lastConfirmed"], row["firstUnmet"], row["next"], flush=True)
+
+
+def manifest(intent, previous):
+    declaration = plan(intent, previous)
+    rows = [{"target": target, "status": "not_started", "write": "none", "lastConfirmed": "declared",
+             "firstUnmet": "preflight", "next": "wait_for_predecessor", "observedAt": now()}
+            for target in declaration.pop("targets")]
+    return {**declaration, "schema": "fugue.edge-placement-result/v1", "commit": os.environ["GITHUB_SHA"],
+            "run": os.environ["GITHUB_RUN_ID"], "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]), "nodes": rows}
+
+
+def main(phase, file, probe=None):
     assert_current()
     intent = json.loads(INTENT.read_text())
-    validate(intent)
     base = os.environ["BASE_SHA"]
     require(re.fullmatch("[0-9a-f]{40}", base) and release.command(["git", "rev-parse", "HEAD^"]) == base,
             "one placement commit required")
-    previous = {}
-    if release.command(["git", "ls-tree", base, "--", str(INTENT)]):
-        old = json.loads(release.command(["git", "show", base + ":" + str(INTENT)]))
-        require(old["generation"] + 1 == intent["generation"], "stale generation")
-        previous = {t["node"]: t for t in old["nodes"]}
-    else:
-        require(intent["generation"] == 1, "invalid initial generation")
+    previous = json.loads(release.command(["git", "show", base + ":" + str(INTENT)]))
+    result = manifest(intent, previous)
+    require(result["intentDigest"] == os.environ["PLACEMENT_DIGEST"], "hosted placement selection changed")
+    if phase == "plan":
+        record(file, result)
+        return
+    prepared = json.loads(file.read_text())
+    require(phase == "execute" and all(prepared[k] == value for k, value in result.items() if k != "nodes")
+            and [r["target"] for r in prepared["nodes"]] == intent["nodes"], "placement manifest changed")
+    prior = {}
+    if intent["mode"] == "resume":
+        source = file.parent / "placement-source" / "fugue-production-operations.json"
+        operations = json.loads(source.read_text())
+        require(operations["headSha"] == result["commit"] and operations["baseSha"] == base and
+                operations["placement"] == plan(intent, previous), "foreign recovery selection")
+        prior = operations["placementRecovery"]
+        require(set(prior) == {t["nodeUID"] for t in intent["nodes"]}, "missing recovery evidence")
     policy = json.loads(fleet.POLICY.read_text())
     fleet.validate(policy)
     api = API(json.loads(TARGETS.read_text())["origin"], os.environ.pop("FUGUE_API_KEY"))
-    for target in intent["nodes"]:
-        if target != previous.get(target["node"]):
-            reconcile(api, intent, policy, probe, target)
+    execute(api, intent, policy, probe, result, file, prior)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])

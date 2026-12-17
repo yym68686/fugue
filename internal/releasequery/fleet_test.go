@@ -258,7 +258,7 @@ func TestFleetHistoryNeverBorrowsAnotherAttempt(t *testing.T) {
 	dir := t.TempDir()
 	script := `#!/bin/sh
 case "$*" in
-    "run view 41 "*)
+    "run view 41 "*|"run view 42 "*)
         n=3
         case "$*" in *"--attempt 1 "*) n=1;; *"--attempt 2 "*) n=2;; esac
         echo '{"attempt":'"${OVERRIDE:-$n}"',"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","jobs":[]}'
@@ -279,6 +279,15 @@ esac
 	for i, r := range reports {
 		if r.Attempt != i+1 || r.Fleet != nil || len(r.Gaps) == 0 {
 			t.Fatalf("lost gap %+v", r)
+		}
+	}
+	reports, err = repo.Reports(t.Context(), RunQuery{Runs: []string{"42", "41"}, FleetOnly: true})
+	if err != nil || len(reports) != 2 || reports[0].Run != "42" || reports[1].Run != "41" {
+		t.Fatalf("lost ordered runs %v, %v", reports, err)
+	}
+	for _, ids := range [][]string{{"41", "41"}, {"-1"}, {"0"}, {"001"}, {"run"}, make([]string, 21)} {
+		if _, err := repo.Reports(t.Context(), RunQuery{Runs: ids, FleetOnly: true}); err == nil {
+			t.Fatalf("invalid run selection %q", ids)
 		}
 	}
 	q.Attempt, q.History = 1, false
@@ -487,5 +496,54 @@ func TestFleetContinuationRequiresAnExactFirstReceipt(t *testing.T) {
 	state.PolicyDigest = "sha256:" + strings.Repeat("f", 64)
 	if _, err := read(); err == nil {
 		t.Error("accepted changed policy with the same generation")
+	}
+}
+
+func TestIndependentTurnRequiresVerifiedParentAndBoundSecondNode(t *testing.T) {
+	parent, dir := t.TempDir(), t.TempDir()
+	run := fleetBinding{"7", "2", strings.Repeat("a", 40)}
+	digest := "sha256:" + strings.Repeat("b", 64)
+	at := "2026-01-02T03:04:05Z"
+	key := fleetKey{"second", "uid-2", "west"}
+	target := fleetCandidate{key, "release_worker"}
+	first := &FleetReport{SelectedUID: "uid-1", Generation: 3, EngineRevision: run.Commit, EngineDigest: digest, PolicyDigest: digest,
+		Nodes: []FleetNode{{NodeUID: "uid-1", Phase: "verified"}, {Node: key.Node, NodeUID: key.NodeUID, Group: key.Group, Next: target.Next}}}
+	ticket := map[string]any{"run": run.Run, "runAttempt": run.RunAttempt, "commit": run.Commit, "owner": "uid-1", "stateUID": "fleet",
+		"resourceVersion": "87", "target": target, "reason": "yield_to_other_node", "elapsedSeconds": 12, "observedAt": at}
+	attempt := fleetAttempt{fleetBinding: run, Action: target.Next, Input: digest, Phase: "verified", ObservedAt: at}
+	state := fleetState{Schema: "fugue.edge-fleet-status/v1", Commit: run.Commit, Generation: 3, EngineDigest: digest, PolicyDigest: digest,
+		Nodes:    map[string]fleetRow{key.NodeUID: {Node: key.Node, NodeUID: key.NodeUID, Group: key.Group, Reason: "worker_ready", Next: "handoff_worker", ChangedAt: at}},
+		Attempts: map[string]fleetAttempt{key.NodeUID: attempt}}
+	dispatch := fleetDispatch{StateUID: "fleet", Key: key, Independent: &target, Attempt: &attempt}
+	writeFleetSample(t, dir, "schedule", map[string]any{"selected": key.NodeUID, "ready": []string{key.NodeUID}, "reason": "independent_turn"})
+	writeFleetSample(t, dir, "budget", map[string]any{"owner": key.NodeUID, "reason": "turn_limit", "observedAt": at, "elapsedSeconds": 19})
+	read := func() (*FleetReport, error) {
+		writeFleetSample(t, parent, "budget", ticket)
+		writeFleetSample(t, dir, "result", state)
+		writeFleetSample(t, dir, "dispatch", dispatch)
+		return readExtraTurn(parent, dir, first, run, time.Time{}, time.Time{})
+	}
+	out, err := read()
+	if err != nil || out.StopReason != "turn_limit" || out.SelectedUID != key.NodeUID || out.Nodes[0].Phase != "verified" || *out.ElapsedSeconds != 19 {
+		t.Fatalf("lost independent result: %+v %v", out, err)
+	}
+	first.Nodes[1].Next = "handoff_worker"
+	if _, err = read(); err == nil {
+		t.Error("accepted a different action than the eligible idle slot")
+	}
+	first.Nodes[1].Next = target.Next
+	first.Nodes[0].Phase = "blocked"
+	if _, err = read(); err == nil {
+		t.Error("borrowed an unconfirmed parent")
+	}
+	first.Nodes[0].Phase = "verified"
+	dispatch.Independent = nil
+	if _, err = read(); err == nil {
+		t.Error("accepted a dispatch without the explicit second target")
+	}
+	dispatch.Independent = &target
+	ticket["runAttempt"] = "1"
+	if _, err = read(); err == nil {
+		t.Error("accepted a ticket from another attempt")
 	}
 }

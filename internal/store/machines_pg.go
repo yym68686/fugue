@@ -64,10 +64,10 @@ func (s *Store) pgEnsurePlatformMachineForClusterNode(nodeName, endpoint string,
 }
 
 func (s *Store) pgSetMachinePolicyWithEdgeGroup(name string, policy model.MachinePolicy, edgeGroupID string) (model.Machine, error) {
-	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, edgeGroupID, nil, nil)
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, edgeGroupID, nil, nil, "")
 }
 
-func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.MachinePolicy, edgeGroupID string, enrollment *model.EdgeNodeEnrollment, before *model.Machine) (model.Machine, error) {
+func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.MachinePolicy, edgeGroupID string, enrollment *model.EdgeNodeEnrollment, before *model.Machine, placementOperation string) (model.Machine, error) {
 	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
 		machine, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
@@ -88,7 +88,7 @@ func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.M
 			}
 		}
 
-		if before != nil && (machine.ID != before.ID || machine.RuntimeID != before.RuntimeID || machine.Policy != before.Policy) {
+		if before != nil && (machine.ID != before.ID || machine.RuntimeID != before.RuntimeID || machine.Policy != before.Policy || machine.PolicyReceipt != before.PolicyReceipt) {
 			return model.Machine{}, ErrConflict
 		}
 		if policy.LightweightEdge && (!policy.AllowEdge || policy.AllowAppRuntime || policy.AllowBuilds || policy.AllowSharedPool || machine.Policy.AllowSharedPool) {
@@ -104,6 +104,9 @@ func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.M
 			}
 			machine.Labels[model.MachineEdgeEnrollmentLabel] = string(raw)
 		}
+		// Even an administrator restoring identical values invalidates a previously
+		// reviewed revision. Ordinary refreshes never pass through this writer.
+		machine.PolicyReceipt = model.PolicyReceipt{EditID: model.NewID("policy"), PlacementOperation: placementOperation}
 		machine.Policy = nodeplacement.NormalizePolicy(machine.Scope, policy)
 		machine.UpdatedAt = time.Now().UTC()
 		if err := machines.Upsert(ctx, tx, machine); err != nil {

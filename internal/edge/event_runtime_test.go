@@ -16,18 +16,37 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 
 	"fugue/internal/config"
 	"fugue/internal/edgegroupfront"
 )
 
-// RunEventQualification exercises an independent proxy and policy process.
+// TestMain keeps the private Service and flow-control state out of a public
+// experiment API. Ordinary go test invocations never start the loopback lab.
+func TestMain(m *testing.M) {
+	if len(os.Args) < 2 || os.Args[1] != "qualify-event-plane" {
+		os.Exit(m.Run())
+	}
+	if len(os.Args) != 4 {
+		log.Fatal("usage: edge-event.test qualify-event-plane DIRECTORY LOOPBACK:PORT")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	err := runEventQualification(ctx, config.EdgeFromEnv(), RouteBundleSourceFromEnv(), log.Default(), os.Args[2], os.Args[3])
+	if err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+// runEventQualification exercises an independent proxy and policy process.
 // It never registers a Worker, updates Kubernetes or publishes readiness.
-func RunEventQualification(ctx context.Context, cfg config.EdgeConfig, source RouteBundleSourceConfig, logger *log.Logger, root, address string) error {
+func runEventQualification(ctx context.Context, cfg config.EdgeConfig, source RouteBundleSourceConfig, logger *log.Logger, root, address string) error {
 	listen, err := netip.ParseAddrPort(address)
 	if err != nil || !listen.Addr().IsLoopback() || listen.Port() == 0 {
 		return errors.New("an explicit loopback listener is required")

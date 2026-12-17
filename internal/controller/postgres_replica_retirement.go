@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ import (
 const replicaRetirementIntent = "postgres_replica_retirement_intent"
 const replicaRetirementAffinityAnnotation = "fugue.pro/replica-retirement-affinity"
 
-var errPostgresReplicaRetirementUnsettled = errors.New("replica retirement awaits verified settlement")
+var errPostgresReplicaRetirementUnsettled = fmt.Errorf("replica retirement awaits verified settlement: %w", operationexecution.ErrUnsettled)
 
 func guardLocalizeStandbyRetirement(ctx context.Context, client *kubeClient, ns, clusterName string, op model.Operation) error {
 	if op.Type != model.OperationTypeDatabaseLocalize {

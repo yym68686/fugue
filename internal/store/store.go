@@ -1340,7 +1340,7 @@ func applyOperationToApp(state *storeProjection, op *model.Operation) error {
 	default:
 		return ErrInvalidInput
 	}
-	if !isManagedPostgresServiceOperation(op.Type) {
+	if !preservesAppReleaseStatus(op.Type) {
 		app.Status.LastOperationID = op.ID
 		app.Status.LastMessage = op.ResultMessage
 	}

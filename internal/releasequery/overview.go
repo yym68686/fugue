@@ -23,17 +23,18 @@ type JobFailure struct {
 }
 
 type Overview struct {
-	Run        string        `json:"run,omitempty"`
-	Revision   string        `json:"revision"`
-	Attempt    int           `json:"attempt"`
-	Status     string        `json:"status"`
-	Conclusion string        `json:"conclusion,omitempty"`
-	PlanDigest string        `json:"planDigest,omitempty"`
-	Operations []string      `json:"operations"`
-	Targets    []Explanation `json:"targets"`
-	Fleet      *FleetReport  `json:"fleet,omitempty"`
-	Failures   []JobFailure  `json:"failures,omitempty"`
-	Gaps       []string      `json:"gaps,omitempty"`
+	Placement  *PlacementReport `json:"placement,omitempty"`
+	Run        string           `json:"run,omitempty"`
+	Revision   string           `json:"revision"`
+	Attempt    int              `json:"attempt"`
+	Status     string           `json:"status"`
+	Conclusion string           `json:"conclusion,omitempty"`
+	PlanDigest string           `json:"planDigest,omitempty"`
+	Operations []string         `json:"operations"`
+	Targets    []Explanation    `json:"targets"`
+	Fleet      *FleetReport     `json:"fleet,omitempty"`
+	Failures   []JobFailure     `json:"failures,omitempty"`
+	Gaps       []string         `json:"gaps,omitempty"`
 }
 
 // Each attempt owns its evidence. A partial rerun cannot inherit another dispatch.
@@ -81,11 +82,19 @@ func (repo ActionsRepo) overview(ctx context.Context, id string, run actionsRun,
 		var declared struct {
 			Schema, HeadSHA string
 			Operations      []string
+			Placement       *placementPlan
 		}
 		if len(raw) > 1<<20 || json.Unmarshal(raw, &declared) != nil || declared.Schema != "fugue.release-operations/v1" || declared.HeadSHA != run.HeadSHA {
 			return out, errors.New("invalid or mismatched runtime operations")
 		}
 		out.Operations = declared.Operations
+		if slices.Contains(out.Operations, "edge_placement") {
+			report, gap := repo.placementReport(ctx, dir, out, declared.Placement)
+			out.Placement = report
+			if gap != "" {
+				out.Gaps = append(out.Gaps, gap)
+			}
+		}
 	} else {
 		out.Gaps = append(out.Gaps, "runtime plan unavailable, independent operations may be missing")
 	}
@@ -107,10 +116,10 @@ func (repo ActionsRepo) overview(ctx context.Context, id string, run actionsRun,
 			out.Failures = append(out.Failures, f)
 		}
 	}
-	if fleet, gap := repo.fleetReport(ctx, run, id, dir); gap != "" {
+	fleet, gap := repo.fleetReport(ctx, run, id, dir)
+	out.Fleet = fleet
+	if gap != "" {
 		out.Gaps = append(out.Gaps, gap)
-	} else {
-		out.Fleet = fleet
 	}
 	if handoff {
 		targets = append(targets, "node-worker-handoff")

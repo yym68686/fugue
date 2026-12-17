@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"net/http"
 	"net/url"
 	"sort"
@@ -18,7 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-var errAppRequestResizeUnsettled = errors.New("app resource request resize is not terminally verified")
+var errAppRequestResizeUnsettled = fmt.Errorf("app resource request resize is not terminally verified: %w", operationexecution.ErrUnsettled)
 var errAppRequestResizeDrift = errors.New("app resource request resize runtime identity drifted")
 var errAppRequestResizeAborted = errors.New("app in-place resource resize aborted")
 

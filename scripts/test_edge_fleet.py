@@ -15,6 +15,8 @@ from scripts import edge_fleet_release as release
 from scripts import edge_fleet_worker as worker
 from scripts import reconcile_edge_fleet as loop
 
+TEST_ENVIRONMENT = "unit"
+
 
 def version(symbol="a"):
     return {"revision": symbol * 40, "digest": "sha256:" + symbol * 64}
@@ -1068,3 +1070,106 @@ class OfflineUpgrade(unittest.TestCase):
                                 (cm["metadata"], "uid"), (os.environ, "GITHUB_RUN_ATTEMPT")):
                 with patch.dict(item, {field: "other"}), self.assertRaisesRegex(ValueError, "predecessor"):
                     loop.verified_previous(state, cm, work)
+
+
+class FleetRotation(unittest.TestCase):
+    def setUp(self):
+        self.rows = {}
+        for label in "abc":
+            member = fleet.node_key(node(label))
+            self.rows[member["nodeUID"]] = dict(member, next="release_worker", reason="worker_outdated")
+
+    def test_primary_turn_survives_every_engine_change_and_revert_without_reusing_proofs(self):
+        from types import SimpleNamespace
+
+        nodes = [node(name) for name in "cba"]
+        cm = None
+        chosen = []
+        def observe(p, n, *args):
+            return self.rows[n["metadata"]["uid"]], {"inventory": n}
+        def save(ns, state, old):
+            return {"metadata": {"labels": loop.LABELS, "uid": "stable", "resourceVersion": "7"},
+                    "data": {"state.json": json.dumps(state)}}
+        for engine in ("first", "next", "first", "last"):
+            state = loop.load_state(policy(), cm, "push", "revision", engine)
+            self.assertFalse(state["attempts"])
+            before = list(state["rotation"])
+            with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
+                  patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=observe),
+                  patch.object(loop, "store", side_effect=save), patch.object(loop, "report"), patch.object(loop, "emit"),
+                  patch.object(loop, "prepare", return_value={"action": "release_worker"}),
+                  patch.object(loop, "recheck", return_value={"action": "release_worker"}),
+                  patch.object(loop, "dispatch", side_effect=TimeoutError("lost acknowledgement"))):
+                args = SimpleNamespace(work=Path(tmp), tool=None, probe=None, phase="execute")
+                loop.plan(policy(), state, cm, args)
+                self.assertEqual(state["rotation"], before, "planning is not a turn")
+                uid = json.loads((args.work / "dispatch.json").read_text())["key"]["nodeUID"]
+                chosen.append(uid)
+                with self.assertRaises(TimeoutError):
+                    loop.apply(policy(), state, cm, args)
+                cm = save(None, state, cm)
+                replacement = loop.load_state(policy(), cm, "push", "other", engine + "-changed")
+                self.assertEqual(replacement["attempts"][uid]["phase"], "blocked")
+                self.assertEqual(replacement["rotation"], state["rotation"])
+                state["attempts"][uid]["phase"] = "verified"
+                cm = save(None, state, cm)
+        self.assertEqual(chosen, ["uid-a", "uid-b", "uid-c", "uid-a"])
+
+    def test_rank_is_bound_to_membership_across_policies(self):
+        state = loop.load_state(policy(), None, "push", "commit", "engine")
+        state.pop("rotation")
+        state.update(nodes=self.rows, attempts={"uid-a": {"at": loop.utc(), "phase": "verified"}})
+        cm = {"metadata": {"labels": loop.LABELS}, "data": {"state.json": json.dumps(state)}}
+        history = loop.load_state(policy(), cm, "push", "new", "other")["rotation"]
+        self.assertEqual(loop.planner.schedule(self.rows, history)["selected"], "uid-b")
+        advanced = loop.load_state(dict(policy(), generation=3), cm, "push", "new", "other")
+        self.assertEqual(advanced["rotation"], history)
+        self.assertFalse(advanced["attempts"])
+        with patch.dict(self.rows["uid-a"], group="new-group"):
+            self.assertFalse(loop.planner.retained(history, self.rows))
+        prior = self.rows.pop("uid-a")
+        self.rows["new"] = dict(prior, nodeUID="new")
+        self.assertEqual(loop.planner.schedule(self.rows, history)["selected"], "new")
+        with patch.dict(self.rows["new"], next="wait_for_admission"):
+            self.assertEqual(loop.planner.schedule(self.rows, history)["selected"], "uid-b")
+        with patch.dict(self.rows["uid-c"], next="review_selector"):
+            self.assertEqual(loop.planner.schedule(self.rows, history)["selected"], "uid-c")
+
+    def test_replay_uses_recorded_opportunities_not_predicted_actions(self):
+        state = dict(generation=2, policyDigest="same", nodes=self.rows, attempts={})
+        samples = [(dict(state, engineDigest=str(i)), turn) for i, turn in enumerate(
+            ["uid-a", "uid-b", "uid-a", None, "uid-c"])]
+        samples[-1][0].update(generation=3, policyDigest="next")
+        self.assertEqual([d["selected"] for d in loop.planner.replay_rounds(samples)],
+                         ["uid-a", "uid-b", "uid-c", "uid-c", "uid-c"])
+
+    def test_extra_turn_requires_unchanged_archived_outcome_and_no_other_unsettled_work(self):
+        from types import SimpleNamespace
+        receipt = dict(phase="verified", action="release_worker", observedAt=loop.utc(), run="1", runAttempt="2", commit="head")
+        state = dict(nodes=self.rows, rotation=loop.planner.after_turn([], self.rows["uid-a"]), attempts={"uid-a": receipt})
+        cm = {"metadata": {"uid": "original", "resourceVersion": "5"}}
+        with (tempfile.TemporaryDirectory() as temp, patch.object(loop, "round_age", return_value=40),
+              patch.object(loop, "emit") as emit, patch.dict(os.environ, GITHUB_RUN_ID="1",
+              GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="head")):
+            work = Path(temp)
+            args = SimpleNamespace(phase="execute", work=work)
+            loop.write(work / "result.json", state)
+            loop.next_round(state, "uid-a", cm, args)
+            emit.assert_called_once_with("extra")
+            self.assertEqual(loop.extra_target(work, state, cm)["nodeUID"], "uid-b")
+            with patch.dict(cm["metadata"], resourceVersion="6"):
+                self.assertIsNone(loop.extra_target(work, state, cm))
+            with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="3"), self.assertRaises(ValueError):
+                loop.extra_target(work, state, cm)
+            for change in ({"guard": True}, {"frontDrain": True}, {"reason": "observation_failed"},
+                           {"next": "select_front"}, {"next": "handoff_worker"}):
+                with patch.dict(self.rows["uid-b"], change):
+                    self.assertIsNone(loop.independent_turn(state, "uid-a"))
+            with patch.dict(self.rows["uid-c"], next="wait_for_guardian_archive"):
+                self.assertIsNone(loop.independent_turn(state, "uid-a"))
+            with patch.dict(receipt, phase="applying"):
+                self.assertIsNone(loop.independent_turn(state, "uid-a"))
+            args.phase = "extra-execute"
+            emit.reset_mock()
+            loop.next_round(state, "uid-a", cm, args)
+            emit.assert_not_called()

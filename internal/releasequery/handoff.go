@@ -141,7 +141,7 @@ func handoffProgress(s releaseguardian.NodeWorkerStatus, revision string) (Expla
 // its reported phase without inventing a verified Guardian readback.
 func (n *FleetNode) readWorkerEvidence(dir string, a fleetAttempt) error {
 	var raw json.RawMessage
-	err := readFleetFile(dir, "guardian", &raw)
+	err := readEvidenceFile(dir, "guardian", &raw)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

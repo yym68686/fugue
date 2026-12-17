@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"fugue/internal/auth"
@@ -20,64 +21,64 @@ func TestLightweightEdgeRoleTransitions(t *testing.T) {
 			for _, build := range []bool{true, false} {
 				before := model.MachinePolicy{AllowDNS: dns, AllowAppRuntime: app, AllowBuilds: build, DesiredControlPlaneRole: model.MachineControlPlaneRoleNone}
 				current := before
-				apply := func(req setClusterNodePolicyRequest) {
+				apply := func(req nodeplacement.Change) {
 					t.Helper()
-					next, err := req.mergeInto(current, nil)
+					next, err := req.Apply(current, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
 					current = nodeplacement.NormalizePolicy(model.MachineScopeTenantRuntime, next)
 				}
-				apply(setClusterNodePolicyRequest{AllowEdge: &on})
+				apply(nodeplacement.Change{AllowEdge: &on})
 				saved := current
-				apply(setClusterNodePolicyRequest{AllowEdge: &on, LightweightEdge: &on})
+				apply(nodeplacement.Change{AllowEdge: &on, LightweightEdge: &on})
 				if saved != current || !current.LightweightEdge || current.AllowAppRuntime || current.AllowBuilds || current.AllowDNS != dns {
 					t.Fatalf("default or repeated activation changed permissions: %#v -> %#v", before, current)
 				}
-				apply(setClusterNodePolicyRequest{AllowDNS: &off})
+				apply(nodeplacement.Change{AllowDNS: &off})
 				if current.AllowDNS || !current.LightweightEdge || !current.AllowEdge {
 					t.Fatal("disabling DNS affected Edge")
 				}
-				apply(setClusterNodePolicyRequest{AllowDNS: &on})
+				apply(nodeplacement.Change{AllowDNS: &on})
 				if !current.AllowDNS || !current.LightweightEdge || !current.AllowEdge {
 					t.Fatal("DNS and lightweight Edge must coexist")
 				}
-				apply(setClusterNodePolicyRequest{AllowDNS: &dns})
-				apply(setClusterNodePolicyRequest{LightweightEdge: &off})
+				apply(nodeplacement.Change{AllowDNS: &dns})
+				apply(nodeplacement.Change{LightweightEdge: &off})
 				restored := before
 				restored.AllowEdge = true
 				if current != restored {
 					t.Fatalf("leaving lightweight placement: got %#v want %#v", current, restored)
 				}
-				apply(setClusterNodePolicyRequest{LightweightEdge: &on})
-				apply(setClusterNodePolicyRequest{AllowEdge: &off})
+				apply(nodeplacement.Change{LightweightEdge: &on})
+				apply(nodeplacement.Change{AllowEdge: &off})
 				if current != before {
 					t.Fatalf("Edge disable changed other roles: got %#v want %#v", current, before)
 				}
 			}
 		}
 	}
-	mixed, err := (setClusterNodePolicyRequest{AllowEdge: &on, AllowAppRuntime: &on}).mergeInto(model.MachinePolicy{}, nil)
+	mixed, err := (nodeplacement.Change{AllowEdge: &on, AllowAppRuntime: &on}).Apply(model.MachinePolicy{}, nil)
 	if err != nil || mixed.LightweightEdge || !mixed.AllowAppRuntime {
 		t.Fatal("explicit mixed placement must be preserved")
 	}
-	light, err := (setClusterNodePolicyRequest{LightweightEdge: &on}).mergeInto(mixed, nil)
+	light, err := (nodeplacement.Change{LightweightEdge: &on}).Apply(mixed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, req := range []setClusterNodePolicyRequest{
+	for _, req := range []nodeplacement.Change{
 		{AllowAppRuntime: &on}, {AllowBuilds: &on}, {AllowSharedPool: &on},
 		{AllowEdge: &off, LightweightEdge: &on},
 	} {
-		if _, err := req.mergeInto(light, nil); err == nil {
+		if _, err := req.Apply(light, nil); err == nil {
 			t.Errorf("accepted conflicting roles: %+v", req)
 		}
 	}
-	revoked, err := (setClusterNodePolicyRequest{AllowAppRuntime: &off}).mergeInto(light, nil)
+	revoked, err := (nodeplacement.Change{AllowAppRuntime: &off}).Apply(light, nil)
 	if err != nil || revoked.SuspendedAppRuntime {
 		t.Fatal("explicit revocation while suspended was lost")
 	}
-	if _, err := (setClusterNodePolicyRequest{LightweightEdge: &on}).mergeInto(model.MachinePolicy{AllowSharedPool: true, AllowEdge: true}, nil); err == nil {
+	if _, err := (nodeplacement.Change{LightweightEdge: &on}).Apply(model.MachinePolicy{AllowSharedPool: true, AllowEdge: true}, nil); err == nil {
 		t.Fatal("lightweight Edge must not silently leave shared pool")
 	}
 }
@@ -134,11 +135,31 @@ func TestLightweightEdgePolicyRoundTripPostgres(t *testing.T) {
 		return result.Node.Policy
 	}
 	patch(map[string]any{"expected_machine_id": "replacement", "lightweight_edge": true}, 409)
-	p := patch(map[string]any{"expected_machine_id": before.ID, "lightweight_edge": true}, 200)
+	op := "sha256:" + strings.Repeat("a", 64)
+	beforeRevision := nodeplacement.Revision(before)
+	changes := map[string]any{"expected_machine_id": before.ID, "expected_policy_revision": beforeRevision,
+		"placement_operation": op, "lightweight_edge": true}
+	patch(map[string]any{"expected_machine_id": before.ID, "expected_policy_revision": beforeRevision, "lightweight_edge": true}, 400)
+	patch(map[string]any{"expected_machine_id": before.ID, "expected_policy_revision": beforeRevision, "placement_operation": op, "lightweight_edge": true, "allow_dns": false}, 400)
+	patch(map[string]any{"expected_machine_id": before.ID, "expected_policy_revision": op, "placement_operation": op, "lightweight_edge": true}, 409)
+	p := patch(changes, 200)
+	if p.PolicyRevision == "" || p.PolicyRevision == beforeRevision || p.PlacementOperation != op {
+		t.Fatalf("unbound placement: %+v", p)
+	}
+	patch(changes, 409)
+	saved, err := db.GetMachineByClusterNodeName(before.ClusterNodeName)
+	if err != nil || nodeplacement.Revision(saved) != p.PolicyRevision || saved.PolicyReceipt.PlacementOperation != op {
+		t.Fatalf("missing transaction receipt after lost response: %+v %v", saved.Policy, err)
+	}
+	revision := p.PolicyRevision
+	p = patch(map[string]any{"allow_dns": true}, 200)
+	if p.PlacementOperation != "" || p.PolicyRevision == revision {
+		t.Fatal("later administrator intent retained placement authority")
+	}
 	if !p.EffectiveLightweightEdge || !p.EffectiveDNS || !p.LightweightEdge {
 		t.Fatalf("activation: %+v", p)
 	}
-	if _, err := db.CompareAndSetMachinePolicy(before, before.Policy, nil); !errors.Is(err, store.ErrConflict) {
+	if _, err := db.CompareAndSetMachinePolicy(before, before.Policy, nil, ""); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale edit: %v", err)
 	}
 	if _, err := db.SetRuntimePoolMode(before.RuntimeID, model.RuntimePoolModeInternalShared); !errors.Is(err, store.ErrConflict) {

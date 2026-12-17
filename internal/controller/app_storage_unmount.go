@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"io"
 	"net"
 	"net/http"
@@ -31,7 +32,7 @@ import (
 const storageUnmountTransitionAnnotation = "fugue.pro/storage-unmount-transition"
 const storageUnmountDeadline = 4 * time.Minute
 
-var errStorageUnmountUnsettled = errors.New("storage unmount state is not yet verified")
+var errStorageUnmountUnsettled = fmt.Errorf("storage unmount state is not yet verified: %w", operationexecution.ErrUnsettled)
 var errStorageUnmountWaiting = errors.New("replacement is not yet ready for its business probe")
 
 type storageUnmountTransition struct {

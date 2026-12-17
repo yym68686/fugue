@@ -10,6 +10,8 @@ from scripts import edge_fleet_access as paths
 from scripts import reconcile_edge_fleet as loop
 from scripts.http3_worker_access import COMPONENT, GROUP, NODE, SLOT, main, verify_access
 
+TEST_ENVIRONMENT = "unit"
+
 
 def policy(name, target, source, *ports):
     return {"kind": "NetworkPolicy", "metadata": {"name": name, "namespace": "ns"},

@@ -12,6 +12,8 @@ from scripts import replace_idle_worker_slot as idle
 from scripts import edge_node_participation as participation
 from scripts.test_node_worker_handoff import Fixture
 
+TEST_ENVIRONMENT = "unit"
+
 
 class IdleSlotPreparationTests(unittest.TestCase):
     def test_expired_installation_requires_no_cutover_and_the_exact_idle_process(self):
@@ -1118,9 +1120,12 @@ class NodeWorkerDriverTests(unittest.TestCase):
 
     def test_actions_mutations_require_an_explicit_declaration_and_common_concurrency(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        plan, body = workflow.split("\n  node_worker_handoff_plan:", 1)[1].split("\n  node_worker_handoff:", 1)
-        self.assertIn('scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --worker-output "$GITHUB_OUTPUT"', plan)
-        self.assertIn("needs.node_worker_handoff_plan.outputs.config != ''", body)
+        plan = workflow.split("\n  production_maintenance_plan:", 1)[1].split("\n\n", 1)[0]
+        body = workflow.split("\n  node_worker_handoff:", 1)[1].split("\n\n", 1)[0]
+        self.assertIn('scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"', plan)
+        self.assertIn("steps.selected.outputs.worker", plan)
+        self.assertIn("needs.production_maintenance_plan.outputs.worker != ''", body)
+        self.assertIn("CONFIG: ${{ needs.production_maintenance_plan.outputs.worker }}", body)
         self.assertIn("git diff --exit-code HEAD origin/main", body)
         for name in ("node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery"):
             job = workflow.split("\n  " + name + ":\n", 1)[1].split("\n    steps:", 1)[0]

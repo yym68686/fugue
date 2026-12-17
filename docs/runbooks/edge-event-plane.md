@@ -17,12 +17,13 @@ Use an absolute path for the private directory and a finite Linux memory cgroup 
 | File | Authority |
 | --- | --- |
 | endpoint.pub | Pinned 32-byte Ed25519 verification key of the independent endpoint authority |
-| endpoints.json | Array of signed grants as defined in internal/edge/event_config.go |
+| endpoints.json | Array of signed grants as defined in internal/edge/event_config_test.go |
 | ca.pem | Dedicated trust root for origin instance certificates |
 | tls.pem | Listener certificate chain and private key covering the selected route names |
 
 ```sh
-fugue-edge qualify-event-plane "$private_dir" 127.0.0.1:9443
+go test -c -o "$private_dir/bin/edge-event.test" ./internal/edge
+"$private_dir/bin/edge-event.test" qualify-event-plane "$private_dir" 127.0.0.1:9443
 FUGUE_TEST_HAPROXY_BINARY="$(command -v haproxy)" go test -count=1 ./internal/edge -run TestEvent
 ```
 

@@ -208,12 +208,18 @@ WHERE scope = $1
 	return machine, true, nil
 }
 
+// Keep the existing flat JSON layout. Old rows have an empty edit receipt.
+type savedPolicy struct {
+	model.MachinePolicy
+	model.PolicyReceipt
+}
+
 func Upsert(ctx context.Context, tx *sql.Tx, machine model.Machine) error {
 	labelsJSON, err := marshalJSON(machine.Labels)
 	if err != nil {
 		return err
 	}
-	policyJSON, err := marshalJSON(machine.Policy)
+	policyJSON, err := marshalJSON(savedPolicy{machine.Policy, machine.PolicyReceipt})
 	if err != nil {
 		return err
 	}
@@ -293,11 +299,12 @@ func scanMachine(scanner sqlScanner) (model.Machine, error) {
 		return model.Machine{}, err
 	}
 	machine.Labels = labels
-	policy, err := decodeJSONValue[model.MachinePolicy](policyRaw)
+	policy, err := decodeJSONValue[savedPolicy](policyRaw)
 	if err != nil {
 		return model.Machine{}, err
 	}
-	machine.Policy = nodeplacement.NormalizePolicy(machine.Scope, policy)
+	machine.Policy = nodeplacement.NormalizePolicy(machine.Scope, policy.MachinePolicy)
+	machine.PolicyReceipt = policy.PolicyReceipt
 	if lastSeenAt.Valid {
 		machine.LastSeenAt = &lastSeenAt.Time
 	}

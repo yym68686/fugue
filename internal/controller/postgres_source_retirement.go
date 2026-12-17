@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	"fugue/internal/store"
 )
 
-var errPostgresSourceRetirementUnsettled = errors.New("source retirement awaits verified settlement")
+var errPostgresSourceRetirementUnsettled = fmt.Errorf("source retirement awaits verified settlement: %w", operationexecution.ErrUnsettled)
 
 // Only tiny process/control-file reads: never hash, copy, repair, or start PGDATA.
 const sourceRetirementProbeProgram = `import json,os,re,subprocess,urllib.request

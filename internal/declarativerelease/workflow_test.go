@@ -152,9 +152,11 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 		return j
 	}
 	apply := read("edge_fleet", []string{"prepush", "deploy_edge_client", "deploy_edge_worker", "deploy_observation_identity"})
+	extra := read("edge_fleet_extra", []string{"edge_fleet"})
+	testkit.ContainsAll(t, extra.If, "needs.edge_fleet.result == 'success'", "needs.edge_fleet.outputs.extra == 'true'", "needs.edge_fleet.outputs.selector != 'true'")
 	probe := read("edge_fleet_external", []string{"edge_fleet"})
 	finish := read("edge_fleet_finish", []string{"edge_fleet", "edge_fleet_external"})
-	for _, j := range []job{apply, finish} {
+	for _, j := range []job{apply, extra, finish} {
 		if j.Environment != "production" || j.Concurrency.Group != "fugue-production-front-executor-replacement" ||
 			j.Concurrency.Cancel || j.Concurrency.Queue != "max" {
 			t.Fatal("both writers must hold the production selector queue through verification or compensation")
@@ -177,11 +179,14 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 				}
 				action, _, _ := strings.Cut(s.Uses, "@")
 				name = strings.TrimSuffix(name, suffix)
-				if action == "actions/upload-artifact" && (name == "edge-fleet-plan" || name == "edge-fleet-followup-plan") {
+				if action == "actions/upload-artifact" && (name == "edge-fleet-plan" || name == "edge-fleet-followup-plan" || name == "edge-fleet-extra-plan") {
 					if s.Continue || s.With["if-no-files-found"] != "error" {
 						t.Fatal("a missing plan must stop dispatch")
 					}
-					if name == "edge-fleet-plan" {
+					if name == "edge-fleet-extra-plan" {
+						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/extra/")
+						testkit.Equal(t, s.If, "steps.extra.outputs.dispatch == 'true'")
+					} else if name == "edge-fleet-plan" {
 						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/")
 						testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true' || steps.fleet.outputs.selector == 'true'")
 					} else {
@@ -204,6 +209,8 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 					testkit.Equal(t, s.ID, "fleet")
 				case "execute":
 					testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true'")
+				case "extra-execute":
+					testkit.Equal(t, s.If, "steps.extra.outputs.dispatch == 'true'")
 				case "continue-plan":
 					testkit.Equal(t, s.If, "steps.applied.outputs.advance == 'true'")
 				case "continue-execute":
@@ -216,6 +223,7 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 	}
 	if !reflect.DeepEqual(sequence(apply), []string{"plan", "actions/upload-artifact edge-fleet-plan", "execute",
 		"continue-plan", "actions/upload-artifact edge-fleet-followup-plan", "continue-execute", "actions/upload-artifact edge-fleet-result"}) ||
+		!reflect.DeepEqual(sequence(extra), []string{"actions/download-artifact edge-fleet-result", "extra-plan", "actions/upload-artifact edge-fleet-extra-plan", "extra-execute", "actions/upload-artifact edge-fleet-extra"}) ||
 		!reflect.DeepEqual(sequence(probe), []string{"actions/download-artifact edge-fleet-plan", "external", "actions/upload-artifact edge-fleet-external"}) ||
 		!reflect.DeepEqual(sequence(finish), []string{"actions/download-artifact edge-fleet-plan", "actions/download-artifact edge-fleet-external",
 			"finish", "actions/upload-artifact edge-fleet-finish"}) {
@@ -383,7 +391,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"dns_authority_stage_plan", "dns_configuration_plan", "dns_observation_policy", "dns_port_retirement",
 		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
 		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
-		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_finish", "edge_member_recovery",
+		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_extra", "edge_fleet_finish", "edge_member_recovery",
 		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust", "edge_placement",
 		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
 		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",
@@ -395,7 +403,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"managed_postgres_cpu_policy_plan", "managed_ssh_artifact", "managed_ssh_front_artifact", "managed_ssh_front_stage",
 		"managed_ssh_handoff_observation", "managed_ssh_identity_maintenance", "managed_ssh_keyrings", "managed_ssh_runtime",
 		"managed_ssh_runtime_plan", "managed_ssh_transport", "node_file_artifact", "node_file_volume_fixture",
-		"node_resource_policy", "node_resource_policy_tasks", "node_worker_handoff", "node_worker_handoff_plan",
+		"node_resource_policy", "node_resource_policy_tasks", "node_worker_handoff",
 		"observability_configuration", "observation_sample_retention_handoff", "observation_worker_recovery_observation", "observation_writer_handoff",
 		"origin_vip_admission_foundation", "origin_vip_authority_trust", "passive_asn_comparison_trial", "passive_asn_front_account_prestage",
 		"passive_asn_input_observation", "physical_dns_plan", "physical_dns_reconfiguration", "platform_wildcard_renewal",
@@ -693,7 +701,7 @@ func checkWriterHandoffs(t *testing.T, jobs *yaml.Node) {
 	}
 	nodeWorker := yamlMappingValue(t, jobs, "node_worker_handoff")
 	nodeWorkerWhen := yamlMappingValue(t, nodeWorker, "if").Value
-	testkit.ContainsAll(t, nodeWorkerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.node_worker_handoff_plan.outputs.config != ''")
+	testkit.ContainsAll(t, nodeWorkerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.production_maintenance_plan.outputs.worker != ''")
 	for _, name := range []string{"node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery", "front_hostport_retirement"} {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
 		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-front-executor-replacement" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling Front writer queue", name)

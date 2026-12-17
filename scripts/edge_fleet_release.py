@@ -9,11 +9,25 @@ import subprocess
 from scripts import check_http3_ingress as ingress
 from scripts import http3_worker_access
 from scripts import reconcile_front_probe_transport as transport
-from scripts.edge_fleet import COMPONENT, POLICY, one, require, front
+from scripts.edge_fleet import ANNOUNCEMENT, COMPONENT, POLICY, one, require, front
 from scripts.edge_fleet_ingress import owner, render_listener
 
 API = "release.fugue.dev/v2"
 ROOT = Path(".tmp/edge-fleet")
+
+
+STATE = "fugue-edge-fleet"
+LABELS = {"app.kubernetes.io/managed-by": STATE}
+SCHEMA = "fugue.edge-fleet-status/v1"
+
+
+def probe_public(policy, v, probe):
+    host = policy["probe"]
+    args = [probe, v["address"], host["host"], host["path"], v["node"], v["group"]]
+    h2, h3 = [json.loads(command([*args, protocol], timeout=20)) for protocol in ("h2", "h3")]
+    require(h2["proof"] == h3["proof"] and h2["body"] == h3["body"] and h3["altSvc"] == ""
+            and h2["altSvc"] in ("", ANNOUNCEMENT), "public route or application mismatch")
+    return {"at": front.now().isoformat(timespec="seconds"), "host": host["host"], "proof": h2["proof"], "body": h2["body"], "altSvc": h2["altSvc"]}
 
 
 def digest(raw):

@@ -16,10 +16,10 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 	var repo, guardianNamespace string
 	var query releasequery.RunQuery
 	cmd := &cobra.Command{
-		Use:     "explain [component|node-worker-handoff|edge-fleet] [--run <run-id>]",
+		Use:     "explain [component|node-worker-handoff|edge-fleet] [--run <run-id> | --runs <run-ids>]",
 		Short:   "Explain platform releases and independent handoffs from GitHub Actions evidence",
 		Long:    "Read GitHub Actions evidence through gh. The default is the latest attempt. Fleet discovery without --run searches the ten most recent main workflows. The result records what happened at release time. Pass --guardian-namespace with an exact run to read the same Worker submission through the current kubeconfig. Check live traffic separately. For tenant deployments use fugue operation explain.",
-		Example: "  fugue explain --run 123456789\n  fugue explain node-worker-handoff --run 123456789\n  fugue explain api --run 123456789\n  fugue explain api --run 123456789 --json\n  fugue explain edge-fleet --run 123456789 --history\n  fugue explain edge-fleet --generation 5",
+		Example: "  fugue explain --run 123456789\n  fugue explain --runs 123456789,123456790\n  fugue explain node-worker-handoff --run 123456789\n  fugue explain api --run 123456789\n  fugue explain api --run 123456789 --json\n  fugue explain edge-fleet --run 123456789 --history\n  fugue explain edge-fleet --generation 5",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			q := query
@@ -33,7 +33,10 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 			if !q.FleetOnly && (q.Node != "" || q.Generation != 0) {
 				return errors.New("--node and --generation require edge-fleet")
 			}
-			if q.Run == "" && !(q.FleetOnly && (q.Generation > 0 || q.Node != "")) {
+			if len(q.Runs) > 0 && len(args) > 0 && !q.FleetOnly {
+				return errors.New("--runs requires overview or edge-fleet")
+			}
+			if q.Run == "" && len(q.Runs) == 0 && !(q.FleetOnly && (q.Generation > 0 || q.Node != "")) {
 				return errors.New("required flag \"run\" not set")
 			}
 			compare := cmd.Flags().Changed("guardian-namespace")
@@ -74,7 +77,7 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 						redactOverview(&reports[i])
 					}
 				}
-				if !q.History {
+				if !q.History && len(q.Runs) == 0 {
 					return c.renderJSONOr(reports[0], func() error { return c.writeRunOverview(reports[0].Run, reports[0]) })
 				}
 				return c.renderJSONOr(reports, func() error {
@@ -121,29 +124,44 @@ func (c *CLI) newExplainCommand() *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().StringSliceVar(&query.Runs, "runs", nil, "Ordered Actions run IDs, comma separated, up to 20 independent reports")
 	cmd.Flags().StringVar(&query.Run, "run", "", "GitHub Actions run ID from the release workflow URL")
 	cmd.Flags().IntVar(&query.Attempt, "attempt", 0, "Read one exact run attempt")
 	cmd.Flags().BoolVar(&query.History, "history", false, "List the separate results of every attempt")
 	cmd.Flags().StringVar(&query.Node, "node", "", "Filter edge-fleet by observed node name or UID")
 	cmd.Flags().Int64Var(&query.Generation, "generation", 0, "Filter edge-fleet by policy generation")
 	cmd.MarkFlagsMutuallyExclusive("attempt", "history")
+	cmd.MarkFlagsMutuallyExclusive("run", "runs")
+	cmd.MarkFlagsMutuallyExclusive("runs", "attempt")
 	cmd.Flags().StringVar(&repo, "repo", cliReleaseRepo(), "GitHub repository in OWNER/REPO form")
 	cmd.Flags().StringVar(&guardianNamespace, "guardian-namespace", "", "Also read the recorded Worker submission in this Kubernetes namespace using the current context")
 	return cmd
 }
 
 func redactOverview(v *releasequery.Overview) {
+	if v.Placement != nil {
+		for i := range v.Placement.Nodes {
+			t := &v.Placement.Nodes[i].Target
+			for _, field := range []*string{&t.Node, &t.NodeUID, &t.Machine, &t.Group, &t.Updater, &t.Runtime} {
+				*field = redactDiagnosticString(*field)
+			}
+		}
+	}
 	for i := range v.Targets {
 		redactReleaseExplanation(&v.Targets[i])
 	}
-	if v.Fleet != nil {
-		if skipped := v.Fleet.Superseded; skipped != nil {
+	for f := v.Fleet; f != nil; f = f.Extra {
+		f.SelectedUID = redactDiagnosticString(f.SelectedUID)
+		for i := range f.ReadyUIDs {
+			f.ReadyUIDs[i] = redactDiagnosticString(f.ReadyUIDs[i])
+		}
+		if skipped := f.Superseded; skipped != nil {
 			for i, path := range skipped.ChangedInputs {
 				skipped.ChangedInputs[i] = redactDiagnosticString(path)
 			}
 		}
-		for i := range v.Fleet.Nodes {
-			n := &v.Fleet.Nodes[i]
+		for i := range f.Nodes {
+			n := &f.Nodes[i]
 			n.Node = redactDiagnosticString(n.Node)
 			n.Group = redactDiagnosticString(n.Group)
 			n.NodeUID = redactDiagnosticString(n.NodeUID)
@@ -240,7 +258,28 @@ func (c *CLI) writeRunOverview(id string, v releasequery.Overview) error {
 		for _, failure := range v.Failures {
 			w.KVs("workflowFailure", releaseLine(failure.Job), "step", releaseLine(failure.Step), "completedAt", releaseLine(failure.CompletedAt))
 		}
-		if f := v.Fleet; f != nil {
+		if p := v.Placement; p != nil {
+			w.KVs("placementGeneration", strconv.Itoa(p.Generation), "mode", p.Mode, "operation", p.Operation)
+			for _, row := range p.Nodes {
+				w.KVs("placementNode", releaseLine(row.Target.Node), "uid", releaseLine(row.Target.NodeUID), "status", row.Status, "write", row.Write, "observedAt", row.ObservedAt)
+				w.KVs("lastConfirmed", row.LastConfirmed, "firstUnmet", row.FirstUnmet, "next", row.Next)
+				w.KVNonEmpty("policyRevision", row.PolicyRevision)
+				w.KVNonEmpty("dns", releaseLine(row.DNS))
+				w.KVNonEmpty("http2Http3AltSvc", releaseLine(row.Routes))
+			}
+		}
+		for f := v.Fleet; f != nil; f = f.Extra {
+			if f != v.Fleet {
+				w.KV("independentFleetTurn", "true")
+			}
+			w.KVNonEmpty("selectionReason", f.SelectionReason)
+			w.KVNonEmpty("selectedUID", releaseLine(f.SelectedUID))
+			w.KVNonEmpty("readyUIDs", releaseLine(strings.Join(f.ReadyUIDs, ",")))
+			w.KVNonEmpty("continuationDecision", f.StopReason)
+			if f.ElapsedSeconds != nil {
+				w.KV("elapsedSeconds", strconv.Itoa(*f.ElapsedSeconds))
+			}
+			w.KVNonEmpty("policyDigest", f.PolicyDigest)
 			w.KV("fleetSource", f.Source)
 			if change := f.Superseded; change != nil {
 				w.KVs("supersededStep", change.Step, "stepWrites", strconv.Itoa(change.Writes), "next", change.Next)

@@ -123,7 +123,7 @@ class PostgresScopeTests(unittest.TestCase):
 
     def test_mixed_inputs_require_proven_independence(self):
         from pathlib import Path
-        from scripts import prepush, script_tests
+        from scripts import prepush
         from scripts.select_postgres_regressions import local_edits
 
         with tempfile.TemporaryDirectory() as temp, patch.object(prepush, "ROOT", Path(temp).resolve()):
@@ -135,17 +135,42 @@ class PostgresScopeTests(unittest.TestCase):
                 path.parent.mkdir()
                 path.write_text("")
             changes = {document: "M", script: "A", go: "M"}
-            with patch.object(script_tests, "affected", return_value=script_tests.FLEET):
-                self.assertEqual(local_edits(changes), [go])
-                self.assertEqual(local_edits({document: "M", script: "M"}), [])
-                self.assertIsNone(local_edits({**changes, document: "D"}))
-                self.assertIsNone(local_edits({**changes, "internal/store/query.go": "M"}))
-                self.assertIsNone(local_edits({**changes, "scripts/ci_postgres.sh": "A"}))
-            with patch.object(script_tests, "affected", return_value=["scripts.test_unknown"]):
-                self.assertIsNone(local_edits(changes))
+            consumer = prepush.ROOT / "scripts/test_observer.py"
+            consumer.write_text('from scripts import check_status\nTEST_ENVIRONMENT = "unit"\n')
+            self.assertEqual(local_edits(changes), [go])
+            self.assertEqual(local_edits({document: "M", script: "M"}), [])
+            self.assertIsNone(local_edits({**changes, document: "D"}))
+            self.assertIsNone(local_edits({**changes, "internal/store/query.go": "M"}))
+            self.assertIsNone(local_edits({**changes, "scripts/ci_postgres.sh": "A"}))
+            for declaration in ("", 'TEST_ENVIRONMENT = "postgres"', 'TEST_ENVIRONMENT = "typo"',
+                                'TEST_ENVIRONMENT = "unit"\nTEST_ENVIRONMENT = "postgres"'):
+                with self.subTest(declaration=declaration):
+                    consumer.write_text("from scripts import check_status\n" + declaration)
+                    self.assertIsNone(local_edits(changes))
             (prepush.ROOT / document).unlink()
             (prepush.ROOT / document).symlink_to(prepush.ROOT / script)
             self.assertIsNone(local_edits({document: "M", go: "M"}))
+
+    def test_repository_graph_separates_fleet_scripts_from_database_consumers(self):
+        from scripts import script_tests
+        from scripts.select_postgres_regressions import local_edits, scoped_suites
+
+        for group in (["scripts/edge_fleet_front.py", "docs/runbooks/lightweight-edge.md"],
+                      ["scripts/edge_fleet_access.py", "scripts/edge_fleet_plan.py",
+                       "scripts/edge_fleet_worker.py", "scripts/test_http3_worker_access.py"]):
+            with self.subTest(files=group):
+                changes = dict.fromkeys(group + ["scripts/test_edge_fleet.py"], "M")
+                self.assertEqual(local_edits(changes), [])
+        scripts = ["scripts/reconcile_edge_fleet.py", "scripts/test_edge_fleet.py"]
+        consumers = script_tests.affected(["scripts/edge_fleet.py"])
+        self.assertIn("scripts.test_apply_edge_placement", consumers)
+        self.assertIn("scripts.test_edge_fleet", consumers)
+        sources = ["internal/releasequery/fleet.go", "internal/releasequery/fleet_test.go"]
+        mixed = dict.fromkeys(scripts + ["docs/runbooks/edge-transport.md"] + sources, "M")
+        self.assertEqual(local_edits(mixed), sources)
+        suites = subprocess.check_output(["bash", "scripts/test_postgres_store.sh", "--list-suites"],
+                                         text=True).splitlines()
+        self.assertEqual(set(scoped_suites(sources, suites)), {"./internal/cli", "./internal/cli/datacontract"})
 
     def test_unaffected_and_scoped_jobs_do_not_pull_for_reuse(self):
         with tempfile.NamedTemporaryFile() as out:

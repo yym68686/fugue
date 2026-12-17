@@ -2,6 +2,10 @@
 set -euo pipefail
 
 suites=(./internal/{api,store,controller,store/internal/apikeypg,store/internal/appmailpg,store/internal/apprelease,store/internal/appsshidentity,store/internal/appstatuspg,store/internal/artifactcontent,store/internal/edgecredentials,store/internal/edgenetwork,observationstorage/internal/edgequality,store/internal/localpvinventory,store/internal/imagecache,store/internal/machines,store/internal/runtimepg,cli,cli/datacontract,releaseflow,sshcontrol,qualityrollup,operationqueue,operationqueue/integration})
+if [[ "${1:-}" == --list-suites ]]; then
+  printf '%s\n' "${suites[@]}"
+  exit 0
+fi
 if [[ "${1:-}" == --select-ci ]]; then
   exec python3 -B -m scripts.select_postgres_regressions "${2:?base commit required}" "${suites[@]}"
 fi

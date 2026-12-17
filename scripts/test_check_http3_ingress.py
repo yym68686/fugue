@@ -8,6 +8,8 @@ from unittest.mock import patch
 from scripts.check_http3_ingress import (check_pod, check_port, check_repair,
                                          listener_service, service_endpoint, verify_activation)
 
+TEST_ENVIRONMENT = "unit"
+
 
 class IngressGuard(unittest.TestCase):
     def test_listener_waits_for_active_connections_or_requests_and_missing_metrics(self):

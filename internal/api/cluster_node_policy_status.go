@@ -38,16 +38,14 @@ func (s *Server) handleGetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusBadRequest, "cluster node name is required")
 		return
 	}
-	statuses, err := s.loadClusterNodePolicyStatuses(r.Context(), principal)
+	statuses, err := s.clusterNodePolicyStatuses(r.Context(), principal, nodeName)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	for _, status := range statuses {
-		if strings.EqualFold(status.NodeName, nodeName) {
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"node_policy": status})
-			return
-		}
+	if len(statuses) > 0 {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"node_policy": statuses[0]})
+		return
 	}
 	s.writeStoreError(w, store.ErrNotFound)
 }
@@ -69,6 +67,10 @@ func (s *Server) handleGetClusterNodePolicyStatus(w http.ResponseWriter, r *http
 }
 
 func (s *Server) loadClusterNodePolicyStatuses(ctx context.Context, principal model.Principal) ([]model.ClusterNodePolicyStatus, error) {
+	return s.clusterNodePolicyStatuses(ctx, principal, "")
+}
+
+func (s *Server) clusterNodePolicyStatuses(ctx context.Context, principal model.Principal, nodeName string) ([]model.ClusterNodePolicyStatus, error) {
 	defer s.observeOperation("node-policy")()
 	snapshots, err := s.loadClusterNodeInventory(ctx)
 	if err != nil {
@@ -93,6 +95,9 @@ func (s *Server) loadClusterNodePolicyStatuses(ctx context.Context, principal mo
 	machineByRuntimeID, machineByClusterNode := buildMachineIndexes(machines)
 	statuses := make([]model.ClusterNodePolicyStatus, 0, len(snapshots))
 	for _, snapshot := range snapshots {
+		if nodeName != "" && !strings.EqualFold(snapshot.node.Name, nodeName) {
+			continue
+		}
 		runtimeObj, ok := runtimeByClusterNode[snapshot.node.Name]
 		var runtimeForNode *model.Runtime
 		if ok {

@@ -1,4 +1,4 @@
-"""Pure next transition from a single node snapshot. No credentials or cluster I/O."""
+"""Pure node transitions and cross-round scheduling. No credentials or cluster I/O."""
 import argparse
 import json
 from pathlib import Path
@@ -130,6 +130,80 @@ def plan(facts):
     return {"reason": reason, "next": action, "affectedRuntime": runtime, "requiredProofs": list(proofs)}
 
 
+def rotation(state):
+    """Oldest first, one entry per physical member. Never an execution receipt."""
+    if "rotation" in state:
+        return state["rotation"]
+    # Upgrade a v1 status while its original observations are still present.
+    history = []
+    for uid, attempt in sorted(state["attempts"].items(), key=lambda pair: pair[1].get("at", "")):
+        row = state["nodes"].get(uid, {})
+        if attempt.get("at") and row.get("nodeUID") == uid and row.get("group"):
+            history.append({"nodeUID": uid, "group": row["group"]})
+    return history
+
+
+def retained(history, rows):
+    return [member for member in history
+            if member["nodeUID"] in rows and rows[member["nodeUID"]]["group"] == member["group"]]
+
+
+def after_turn(history, row):
+    uid = row["nodeUID"]
+    return [member for member in history if member["nodeUID"] != uid] + [{"nodeUID": uid, "group": row["group"]}]
+
+
+def schedule(rows, history):
+    """Use only actions left after observation and recovery. A read-only review takes priority."""
+    order = {entry["nodeUID"]: i for i, entry in enumerate(retained(history, rows))}
+    ready = [uid for uid, row in rows.items() if row["next"] in ACTIONS or row["next"] == "review_selector"]
+    ready.sort(key=lambda uid: (rows[uid]["next"] != "review_selector", order.get(uid, -1), rows[uid]["node"], uid))
+    if not ready:
+        return {"ready": [], "selected": None, "reason": "no_action"}
+    uid = ready[0]
+    reason = "oldest_turn" if uid in order else "first_turn"
+    if rows[uid]["next"] == "review_selector":
+        reason = "review_pending_selector"
+    return {"ready": ready, "selected": uid, "reason": reason}
+
+
+def replay_rounds(snapshots):
+    """Rank fixed recorded candidates. Only real consumed turns advance this counterfactual queue."""
+    history, scope = None, None
+    for snapshot, consumed in snapshots:
+        current = (snapshot["generation"], snapshot["policyDigest"])
+        rows = snapshot["nodes"]
+        require(all(row["nodeUID"] == uid for uid, row in rows.items()), "snapshot node UID mismatch")
+        if scope:
+            require(current[0] > scope[0] or current == scope, "inconsistent policy sequence")
+        if history is None:
+            history = rotation(snapshot)
+        scope = current
+        history = retained(history, rows)
+        decision = schedule(rows, history)
+        if consumed:
+            require(consumed in decision["ready"] and rows[consumed]["next"] in ACTIONS, "invalid recorded turn")
+            history = after_turn(history, rows[consumed])
+        yield {**decision, "recordedTurn": consumed, "generation": current[0], "policyDigest": current[1]}
+
+
+def archived_round(directory):
+    snapshot = json.loads((directory / "observations.json").read_text())
+    result = directory / "result.json"
+    consumed = None
+    if result.is_file():
+        after = json.loads(result.read_text())
+        require(all(after[k] == snapshot[k] for k in ("generation", "policyDigest", "engineDigest")),
+                "result belongs to another round")
+        turns = [uid for uid, attempt in after["attempts"].items() if attempt != snapshot["attempts"].get(uid)
+                 and not attempt.get("review")]
+        require(len(turns) <= 1, "ambiguous primary turn")
+        consumed = turns[0] if turns else None
+    elif (directory / "dispatch.json").exists():
+        raise ValueError("missing result, cannot infer whether the primary action ran")
+    return snapshot, consumed
+
+
 def replay(snapshot):
     results = {}
     for uid, row in snapshot["nodes"].items():
@@ -153,5 +227,13 @@ def replay(snapshot):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("snapshot", type=Path, help="an archived observations.json or result.json")
-    print(json.dumps(replay(json.loads(parser.parse_args().snapshot.read_text())), sort_keys=True, indent=2))
+    parser.add_argument("--rounds", action="store_true", help="rank main observations in ordered archive directories")
+    parser.add_argument("snapshot", nargs="+", type=Path)
+    args = parser.parse_args()
+    if args.rounds:
+        output = list(replay_rounds(archived_round(path) for path in args.snapshot))
+    else:
+        if len(args.snapshot) != 1:
+            parser.error("supply one observations.json or result.json, or use --rounds")
+        output = replay(json.loads(args.snapshot[0].read_text()))
+    print(json.dumps(output, sort_keys=True, indent=2))

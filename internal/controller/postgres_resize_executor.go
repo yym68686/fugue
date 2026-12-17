@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"net"
 	"net/url"
 	"strings"
@@ -21,7 +22,7 @@ import (
 
 const managedPostgresResizeEvidencePayloadVersion = 1
 
-var errManagedPostgresResizeUnsettled = errors.New("managed postgres resize mutation is not terminally settled")
+var errManagedPostgresResizeUnsettled = fmt.Errorf("managed postgres resize mutation is not terminally settled: %w", operationexecution.ErrUnsettled)
 
 type managedPostgresResizeSnapshot struct {
 	Cluster     kubeCloudNativePGCluster

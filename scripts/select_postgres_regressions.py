@@ -41,10 +41,15 @@ def local_edits(changes):
             continue
         return None
     if scripts:
-        # Only positively identified non-database consumers are independent.
-        consumers = set(script_tests.affected(scripts))
-        if not consumers or not consumers.issubset(script_tests.FLEET):
+        consumers = script_tests.impact(scripts, prepush.ROOT)
+        if not consumers:
+            print("Script test dependencies unknown, running all PostgreSQL packages")
             return None
+        for name, chain in sorted(consumers.items()):
+            environment = script_tests.environment(name, prepush.ROOT)
+            print(f"Script test ({environment}): {' -> '.join(chain)}")
+            if environment not in ("unit", "kubernetes"):
+                return None
     return sources
 
 

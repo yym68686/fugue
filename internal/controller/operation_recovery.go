@@ -75,8 +75,7 @@ func managedAttemptOutcome(op model.Operation, err error) operationexecution.Rec
 		// Only the executor can attest completion. The classifier never
 		// writes a terminal result or treats a timeout as success.
 		return operationexecution.Complete
-	case errors.Is(err, errOperationObservationUnavailable), errors.Is(err, errStorageUnmountUnsettled), errors.Is(err, errAppRequestResizeUnsettled),
-		errors.Is(err, errPostgresSourceRetirementUnsettled), errors.Is(err, errPostgresReplicaRetirementUnsettled), errors.Is(err, errPostgresImageMigrationUnsettled), errors.Is(err, errManagedPostgresResizeUnsettled):
+	case errors.Is(err, errOperationObservationUnavailable), errors.Is(err, operationexecution.ErrUnsettled):
 		return operationexecution.Observe
 	case errors.Is(err, context.Canceled), errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown), errors.Is(err, errRegistryGCRunning):
 		if path == operationexecution.Resume {

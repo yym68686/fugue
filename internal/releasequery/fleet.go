@@ -18,15 +18,21 @@ import (
 // FleetReport is a historical observation. The policy engine can outlive
 // the push that activated it, as can individual node actions and probes.
 type FleetReport struct {
-	EngineDigest   string             `json:"engineDigest,omitempty"`
-	PolicyDigest   string             `json:"policyDigest,omitempty"`
-	EngineRevision string             `json:"engineRevision,omitempty"`
-	Generation     int64              `json:"generation,omitempty"`
-	Source         string             `json:"source"`
-	Superseded     *FleetSupersession `json:"superseded,omitempty"`
-	JobStartedAt   string             `json:"jobStartedAt,omitempty"`
-	JobCompletedAt string             `json:"jobCompletedAt,omitempty"`
-	Nodes          []FleetNode        `json:"nodes"`
+	SelectedUID     string             `json:"selectedUID,omitempty"`
+	ReadyUIDs       []string           `json:"readyUIDs,omitempty"`
+	SelectionReason string             `json:"selectionReason,omitempty"`
+	StopReason      string             `json:"stopReason,omitempty"`
+	ElapsedSeconds  *int               `json:"elapsedSeconds,omitempty"`
+	Extra           *FleetReport       `json:"extra,omitempty"`
+	EngineDigest    string             `json:"engineDigest,omitempty"`
+	PolicyDigest    string             `json:"policyDigest,omitempty"`
+	EngineRevision  string             `json:"engineRevision,omitempty"`
+	Generation      int64              `json:"generation,omitempty"`
+	Source          string             `json:"source"`
+	Superseded      *FleetSupersession `json:"superseded,omitempty"`
+	JobStartedAt    string             `json:"jobStartedAt,omitempty"`
+	JobCompletedAt  string             `json:"jobCompletedAt,omitempty"`
+	Nodes           []FleetNode        `json:"nodes"`
 }
 
 // A newer main can stop either planning step before it reads the cluster.
@@ -140,9 +146,15 @@ type fleetAttempt struct {
 }
 
 type fleetKey struct{ Node, NodeUID, Group string }
+type fleetCandidate struct {
+	fleetKey
+	Next string
+}
+
 type fleetDispatch struct {
-	StateUID string
-	Previous *struct {
+	Independent *fleetCandidate
+	StateUID    string
+	Previous    *struct {
 		Key fleetKey
 		FleetStep
 	}
@@ -181,7 +193,7 @@ var fleetCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,95}$`)
 var fleetDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 var bodyDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func readFleetFile(dir, name string, dst any) error {
+func readEvidenceFile(dir, name string, dst any) error {
 	f, err := os.Open(filepath.Join(dir, name+".json"))
 	if err != nil {
 		return err
@@ -189,7 +201,7 @@ func readFleetFile(dir, name string, dst any) error {
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, (2<<20)+1))
 	if err != nil || len(raw) > 2<<20 {
-		return errors.New("invalid fleet evidence size")
+		return errors.New("invalid release evidence size")
 	}
 	return json.Unmarshal(raw, dst)
 }
@@ -228,7 +240,85 @@ func (repo ActionsRepo) fleetReport(ctx context.Context, run actionsRun, id, dir
 	if kind == "finish" && report.Superseded != nil {
 		return nil, "cannot verify " + name + ", a selector finish cannot be superseded during planning"
 	}
+	for _, job := range run.Jobs {
+		if job.Name != "edge_fleet_extra" || job.Conclusion == "skipped" {
+			continue
+		}
+		extraName := fmt.Sprintf("edge-fleet-extra-%s-%d", id, run.Attempt)
+		extraPath := filepath.Join(dir, "fleet-extra")
+		if kind != "result" || repo.command(ctx, "download", id, "--name", extraName, "--dir", extraPath).Run() != nil {
+			return report, "missing or conflicting " + extraName
+		}
+		start, _ := time.Parse(time.RFC3339Nano, job.StartedAt)
+		end, _ := time.Parse(time.RFC3339Nano, job.CompletedAt)
+		extra, err := readExtraTurn(path, extraPath, report, fleetBinding{id, strconv.Itoa(run.Attempt), run.HeadSHA}, start, end)
+		if err != nil {
+			return report, "cannot verify " + extraName + ", " + err.Error()
+		}
+		report.Extra = extra
+	}
 	return report, ""
+}
+
+// A separate job is an independent observation, never a successor receipt for the first node.
+func readExtraTurn(parent, dir string, first *FleetReport, run fleetBinding, from, until time.Time) (*FleetReport, error) {
+	if first.Superseded != nil {
+		return nil, errors.New("superseded primary turn")
+	}
+	var ticket struct {
+		fleetBinding
+		Owner, StateUID, ResourceVersion string
+		Target                           fleetCandidate
+	}
+	if _, err := os.Stat(filepath.Join(parent, "continuation", "budget.json")); err == nil {
+		parent = filepath.Join(parent, "continuation")
+	}
+	err := readEvidenceFile(parent, "budget", &ticket)
+	target := ticket.Target
+	if err != nil || ticket.fleetBinding != run || ticket.StateUID == "" || ticket.ResourceVersion == "" || target.NodeUID == ticket.Owner ||
+		(target.Next != "release_worker" && target.Next != "grant_listener_egress") {
+		return nil, errors.New("missing independent Fleet target")
+	}
+	verified, eligible := false, false
+	for _, n := range first.Nodes {
+		if n.NodeUID == ticket.Owner && n.Phase == "verified" && !n.ReviewOnly {
+			verified = true
+		}
+		if target == (fleetCandidate{fleetKey{n.Node, n.NodeUID, n.Group}, n.Next}) {
+			eligible = true
+		}
+	}
+	if !verified || !eligible || first.SelectedUID != ticket.Owner {
+		return nil, errors.New("extra turn lacks a verified primary action")
+	}
+	skipped, err := readSupersession(dir, run.Commit, "extra-plan")
+	if err != nil {
+		return nil, err
+	}
+	if skipped != nil {
+		return &FleetReport{Source: "superseded", Superseded: skipped, Nodes: []FleetNode{}}, nil
+	}
+	var stop struct{ Reason, ObservedAt string }
+	if err := readEvidenceFile(dir, "stop", &stop); !errors.Is(err, os.ErrNotExist) {
+		files, listErr := os.ReadDir(dir)
+		_, timeErr := time.Parse(time.RFC3339Nano, stop.ObservedAt)
+		if err != nil || listErr != nil || len(files) != 1 || timeErr != nil ||
+			(stop.Reason != "predecessor_changed" && stop.Reason != "eligibility_changed") {
+			return nil, errors.New("invalid stop evidence")
+		}
+		return &FleetReport{Source: "stopped", StopReason: stop.Reason, Nodes: []FleetNode{}}, nil
+	}
+	extra, d, err := readFleetStep(dir, run, from, until)
+	if err != nil {
+		return nil, err
+	}
+	if first.Generation != extra.Generation || first.EngineRevision != extra.EngineRevision ||
+		first.EngineDigest != extra.EngineDigest || first.PolicyDigest != extra.PolicyDigest ||
+		d.Previous != nil || d.ReviewOnly || d.StateUID != ticket.StateUID || d.Key != target.fleetKey ||
+		d.Independent == nil || *d.Independent != target || d.Attempt == nil || d.Attempt.Action != target.Next {
+		return nil, errors.New("extra dispatch differs from the verified parent")
+	}
+	return extra, nil
 }
 
 func readSupersession(dir, commit, step string) (*FleetSupersession, error) {
@@ -237,7 +327,7 @@ func readSupersession(dir, commit, step string) (*FleetSupersession, error) {
 		ChangedInputs  []string
 		Writes         *int
 	}
-	err := readFleetFile(dir, "superseded", &record)
+	err := readEvidenceFile(dir, "superseded", &record)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -273,7 +363,7 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	if err != nil {
 		return nil, err
 	}
-	if first.Previous != nil {
+	if first.Previous != nil || first.Independent != nil {
 		return nil, errors.New("unexpected predecessor on first dispatch")
 	}
 	nextDir := filepath.Join(dir, "continuation")
@@ -299,7 +389,7 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	if err != nil {
 		return nil, err
 	}
-	if report.EngineRevision != next.EngineRevision ||
+	if second.Independent != nil || report.EngineRevision != next.EngineRevision ||
 		report.EngineDigest != next.EngineDigest || report.PolicyDigest != next.PolicyDigest ||
 		report.Generation != next.Generation {
 		return nil, errors.New("Fleet continuation belongs to another policy or engine")
@@ -351,21 +441,53 @@ func readFleetStep(dir string, run fleetBinding, from, until time.Time) (*FleetR
 	var dispatch fleetDispatch
 	var s fleetState
 	stage := "result"
-	err := readFleetFile(dir, stage, &s)
+	err := readEvidenceFile(dir, stage, &s)
 	if errors.Is(err, os.ErrNotExist) {
 		stage = "observations"
-		err = readFleetFile(dir, stage, &s)
+		err = readEvidenceFile(dir, stage, &s)
 	}
 	if err != nil || s.Schema != "fugue.edge-fleet-status/v1" || s.Generation <= 0 || !revisionSHA.MatchString(s.Commit) ||
 		!fleetDigest.MatchString(s.EngineDigest) || !fleetDigest.MatchString(s.PolicyDigest) || s.Nodes == nil || s.Attempts == nil {
 		return nil, dispatch, errors.New("invalid fleet status")
 	}
-	err = readFleetFile(dir, "dispatch", &dispatch)
+	err = readEvidenceFile(dir, "dispatch", &dispatch)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, dispatch, errors.New("invalid fleet dispatch")
 	}
 	out := &FleetReport{EngineRevision: s.Commit, EngineDigest: s.EngineDigest, PolicyDigest: s.PolicyDigest,
 		Generation: s.Generation, Source: stage}
+	var selection struct {
+		Selected, Reason string
+		Ready            []string
+	}
+	if err := readEvidenceFile(dir, "schedule", &selection); !errors.Is(err, os.ErrNotExist) {
+		if err != nil || !fleetCode.MatchString(selection.Reason) || dispatch.Attempt != nil && selection.Selected != dispatch.Key.NodeUID {
+			return nil, dispatch, errors.New("invalid scheduling decision")
+		}
+		seen := make(map[string]bool)
+		for _, uid := range selection.Ready {
+			if uid == "" || seen[uid] || s.Nodes[uid].NodeUID != uid {
+				return nil, dispatch, errors.New("ambiguous Fleet candidate")
+			}
+			seen[uid] = true
+		}
+		if selection.Selected == "" && (len(seen) > 0 || selection.Reason != "no_action") ||
+			selection.Selected != "" && !seen[selection.Selected] {
+			return nil, dispatch, errors.New("selected node is outside the Fleet candidates")
+		}
+		out.SelectionReason, out.SelectedUID, out.ReadyUIDs = selection.Reason, selection.Selected, selection.Ready
+	}
+	var budget struct {
+		Reason, Owner, ObservedAt string
+		ElapsedSeconds            *int
+	}
+	if err := readEvidenceFile(dir, "budget", &budget); !errors.Is(err, os.ErrNotExist) {
+		_, timeErr := time.Parse(time.RFC3339Nano, budget.ObservedAt)
+		if err != nil || timeErr != nil || budget.Owner != dispatch.Key.NodeUID || !fleetCode.MatchString(budget.Reason) || budget.ElapsedSeconds == nil {
+			return nil, dispatch, errors.New("invalid Fleet budget evidence")
+		}
+		out.StopReason, out.ElapsedSeconds = budget.Reason, budget.ElapsedSeconds
+	}
 	if !from.IsZero() && !until.Before(from) {
 		out.JobStartedAt, out.JobCompletedAt = from.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano)
 	}

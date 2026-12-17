@@ -234,15 +234,12 @@ def select_changes(before, after, changes):
     return {**selected, 'snapshot_request': request}
 
 
+def write_outputs(selected, output):
+    for key, value in selected.items():
+        output.write(key + '=' + (str(value).lower() if isinstance(value, bool) else value) + '\n')
+    runner_jobs = [name for name in RUNNER_JOB_INPUTS if selected.get(name)]
+    output.write('runner_jobs=' + json.dumps(runner_jobs, separators=(',', ':')) + '\n')
+
+
 if __name__ == '__main__':
-    selected = select(*sys.argv[1:3])
-    if sys.argv[3:] == ['--github-output']:
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            for key, value in selected.items():
-                output.write(key + '=' + (str(value).lower() if isinstance(value, bool) else value) + '\n')
-            runner_jobs = [name for name in RUNNER_JOB_INPUTS if selected.get(name)]
-            output.write('runner_jobs=' + json.dumps(runner_jobs, separators=(',', ':')) + '\n')
-    elif not sys.argv[3:]:
-        print(json.dumps(selected))
-    else:
-        raise SystemExit('expected BEFORE AFTER [--github-output]')
+    print(json.dumps(select(*sys.argv[1:3])))

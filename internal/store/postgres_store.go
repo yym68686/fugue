@@ -5019,7 +5019,7 @@ func applyOperationToAppModel(app *model.App, op *model.Operation) error {
 	default:
 		return ErrInvalidInput
 	}
-	if !isManagedPostgresServiceOperation(op.Type) {
+	if !preservesAppReleaseStatus(op.Type) {
 		app.Status.LastOperationID = op.ID
 		app.Status.LastMessage = op.ResultMessage
 	}
@@ -5032,7 +5032,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 	if operationOnlyChangesRolloutConstraints(*app, *op) {
 		return nil
 	}
-	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) || op.Type == model.OperationTypeAppStorageUnmount || op.Type == model.OperationTypeProjectTransfer {
+	if preservesAppReleaseStatus(op.Type) || op.Type == model.OperationTypeAppStorageUnmount {
 		return nil
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -5052,7 +5052,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 }
 
 func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
-	if op.Type == model.OperationTypeProjectTransfer || isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) {
+	if preservesAppReleaseStatus(op.Type) {
 		return
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -5070,7 +5070,7 @@ func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
 }
 
 func applyCanceledOperationToAppModel(app *model.App, op *model.Operation) {
-	if app == nil || isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) ||
+	if app == nil || preservesAppReleaseStatus(op.Type) ||
 		op.Type == model.OperationTypeAppStorageUnmount || isDeletedApp(*app) {
 		return
 	}

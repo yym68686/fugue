@@ -10,6 +10,20 @@ import (
 	"fugue/internal/store/internal/machines"
 )
 
+// Registration refreshes identity and liveness. Preserve the administrator's
+// receipt only while the effective saved policy and owner remain unchanged.
+func normalizeRegisteredMachine(machine, existing *model.Machine) {
+	nodeplacement.NormalizeMachine(machine)
+	if existing == nil {
+		return
+	}
+	if machine.Policy == existing.Policy && machine.RuntimeID == existing.RuntimeID {
+		machine.PolicyReceipt = existing.PolicyReceipt
+		return
+	}
+	machine.PolicyReceipt = model.PolicyReceipt{EditID: model.NewID("policy")}
+}
+
 func machineFromRuntime(runtime model.Runtime, existing *model.Machine, now time.Time) model.Machine {
 	backfillRuntimeMetadata(&runtime, model.Machine{})
 	machine := model.Machine{
@@ -52,7 +66,7 @@ func machineFromRuntime(runtime model.Runtime, existing *model.Machine, now time
 			machine.TenantID = existing.TenantID
 		}
 	}
-	nodeplacement.NormalizeMachine(&machine)
+	normalizeRegisteredMachine(&machine, existing)
 	return machine
 }
 
@@ -99,7 +113,7 @@ func buildPlatformMachineRecord(nodeKeyID, nodeName, endpoint string, labels map
 		}
 		machines.PreserveEdgeEnrollment(&machine, *existing)
 	}
-	nodeplacement.NormalizeMachine(&machine)
+	normalizeRegisteredMachine(&machine, existing)
 	return machine, nil
 }
 
@@ -156,12 +170,12 @@ func (s *Store) SetMachineEdgeEnrollment(name string, policy model.MachinePolicy
 	if err := enrollment.Validate(name, enrollment.EdgeGroupID, time.Now().UTC()); err != nil || !policy.AllowEdge {
 		return model.Machine{}, ErrInvalidInput
 	}
-	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, enrollment.EdgeGroupID, &enrollment, nil)
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, enrollment.EdgeGroupID, &enrollment, nil, "")
 }
 
 // CompareAndSetMachinePolicy keeps independent role edits from restoring an
 // out-of-date permission or changing a replacement machine with the same name.
-func (s *Store) CompareAndSetMachinePolicy(before model.Machine, policy model.MachinePolicy, enrollment *model.EdgeNodeEnrollment) (model.Machine, error) {
+func (s *Store) CompareAndSetMachinePolicy(before model.Machine, policy model.MachinePolicy, enrollment *model.EdgeNodeEnrollment, placementOperation string) (model.Machine, error) {
 	name := strings.TrimSpace(before.ClusterNodeName)
 	if name == "" || before.ID == "" {
 		return model.Machine{}, ErrInvalidInput
@@ -173,7 +187,7 @@ func (s *Store) CompareAndSetMachinePolicy(before model.Machine, policy model.Ma
 			return model.Machine{}, ErrInvalidInput
 		}
 	}
-	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, group, enrollment, &before)
+	return s.pgSetMachinePolicyWithEdgeEnrollment(name, policy, group, enrollment, &before, placementOperation)
 }
 
 func (s *Store) setMachinePolicyByClusterNodeName(name string, policy model.MachinePolicy, edgeGroupID string) (model.Machine, error) {

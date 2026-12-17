@@ -1,6 +1,6 @@
 {
-  "schema": "fugue.edge-placement/v1",
-  "generation": 5,
+  "schema": "fugue.edge-placement/v2",
+  "generation": 6,
   "dnsZone": "fugue.pro",
   "nodes": [
     {
@@ -13,8 +13,7 @@
       "builds": false,
       "lightweight": true,
       "updater": "nodeupdater_1791687486_08125c9e89e4",
-      "fromLightweight": true,
-      "retireIdleDriver": "sha256:f8aad84e1b33c00ca00588aba668faab29f9453b1f19c287405688dd7f5f8de5"
+      "fromLightweight": true
     },
     {
       "node": "bwg",
@@ -26,7 +25,7 @@
       "builds": false,
       "lightweight": true,
       "updater": "nodeupdater_1781739423_d4c5ca2685e4",
-      "fromLightweight": false
+      "fromLightweight": true
     },
     {
       "node": "vps-591f4447",
@@ -39,8 +38,7 @@
       "lightweight": true,
       "updater": "nodeupdater_1778408899_cf54387b63f9",
       "fromLightweight": true,
-      "runtime": "runtime_1778408670_9adbdffeed1f",
-      "retireIdleDriver": "sha256:105e2ebf449479e0346219de4f0ba15de0b4c3c1fa538da0492b3cbd310b4a3d"
+      "runtime": "runtime_1778408670_9adbdffeed1f"
     },
     {
       "node": "vps-84c8f0a9",
@@ -53,8 +51,8 @@
       "lightweight": true,
       "updater": "nodeupdater_1778533104_ef1b329629aa",
       "fromLightweight": true,
-      "runtime": "runtime_1778533061_52b7a8b640d8",
-      "retireIdleDriver": "sha256:11e8ec2f5daf8d302f7147122eb6b8d4753f7f7ddd86363d4d167954bdc86003"
+      "runtime": "runtime_1778533061_52b7a8b640d8"
     }
-  ]
+  ],
+  "mode": "verify"
 }

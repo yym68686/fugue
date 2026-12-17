@@ -852,9 +852,10 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		timer.Log(s.Logger, "managed_operation", op, err, managedOperationWait(op, err).Reason != "")
 	}()
 
+	journaled := operationexecution.OnInterruption(op) == operationexecution.Resume
 	app, err := s.Store.GetApp(op.AppID)
 	if err != nil {
-		if operationexecution.OnInterruption(op) == operationexecution.Resume {
+		if journaled {
 			return fmt.Errorf("%w: cannot observe app %s: %v", errOperationObservationUnavailable, op.AppID, err)
 		}
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
@@ -865,7 +866,7 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 	timer.Mark("load_app")
 	s.markReleaseAttemptOperationRunning(op, app)
 
-	if operationexecution.OnInterruption(op) == operationexecution.Resume {
+	if journaled {
 		return s.executeJournaledMutation(ctx, op, app)
 	}
 	switch op.Type {

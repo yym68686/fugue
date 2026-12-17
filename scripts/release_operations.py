@@ -4,8 +4,11 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
+from scripts import edge_placement
 from scripts import select_dns_configuration as dns
 from scripts import select_production_maintenance as maintenance
 
@@ -37,31 +40,59 @@ def plan(before, after, changes):
     operations.extend('dns_' + name for name, active in dns.select(changes).items() if active)
     if worker:
         operations.append('node-worker-handoff')
-    return {
+    result = {
         'schema': 'fugue.release-operations/v1',
         'baseSha': before, 'headSha': after,
         'operations': sorted(operations),
         'workerDeclaration': worker,
         'productionInputs': sorted(path for path in changes if path.startswith(ROOT)),
+        'maintenance': selected,
     }
+    if selected.get('edge_placement'):
+        path = str(edge_placement.INTENT)
+        if changes.get(path) != 'M' or maintenance.git('rev-parse', after + '^').strip() != before:
+            raise ValueError('placement requires a single generation on an existing declaration')
+        result['placement'] = edge_placement.plan(maintenance.read(after, path), maintenance.read(before, path))
+    return result
+
+
+def placement_archive(ref, revision):
+    """Hosted, read-only. Workflow reruns may observe but can never originate a write."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run_id = ref["run"]
+    run = json.loads(subprocess.check_output(["gh", "api", "repos/" + repo + "/actions/runs/" + run_id], timeout=30))
+    if not (run["status"] == "completed" and run["head_sha"] == revision and run["event"] == "push"
+            and run["head_branch"] == "main" and run["path"] == ".github/workflows/ci.yml"
+            and run["run_attempt"] >= ref["attempt"] == 1):
+        raise ValueError("original placement run missing, unsettled or inconsistent")
+    with tempfile.TemporaryDirectory() as temp:
+        name = "edge-placement-" + run_id + "-1"
+        subprocess.run(["gh", "run", "download", run_id, "--repo", repo, "--name", name, "--dir", temp],
+                       check=True, timeout=60, stdout=sys.stderr)
+        return json.loads((Path(temp) / "placement.json").read_text())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('before')
     parser.add_argument('after')
-    parser.add_argument('--worker-output', type=Path)
+    parser.add_argument('--github-output', type=Path)
     args = parser.parse_args()
     if maintenance.git('rev-parse', 'HEAD').strip() != args.after or os.getenv('GITHUB_SHA', args.after) != args.after:
         raise ValueError('operation selection requires the exact checkout')
     changes = maintenance.changed_paths(args.before, args.after)
-    if args.worker_output:
-        config = worker_declaration(changes)
-        if config:
-            with args.worker_output.open('a') as output:
-                print('config=' + config, file=output)
-        return
     result = plan(args.before, args.after, changes)
+    if args.github_output:
+        if result.get("placement", {}).get("mode") == "resume":
+            path = str(edge_placement.INTENT)
+            result["placementRecovery"] = edge_placement.recovery(
+                maintenance.read(args.after, path), maintenance.read(args.before, path), args.before, placement_archive)
+        with args.github_output.open('a') as output:
+            maintenance.write_outputs(result['maintenance'], output)
+            print('worker=' + result['workerDeclaration'], file=output)
+            if 'placement' in result:
+                print('placement_mode=' + result['placement']['mode'], file=output)
+                print('placement_digest=' + result['placement']['intentDigest'], file=output)
     print(json.dumps(result, sort_keys=True))
     print('Runtime operations selected:', ', '.join(result['operations']) or 'none', file=sys.stderr)
     for path in result['productionInputs']:

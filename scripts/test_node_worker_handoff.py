@@ -11,6 +11,8 @@ import unittest
 
 from scripts import node_worker_handoff as worker
 
+TEST_ENVIRONMENT = "unit"
+
 
 PROFILE = {"node": "edge-pilot", "group": "edge-group-fixture"}
 ADDRESS = "192.0.2.7"

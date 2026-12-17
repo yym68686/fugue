@@ -3,7 +3,6 @@ package edge
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,11 +18,9 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/originbinding"
 	"fugue/internal/routeproof"
+	"fugue/tests/edge-event/assets"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
-
-//go:embed event_meter.lua
-var eventMeter []byte
 
 const eventBufferBytes = 16 << 10
 
@@ -227,7 +224,7 @@ func (p *eventPlane) stage(dir string, listener netip.AddrPort, ca, pem []byte) 
 	if err != nil {
 		return err
 	}
-	for name, data := range map[string][]byte{"meter.lua": eventMeter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "tls.pem": pem} {
+	for name, data := range map[string][]byte{"meter.lua": eventassets.Meter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "tls.pem": pem} {
 		if err := os.WriteFile(dir+"/"+name, data, 0600); err != nil {
 			return err
 		}

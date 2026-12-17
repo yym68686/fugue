@@ -1,9 +1,15 @@
 import copy
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, call, patch
 
-from scripts import apply_edge_placement as placement
+from scripts import apply_edge_placement as placement, edge_placement
+
+TEST_ENVIRONMENT = "unit"
 
 
 def target():
@@ -47,8 +53,11 @@ class DriverRetirementTests(unittest.TestCase):
         self.inventory = {"pods": dict(items=[self.pod]), "daemonset": self.ds, "csinode": self.csi,
                           "lvmnodes.local.openebs.io": self.lvm, "volumeattachments.storage.k8s.io": dict(items=[]),
                           "lvmvolumes.local.openebs.io": dict(items=[]), "pv": dict(items=[]), "pvc": dict(items=[])}
-        self.api = Mock(return_value=dict(node_policy=snapshot(True)))
-        self.witnesses = ("address", "selection", {"front": "process"})
+        saved = snapshot(True)
+        saved["policy"]["policy_revision"] = placement.digest("unchanged")
+        self.api = Mock(return_value=dict(node_policy=saved))
+        self.intent = dict(mode="retire", dnsZone="example.test")
+        self.witnesses = ("address", "selection", placement.digest("front"))
         ctx = ExitStack()
         self.addCleanup(ctx.close)
         ctx.enter_context(patch.object(placement, "kubectl", side_effect=self.read))
@@ -56,7 +65,7 @@ class DriverRetirementTests(unittest.TestCase):
         ctx.enter_context(patch.object(placement, "updater_ready"))
         ctx.enter_context(patch.object(placement, "assert_current"))
         ctx.enter_context(patch.object(placement.time, "sleep"))
-        self.observation = ctx.enter_context(patch.object(placement, "observe", return_value=(True, self.witnesses)))
+        self.observation = ctx.enter_context(patch.object(placement, "observe", return_value=self.witnesses))
         self.submit = ctx.enter_context(patch.object(placement.retirement, "submit"))
 
     def read(self, verb, resource, *args):
@@ -64,7 +73,8 @@ class DriverRetirementTests(unittest.TestCase):
         return self.inventory[resource]
 
     def reconcile(self):
-        placement.reconcile(self.api, dict(dnsZone="example.test"), self.policy, "probe", self.target)
+        with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="1"):
+            placement.reconcile(self.api, self.intent, self.policy, "probe", self.target, {}, "op", None, Mock())
         self.assertTrue(all(c.args[0] == "GET" for c in self.api.call_args_list))
 
     def test_only_exact_idle_driver_may_be_evicted(self):
@@ -123,7 +133,7 @@ class DriverRetirementTests(unittest.TestCase):
     def test_replacement_and_changed_serving_evidence_stop_the_next_node(self):
         for replacement in (True, False):
             self.submit.reset_mock()
-            self.observation.side_effect = [(True, self.witnesses), (True, ("address", "new selection", {}))]
+            self.observation.side_effect = [self.witnesses, ("address", "new selection", placement.digest("changed"))]
             state = (dict(metadata=dict(uid="new")), True) if replacement else (None, False)
             with patch.object(placement, "driver_state", side_effect=[(self.pod, True), (self.pod, True), state]):
                 with self.assertRaises(ValueError):
@@ -190,34 +200,92 @@ class PlacementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     placement.check_policy(target(), dict(s, **changes), light)
 
-    def test_never_writes_for_hold_or_converged_target(self):
-        api = Mock()
-        with patch.object(placement, "observe", side_effect=[None, (True, ("ip", "selected", {}))]):
-            for _ in range(2):
-                placement.reconcile(api, dict(dnsZone="example.test"), {}, "probe", target())
-        api.assert_not_called()
+    def test_recovery_only_writes_the_explicit_unstarted_predecessor(self):
+        first = dict(target(), expectedRevision=placement.digest("one"))
+        second = dict(first, node="node-2", machine="machine_02", nodeUID="uid-2", updater="agent-2",
+                      expectedRevision=placement.digest("two"))
+        intent = dict(schema="fugue.edge-placement/v2", generation=2, mode="apply", dnsZone="example.test", nodes=[first, second])
+        operation = placement.digest(intent)
+        attempt = dict(run="101", attempt=1, operation=operation)
+        resume = dict(intent, generation=3, mode="resume", previous=attempt)
+        for change in (dict(first, nodeUID="replacement"), dict(first, expectedRevision=placement.digest("changed"))):
+            with self.assertRaises(ValueError):
+                placement.plan(dict(resume, nodes=[change]), intent)
+        self.assertEqual(placement.plan(dict(resume, nodes=[second]), intent)["targets"], [second])
+        live = {item["node"]: dict(node_name=item["node"], machine_id=item["machine"],
+                                   policy=dict(policy_revision=item["expectedRevision"])) for item in intent["nodes"]}
+        writes = []
 
-    @patch.object(placement, "assert_current")
-    @patch.object(placement, "updater_ready")
-    @patch.object(placement, "ready_identity", return_value=({}, "address", "selected"))
-    def test_exactly_one_scoped_write_and_no_replay_on_uncertain_outcome(self, identity, updater, current):
-        item = target()
-        for after in ("selected", "other", "lost-reply", "rollback"):
-            desired = after != "rollback"
-            before = not desired, ("address", "selected", {"process": "one"})
-            result = desired, ("address", "selected" if after == "rollback" else after, {"process": "one"})
-            api = Mock(return_value={"cluster_node": snapshot(desired)})
-            if after == "lost-reply":
-                api.side_effect = TimeoutError()
-            with self.subTest(after=after), patch.object(placement, "observe", side_effect=[before, result]):
-                args = (api, dict(dnsZone="example.test"), {}, "probe", dict(item, lightweight=desired))
-                if after in ("selected", "rollback"):
-                    placement.reconcile(*args)
-                else:
-                    with self.assertRaises(TimeoutError if after == "lost-reply" else ValueError):
-                        placement.reconcile(*args)
-                api.assert_called_once_with("PATCH", "/v1/cluster/nodes/node-1/policy",
-                                            {"expected_machine_id": item["machine"], "lightweight_edge": desired})
+        def api(method, path, data=None):
+            if method == "GET":
+                return {"node_policy": live[path.split("/")[-1]]}
+            self.assertEqual(method, "PATCH")
+            name = path.split("/")[-2]
+            policy = live[name]["policy"]
+            self.assertEqual(data, dict(expected_machine_id=live[name]["machine_id"], lightweight_edge=True,
+                                        expected_policy_revision=policy["policy_revision"], placement_operation=operation))
+            policy.update(lightweight_edge=True, placement_operation=operation, policy_revision=placement.digest(name))
+            writes.append(name)
+            if name == "node-1":
+                raise TimeoutError("write committed, reply lost")
+            return {"cluster_node": {"policy": policy}}
+
+        sample = ("address", "selection", placement.digest("witness"))
+        with (tempfile.TemporaryDirectory() as temp, patch.object(placement, "observe", return_value=sample),
+              patch.object(placement, "ready_identity", return_value=({}, "address", "selection")),
+              patch.object(placement, "updater_ready"), patch.object(placement, "assert_current"),
+              patch.dict(os.environ, GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="101", GITHUB_SHA="a"*40)):
+            file = Path(temp) / "result.json"
+            manifest = placement.manifest(intent, {"generation": 1})
+            with self.assertRaises(TimeoutError):
+                placement.execute(api, intent, {}, "probe", manifest, file, {})
+            archive = json.loads(file.read_text())
+            self.assertEqual([row["status"] for row in archive["nodes"]], ["unknown", "not_started"])
+            for key in ("commit", "attempt", "run", "operation", "generation", "intentDigest"):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    edge_placement.recovery_rows(resume, intent, dict(archive, **{key: "wrong"}), "a"*40)
+            with patch("scripts.select_production_maintenance.git", return_value="a"*40):
+                prior = edge_placement.recovery(resume, intent, "base", lambda ref, rev: archive)
+            self.assertTrue(prior["uid-2"]["untouched"])
+            self.assertFalse(prior["unit-1"]["untouched"])
+            self.assertEqual(prior["unit-1"]["run"], "101")
+            with self.assertRaises(ValueError):
+                placement.plan(dict(resume, previous=dict(attempt, attempt=2)), intent)
+            os.environ.update(GITHUB_RUN_ID="102", GITHUB_SHA="b"*40)
+            interrupted = placement.manifest(resume, intent)
+            again = dict(resume, generation=4, previous=dict(attempt, run="102"))
+            with (patch("scripts.select_production_maintenance.git", side_effect=["b"*40, "a"*40]),
+                  patch("scripts.select_production_maintenance.read", return_value=intent)):
+                restored = edge_placement.recovery(again, resume, "base", Mock(side_effect=[interrupted, archive]))
+            self.assertEqual(restored, prior, "a second interruption cannot erase the first write or create a permit")
+            result = placement.manifest(resume, intent)
+            placement.execute(api, resume, {}, "probe", result, file, prior)
+            self.assertEqual(writes, ["node-1", "node-2"])
+            self.assertEqual([r["write"] for r in result["nodes"]], ["observed", "confirmed"])
+            self.assertTrue(all(r["status"] == "verified" for r in result["nodes"]))
+            live["node-1"]["policy"] = dict(policy_revision=placement.digest("later"))
+            with self.assertRaisesRegex(ValueError, "changed policy"):
+                placement.execute(api, resume, {}, "probe", placement.manifest(resume, intent), file, prior)
+            live["node-1"]["policy"] = dict(policy_revision=first["expectedRevision"])
+            with self.assertRaisesRegex(ValueError, "unstarted"):
+                placement.execute(api, resume, {}, "probe", placement.manifest(resume, intent), file, prior)
+            self.assertEqual(len(writes), 2)
+
+    def test_holds_and_verify_cannot_write_or_infer_continuity(self):
+        item = dict(target(), fromLightweight=True)
+        intent = dict(schema="fugue.edge-placement/v2", generation=1, mode="verify", dnsZone="example.test", nodes=[item])
+        api = Mock(return_value={"node_policy": dict(snapshot(True), policy={"policy_revision": placement.digest("policy")})})
+        with (tempfile.TemporaryDirectory() as temp, patch.object(placement, "observe", return_value=("", "", placement.digest("w"))),
+              patch.object(placement, "updater_ready"), patch.dict(os.environ, GITHUB_RUN_ATTEMPT="1",
+              GITHUB_RUN_ID="1", GITHUB_SHA="a"*40)):
+            for status in ("held", "offline", "verified"):
+                result = placement.manifest(intent, {})
+                with patch.object(placement, "ready_identity", side_effect=None if status=="verified" else placement.Unavailable(status)):
+                    placement.execute(api, intent, {}, "probe", result, Path(temp)/"status.json", {})
+                self.assertEqual(result["nodes"][0]["status"], status)
+                self.assertEqual(result["nodes"][0]["write"], "none")
+                self.assertNotIn("baseline", result["nodes"][0])
+        api.assert_called_once_with("GET", "/v1/cluster/node-policies/node-1")
 
     def test_requires_compatible_updater_for_exact_machine(self):
         good = dict(id="agent-1", cluster_node_name="node-1", machine_id="machine_01", status="active", updater_version="v57",

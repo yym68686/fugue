@@ -14,6 +14,7 @@ import (
 // RunQuery reads independent, attempt-bound reports. The historical list
 // never fills a missing receipt from a later attempt or a reused node name.
 type RunQuery struct {
+	Runs       []string
 	Run        string
 	Attempt    int
 	History    bool
@@ -31,6 +32,29 @@ func (repo ActionsRepo) Reports(parent context.Context, q RunQuery) ([]Overview,
 	}
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
+	if len(q.Runs) > 0 {
+		if q.Run != "" || q.Attempt != 0 || len(q.Runs) > 20 {
+			return nil, errors.New("provide up to 20 distinct runs without --run or --attempt")
+		}
+		seen := map[string]bool{}
+		for _, id := range q.Runs {
+			n, err := strconv.ParseUint(id, 10, 64)
+			if err != nil || n == 0 || strconv.FormatUint(n, 10) != id || seen[id] {
+				return nil, errors.New("expected distinct numeric Actions run IDs")
+			}
+			seen[id] = true
+		}
+		var reports []Overview
+		for _, id := range q.Runs {
+			q.Run = id
+			group, err := repo.reportsForRun(ctx, q)
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", id, err)
+			}
+			reports = append(reports, group...)
+		}
+		return reports, nil
+	}
 	if q.Run != "" {
 		return repo.reportsForRun(ctx, q)
 	}
@@ -107,8 +131,12 @@ func (repo ActionsRepo) reportsForRun(ctx context.Context, q RunQuery) ([]Overvi
 				continue
 			}
 			if q.Node != "" {
-				f.Nodes = slices.DeleteFunc(f.Nodes, func(n FleetNode) bool { return n.NodeUID != q.Node && n.Node != q.Node })
-				if len(f.Nodes) == 0 {
+				other := func(n FleetNode) bool { return n.NodeUID != q.Node && n.Node != q.Node }
+				f.Nodes = slices.DeleteFunc(f.Nodes, other)
+				if f.Extra != nil {
+					f.Extra.Nodes = slices.DeleteFunc(f.Extra.Nodes, other)
+				}
+				if len(f.Nodes) == 0 && (f.Extra == nil || len(f.Extra.Nodes) == 0) {
 					continue
 				}
 			}

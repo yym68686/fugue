@@ -4,13 +4,14 @@ package migration
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"fugue/internal/operationexecution"
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 )
 
-var ErrUnsettled = errors.New("database image migration awaits verified settlement")
+var ErrUnsettled = fmt.Errorf("database image migration awaits verified settlement: %w", operationexecution.ErrUnsettled)
 
 // Ledger is already bound to the active operation and its Store transaction
 // guards. Complete is the only port that can change the persisted image.

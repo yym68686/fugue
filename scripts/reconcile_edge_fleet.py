@@ -21,9 +21,8 @@ from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, POLICY,
 from scripts.edge_fleet_worker import retained_drain as remaining
 from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mib
 
-STATE = "fugue-edge-fleet"
-LABELS = {"app.kubernetes.io/managed-by": STATE}
-SCHEMA = "fugue.edge-fleet-status/v1"
+from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
+
 INPUTS = [str(POLICY), WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
@@ -78,15 +77,6 @@ def current(policy, key):
 def listener_status(v, path):
     name = v["listener"]["metadata"]["name"]
     return front.read_text("get", "--raw", f"/api/v1/namespaces/{v['namespace']}/pods/{name}:7834/proxy/{path}")
-
-
-def probe_public(policy, v, probe):
-    host = policy["probe"]
-    args = [probe, v["address"], host["host"], host["path"], v["node"], v["group"]]
-    h2, h3 = [json.loads(release.command([*args, protocol], timeout=20)) for protocol in ("h2", "h3")]
-    require(h2["proof"] == h3["proof"] and h2["body"] == h3["body"] and h3["altSvc"] == ""
-            and h2["altSvc"] in ("", ANNOUNCEMENT), "public route or application mismatch")
-    return {"at": utc(), "host": host["host"], "proof": h2["proof"], "body": h2["body"], "altSvc": h2["altSvc"]}
 
 
 def memory_ready(v):
@@ -202,6 +192,7 @@ def load_state(policy, cm, event, commit, engine):
     digest = release.digest(POLICY.read_bytes())
     attempts = {}
     drains = {}
+    rotation = []
     if cm:
         require(cm["metadata"]["labels"] == LABELS and "state.json" in cm["data"], "foreign fleet status")
         old = json.loads(cm["data"]["state.json"])
@@ -212,15 +203,18 @@ def load_state(policy, cm, event, commit, engine):
         # A new runner or image policy must not restart every grace period.
         # Only the exact process, ingress identities and probe routes can reuse it.
         drains = {uid: {"frontDrain": row["frontDrain"]} for uid, row in old["nodes"].items() if row.get("frontDrain")}
+        # Neither desired features nor a new engine can grant a second first turn.
+        # Re-observation below removes departed UIDs and changed groups.
+        rotation = planner.rotation(old)
         if old["generation"] == policy["generation"]:
             require(old["policyDigest"] == digest, "policy bytes changed without generation advance")
             if old["engineDigest"] == engine:
-                return old
+                return {**old, "rotation": rotation}
     if event != "push":
         return None
     return {"schema": SCHEMA, "generation": policy["generation"], "policyDigest": digest,
             "desiredFeatures": policy["features"], "target": policy["target"],
-            "engineDigest": engine, "commit": commit, "nodes": drains, "attempts": attempts}
+            "engineDigest": engine, "commit": commit, "nodes": drains, "attempts": attempts, "rotation": rotation}
 
 
 def store(ns, state, old):
@@ -247,7 +241,7 @@ def ensure_current(tool, phase):
     release.command(["git", "merge-base", "--is-ancestor", commit, "origin/main"])
     changed = release.command(["git", "diff", "--name-only", "HEAD", "origin/main", "--", *INPUTS]).splitlines()
     if changed:
-        require(phase in ("plan", "continue-plan"), "release plan inputs advanced before execution")
+        require(phase in ("plan", "continue-plan", "extra-plan"), "release plan inputs advanced before execution")
         return None, changed
     lane = release.command([tool, "fleet-lane"])
     files = release.command(["git", "ls-files", "-s", "--", *INPUTS])
@@ -447,47 +441,113 @@ def emit(name):
         print(name + "=true", file=out)
 
 
-def can_continue(state, uid, elapsed):
-    # Leave at least 25 minutes of the 30-minute job for the independent
-    # Guardian (up to 17 minutes), final checks and artifact upload.
-    if not 0 <= elapsed < 300:
-        return False
-    attempt = state["attempts"].get(uid, {})
-    if attempt.get("phase") != "verified" or uid not in state["nodes"]:
-        return False
+def stop_reason(state):
     if any(a["phase"] != "verified" for a in state["attempts"].values()):
-        return False
+        return "await_receipt"
+    for row in state["nodes"].values():
+        if row["reason"] == "observation_failed":
+            return "observation_failed"
+        if row.get("guard") or row.get("frontDrain") or row.get("next") == "wait_for_guardian_archive":
+            return "await_drain"
+    return ""
+
+
+def continuation(state, uid, elapsed):
+    # Reserve 25 of 30 minutes for Guardian, verification and archive.
+    if not 0 <= elapsed < 300:
+        return "budget_exhausted"
+    reason = stop_reason(state)
+    if reason:
+        return reason
+    attempt = state["attempts"].get(uid, {})
     rows = state["nodes"]
-    if any(row["reason"] == "observation_failed" or row.get("guard") or row.get("frontDrain") for row in rows.values()):
-        return False
+    if attempt.get("phase") != "verified" or uid not in rows:
+        return "await_receipt"
     # Complete the network path of the *same idle process* in this turn.
     # It has no public selector. Other nodes keep their place in the queue.
     if attempt.get("action") == "release_worker":
         row = rows[uid]
         gap = row.get("path") or {}
         idle = row.get("idleSlot") or {}
-        return (row["next"] == paths.ACTION and gap.get("reason") == "listener_egress_missing"
+        if (row["next"] == paths.ACTION and gap.get("reason") == "listener_egress_missing"
                 and idle.get("compatible") is True and idle.get("present") is True
                 and idle.get("version") == attempt.get("target") and attempt.get("target") is not None
                 and idle.get("slot") == attempt.get("slot")
-                and all(gap.get(k) and gap[k] == idle.get(k) for k in ("slot", "podUID", "process")))
-    if attempt.get("action") not in ("release_listener", paths.ACTION):
-        return False
+                and all(gap.get(k) and gap[k] == idle.get(k) for k in ("slot", "podUID", "process"))):
+            return "continue"
+        return "no_bound_grant"
+    if attempt.get("action") not in ("release_listener", paths.ACTION) or rows[uid]["next"] != "handoff_worker":
+        return "no_bound_handoff"
     # Stricter than the normal oldest-first selection. Yield to *any*
     # other actionable node even if this node would win a timestamp tie.
     ready = [key for key, row in rows.items() if row["next"] in ACTIONS or row["next"] == "review_selector"]
-    return ready == [uid] and rows[uid]["next"] == "handoff_worker"
+    return "continue" if ready == [uid] else "yield_to_other_node"
+
+
+def can_continue(state, uid, elapsed):
+    return continuation(state, uid, elapsed) == "continue"
+
+
+def independent_turn(state, owner):
+    """One other idle-slot preparation. No selectors, handoff, retirement or recursive follow-up."""
+    if stop_reason(state):
+        return None
+    rows = state["nodes"]
+    uid = planner.schedule(rows, state["rotation"])["selected"]
+    if not uid or uid == owner or rows[uid]["next"] not in ("release_worker", paths.ACTION):
+        return None
+    row = rows[uid]
+    if row["next"] == paths.ACTION:
+        gap, idle = row.get("path") or {}, row.get("idleSlot") or {}
+        if (gap.get("reason") != "listener_egress_missing" or not idle.get("compatible") or not idle.get("present") or
+                not all(gap.get(k) and gap[k] == idle.get(k) for k in ("slot", "podUID", "process"))):
+            return None
+    return {k: row[k] for k in ("nodeUID", "node", "group", "next")}
+
+
+def next_round(state, uid, cm, args):
+    age = int(round_age())
+    reason = continuation(state, uid, age)
+    decision = {"observedAt": utc(), "elapsedSeconds": age, "withinJobLimitSeconds": 300,
+                "reason": reason, "owner": uid}
+    if args.phase == "execute" and reason == "continue":
+        emit("advance")
+    elif args.phase == "extra-execute":
+        decision["reason"] = "turn_limit"
+    elif target := independent_turn(state, uid):
+        decision.update(target=target, stateUID=cm["metadata"]["uid"], resourceVersion=cm["metadata"]["resourceVersion"],
+                        run=os.environ["GITHUB_RUN_ID"], runAttempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                        commit=os.environ["GITHUB_SHA"])
+        emit("extra")
+    write(args.work / "budget.json", decision)
+
+
+def extra_target(parent, state, cm):
+    """Compare the previous job's immutable receipt with the current CAS state, never retry a stale plan."""
+    if (parent / "continuation" / "budget.json").exists():
+        parent = parent / "continuation"
+    archived = json.loads((parent / "result.json").read_text())
+    ticket = json.loads((parent / "budget.json").read_text())
+    owner = ticket["owner"]
+    for field, env in (("run", "GITHUB_RUN_ID"), ("runAttempt", "GITHUB_RUN_ATTEMPT"), ("commit", "GITHUB_SHA")):
+        require(ticket[field] == os.environ[env] == archived["attempts"][owner][field], "foreign Fleet predecessor")
+    require(ticket["target"] == independent_turn(archived, owner) and archived["attempts"][owner]["phase"] == "verified"
+            and archived["attempts"][owner].get("observedAt"), "unverified Fleet predecessor")
+    if (not cm or cm["metadata"]["uid"] != ticket["stateUID"] or
+            cm["metadata"]["resourceVersion"] != ticket["resourceVersion"] or state != archived):
+        return None
+    return ticket["target"]
 
 
 def round_age():
     return time.time() - int(os.environ["FLEET_STARTED"])
 
 
-def plan(policy, state, cm, args, *, previous=None):
+def plan(policy, state, cm, args, *, previous=None, extra=None):
     ns, work = policy["namespace"], args.work
     inventory = FleetInventory(*services(ns))
     nodes = list_items("nodes", "-l", "fugue.io/role.edge=true")
-    rows, pending = {}, []
+    rows, views = {}, {}
     for node in sorted(nodes, key=lambda n: n["metadata"]["name"]):
         key = node_key(node)
         uid = key["nodeUID"]
@@ -497,8 +557,7 @@ def plan(policy, state, cm, args, *, previous=None):
             svcs, endpoints = inventory.for_node(node)
             row, v = inspect(policy, node, svcs, endpoints, prior, args.probe)
             row = resume(policy, v, row, attempt, args.tool)
-            if row["next"] in ACTIONS or row["next"] == "review_selector":
-                pending.append((uid, v))
+            views[uid] = v
         except (ValueError, KeyError, OSError, subprocess.SubprocessError, TypeError) as exc:
             row = {**key, "reason": "observation_failed", "next": "check_evidence", "detail": error_detail(exc)}
         rows[uid] = changed(prior, row)
@@ -506,22 +565,28 @@ def plan(policy, state, cm, args, *, previous=None):
         uid = previous["key"]["nodeUID"]
         if rows.get(uid, {}).get("path") != state["nodes"][uid].get("path"):
             return
+    state["rotation"] = planner.retained(planner.rotation(state), rows)
     state["nodes"] = rows
+    selection = planner.schedule(rows, state["rotation"])
     if previous:
         owner = previous["key"]["nodeUID"]
         if not can_continue(state, owner, round_age()):
             return
-        pending = [(uid, v) for uid, v in pending if uid == owner]
+        selection.update(selected=owner, reason="verified_continuation")
+    if extra:
+        if independent_turn(state, None) != extra or not 0 <= round_age() < 300:
+            write(work / "stop.json", {"reason": "eligibility_changed", "observedAt": utc()})
+            return
+        selection["reason"] = "independent_turn"
+    write(work / "schedule.json", selection)
+    uid = selection["selected"]
     report(work, state, "observations")
     cm = store(ns, state, cm)
-    if not pending:
+    if not uid:
         require(not any(row["reason"] in ("unresolved_attempt", "observation_failed", "prepare_blocked")
                         for row in rows.values()), "incomplete fleet verification, see node observations")
         return
-    # A node which has never run goes first. A failed preparation cannot
-    # consume all future ticks while independent nodes are ready to advance.
-    uid, v = min(pending, key=lambda x: state["attempts"].get(x[0], {}).get("at", ""))
-    row = rows[uid]
+    v, row = views[uid], rows[uid]
     if row["next"] == "review_selector":
         attempt = state["attempts"][uid]
         attempt["review"] = {"run": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
@@ -536,6 +601,8 @@ def plan(policy, state, cm, args, *, previous=None):
         attempt = prepare(policy, v, row, args)
     except Exception as exc:
         detail = error_detail(exc)
+        if not previous:
+            state["rotation"] = planner.after_turn(state["rotation"], row)
         state["attempts"][uid] = {"action": row["next"], "phase": "prepare_blocked", "fingerprint": fingerprint(row),
                                   "at": utc(), "detail": detail}
         row.update(reason="prepare_blocked", next="wait_for_changed_inputs", detail=detail, changedAt=utc())
@@ -544,6 +611,8 @@ def plan(policy, state, cm, args, *, previous=None):
         raise
     delivery = {"key": node_key(v["inventory"]), "attempt": attempt,
                 "stateUID": cm["metadata"]["uid"], "resourceVersion": cm["metadata"]["resourceVersion"]}
+    if extra:
+        delivery["independent"] = extra
     if previous:
         require(previous["key"] == delivery["key"] and attempt["action"] == row["next"],
                 "continuation changed node or action")
@@ -655,9 +724,19 @@ def apply(policy, state, cm, args):
             return
     else:
         require("previous" not in delivery, "continuation must verify the first step")
+    if args.phase == "extra-execute":
+        require(delivery["attempt"]["action"] in ("release_worker", paths.ACTION)
+                and delivery.get("independent") == {**key, "next": delivery["attempt"]["action"]}
+                and not stop_reason(state) and not delivery.get("previous"),
+                "independent turn lost its predecessor")
     attempt = recheck(policy, state, cm, args, delivery)
     if args.phase == "continue-execute" and not can_continue(state, uid, round_age()):
         return
+    if args.phase == "extra-execute":
+        require(0 <= round_age() < 300, "independent turn exceeded preparation budget")
+    # Record the opportunity in the same fenced update as the write intent.
+    if args.phase in ("execute", "extra-execute"):
+        state["rotation"] = planner.after_turn(state["rotation"], state["nodes"][uid])
     attempt.update(phase="applying", at=utc())
     state["attempts"][uid] = attempt
     cm = store(ns, state, cm)
@@ -682,10 +761,9 @@ def apply(policy, state, cm, args):
         state["nodes"][uid].update(reason="unresolved_attempt", next="reconcile_release_record", changedAt=utc())
         raise
     finally:
-        store(ns, state, cm)
+        cm = store(ns, state, cm)
         report(work, state, "result")
-    if args.phase == "execute" and can_continue(state, uid, round_age()):
-        emit("advance")
+    next_round(state, uid, cm, args)
 
 
 def finish(policy, state, cm, args):
@@ -729,7 +807,7 @@ def finish(policy, state, cm, args):
             raise
         # The shared replacement writer refuses compensation on a different
         # generation, Pod, or route. Keep an unresolved attempt if it refuses.
-        parking.Cluster(config["observation"]).no_worker_transaction()
+        fronts.parking.Cluster(config["observation"]).no_worker_transaction()
         result = fronts.replacement.recover(config, evidence)
         write(work / "recovery.json", result)
         attempt["recovery"] = result["result"]
@@ -741,12 +819,12 @@ def finish(policy, state, cm, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("plan", "execute", "continue-plan", "continue-execute", "finish"))
+    parser.add_argument("phase", choices=("plan", "execute", "continue-plan", "continue-execute", "extra-plan", "extra-execute", "finish"))
     parser.add_argument("work", type=Path)
     parser.add_argument("tool", type=Path)
     parser.add_argument("probe", type=Path)
     args = parser.parse_args()
-    if args.phase in ("plan", "continue-plan"):
+    if args.phase in ("plan", "continue-plan", "extra-plan"):
         args.work.mkdir(mode=0o700)
     engine, superseded = ensure_current(args.tool, args.phase)
     if superseded:
@@ -769,6 +847,12 @@ def main():
         return
     if args.phase == "plan":
         plan(policy, state, cm, args)
+    elif args.phase == "extra-plan":
+        target = extra_target(args.work.parent / "parent", state, cm)
+        if not target:
+            write(args.work / "stop.json", {"reason": "predecessor_changed", "observedAt": utc()})
+            return
+        plan(policy, state, cm, args, extra=target)
     elif args.phase == "continue-plan":
         previous = verified_previous(state, cm, args.work.parent)
         if can_continue(state, previous["key"]["nodeUID"], round_age()):

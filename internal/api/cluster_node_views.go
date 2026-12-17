@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/model"
+	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 )
 
@@ -201,7 +202,10 @@ func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Mac
 	nodeMode := strings.TrimSpace(firstNodeLabel(snapshot.labels, runtimepkg.NodeModeLabelKey))
 	nodeHealth := strings.TrimSpace(firstNodeLabel(snapshot.labels, runtimepkg.NodeHealthLabelKey))
 
+	var revision, operation string
 	if hasSavedPolicy {
+		revision = nodeplacement.Revision(*machine)
+		operation = machine.PolicyReceipt.PlacementOperation
 		desiredAppRuntime = machine.Policy.AllowAppRuntime
 		desiredBuilds = machine.Policy.AllowBuilds
 		desiredSharedPool = machine.Policy.AllowSharedPool
@@ -235,6 +239,7 @@ func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Mac
 	})
 
 	return &model.ClusterNodePolicy{
+		PolicyRevision: revision, PlacementOperation: operation,
 		LightweightEdge:              desiredLight,
 		EffectiveLightweightEdge:     effectiveLight,
 		AllowAppRuntime:              desiredAppRuntime,

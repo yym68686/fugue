@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"fugue/internal/api/internal/nodepolicy"
@@ -16,17 +17,21 @@ import (
 )
 
 type setClusterNodePolicyRequest struct {
-	ExpectedMachineID        *string `json:"expected_machine_id"`
-	LightweightEdge          *bool   `json:"lightweight_edge"`
-	AllowAppRuntime          *bool   `json:"allow_app_runtime"`
-	AllowBuilds              *bool   `json:"allow_builds"`
-	AllowSharedPool          *bool   `json:"allow_shared_pool"`
-	AllowEdge                *bool   `json:"allow_edge"`
-	EdgeGroupID              *string `json:"edge_group_id"`
-	EdgeAdmissionID          *string `json:"edge_admission_id"`
-	AllowDNS                 *bool   `json:"allow_dns"`
-	AllowInternalMaintenance *bool   `json:"allow_internal_maintenance"`
-	DesiredControlPlaneRole  *string `json:"desired_control_plane_role"`
+	nodeplacement.Change
+	ExpectedMachineID      *string `json:"expected_machine_id"`
+	ExpectedPolicyRevision *string `json:"expected_policy_revision"`
+	PlacementOperation     *string `json:"placement_operation"`
+	EdgeGroupID            *string `json:"edge_group_id"`
+	EdgeAdmissionID        *string `json:"edge_admission_id"`
+}
+
+var placementDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func (req setClusterNodePolicyRequest) validPlacement() bool {
+	return req.ExpectedPolicyRevision != nil && placementDigest.MatchString(*req.ExpectedPolicyRevision) &&
+		req.PlacementOperation != nil && placementDigest.MatchString(*req.PlacementOperation) &&
+		req.ExpectedMachineID != nil && req.EdgeGroupID == nil && req.EdgeAdmissionID == nil &&
+		req.LightweightEdge != nil && req.Change == (nodeplacement.Change{LightweightEdge: req.LightweightEdge})
 }
 
 func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +51,12 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !req.hasUpdates() {
+	placement := req.ExpectedPolicyRevision != nil || req.PlacementOperation != nil
+	if placement && !req.validPlacement() {
+		httpx.WriteError(w, http.StatusBadRequest, "placement requires a machine, policy revision, operation digest and only lightweight_edge")
+		return
+	}
+	if req.EdgeAdmissionID == nil && req.Change.Empty() {
 		httpx.WriteError(w, http.StatusBadRequest, "at least one policy field must be provided")
 		return
 	}
@@ -72,10 +82,12 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusConflict, "node machine identity changed")
 		return
 	}
+	if placement && (*req.ExpectedPolicyRevision != nodeplacement.Revision(machine) || machine.Policy.LightweightEdge == *req.LightweightEdge) {
+		httpx.WriteError(w, http.StatusConflict, "placement predecessor changed")
+		return
+	}
 	if req.EdgeAdmissionID != nil {
-		policy := req
-		policy.EdgeAdmissionID = nil
-		if req.ExpectedMachineID != nil || req.EdgeGroupID != nil || policy.hasUpdates() {
+		if req.ExpectedMachineID != nil || req.EdgeGroupID != nil || !req.Change.Empty() {
 			httpx.WriteError(w, 400, "edge_admission_id must be sent alone")
 			return
 		}
@@ -100,7 +112,7 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		s.writeStoreError(w, err)
 		return
 	}
-	nextPolicy, err := req.mergeInto(machine.Policy, runtimeObj)
+	nextPolicy, err := req.Apply(machine.Policy, runtimeObj)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -148,14 +160,18 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 			httpx.WriteError(w, http.StatusConflict, "node machine identity changed")
 			return
 		}
-		nextPolicy, err = req.mergeInto(machine.Policy, runtimeObj)
+		nextPolicy, err = req.Apply(machine.Policy, runtimeObj)
 		if err != nil {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
 			return
 		}
 	}
 
-	machine, err = s.store.CompareAndSetMachinePolicy(machine, nextPolicy, enrollment)
+	var operation string
+	if placement {
+		operation = *req.PlacementOperation
+	}
+	machine, err = s.store.CompareAndSetMachinePolicy(machine, nextPolicy, enrollment, operation)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -211,81 +227,6 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		response["reconcile_error"] = reconcileErr
 	}
 	httpx.WriteJSON(w, http.StatusOK, response)
-}
-
-func (req setClusterNodePolicyRequest) hasUpdates() bool {
-	return req.EdgeAdmissionID != nil || req.LightweightEdge != nil || req.AllowAppRuntime != nil ||
-		req.AllowBuilds != nil ||
-		req.AllowSharedPool != nil ||
-		req.AllowEdge != nil ||
-		req.AllowDNS != nil ||
-		req.AllowInternalMaintenance != nil ||
-		req.DesiredControlPlaneRole != nil
-}
-
-func (req setClusterNodePolicyRequest) mergeInto(current model.MachinePolicy, runtimeObj *model.Runtime) (model.MachinePolicy, error) {
-	next := current
-	if req.AllowEdge != nil {
-		next.AllowEdge = *req.AllowEdge
-	}
-	if req.AllowSharedPool != nil {
-		next.AllowSharedPool = *req.AllowSharedPool
-	}
-	grantApp := req.AllowAppRuntime != nil && *req.AllowAppRuntime
-	grantBuild := req.AllowBuilds != nil && *req.AllowBuilds
-	grantShared := req.AllowSharedPool != nil && *req.AllowSharedPool
-	lightweight := current.LightweightEdge && next.AllowEdge
-	if req.LightweightEdge != nil {
-		lightweight = *req.LightweightEdge
-	} else if !current.AllowEdge && next.AllowEdge {
-		lightweight = !grantApp && !grantBuild && !grantShared
-	}
-	if current.LightweightEdge && grantShared {
-		return current, errors.New("leave lightweight Edge placement before joining the shared pool")
-	}
-	if lightweight {
-		if !next.AllowEdge {
-			return current, errors.New("lightweight_edge requires an enabled Edge")
-		}
-		if current.AllowSharedPool || next.AllowSharedPool || (runtimeObj != nil && model.RuntimeIsInternal(*runtimeObj)) {
-			return current, errors.New("leave the shared pool before enabling lightweight Edge placement")
-		}
-		if grantApp || grantBuild {
-			return current, errors.New("disable lightweight_edge before granting application or build placement")
-		}
-	}
-	nodeplacement.SetLightweightEdge(&next, lightweight)
-	if req.AllowAppRuntime != nil {
-		if lightweight {
-			next.SuspendedAppRuntime = false
-		} else {
-			next.AllowAppRuntime = *req.AllowAppRuntime
-		}
-	}
-	if req.AllowBuilds != nil {
-		if lightweight {
-			next.SuspendedBuilds = false
-		} else {
-			next.AllowBuilds = *req.AllowBuilds
-		}
-	}
-	if req.AllowDNS != nil {
-		next.AllowDNS = *req.AllowDNS
-	}
-	if req.AllowInternalMaintenance != nil {
-		next.AllowInternalMaintenance = *req.AllowInternalMaintenance
-	}
-	if req.DesiredControlPlaneRole != nil {
-		role := model.MachineControlPlaneRoleNone
-		if trimmed := strings.TrimSpace(*req.DesiredControlPlaneRole); trimmed != "" {
-			role = model.NormalizeMachineControlPlaneRole(trimmed)
-			if role == "" {
-				return model.MachinePolicy{}, store.ErrInvalidInput
-			}
-		}
-		next.DesiredControlPlaneRole = role
-	}
-	return next, nil
 }
 
 func (s *Server) loadClusterNodePolicyRuntime(machine model.Machine) (*model.Runtime, error) {

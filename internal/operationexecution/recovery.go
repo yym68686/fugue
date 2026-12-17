@@ -1,6 +1,7 @@
 package operationexecution
 
 import (
+	"errors"
 	"time"
 
 	"fugue/internal/model"
@@ -22,10 +23,28 @@ const (
 	Fail     Recovery = "fail"
 )
 
+// ErrUnsettled retains the current attempt until an authoritative observation.
+// Domain errors can wrap this marker without changing controller dispatch.
+var ErrUnsettled = errors.New("mutation awaits verification")
+
+// Journaled mutations use a managed executor on both first dispatch and recovery.
+func Journaled(kind string) bool {
+	switch kind {
+	case model.OperationTypeDatabaseResize, pgimage.OperationType, model.OperationTypeDatabaseSourceRetire,
+		model.OperationTypeDatabaseReplicaRetire, model.OperationTypeAppStorageUnmount:
+		return true
+	default:
+		return model.IsAppInPlaceResize(kind)
+	}
+}
+
 func OnInterruption(op model.Operation) Recovery {
 	if op.Status != model.OperationStatusRunning || op.ExecutionMode != model.ExecutionModeManaged ||
 		op.ID == "" || op.TenantID == "" || op.AppID == "" || op.StartedAt == nil || op.StartedAt.IsZero() {
 		return Blocked
+	}
+	if Journaled(op.Type) {
+		return Resume
 	}
 	switch op.Type {
 	case model.OperationTypeDeploy:
@@ -33,10 +52,6 @@ func OnInterruption(op model.Operation) Recovery {
 			return Observe
 		}
 		return Requeue
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize,
-		model.OperationTypeDatabaseResize, pgimage.OperationType, model.OperationTypeDatabaseSourceRetire,
-		model.OperationTypeDatabaseReplicaRetire, model.OperationTypeAppStorageUnmount:
-		return Resume
 	case model.OperationTypeProjectTransfer, model.OperationTypeImport, model.OperationTypeScale, model.OperationTypeMigrate, model.OperationTypeDelete,
 		model.OperationTypeFailover, model.OperationTypeDatabaseSwitchover, model.OperationTypeDatabaseLocalize,
 		model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, storagerecovery.OperationType:
