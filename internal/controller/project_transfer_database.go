@@ -96,7 +96,7 @@ func (s *Service) prepareTransferDatabase(ctx context.Context, c *kubeClient, op
 		retained, st = st, nil // Preserve the journal resourceVersion for CAS.
 	}
 	if st == nil {
-		if source.Status.SystemID == "" || m.Annotations[coldMigrationAnnotation] != "" {
+		if source.Status.SystemID == "" || m.Annotations[coldMigrationAnnotation] != "" || !cloudNativePGClusterNonHibernated(source) || m.Annotations[coldReconciliationAnnotation] != "" {
 			return nil, fmt.Errorf("cannot establish source system identity before fencing")
 		}
 		// No existing target is adopted by name alone. On retry the operation,
@@ -157,8 +157,12 @@ func (s *Service) prepareTransferDatabase(ctx context.Context, c *kubeClient, op
 	if st.IntentHash != op.ID || st.AppID != app.ID || st.TargetName != name || st.SourceName != name || st.SourceUID != m.UID || st.SourceSpecHash != store.PostgresSpecFingerprint(pg) || !st.DirectBootstrap || st.OfflineSource || st.TargetNode == "" || st.TargetNode != st.SourceNode {
 		return nil, fmt.Errorf("another migration owns the retained destination")
 	}
-	if err := s.verifyColdSourceIdentity(ctx, c, src, st); err != nil {
-		return nil, err
+	if st.Phase == "planned" {
+		if err := s.verifyColdSourceIdentity(ctx, c, src, st); err != nil {
+			return nil, err
+		}
+	} else if st.TransferVolume == nil || (st.Phase != "rebinding" && st.Phase != "verified") {
+		return nil, fmt.Errorf("incompatible active database transfer journal")
 	}
 	rid := pg.RuntimeID
 	if rid == "" {
@@ -208,75 +212,7 @@ func transferSourceMatches(src kubeCloudNativePGCluster, st *coldPostgresState, 
 	if src.Status.SystemID != "" {
 		return src.Status.SystemID == st.SystemID
 	}
-	return src.Metadata.Annotations[coldMigrationAnnotation] == opID && src.Metadata.Annotations["cnpg.io/fencedInstances"] == `["*"]`
-}
-
-func (s *Service) copyTransferDatabase(ctx context.Context, c *kubeClient, op model.Operation, m *transferDatabase) error {
-	st := m.state
-	if err := s.verifyColdSourceIdentity(ctx, c, m.src, st); err != nil {
-		return err
-	}
-	source, found, err := c.getCloudNativePGCluster(ctx, m.src, st.SourceName)
-	if err != nil || !found || !transferSourceMatches(source, st, op.ID) {
-		return fmt.Errorf("source identity changed before fencing")
-	}
-	if err := patchColdSourceFence(ctx, c, m.src, source, op.ID); err != nil {
-		return err
-	}
-	s.updateManagedPostgresTransitionProgress(op.ID, "Verifying stopped PostgreSQL primary before copying")
-	ev, err := waitColdSourceEvidence(ctx, c, m.src, st.SourcePVC)
-	if err != nil {
-		return err
-	}
-	if ev.SystemID != st.SystemID || ev.FileDigest == "" || ev.ControlDigest == "" {
-		return fmt.Errorf("fenced source does not match PostgreSQL system identity")
-	}
-	if st.FileDigest != "" && (st.FileDigest != ev.FileDigest || st.ControlDigest != ev.ControlDigest) {
-		return fmt.Errorf("source changed during transfer")
-	}
-	st.Phase, st.FileDigest, st.ControlDigest = "copying", ev.FileDigest, ev.ControlDigest
-	if err := saveColdState(ctx, c, m.dst, st, &m.rv); err != nil {
-		return err
-	}
-	if err := s.checkTransferOwner(op); err != nil {
-		return err
-	}
-	if err := s.prepareColdPrimaryVolumeFrom(ctx, c, m.src, m.dst, st, &m.rv, m.scheduling, op.ID); err != nil {
-		return err
-	}
-	if err := s.checkTransferOwner(op); err != nil {
-		return err
-	}
-	if err := s.isolateTransferTarget(ctx, c, m); err != nil {
-		return err
-	}
-	pg := *m.db.Spec.Postgres
-	pg.StorageSize, pg.StorageClassName, pg.PrimaryNodeName = st.TargetSize, st.TargetClass, st.TargetNode
-	pg.Image = st.Image
-	if err := m.ensureCredential(ctx, c, pg); err != nil {
-		return err
-	}
-	if err := s.ensureColdTarget(ctx, c, m.dst, st, m.app, pg, m.scheduling); err != nil {
-		return err
-	}
-	s.updateManagedPostgresTransitionProgress(op.ID, "Verifying the restored primary in the destination workspace")
-	primary, err := s.waitColdPostgresPrimary(ctx, c, m.dst, st.TargetName, op.ID, pg)
-	if err != nil {
-		return err
-	}
-	if primary != st.TargetName+"-1" {
-		return fmt.Errorf("destination did not adopt the verified primary")
-	}
-	dest, found, err := c.getCloudNativePGCluster(ctx, m.dst, st.TargetName)
-	if err != nil || !found || dest.Metadata.UID == "" || st.TargetUID != "" && dest.Metadata.UID != st.TargetUID {
-		return fmt.Errorf("destination cluster identity changed")
-	}
-	st.TargetUID = dest.Metadata.UID
-	if err := m.verifyCutover(ctx, c, op); err != nil {
-		return err
-	}
-	st.Phase = "verified"
-	return saveColdState(ctx, c, m.dst, st, &m.rv)
+	return src.Metadata.Annotations[coldMigrationAnnotation] == opID && (src.Metadata.Annotations["cnpg.io/fencedInstances"] == `["*"]` || cloudNativePGHibernationAnnotation(src) == runtime.CloudNativePGHibernationOn)
 }
 
 func (m *transferDatabase) ensureCredential(ctx context.Context, c *kubeClient, pg model.AppPostgresSpec) error {
@@ -306,22 +242,8 @@ func (m *transferDatabase) ensureCredential(ctx context.Context, c *kubeClient, 
 	return fmt.Errorf("no credential rendered for the destination database")
 }
 
-func (m *transferDatabase) verifyCutover(ctx context.Context, c *kubeClient, op model.Operation) error {
-	st := m.state
-	src, found, err := c.getCloudNativePGCluster(ctx, m.src, st.SourceName)
-	if err != nil || !found || !transferSourceMatches(src, st, op.ID) || src.Metadata.Annotations[coldMigrationAnnotation] != op.ID || src.Metadata.Annotations["cnpg.io/fencedInstances"] != `["*"]` {
-		return fmt.Errorf("source PostgreSQL write fence or identity changed")
-	}
-	dst, found, err := c.getCloudNativePGCluster(ctx, m.dst, st.TargetName)
-	if err != nil || !found || dst.Metadata.UID == "" || dst.Metadata.UID != st.TargetUID || dst.Metadata.Annotations[coldMigrationAnnotation] != coldStateName(st.ServiceID) || dst.Metadata.Labels[runtime.FugueLabelTenantID] != m.db.TenantID || dst.Metadata.Labels[runtime.FugueLabelBackingServiceID] != st.ServiceID || dst.Status.ReadyInstances != 1 || dst.Status.CurrentPrimary != st.TargetName+"-1" || dst.Status.SystemID != st.SystemID || st.SystemID == "" {
-		return fmt.Errorf("destination system identity or primary readiness changed")
-	}
-	_, err = coldPrimaryClaim(ctx, c, m.dst, st, st.TargetUID)
-	return err
-}
-
-// Only the original source can be resumed. A failed destination remains
-// isolated; never overwrite it or expose it as the application's database.
+// Resume only the original cluster. The rollback path has already restored
+// and checked both ends of its volume binding.
 func (m *transferDatabase) releaseSource(ctx context.Context, c *kubeClient, op model.Operation) error {
 	st := m.state
 	live, found, err := c.getCloudNativePGCluster(ctx, m.src, st.SourceName)
@@ -334,10 +256,17 @@ func (m *transferDatabase) releaseSource(ctx context.Context, c *kubeClient, op 
 	if live.Metadata.Annotations[coldMigrationAnnotation] != op.ID {
 		return nil
 	}
-	if live.Metadata.Annotations["cnpg.io/fencedInstances"] != `["*"]` {
+	annotations := map[string]any{coldMigrationAnnotation: nil, "cnpg.io/fencedInstances": nil}
+	if st.TransferVolume != nil {
+		if cloudNativePGHibernationAnnotation(live) != runtime.CloudNativePGHibernationOn {
+			return fmt.Errorf("source hibernation ownership changed")
+		}
+		annotations[coldReconciliationAnnotation] = nil
+		annotations[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOff
+	} else if live.Metadata.Annotations["cnpg.io/fencedInstances"] != `["*"]` {
 		return fmt.Errorf("source fence no longer matches transfer")
 	}
-	body := map[string]any{"metadata": map[string]any{"uid": st.SourceUID, "resourceVersion": live.Metadata.ResourceVersion, "annotations": map[string]any{coldMigrationAnnotation: nil, "cnpg.io/fencedInstances": nil}}}
+	body := map[string]any{"metadata": map[string]any{"uid": st.SourceUID, "resourceVersion": live.Metadata.ResourceVersion, "annotations": annotations}}
 	_, err = c.doRequest(ctx, http.MethodPatch, cloudNativePGClusterAPIPath(m.src, st.SourceName), "application/merge-patch+json", body, nil)
 	return err
 }
@@ -347,23 +276,19 @@ func (s *Service) finishDatabaseTransfer(ctx context.Context, c *kubeClient, m *
 	if err := s.reconcilePostgresIngress(ctx, c, metav1.ObjectMeta{Namespace: m.dst, Name: st.TargetName}, m.db, true); err != nil {
 		return err
 	}
-	src, found, err := c.getCloudNativePGCluster(ctx, m.src, st.SourceName)
-	if err != nil || !found || src.Metadata.UID != st.SourceUID || src.Metadata.Annotations[coldMigrationAnnotation] != st.IntentHash {
-		return fmt.Errorf("source retention fence changed")
-	}
-	body := map[string]any{"metadata": map[string]any{"uid": st.SourceUID, "resourceVersion": src.Metadata.ResourceVersion, "annotations": map[string]string{"cnpg.io/hibernation": "on"}}}
-	if _, err := c.doRequest(ctx, http.MethodPatch, cloudNativePGClusterAPIPath(m.src, st.SourceName), "application/merge-patch+json", body, nil); err != nil {
+	if err := m.setReclaimPolicy(ctx, c, m.targetRef(), st.TransferVolume.Policy); err != nil {
 		return err
 	}
-	// The normal storage recovery journal key must be available for later moves.
-	path := coldStatePath(m.dst, st.ServiceID)
-	receipt, found, err := c.getRawObject(ctx, path)
-	if err != nil || !found {
+	if err := m.retireEmptyCluster(ctx, c, m.src, st.SourceUID); err != nil {
 		return err
 	}
-	meta := normalizeKubeMap(receipt["metadata"])
-	if objectStringField(meta, "resourceVersion") != m.rv {
-		return fmt.Errorf("transfer receipt changed")
+	return m.releaseTransferJournal(ctx, c)
+}
+
+func (m *transferDatabase) releaseTransferJournal(ctx context.Context, c *kubeClient) error {
+	if m.rv == "" || m.state.IntentHash == "" {
+		return fmt.Errorf("missing transfer journal identity")
 	}
-	return c.deleteObjectWithUID(ctx, path, objectStringField(meta, "uid"), m.rv)
+	released := coldPostgresState{Version: 1, ServiceID: m.state.ServiceID, Phase: "released", IntentHash: m.state.IntentHash}
+	return saveColdState(ctx, c, m.dst, &released, &m.rv)
 }

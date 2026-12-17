@@ -13,10 +13,6 @@ import (
 // remains immutable. CNPG then uses its orphan-PVC restore path, which supports
 // local provisioners as well as CSI without assuming volume cloning support.
 func (s *Service) prepareColdPrimaryVolume(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, rv *string, scheduling runtimepkg.SchedulingConstraints, operationID string) error {
-	return s.prepareColdPrimaryVolumeFrom(ctx, c, ns, ns, st, rv, scheduling, operationID)
-}
-
-func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClient, sourceNS, ns string, st *coldPostgresState, rv *string, scheduling runtimepkg.SchedulingConstraints, operationID string) error {
 	cluster, exists, err := c.getCloudNativePGCluster(ctx, ns, st.TargetName)
 	if err != nil {
 		return err
@@ -44,7 +40,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 		if err := coldPrimaryUnused(ctx, c, ns, name); err != nil {
 			return err
 		}
-		ev, err := coldSourceEvidenceForState(ctx, c, sourceNS, st)
+		ev, err := coldSourceEvidenceForState(ctx, c, ns, st)
 		if err != nil {
 			return err
 		}
@@ -54,11 +50,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 		copyState := *st
 		copyState.SeedName, copyState.SeedUID = name, st.PrimaryPVCUID
 		s.updateManagedPostgresTransitionProgress(operationID, "copying and verifying the destination primary volume without CSI cloning")
-		if sourceNS == ns {
-			_, err = s.copyColdSeed(ctx, c, ns, &copyState, ev, scheduling)
-		} else {
-			_, err = s.copyColdSeedDirectFrom(ctx, c, sourceNS, ns, &copyState, ev, scheduling)
-		}
+		_, err = s.copyColdSeed(ctx, c, ns, &copyState, ev, scheduling)
 		if err != nil {
 			return err
 		}
@@ -66,7 +58,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 		if err != nil {
 			return err
 		}
-		after, err := coldSourceEvidenceForState(ctx, c, sourceNS, st)
+		after, err := coldSourceEvidenceForState(ctx, c, ns, st)
 		if err != nil {
 			return err
 		}
@@ -81,7 +73,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 	if wasPrepared {
 		// Do not trust an old verification receipt after an interruption before
 		// activation: re-read the destination, without overwriting any bytes.
-		ev, err := coldSourceEvidenceForState(ctx, c, sourceNS, st)
+		ev, err := coldSourceEvidenceForState(ctx, c, ns, st)
 		if err != nil {
 			return err
 		}
@@ -113,7 +105,7 @@ func (s *Service) prepareColdPrimaryVolumeFrom(ctx context.Context, c *kubeClien
 	return handoffColdPrimaryClaim(ctx, c, claimPath, claim, st)
 }
 
-// Both preallocation and the physical copy use the same claim and durable UID.
+// A physical cold copy resumes only on the recorded claim.
 func ensureColdPrimaryClaim(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, rv *string) error {
 	name := st.TargetName + "-1"
 	claimPath := "/api/v1/namespaces/" + url.PathEscape(ns) + "/persistentvolumeclaims/" + url.PathEscape(name)

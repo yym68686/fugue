@@ -38,33 +38,35 @@ must be an active, bound, single-instance managed service on supported storage.
 The preflight lists dependencies that need separate handling. Live placement,
 workload identity, database isolation and storage are verified by the controller.
 
-Before stopping workloads, the controller checks the destination storage class
-and node. For LocalPV it checks the project's combined allocation against the
-latest pool inventory and reserve. It then provisions every destination volume
-and mounts it read-only to verify that it is empty. The operation cannot grow
-the host pool or change placement. A shortage leaves the source serving.
+A transfer keeps each PostgreSQL disk on its original node. It does not
+allocate a second volume or change the storage pool, database size, placement
+or replica count. The destination claim names the original volume explicitly.
+Before interrupting workloads the controller validates placement, ownership,
+storage identity and permission to protect the existing disk. A failed legacy
+copy can supply a pending claim only if its journal and UID match, the claim
+is unused and no disk was ever allocated to it.
 
-The controller records the live PostgreSQL system identifier before stopping
-the writer. CloudNativePG may clear that field while fencing. The controller
-waits for a confirmed shutdown and checks the stopped database files and
-restored primary against the recorded identity while destination access is
-disabled. Ownership and destination deployments commit together. Each deployment
-starts from zero replicas and retains the original requested count.
+After draining applications, the controller hibernates the primary, waits for
+shutdown, suspends reconciliation and checks that no pod or job uses the
+claim. It changes the volume reclaim policy to `Retain` and verifies it by
+reading back the volume. Only then can it release the old claim and replace
+the reserved claim reference with the exact destination UID. The disk is
+never offered to unrelated claims. The controller verifies the volume and
+PostgreSQL system ID before enabling database access in the new workspace.
 
-An interrupted controller can resume its recorded copy. A failed pre-commit
-transfer keeps the source owner. Recovery releases only the matching database
-fence and restores only deployments paused by that operation, subject to the
-workspace's access and billing controls. A new reviewed transfer can supersede
-a failed plan for the same resources if copying never began and the destination
-is empty. A legacy copy attempt may be replaced only when its recorded claim
-is still pending, unbound, unselected and unused. A bound volume from a failed
-copy stays isolated for investigation.
+The previous workspace owns the project until a single transaction changes
+ownership, records audit events and queues destination deployments. A
+pre-commit failure restores the original binding and database before resuming
+applications. If the writer, disk or tenant cannot be verified, the operation
+reports the failure and leaves the volume protected for investigation. Keep
+the original disk and the operation record intact. A second operation must
+not overwrite a bound volume or an incomplete handoff.
 
-A post-commit deployment failure belongs to the destination workspace. Check
-its operation, database status and application logs there. Do not start the
-old workload or resume the old database. The old database stays fenced and
-retained for recovery. Historical billing, audit events and backup artifacts
-remain with their originating workspace.
+After commit, the new workspace is the only owner. The controller restores
+the disk's original reclaim policy and retires the old empty database cluster.
+A deployment failure at this point must be resolved in the new workspace.
+There is no second database copy. Historical billing, audit events and backup
+artifacts remain with their originating workspace.
 
 The endpoint is `POST /v1/admin/projects/{id}/transfer`. The request always
 includes `source_tenant_id` and `target_tenant_id`. Omit `confirm` for preview.

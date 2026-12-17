@@ -17,7 +17,7 @@ import (
 )
 
 // The transfer operation owns the source workloads until the sole database
-// commit. A controller restart resumes the same operation and physical receipts.
+// commit. A controller restart resumes the same operation and volume binding.
 // A stale controller never clears another attempt's write fence.
 func (s *Service) executeProjectTransfer(parent context.Context, op model.Operation) (result error) {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Minute)
@@ -34,8 +34,8 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 	if src == dst {
 		return fmt.Errorf("source and destination share a namespace")
 	}
-	if len(x.Services) > 0 && (!s.Config.PostgresColdDirectEnabled || s.Config.ControlPlaneNamespace == "") {
-		return fmt.Errorf("transfer requires authenticated PostgreSQL copy and managed database isolation")
+	if len(x.Services) > 0 && s.Config.ControlPlaneNamespace == "" {
+		return fmt.Errorf("transfer requires managed database isolation")
 	}
 	if ok, err := c.getNamespace(ctx, dst); err != nil {
 		return err
@@ -72,12 +72,14 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 		databases = append(databases, move)
 	}
-	// A successful scheduler decision and a mounted, empty primary must
-	// precede the first source mutation, even for delayed-binding storage.
-	if len(databases) > 0 {
-		s.updateManagedPostgresTransitionProgress(op.ID, "Checking and reserving destination volumes before stopping source workloads")
-		if err := s.reserveTransferStorage(ctx, c, op, databases); err != nil {
-			return fmt.Errorf("prepare destination storage: %w", err)
+	// Pin the existing volumes before stopping any workload. New claims
+	// explicitly name their PV and cannot trigger dynamic provisioning.
+	for _, move := range databases {
+		if err := s.checkTransferOwner(op); err != nil {
+			return err
+		}
+		if err := move.pinTransferClaim(ctx, c); err != nil {
+			return fmt.Errorf("pin transfer volume for %s: %w", move.db.ID, err)
 		}
 	}
 	if _, err := s.Store.LoadProjectTransfer(ctx, op); err != nil {
@@ -89,7 +91,7 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 		// The commit response can be lost. Prove that this attempt is still
 		// the source owner before undoing any fence.
-		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer stop()
 		if err := s.checkTransferOwner(op); err != nil {
 			result = errors.Join(result, fmt.Errorf("cannot establish source ownership for rollback: %w", err))
@@ -97,7 +99,7 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 		var rollback error
 		for _, move := range databases {
-			rollback = errors.Join(rollback, move.releaseSource(cleanup, c, op))
+			rollback = errors.Join(rollback, s.rollbackTransferVolume(cleanup, c, op, move))
 		}
 		if rollback != nil {
 			result = errors.Join(result, rollback)
@@ -133,7 +135,7 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		if err := s.checkTransferOwner(op); err != nil {
 			return err
 		}
-		if err := s.copyTransferDatabase(ctx, c, op, move); err != nil {
+		if err := s.handoffTransferDatabase(ctx, c, op, move); err != nil {
 			return fmt.Errorf("verify transfer of database %s: %w", move.state.ServiceID, err)
 		}
 	}
@@ -143,19 +145,6 @@ func (s *Service) executeProjectTransfer(parent context.Context, op model.Operat
 		}
 	}
 	for _, move := range databases {
-		// A fenced CNPG instance can no longer advertise its system ID.
-		// Re-read the stopped writer before the single ownership commit.
-		st := move.state
-		if err := s.verifyColdSourceIdentity(ctx, c, move.src, st); err != nil {
-			return err
-		}
-		ev, err := coldSourceEvidence(ctx, c, move.src, st.SourcePVC)
-		if err != nil {
-			return fmt.Errorf("verify stopped transfer source: %w", err)
-		}
-		if ev.SystemID != st.SystemID || ev.FileDigest != st.FileDigest || ev.ControlDigest != st.ControlDigest {
-			return fmt.Errorf("source database changed during transfer")
-		}
 		if err := move.verifyCutover(ctx, c, op); err != nil {
 			return err
 		}

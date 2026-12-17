@@ -19,6 +19,9 @@ import (
 const coldMigrationAnnotation = "fugue.pro/cold-migration"
 
 type coldPostgresState struct {
+	// Set only for a cross-workspace handoff of the same disk. The original
+	// claim reference and the volume UID survive a controller interruption.
+	TransferVolume    *transferVolume         `json:"transfer_volume,omitempty"`
 	Version           int                     `json:"version"`
 	ServiceID         string                  `json:"service_id"`
 	AppID             string                  `json:"app_id"`
@@ -91,6 +94,12 @@ func loadColdState(ctx context.Context, c *kubeClient, ns, id string) (*coldPost
 	raw, _ := data["state.json"].(string)
 	if json.Unmarshal([]byte(raw), &st) != nil || st.Version != 1 || st.ServiceID != id || objectStringField(m, "resourceVersion") == "" {
 		return nil, "", fmt.Errorf("cold recovery state is invalid")
+	}
+	// Finished workspace transfers leave a reusable, versioned slot. Keep
+	// the CAS precondition for the next writer without requiring delete
+	// privileges on arbitrary ConfigMaps.
+	if st.Phase == "released" && st.IntentHash != "" && st.SourceUID == "" && st.TargetUID == "" && st.TransferVolume == nil {
+		return nil, objectStringField(m, "resourceVersion"), nil
 	}
 	return &st, objectStringField(m, "resourceVersion"), nil
 }
