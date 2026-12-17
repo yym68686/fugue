@@ -1,4 +1,4 @@
-"""One-shot Edge placement changes. Never writes to Kubernetes or selects traffic."""
+"""One-shot Edge placement and retirement of a pinned, unused local driver."""
 import ipaddress
 import json
 import os
@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from scripts import edge_fleet as fleet, platform_acme_dns_wire as wire
+from scripts import edge_fleet as fleet, edge_fleet_retirement as retirement, platform_acme_dns_wire as wire
 from scripts.check_http3_ingress import kubectl, require
 from scripts.publish_node_resource_policy import API, version_number
 from scripts.reconcile_edge_fleet import STATE, LABELS, SCHEMA, probe_public, release
@@ -15,8 +15,12 @@ from scripts.reconcile_edge_fleet import STATE, LABELS, SCHEMA, probe_public, re
 INTENT = Path("deploy/environments/production/edge-placement/intent.json")
 TARGETS = INTENT.parents[1] / "node-resource-policy/targets.json"
 INPUTS = [str(INTENT), str(TARGETS), str(fleet.POLICY), "scripts/apply_edge_placement.py",
-          "scripts/reconcile_edge_fleet.py", "scripts/edge_fleet.py", "cmd/fugue-edge-fleet-probe"]
+          "scripts/reconcile_edge_fleet.py", "scripts/edge_fleet.py", "cmd/fugue-edge-fleet-probe",
+          "scripts/edge_fleet_retirement.py", "scripts/reconcile_front_probe_transport.py",
+          "scripts/observe_front_candidate.py", "scripts/edge_fleet_release.py", ".github/workflows/ci.yml"]
 DEDICATED = "fugue.io/dedicated"
+LVM_DRIVER = "local.csi.openebs.io"
+DRIVER_CONTAINERS = {"csi-node-driver-registrar", "openebs-lvm-plugin"}
 
 
 def validate(intent):
@@ -28,7 +32,11 @@ def validate(intent):
     for target in intent["nodes"]:
         if "runtime" in target:
             require(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target["runtime"]), "invalid runtime")
-        require(set(target) - {"runtime"} == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
+        if "retireIdleDriver" in target:
+            require(target["fromLightweight"] is True and target["lightweight"] is True and
+                    re.fullmatch(r"sha256:[0-9a-f]{64}", target["retireIdleDriver"]),
+                    "driver retirement requires a pinned, already lightweight Edge")
+        require(set(target) - {"runtime", "retireIdleDriver"} == {"node", "nodeUID", "machine", "updater", "group", "dns", "app", "builds", "lightweight",
                                 "fromLightweight"}
                 and all(type(target[k]) is bool for k in ("dns", "app", "builds", "lightweight", "fromLightweight"))
                 and all(re.fullmatch(r"[a-zA-Z0-9][-_.a-zA-Z0-9]{0,252}", target[k])
@@ -138,18 +146,36 @@ def tolerates_edge(pod):
     return False
 
 
+def inventory(resource, *args):
+    result = kubectl("get", resource, *args, "-o", "json")
+    require(not result.get("metadata", {}).get("continue"), "incomplete " + resource + " inventory")
+    return result["items"]
+
+
 def check_storage(name, namespace):
-    for item in kubectl("get", "volumeattachments.storage.k8s.io", "-o", "json")["items"]:
+    for item in inventory("volumeattachments.storage.k8s.io"):
         require(item["spec"]["nodeName"] != name, "node still has attached volumes")
-    for item in kubectl("get", "lvmvolumes.local.openebs.io", "-A", "-o", "json")["items"]:
+    for item in inventory("lvmvolumes.local.openebs.io", "-A"):
         owner = item["spec"].get("ownerNodeID")
         require(owner and owner != name, "node has a local LVM volume or unknown storage owner")
-    for item in kubectl("get", "pv", "-o", "json")["items"]:
+    for item in inventory("pv"):
         spec = item["spec"]
         terms = spec.get("nodeAffinity", {}).get("required", {}).get("nodeSelectorTerms", [])
+        if spec.get("csi", {}).get("driver") == LVM_DRIVER:
+            require(terms and all(any(e["key"] in ("openebs.io/nodename", "kubernetes.io/hostname") and
+                                      e["operator"] == "In" and e.get("values") and name not in e["values"]
+                                      for e in term.get("matchExpressions", [])) for term in terms),
+                    "local CSI volume lacks an exclusive placement on other nodes")
         if any(name in e.get("values", []) for term in terms for e in term.get("matchExpressions", [])):
             require(spec["storageClassName"] == "local-path" and spec["claimRef"]["namespace"] == namespace and
                     item["status"]["phase"] == "Bound", "tenant or unresolved local storage")
+
+
+def local_driver(pod, namespace):
+    return (pod["metadata"]["namespace"] == namespace and
+            {c["name"] for c in pod["spec"]["containers"]} == DRIVER_CONTAINERS and
+            any(ref["kind"] == "DaemonSet" and ref.get("controller")
+                for ref in pod["metadata"].get("ownerReferences", [])))
 
 
 def processes(pods, namespace):
@@ -162,8 +188,7 @@ def processes(pods, namespace):
         names = {c["name"] for c in pod["spec"]["containers"]}
         # The node-local LVM driver can leave only after the independent PV,
         # attachment and volume inventory has established that it is unused.
-        if names == {"csi-node-driver-registrar", "openebs-lvm-plugin"} and any(
-                ref["kind"] == "DaemonSet" for ref in meta.get("ownerReferences", [])):
+        if local_driver(pod, namespace):
             continue
         require(tolerates_edge(pod), f'{meta["name"]} cannot be scheduled on a dedicated Edge')
         require(not meta.get("deletionTimestamp") and status["phase"] == "Running" and
@@ -207,13 +232,98 @@ def observe(api, target, policy, probe, zone, expected=None):
         require(not any(labels.get("fugue.io/" + key) == "true" for key in ("role.app-runtime", "role.builder", "build")),
                 "application or build placement still enabled")
     check_storage(name, policy["namespace"])
-    pods = kubectl("get", "pods", "-A", "--field-selector", "spec.nodeName=" + name, "-o", "json")["items"]
+    pods = inventory("pods", "-A", "--field-selector", "spec.nodeName=" + name)
     running = processes(pods, policy["namespace"])
     dns = dns_authority(address, zone) if target["dns"] else None
     public = probe_public(policy, {**target, "address": address}, probe)
     require(public["altSvc"] == fleet.ANNOUNCEMENT, "missing HTTP/3 discovery")
     return active, (address, selection, running, dns, public["proof"], public["body"],
                     [t for t in taints if t["key"] != DEDICATED])
+
+
+def driver_pin(ds, pod):
+    meta = ds["metadata"]
+    containers = sorted((c["name"], c["imageID"], c["containerID"]) for c in pod["status"]["containerStatuses"])
+    return retirement.transport.digest([meta["uid"], meta["generation"], pod["metadata"]["uid"], containers])
+
+
+def driver_state(target, namespace):
+    name = target["node"]
+    pods = inventory("pods", "-n", namespace, "--field-selector", "spec.nodeName=" + name)
+    drivers = [p for p in pods if local_driver(p, namespace)]
+    require(len(drivers) <= 1, "ambiguous local driver")
+    csi = kubectl("get", "csinode", name, "-o", "json")
+    lvm = kubectl("get", "lvmnodes.local.openebs.io", name, "-n", namespace, "-o", "json")
+    owner = {"kind": "Node", "name": name, "uid": target["nodeUID"]}
+    for item in (csi, lvm):
+        meta = item["metadata"]
+        require(meta["name"] == name and not meta.get("deletionTimestamp") and
+                any(owner.items() <= ref.items() for ref in meta.get("ownerReferences", [])),
+                "storage node identity changed")
+    require(lvm["volumeGroups"] == [], "node still owns a volume group")
+    registrations = [d["nodeID"] for d in csi["spec"].get("drivers") or [] if d["name"] == LVM_DRIVER]
+    require(registrations in ([], [name]), "foreign CSI registration")
+    return (drivers[0] if drivers else None), bool(registrations)
+
+
+def driver_request(api, target, policy, witnesses):
+    name, ns = target["node"], policy["namespace"]
+    read_placement(api, target, None)
+    live = ready_identity(target, policy)
+    require(live and live[1:] == witnesses[:2], "Edge selection changed during driver retirement")
+    node = live[0]
+    require(node["metadata"]["labels"].get("fugue.io/lightweight-edge") == "true" and
+            {"key": DEDICATED, "value": "edge", "effect": "NoSchedule"} in node["spec"]["taints"],
+            "Edge no longer excludes the storage driver")
+    check_storage(name, ns)
+    for claim in inventory("pvc", "-A"):
+        meta = claim["metadata"]
+        if meta.get("annotations", {}).get("volume.kubernetes.io/selected-node") == name:
+            require(claim["status"]["phase"] == "Bound" and meta["namespace"] == ns and
+                    claim["spec"]["storageClassName"] == "local-path", "pending or non-platform claim on Edge")
+    pod, registered = driver_state(target, ns)
+    require(pod and registered and pod["spec"]["nodeName"] == name and not tolerates_edge(pod),
+            "expected a registered driver excluded from new placements")
+    ref, = pod["metadata"]["ownerReferences"]
+    ds = kubectl("get", "daemonset", ref["name"], "-n", ns, "-o", "json")
+    meta, status = ds["metadata"], ds["status"]
+    require(meta["uid"] == ref["uid"] and meta["name"] == ref["name"] and meta["namespace"] == ns and
+            not meta.get("deletionTimestamp") and
+            status["observedGeneration"] == meta["generation"] and status["numberMisscheduled"] > 0 and
+            status["numberAvailable"] == status["desiredNumberScheduled"] and
+            not tolerates_edge(ds["spec"]["template"]), "driver controller changed or still eligible")
+    containers = pod["status"]["containerStatuses"]
+    require(pod["status"]["phase"] == "Running" and {c["name"] for c in containers} == DRIVER_CONTAINERS and
+            not pod["spec"].get("ephemeralContainers") and not pod["spec"].get("initContainers") and
+            len(pod["spec"]["containers"]) == 2 and
+            all(not c.get("volumeDevices") for c in pod["spec"]["containers"]) and
+            all(c["ready"] and c["imageID"] and c["containerID"] for c in containers) and
+            driver_pin(ds, pod) == target["retireIdleDriver"], "unverified driver predecessor")
+    return retirement.eviction(pod)
+
+
+def retire_driver(api, intent, policy, probe, target, witnesses):
+    name, ns = target["node"], policy["namespace"]
+    updater_ready(api, target)
+    request = driver_request(api, target, policy, witnesses)
+    retirement.submit(request, preview=True)
+    assert_current()
+    require(driver_request(api, target, policy, witnesses) == request, "driver changed after preflight")
+    print(name, "retiring unused driver", target["retireIdleDriver"], flush=True)
+    retirement.submit(request, preview=False)
+    for delay in (2, 5, 10, 20, 30, 45):
+        time.sleep(delay)
+        pod, registered = driver_state(target, ns)
+        if not pod and not registered:
+            break
+        if pod:
+            require(pod["metadata"]["uid"] == request["deleteOptions"]["preconditions"]["uid"],
+                    "driver was replaced during retirement")
+    else:
+        raise ValueError("driver or CSI registration still present after eviction")
+    require(observe(api, target, policy, probe, intent["dnsZone"]) == (True, witnesses),
+            "Edge processes, selection or public evidence changed during retirement")
+    print(name, "driver removed, CSI unregistered, serving processes verified", flush=True)
 
 
 def reconcile(api, intent, policy, probe, target):
@@ -224,6 +334,10 @@ def reconcile(api, intent, policy, probe, target):
         return
     active, witnesses = before
     desired = target["lightweight"]
+    if "retireIdleDriver" in target:
+        require(active and desired, "cannot combine driver retirement and a role change")
+        retire_driver(api, intent, policy, probe, target, witnesses)
+        return
     if active != desired:
         updater_ready(api, target)
         assert_current()

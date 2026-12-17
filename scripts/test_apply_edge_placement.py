@@ -1,6 +1,7 @@
 import copy
 import unittest
-from unittest.mock import Mock, patch
+from contextlib import ExitStack
+from unittest.mock import Mock, call, patch
 
 from scripts import apply_edge_placement as placement
 
@@ -20,6 +21,121 @@ def snapshot(light):
             policy["effective_" + key[6:]] = policy[key]
     return dict(node_name="node-1", machine_id="machine_01", ready=True, node_schedulable=True,
                 reconciled=True, block_rollout=False, policy=policy)
+
+
+class DriverRetirementTests(unittest.TestCase):
+    def setUp(self):
+        self.target = dict(target(), fromLightweight=True)
+        self.policy = dict(namespace="platform")
+        self.node = dict(metadata=dict(labels={"fugue.io/lightweight-edge": "true"}),
+                         spec=dict(taints=[dict(key=placement.DEDICATED, value="edge", effect="NoSchedule")]))
+        self.ds = dict(metadata=dict(name="driver", namespace="platform", generation=3, uid="controller"),
+                       status=dict(observedGeneration=3, numberAvailable=2, desiredNumberScheduled=2,
+                                   numberMisscheduled=1), spec=dict(template=dict(spec=dict(tolerations=[]))))
+        driver = dict(kind="DaemonSet", name="driver", uid="controller", controller=True)
+        storage = dict(name="node-1", ownerReferences=[dict(kind="Node", name="node-1", uid="unit-1")])
+        self.pod = dict(metadata=dict(name="driver-1", namespace="platform", ownerReferences=[driver],
+                                      uid="pod", resourceVersion="42"),
+                        spec=dict(nodeName="node-1", containers=[dict(name=c) for c in placement.DRIVER_CONTAINERS]),
+                        status=dict(phase="Running", containerStatuses=[
+                            dict(name=c, ready=True, containerID="running-"+c, imageID="image-"+c)
+                            for c in placement.DRIVER_CONTAINERS]))
+        self.target["retireIdleDriver"] = placement.driver_pin(self.ds, self.pod)
+        self.csi = dict(metadata=copy.deepcopy(storage), spec=dict(drivers=[
+            dict(name=placement.LVM_DRIVER, nodeID="node-1")]))
+        self.lvm = dict(metadata=copy.deepcopy(storage), volumeGroups=[])
+        self.inventory = {"pods": dict(items=[self.pod]), "daemonset": self.ds, "csinode": self.csi,
+                          "lvmnodes.local.openebs.io": self.lvm, "volumeattachments.storage.k8s.io": dict(items=[]),
+                          "lvmvolumes.local.openebs.io": dict(items=[]), "pv": dict(items=[]), "pvc": dict(items=[])}
+        self.api = Mock(return_value=dict(node_policy=snapshot(True)))
+        self.witnesses = ("address", "selection", {"front": "process"})
+        ctx = ExitStack()
+        self.addCleanup(ctx.close)
+        ctx.enter_context(patch.object(placement, "kubectl", side_effect=self.read))
+        ctx.enter_context(patch.object(placement, "ready_identity", return_value=(self.node, "address", "selection")))
+        ctx.enter_context(patch.object(placement, "updater_ready"))
+        ctx.enter_context(patch.object(placement, "assert_current"))
+        ctx.enter_context(patch.object(placement.time, "sleep"))
+        self.observation = ctx.enter_context(patch.object(placement, "observe", return_value=(True, self.witnesses)))
+        self.submit = ctx.enter_context(patch.object(placement.retirement, "submit"))
+
+    def read(self, verb, resource, *args):
+        self.assertEqual(verb, "get")
+        return self.inventory[resource]
+
+    def reconcile(self):
+        placement.reconcile(self.api, dict(dnsZone="example.test"), self.policy, "probe", self.target)
+        self.assertTrue(all(c.args[0] == "GET" for c in self.api.call_args_list))
+
+    def test_only_exact_idle_driver_may_be_evicted(self):
+        request = placement.retirement.eviction(self.pod)
+
+        def evict(payload, *, preview):
+            if not preview:
+                self.inventory["pods"]["items"].clear()
+                self.csi["spec"]["drivers"] = None
+
+        self.submit.side_effect = evict
+        self.reconcile()
+        self.assertEqual(self.submit.call_args_list, [call(request, preview=True), call(request, preview=False)])
+        self.assertEqual(self.observation.call_count, 2)
+        self.assertEqual(request["deleteOptions"]["preconditions"], {"uid": "pod", "resourceVersion": "42"})
+
+    def test_ambiguity_or_storage_demand_blocks_eviction_even_before_preview(self):
+        claim = dict(metadata=dict(annotations={"volume.kubernetes.io/selected-node": "node-1"}),
+                     status=dict(phase="Pending"))
+        for obj, changes in [
+                (self.lvm, dict(volumeGroups=[{"name": "local"}])),
+                (self.csi["metadata"], dict(ownerReferences=[])),
+                (self.csi["spec"], dict(drivers=None)),
+                (self.ds["spec"]["template"]["spec"], dict(tolerations=[dict(operator="Exists")])),
+                (self.ds["metadata"], dict(uid="replacement")),
+                (self.ds["status"], dict(numberAvailable=1)),
+                (self.node["spec"], dict(taints=[])),
+                (self.pod["metadata"], dict(uid="replacement")),
+                (self.pod["status"]["containerStatuses"][0], dict(containerID="restart")),
+                (self.inventory["pods"], dict(items=[self.pod, self.pod])),
+                (self.inventory["pv"], dict(items=[dict(spec=dict(csi=dict(driver=placement.LVM_DRIVER)))])),
+                (self.inventory["pvc"], dict(items=[claim])),
+                (self.inventory["lvmvolumes.local.openebs.io"], dict(metadata={"continue": "next"}))]:
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.reconcile()
+        self.submit.assert_not_called()
+
+    def test_recheck_ownership_after_preview(self):
+        def change(payload, *, preview):
+            self.pod["metadata"]["resourceVersion"] = "43"
+
+        self.submit.side_effect = change
+        with self.assertRaisesRegex(ValueError, "changed after preflight"):
+            self.reconcile()
+        self.assertEqual(self.submit.call_count, 1)
+        self.assertTrue(self.submit.call_args.kwargs["preview"])
+
+    def test_no_replay_after_uncertain_eviction_or_delayed_deregistration(self):
+        for response, error in [(TimeoutError(), TimeoutError), (None, ValueError)]:
+            self.submit.reset_mock()
+            self.submit.side_effect = [None, response]
+            with self.subTest(error=error), self.assertRaises(error):
+                self.reconcile()
+            self.assertEqual([c.kwargs["preview"] for c in self.submit.call_args_list], [True, False])
+
+    def test_replacement_and_changed_serving_evidence_stop_the_next_node(self):
+        for replacement in (True, False):
+            self.submit.reset_mock()
+            self.observation.side_effect = [(True, self.witnesses), (True, ("address", "new selection", {}))]
+            state = (dict(metadata=dict(uid="new")), True) if replacement else (None, False)
+            with patch.object(placement, "driver_state", side_effect=[(self.pod, True), (self.pod, True), state]):
+                with self.assertRaises(ValueError):
+                    self.reconcile()
+            self.assertEqual([c.kwargs["preview"] for c in self.submit.call_args_list], [True, False])
+
+    def test_retirement_requires_converged_placement_and_pin(self):
+        intent = dict(schema="fugue.edge-placement/v1", generation=2, dnsZone="example.test", nodes=[self.target])
+        placement.validate(intent)
+        for change in [dict(lightweight=False), dict(fromLightweight=False), dict(retireIdleDriver="unbound")]:
+            with patch.dict(self.target, change), self.assertRaises(ValueError):
+                placement.validate(intent)
 
 
 class PlacementTests(unittest.TestCase):

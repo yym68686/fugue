@@ -65,7 +65,7 @@ def remaining(v, pod, drain):
 
 def eviction(pod):
     meta = pod["metadata"]
-    require(meta["uid"] and meta["resourceVersion"] and not meta.get("deletionTimestamp"), "unfenced old Front")
+    require(meta["uid"] and meta["resourceVersion"] and not meta.get("deletionTimestamp"), "unfenced Pod")
     return {"apiVersion": "policy/v1", "kind": "Eviction",
             "metadata": {"name": meta["name"], "namespace": meta["namespace"]},
             "deleteOptions": {"preconditions": {k: meta[k] for k in ("uid", "resourceVersion")}}}
@@ -77,7 +77,7 @@ def submit(request, *, preview):
     if preview:
         path += "?dryRun=All"
     result = transport.kubectl("create", "--raw", path, "-f", "-", body=front.canonical(request))
-    require(result["status"] == "Success", "isolated Front eviction was not accepted")
+    require(result["status"] == "Success", "Pod eviction was not accepted")
 
 
 def plan(policy, v, drain):
