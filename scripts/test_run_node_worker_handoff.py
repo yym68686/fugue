@@ -706,8 +706,14 @@ class NodeWorkerDriverTests(unittest.TestCase):
     def test_qualification_requires_convergence_after_a_forward_publication(self):
         cfg = independent_declaration()
         cluster = driver.ActiveCluster(cfg)
-        prior = dict(version="initial.p5.r2", edge=cfg["node"], group=cfg["group"])
+        cfg["candidate"]["bundleGeneration"] = "initial.p5.r2"
+        prior = dict(version=cfg["candidate"]["bundleGeneration"], edge=cfg["node"], group=cfg["group"])
         after = dict(prior, version="current.p6.r2")
+        with (patch.object(driver.front, "proof", return_value=dict(prior, version="old.p4.r2")),
+              patch.object(cluster, "qualify_ingress") as check):
+            with self.assertRaisesRegex(ValueError, "regressed"):
+                driver.qualify_current_ingress(cluster, {}, {})
+            check.assert_not_called()
         refused = driver.GuardianCommandError("opaque prober failure")
         for latest, pair, allowed in (
             (after, after, True), (prior, prior, False), (dict(after, version="old.p4.r2"), after, False),

@@ -949,6 +949,9 @@ def qualify_current_ingress(cluster, selected, guardian):
         return proof
 
     before = public_proof()
+    floor = cfg["candidate"]["bundleGeneration"]
+    require(before["version"] == floor or publication_advanced(floor, before["version"]),
+            "canary publication regressed below the declared Worker version")
     try:
         return cluster.qualify_ingress(selected, guardian)
     except GuardianCommandError:
