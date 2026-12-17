@@ -15,10 +15,12 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/observability"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/workspacefs"
@@ -31,25 +33,45 @@ import (
 
 const (
 	defaultFilesystemHelperPath = "/usr/local/bin/fugue-fs-helper"
+	filesystemHelperFetchMarker = "FUGUE_FS_HELPER_FETCH_v1\n"
 	filesystemHelperReadyMarker = "FUGUE_FS_HELPER_READY_v1\n"
 )
 
-// isolatedFilesystemBootstrap streams the verified static Go ELF helper into a
-// private directory inside the platform-owned fugue-workspace sidecar, verifies
-// its exact SHA-256 digest before execution, and forwards the typed request and
-// payload over stdin without executing any user-controlled shell command.
+// Keep at most one helper on the platform sidecar's writable layer. Even
+// /tmp can be a workspace mount. Never execute the shared name. Verify a
+// bounded private snapshot before releasing any request bytes. Concurrent
+// publications (including mixed API revisions) only affect the next lookup.
 const isolatedFilesystemBootstrap = `set -eu
 umask 077
-dir=$(mktemp -d /tmp/fugue-fs.XXXXXX)
+slot=/.fugue-fs-helper-v1
+if ! dir=$(mktemp -d /.fugue-fs.XXXXXX 2>/dev/null); then
+  dir=$(mktemp -d /tmp/fugue-fs.XXXXXX)
+  slot=
+fi
 cleanup() { rm -f "$dir/helper"; rmdir "$dir" 2>/dev/null || true; }
 trap cleanup EXIT
-head -c "$1" > "$dir/helper"
-actual=$(sha256sum "$dir/helper")
-actual=${actual%% *}
-test "$actual" = "$2"
-chmod 700 "$dir/helper"
-printf 'FUGUE_FS_HELPER_READY_v1\n'
+verified() {
+  actual=$(sha256sum "$dir/helper") && test "${actual%% *}" = "$1"
+}
+if [ -L "$slot" ] || { [ -e "$slot" ] && [ ! -f "$slot" ]; } ||
+   ! awk -v slot="$slot" '$5 == slot { exit 1 }' /proc/self/mountinfo 2>/dev/null; then
+  slot=
+fi
+if [ -f "$slot" ] && head -c "$(($1 + 1))" "$slot" > "$dir/helper" && verified "$2"; then
+  slot=
+else
+  printf '` + filesystemHelperFetchMarker + `'
+  head -c "$1" > "$dir/helper"
+  verified "$2"
+fi
+chmod 500 "$dir/helper"
+printf '` + filesystemHelperReadyMarker + `'
 "$dir/helper"
+# Publish only after the private executable exits. Never give the running
+# file a second name, even briefly. A full or unwritable cache is optional.
+if [ -n "$slot" ] && [ ! -d "$slot" ]; then
+  (chmod 400 "$dir/helper" && mv -f "$dir/helper" "$slot") 2>/dev/null || true
+fi
 `
 
 type isolatedFilesystemOperation struct {
@@ -69,6 +91,15 @@ type isolatedFilesystemExecutor interface {
 type kubeIsolatedFilesystemExecutor struct {
 	helper []byte
 	digest string
+	reused atomic.Uint64
+	sent   atomic.Uint64
+	bytes  atomic.Uint64
+}
+
+func (e *kubeIsolatedFilesystemExecutor) writeTransferMetrics(w io.Writer) {
+	observability.WriteCounterMetric(w, "fugue_filesystem_helper_reused_total", "Verified filesystem helper snapshots reused.", nil, float64(e.reused.Load()))
+	observability.WriteCounterMetric(w, "fugue_filesystem_helper_uploads_total", "Filesystem helper uploads requested by the workspace.", nil, float64(e.sent.Load()))
+	observability.WriteCounterMetric(w, "fugue_filesystem_helper_upload_bytes_total", "Helper bytes written to exec stdin, excluding request data.", nil, float64(e.bytes.Load()))
 }
 
 // loadIsolatedFilesystemExecutor loads and validates the static Linux ELF
@@ -170,7 +201,7 @@ func (e *kubeIsolatedFilesystemExecutor) ExecuteIsolatedFilesystem(ctx context.C
 		return workspacefs.HelperResponse{}, nil, fmt.Errorf("create isolated filesystem exec stream for pod %s: %w", op.PodName, err)
 	}
 
-	return runIsolatedFilesystemHelperStream(ctx, op.PodName, op.Mutation, e.helper, reqHeader, op.Data, func(streamCtx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	return e.runHelperStream(ctx, op.PodName, op.Mutation, reqHeader, op.Data, func(streamCtx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 		return executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{
 			Stdin:  stdin,
 			Stdout: stdout,
@@ -180,11 +211,11 @@ func (e *kubeIsolatedFilesystemExecutor) ExecuteIsolatedFilesystem(ctx context.C
 	})
 }
 
-func runIsolatedFilesystemHelperStream(
+func (e *kubeIsolatedFilesystemExecutor) runHelperStream(
 	ctx context.Context,
 	podName string,
 	mutation bool,
-	helper, reqHeader, data []byte,
+	reqHeader, data []byte,
 	streamFn func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error,
 ) (workspacefs.HelperResponse, []byte, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -202,22 +233,21 @@ func runIsolatedFilesystemHelperStream(
 		streamErrCh <- err
 	}()
 
-	// Phase 1: stream only the static helper binary so head -c cannot over-read
-	// the JSON request header from the pipe buffer.
-	if _, err := stdinWriter.Write(helper); err != nil {
-		_ = stdinWriter.Close()
-		_ = stdoutReader.Close()
-		cancel()
-		streamErr := <-streamErrCh
-		if streamErr != nil {
-			err = streamErr
-		}
-		return workspacefs.HelperResponse{}, nil, fmt.Errorf("stream isolated filesystem helper to pod %s failed: %w", podName, err)
-	}
-
-	// Wait for the ready marker before sending the request header/payload.
+	// Only one FETCH is valid. READY separates the binary from the request
+	// so head cannot over-read a mutation and no failed write is replayed.
 	marker := make([]byte, len(filesystemHelperReadyMarker))
-	if _, err := io.ReadFull(stdoutReader, marker); err != nil {
+	_, err := io.ReadFull(stdoutReader, marker)
+	fetch := err == nil && string(marker) == filesystemHelperFetchMarker
+	if fetch {
+		e.sent.Add(1)
+		var n int
+		n, err = stdinWriter.Write(e.helper)
+		e.bytes.Add(uint64(n))
+		if err == nil {
+			_, err = io.ReadFull(stdoutReader, marker)
+		}
+	}
+	if err != nil {
 		_ = stdinWriter.Close()
 		_ = stdoutReader.Close()
 		cancel()
@@ -237,6 +267,9 @@ func runIsolatedFilesystemHelperStream(
 		cancel()
 		<-streamErrCh
 		return workspacefs.HelperResponse{}, nil, errors.New("filesystem helper emitted unexpected ready marker")
+	}
+	if !fetch {
+		e.reused.Add(1)
 	}
 
 	// Phase 2: send typed request header + optional mutation payload, then close stdin.

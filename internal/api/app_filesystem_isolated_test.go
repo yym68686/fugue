@@ -200,15 +200,18 @@ func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
 	t.Parallel()
 	helperBytes := []byte("ELF-STATIC-HELPER-BYTES")
 	reqHeader := []byte(`{"operation":"read","root_path":"/workspace","relative_path":"a.txt","max_bytes":10}` + "\n")
-	resp, body, err := runIsolatedFilesystemHelperStream(
+	executor := &kubeIsolatedFilesystemExecutor{helper: helperBytes}
+	resp, body, err := executor.runHelperStream(
 		context.Background(),
 		"demo-pod",
 		false,
-		helperBytes,
 		reqHeader,
 		nil,
 		func(_ context.Context, stdin io.Reader, stdout, _ io.Writer) error {
 			// Phase 1: must receive exact helper bytes before emitting ready marker.
+			if _, err := io.WriteString(stdout, filesystemHelperFetchMarker); err != nil {
+				return err
+			}
 			gotHelper := make([]byte, len(helperBytes))
 			if _, err := io.ReadFull(stdin, gotHelper); err != nil {
 				return err
