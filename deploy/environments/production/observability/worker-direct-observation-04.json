@@ -1,8 +1,8 @@
 {
   "schema": "fugue-worker-observation/v1",
-  "state": "compare",
+  "state": "serving",
   "release": "fugue-worker-metrics-04",
-  "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
+  "relayRevision": "4de2961c1647dbe5f0608a42f7f347b1071a10dd",
   "values": {
     "enabled": true,
     "relay": {
@@ -10,7 +10,7 @@
       "kubeletNodeUID": "8ccede20-1d93-4672-8025-7fbed684529f",
       "address": "10.42.6.1",
       "port": 19443,
-      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:c97e7b8e182c4140aed14b896a8f22d03d71050d979587818c455320c55dcebf",
+      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:b25d361b537f34c126e20b6acfa8381781dc96073f58484a928dc4bda2fedc1c",
       "serverName": "relay.fugue-worker-metrics-04.internal",
       "secret": "fugue-worker-metrics-04-relay",
       "kubeletMetrics": true,
