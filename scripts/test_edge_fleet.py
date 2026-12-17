@@ -700,11 +700,12 @@ class FleetTransitions(unittest.TestCase):
         from types import SimpleNamespace
         target = node("a")
         row = {**fleet.node_key(target), "next": "release_worker", "reason": "worker_outdated"}
-        state = {"nodes": {}, "commit": "older", "attempts": {}, "rotation": []}
+        state = {"nodes": {}, "commit": "engine", "attempts": {}, "rotation": []}
         with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
               patch.object(loop, "list_items", return_value=[target]),
               patch.object(loop, "inspect", return_value=(row, {"inventory": target})),
-              patch.object(loop, "report"), patch.object(release, "command", return_value="newer") as head,
+              patch.dict(os.environ, GITHUB_SHA="older"),
+              patch.object(loop, "report") as report, patch.object(release, "command", return_value="newer") as head,
               patch.object(loop, "store") as store, patch.object(loop, "prepare") as prepare,
               patch.object(loop, "emit") as emit):
             work = Path(tmp)
@@ -712,7 +713,9 @@ class FleetTransitions(unittest.TestCase):
             head.assert_called_once_with(["git", "rev-parse", "FETCH_HEAD"])
             receipt = json.loads((work / "superseded.json").read_text())
             self.assertEqual((receipt["commit"], receipt["main"], receipt["writes"]), ("older", "newer", 0))
-            self.assertFalse((work / "dispatch.json").exists())
+            self.assertEqual(receipt["changedInputs"], ["refs/heads/main"])
+            self.assertEqual(list(work.iterdir()), [work / "superseded.json"])
+            report.assert_not_called()
             store.assert_not_called()
             prepare.assert_not_called()
             emit.assert_not_called()
@@ -727,13 +730,13 @@ class FleetTransitions(unittest.TestCase):
             return row, {"inventory": n}
         row, _ = inspect(None, nodes[0])
         row["witness"]["at"] = "earlier"
-        state = {"commit": "revision", "nodes": {}, "attempts": {"uid-a": {"phase": "prepare_blocked", "at": "then",
+        state = {"commit": "earlier-engine", "nodes": {}, "attempts": {"uid-a": {"phase": "prepare_blocked", "at": "then",
                                                        "fingerprint": loop.fingerprint(row), "detail": "invalid"}}}
         cm = {"metadata": {"uid": "status", "resourceVersion": "42"}}
         with tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])), \
              patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=inspect), \
              patch.object(loop, "store", return_value=cm), patch.object(loop, "report"), patch.object(loop, "emit"), \
-             patch.object(release, "command", return_value="revision"), \
+             patch.dict(os.environ, GITHUB_SHA="revision"), patch.object(release, "command", return_value="revision"), \
              patch.object(loop, "prepare", return_value={"action": "release_worker"}) as prepare:
             loop.plan(policy(), state, cm, SimpleNamespace(work=Path(tmp), tool=None, probe=None))
             self.assertEqual(prepare.call_args.args[1]["inventory"], nodes[1])
@@ -1120,7 +1123,7 @@ class FleetRotation(unittest.TestCase):
             with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
                   patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=observe),
                   patch.object(loop, "store", side_effect=save), patch.object(loop, "report"), patch.object(loop, "emit"),
-                  patch.object(release, "command", return_value="revision"),
+                  patch.dict(os.environ, GITHUB_SHA="revision"), patch.object(release, "command", return_value="revision"),
                   patch.object(loop, "prepare", return_value={"action": "release_worker"}),
                   patch.object(loop, "recheck", return_value={"action": "release_worker"}),
                   patch.object(loop, "dispatch", side_effect=TimeoutError("lost acknowledgement"))):

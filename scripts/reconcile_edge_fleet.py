@@ -252,6 +252,18 @@ def write(path, doc):
     path.write_text(front.canonical(doc) + "\n")
 
 
+def superseded_plan(work, changed_inputs, *, worker_main=None):
+    # Release Query accepts a zero-write receipt only as the sole step
+    # artifact. The checkout belongs to this attempt, even if the active
+    # policy and engine were installed by an earlier main revision.
+    detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["GITHUB_SHA"],
+              "changedInputs": changed_inputs, "writes": 0, "next": "use the current main workflow"}
+    if worker_main:
+        detail.update(main=worker_main, action="release_worker")
+    write(work / "superseded.json", detail)
+    print(front.canonical(detail), flush=True)
+
+
 def report(work, state, stage):
     write(work / (stage + ".json"), state)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -578,22 +590,19 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
             write(work / "stop.json", {"reason": "eligibility_changed", "observedAt": utc()})
             return
         selection["reason"] = "independent_turn"
-    write(work / "schedule.json", selection)
     uid = selection["selected"]
-    report(work, state, "observations")
     if uid and rows[uid]["next"] == "release_worker":
         # Generated Worker installations require the current main commit,
         # even when a newer change is outside the Fleet engine inputs.
         # ensure_current fetched main for this observation. The writer
         # fetches it independently just before the execution fence.
         head = release.command(["git", "rev-parse", "FETCH_HEAD"])
-        if head != state["commit"]:
-            write(work / "superseded.json", {
-                "schema": "fugue.edge-fleet-superseded/v1", "commit": state["commit"],
-                "main": head, "action": "release_worker", "writes": 0,
-                "next": "use the current main workflow"})
+        if head != os.environ["GITHUB_SHA"]:
+            superseded_plan(work, ["refs/heads/main"], worker_main=head)
             print("A newer main commit superseded the Worker installation before preparation.")
             return
+    write(work / "schedule.json", selection)
+    report(work, state, "observations")
     cm = store(ns, state, cm)
     if not uid:
         require(not any(row["reason"] in ("unresolved_attempt", "observation_failed", "prepare_blocked")
@@ -841,12 +850,9 @@ def main():
         args.work.mkdir(mode=0o700)
     engine, superseded = ensure_current(args.tool, args.phase)
     if superseded:
-        detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["GITHUB_SHA"],
-                  "changedInputs": superseded, "writes": 0, "next": "use the current main workflow"}
-        write(args.work / "superseded.json", detail)
+        superseded_plan(args.work, superseded)
         message = f"Newer inputs on main superseded Fleet {args.phase} before observation. This step made no production writes."
         print(message)
-        print(front.canonical(detail), flush=True)
         if os.getenv("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                 print(f"### Edge fleet plan superseded\n\n{message}\n", file=summary)

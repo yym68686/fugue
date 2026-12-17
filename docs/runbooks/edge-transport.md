@@ -62,9 +62,11 @@ The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.
 The schedule cannot activate changed inputs. Each run inventories all Edge
 nodes and plans one primary transition. Generated Worker installations also
-require the current main checkout. If main has advanced, the planner records
-the two revisions in `superseded.json` without consuming a turn. Use the
-next run at the current revision. The writer checks main again before the
+require the current main checkout. The run SHA can be newer than the revision
+that activated the engine. When main advances beyond the run SHA, the planner
+records both revisions and `refs/heads/main` in a single `superseded.json`.
+That step publishes no schedule and consumes no turn. Use the next run at
+the current revision. The writer checks main again before the
 installation. A verified idle Worker release may
 complete that same process's missing listener-egress grant. This leaves
 the serving slot unchanged. A replaced process, changed path or unresolved
