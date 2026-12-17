@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 10,
+  "generation": 11,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -52,8 +52,8 @@
   },
   "target": {
     "repository": "ghcr.io/yym68686/fugue-edge",
-    "revision": "2abcea9a4d08e1551e1ce031865433fe5ce1b668",
-    "digest": "sha256:a26a689f130d44e7cffc265e38dc789bd4feb89ca746b85a9fd53a478811bf13"
+    "revision": "6bba722106efeac996239e9c1dcdad93687b4667",
+    "digest": "sha256:d1c644f70ea7e8d9c662622d3b6e81b470e3f7ea33444a00e9826459c1ed2d2a"
   },
   "rollout": {
     "frontDrainSeconds": 600,
