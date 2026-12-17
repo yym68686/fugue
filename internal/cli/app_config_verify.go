@@ -63,10 +63,11 @@ type appConfigLiveFile struct {
 }
 
 type appConfigMount struct {
-	Path   string `json:"path"`
-	Source string `json:"source,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Detail string `json:"detail,omitempty"`
+	Path     string `json:"path"`
+	Source   string `json:"source,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
 type appConfigStateDiff struct {
@@ -388,12 +389,18 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 	if envErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("effective env unavailable: %v", envErr))
 	} else {
-		result.State.DesiredEnv = cloneStringMap(envResponse.Env)
-		result.State.DesiredEnvSHA = sha256StringMap(envResponse.Env)
+		result.State.DesiredEnv, _ = model.StripFugueInjectedAppEnv(envResponse.Env)
 	}
 	result.State.DesiredImage = strings.TrimSpace(selected.Spec.Image)
 	result.State.DesiredCommand = normalizeCommandSummary(selected.Spec.Command, selected.Spec.Args)
-	result.State.DesiredMounts = desiredMountsFromSpec(selected.Spec)
+	desiredApp := app
+	desiredApp.Spec = selected.Spec
+	desiredApp = fugueruntime.Renderer{}.PrepareApp(desiredApp)
+	var mountErr error
+	result.State.DesiredMounts, mountErr = desiredAppMounts(desiredApp)
+	if mountErr != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("desired mounts unavailable: %v", mountErr))
+	}
 	if inventoryErr == nil {
 		observation, obsErr := c.observeLiveAppConfigState(client, app, inventory)
 		if obsErr != nil {
@@ -403,12 +410,12 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 			result.RevisionChecks = cloneStringMap(observation.Checksums)
 			result.State.LiveImage = observation.Image
 			result.State.LiveCommand = append([]string(nil), observation.Command...)
-			result.State.LiveEnv = cloneStringMap(observation.Env)
-			result.State.LiveEnvSHA = sha256StringMap(observation.Env)
+			result.State.setLiveEnv(desiredApp.Spec.Env, observation.Env)
 			result.State.LiveMounts = append([]appConfigMount(nil), observation.Mounts...)
-			result.State.StateObserved = true
+			result.State.StateObserved = envErr == nil && mountErr == nil
 		}
 	}
+	result.State.DesiredEnvSHA = sha256StringMap(result.State.DesiredEnv)
 	targetPods := verifyTargetPods(target, strings.TrimSpace(opts.Pod), result.ServingPods, result.ReadyPods)
 	if len(targetPods) == 0 && inventoryErr == nil {
 		result.Warnings = append(result.Warnings, "no target pods matched the requested verification scope")
@@ -674,8 +681,9 @@ func workloadContainerTemplate(manifest map[string]any, containerName string) (a
 		if key == "" {
 			continue
 		}
-		if value, ok := envEntry["value"].(string); ok {
-			template.Env[key] = value
+		// Kubernetes omits a literal empty string, but valueFrom is a reference.
+		if envEntry["valueFrom"] == nil {
+			template.Env[key], _ = envEntry["value"].(string)
 		}
 	}
 	for _, entry := range nestedSlice(container, "volumeMounts") {
@@ -694,7 +702,8 @@ func workloadContainerTemplate(manifest map[string]any, containerName string) (a
 			detail = firstNonEmptyTrimmed(detail, name)
 			detail = detail + " subPath=" + subPath
 		}
-		template.Mounts = append(template.Mounts, appConfigMount{Path: path, Name: name, Source: source, Detail: detail})
+		readOnly, _ := mount["readOnly"].(bool)
+		template.Mounts = append(template.Mounts, appConfigMount{Path: path, Name: name, Source: source, Detail: detail, ReadOnly: readOnly})
 	}
 	sort.Slice(template.Mounts, func(i, j int) bool {
 		return template.Mounts[i].Path < template.Mounts[j].Path
@@ -774,26 +783,41 @@ func describeManifestVolume(volume map[string]any) string {
 	return ""
 }
 
-func desiredMountsFromSpec(spec model.AppSpec) []appConfigMount {
-	out := make([]appConfigMount, 0)
-	if spec.PersistentStorage != nil {
-		for _, mount := range spec.PersistentStorage.Mounts {
-			if path := strings.TrimSpace(mount.Path); path != "" {
-				out = append(out, appConfigMount{Path: path, Source: "persistent_storage", Detail: strings.TrimSpace(mount.Kind)})
+// Use the same volume layout as the controller, including multi-Secret files
+// and PVC subpaths. The app container is first in the rendered Deployment.
+func desiredAppMounts(app model.App) ([]appConfigMount, error) {
+	for _, obj := range fugueruntime.BuildManagedAppChildObjects(app, fugueruntime.SchedulingConstraints{}, nil) {
+		if obj["kind"] != "Deployment" {
+			continue
+		}
+		meta, _ := nestedMap(obj, "metadata")
+		if nestedString(meta, "name") != fugueruntime.RuntimeAppResourceName(app) {
+			continue
+		}
+		template, err := workloadContainerTemplate(obj, "")
+		return template.Mounts, err
+	}
+	return nil, errors.New("app deployment was not rendered")
+}
+
+// GetAppEnv excludes platform settings. Keep the identity fields we can
+// verify independently when present, including those on transferred apps.
+func (state *appConfigStateDiff) setLiveEnv(rendered, live map[string]string) {
+	state.LiveEnv = make(map[string]string, len(live))
+	for key, value := range live {
+		if model.IsFugueInjectedAppEnvName(key) {
+			expected, known := rendered[key]
+			if !known {
+				continue
 			}
+			if state.DesiredEnv == nil {
+				state.DesiredEnv = make(map[string]string)
+			}
+			state.DesiredEnv[key] = expected
 		}
+		state.LiveEnv[key] = value
 	}
-	if len(out) == 0 && spec.Workspace != nil {
-		mountPath := strings.TrimSpace(spec.Workspace.MountPath)
-		if mountPath == "" {
-			mountPath = model.DefaultAppWorkspaceMountPath
-		}
-		out = append(out, appConfigMount{Path: mountPath, Source: "workspace", Detail: "workspace"})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].Path < out[j].Path
-	})
-	return out
+	state.LiveEnvSHA = sha256StringMap(state.LiveEnv)
 }
 
 func extractRevisionChecksums(manifest map[string]any) map[string]string {
@@ -1002,13 +1026,13 @@ func diffStringMaps(desired, live map[string]string) ([]string, []string, []stri
 }
 
 func diffMountSets(desired, live []appConfigMount) ([]string, []string) {
-	desiredSet := map[string]string{}
-	liveSet := map[string]string{}
+	desiredSet := map[string]appConfigMount{}
+	liveSet := map[string]appConfigMount{}
 	for _, mount := range desired {
-		desiredSet[mount.Path] = mount.Detail
+		desiredSet[mount.Path] = mount
 	}
 	for _, mount := range live {
-		liveSet[mount.Path] = mount.Detail
+		liveSet[mount.Path] = mount
 	}
 	missing := make([]string, 0)
 	extra := make([]string, 0)
@@ -1171,6 +1195,14 @@ func nestedMap(root map[string]any, path ...string) (map[string]any, bool) {
 }
 
 func nestedSlice(root map[string]any, key string) []any {
+	// Locally rendered manifests contain typed slices, JSON responses use []any.
+	if entries, ok := root[key].([]map[string]any); ok {
+		values := make([]any, len(entries))
+		for i, entry := range entries {
+			values[i] = entry
+		}
+		return values
+	}
 	values, _ := root[key].([]any)
 	return values
 }
