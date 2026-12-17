@@ -2,6 +2,7 @@ package sshkube
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"debug/elf"
@@ -35,18 +36,28 @@ import (
 
 const helperReady = "FUGUE_SSH_HELPER_READY_v1\n"
 
+// The target can lack gzip. Select the representation before sending any
+// helper bytes and never persist a reusable executable in the tenant.
+// Both paths verify the original artifact before starting the protocol.
 const helperBootstrap = `set -eu
 umask 077
 directory=$(mktemp -d /tmp/fugue-ssh.XXXXXXXX)
 cleanup() { rm -f "$directory/helper"; rmdir "$directory" 2>/dev/null || true; }
 trap cleanup EXIT
-head -c "$1" > "$directory/helper"
+# Check the actual decoder on a two-byte gzip member before requesting Z.
+if [ "$3" -gt 0 ] && [ "$(printf '\037\213\010\000\000\000\000\000\000\377\313\317\006\000\107\335\334\171\002\000\000\000' | gzip -dc 2>/dev/null)" = ok ]; then
+  printf Z
+  head -c "$3" | gzip -dc | head -c "$(($1 + 1))" > "$directory/helper"
+else
+  printf R
+  head -c "$1" > "$directory/helper"
+fi
 actual=$(sha256sum "$directory/helper")
 actual=${actual%% *}
 test "$actual" = "$2"
 chmod 700 "$directory/helper"
 printf 'FUGUE_SSH_HELPER_READY_v1\n'
-shift 2
+shift 3
 "$directory/helper" "$@"
 `
 
@@ -54,6 +65,7 @@ type Kubernetes struct {
 	configuration *rest.Config
 	client        kubernetes.Interface
 	helper        []byte
+	compressed    []byte
 	digest        string
 	shell         string
 	preparing     chan struct{}
@@ -95,7 +107,20 @@ func NewKubernetes(configuration *rest.Config, helper []byte, expectedDigest, sh
 	if err != nil {
 		return nil, err
 	}
-	return &Kubernetes{configuration: rest.CopyConfig(configuration), client: client, helper: append([]byte(nil), helper...), digest: hex.EncodeToString(digest[:]), shell: shell, preparing: make(chan struct{}, 2)}, nil
+	return &Kubernetes{configuration: rest.CopyConfig(configuration), client: client, helper: bytes.Clone(helper),
+		compressed: compressHelper(helper), digest: hex.EncodeToString(digest[:]), shell: shell, preparing: make(chan struct{}, 2)}, nil
+}
+
+func compressHelper(helper []byte) []byte {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(helper); err != nil {
+		return nil
+	}
+	if err := w.Close(); err != nil || buf.Len() >= len(helper) {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 func (executor *Kubernetes) boundPod(ctx context.Context, target managedssh.Target) (*corev1.Pod, error) {
@@ -401,7 +426,12 @@ func (executor *Kubernetes) OpenNodeHelper(ctx, setup context.Context, target ma
 type StreamBootstrap func(context.Context, []string, io.Reader, io.Writer) error
 
 func (executor *Kubernetes) startHelper(ctx, setup context.Context, target managedssh.Target, direct bool, bootstrap StreamBootstrap) (*helperStream, error) {
-	command := []string{executor.shell, "-c", helperBootstrap, "fugue-ssh", strconv.Itoa(len(executor.helper)), executor.digest}
+	// The direct executor is already on the workload node.
+	compressedSize := len(executor.compressed)
+	if direct {
+		compressedSize = 0
+	}
+	command := []string{executor.shell, "-c", helperBootstrap, "fugue-ssh", strconv.Itoa(len(executor.helper)), executor.digest, strconv.Itoa(compressedSize)}
 	if direct {
 		payload, err := json.Marshal(target)
 		if err != nil {
@@ -439,7 +469,22 @@ func (executor *Kubernetes) startHelper(ctx, setup context.Context, target manag
 		}
 		return nil, runtimeCheckFailure("transport_open", err)
 	}
-	if _, err := stream.Write(executor.helper); err != nil {
+	var encoding [1]byte
+	if _, err := io.ReadFull(stream, encoding[:]); err != nil {
+		return failure(err)
+	}
+	helper := executor.helper
+	switch encoding[0] {
+	case 'Z':
+		if compressedSize == 0 {
+			return failure(managedssh.ErrCapabilities)
+		}
+		helper = executor.compressed
+	case 'R':
+	default:
+		return failure(managedssh.ErrCapabilities)
+	}
+	if _, err := stream.Write(helper); err != nil {
 		return failure(err)
 	}
 	marker := make([]byte, len(helperReady))
