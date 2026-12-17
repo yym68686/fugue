@@ -2,8 +2,12 @@
   "schema": "fugue-worker-observation/v1",
   "state": "serving",
   "release": "fugue-worker-metrics-08",
-  "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
-  "edge": {"group": "edge-group-country-us", "tenant": "tenant_1774393589_e35b60a6fc11", "workload": "static"},
+  "relayRevision": "4de2961c1647dbe5f0608a42f7f347b1071a10dd",
+  "edge": {
+    "group": "edge-group-country-us",
+    "tenant": "tenant_1774393589_e35b60a6fc11",
+    "workload": "static"
+  },
   "values": {
     "enabled": true,
     "relay": {
@@ -11,7 +15,7 @@
       "kubeletNodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
       "address": "10.42.2.1",
       "port": 19443,
-      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:c97e7b8e182c4140aed14b896a8f22d03d71050d979587818c455320c55dcebf",
+      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:b25d361b537f34c126e20b6acfa8381781dc96073f58484a928dc4bda2fedc1c",
       "serverName": "relay.fugue-worker-metrics-08.internal",
       "secret": "fugue-worker-metrics-08-relay",
       "kubeletMetrics": true,
