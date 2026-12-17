@@ -61,7 +61,10 @@ that group's previous handoff and drain are verified.
 The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.
 The schedule cannot activate changed inputs. Each run inventories all Edge
-nodes and plans one primary transition. After a verified listener release or
+nodes and plans one primary transition. A verified idle Worker release may
+complete that same process's missing listener-egress grant. This leaves
+the serving slot unchanged. A replaced process, changed path or unresolved
+operation ends the turn. After a verified listener release or
 listener-egress grant, the same run may plan one additional Worker handoff
 only when a fresh inventory proves that no other node is ready to advance, the
 original node and predecessor still match, and enough bounded job time remains.

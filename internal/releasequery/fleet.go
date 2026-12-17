@@ -311,7 +311,7 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	if second.Attempt == nil || second.Previous == nil || first.Key != second.Key ||
 		first.StateUID != second.StateUID || second.Previous.Key != first.Key ||
 		second.Previous.FleetStep != previous ||
-		second.Attempt.Action != "handoff_worker" || !fleetDigest.MatchString(second.Attempt.Input) {
+		!fleetFollowup(previous.Action, second.Attempt.Action) || !fleetDigest.MatchString(second.Attempt.Input) {
 		return nil, errors.New("incomplete or mismatched Fleet continuation, check the second plan before retrying")
 	}
 	for i := range next.Nodes {
@@ -323,6 +323,16 @@ func readFleet(dir string, run fleetBinding, from, until time.Time) (*FleetRepor
 	return nil, errors.New("Fleet continuation lost the physical node")
 }
 
+func fleetFollowup(first, next string) bool {
+	switch first {
+	case "release_worker":
+		return next == "grant_listener_egress"
+	case "release_listener", "grant_listener_egress":
+		return next == "handoff_worker"
+	}
+	return false
+}
+
 func (report *FleetReport) verifiedPredecessor(first fleetDispatch) (FleetStep, error) {
 	if first.Attempt == nil || first.StateUID == "" || first.ReviewOnly ||
 		(!fleetDigest.MatchString(first.Attempt.Input) && !bodyDigest.MatchString(first.Attempt.Input)) {
@@ -330,7 +340,7 @@ func (report *FleetReport) verifiedPredecessor(first fleetDispatch) (FleetStep, 
 	}
 	for _, n := range report.Nodes {
 		if n.NodeUID == first.Key.NodeUID && n.Phase == "verified" &&
-			(n.Action == "release_listener" || n.Action == "grant_listener_egress") {
+			(n.Action == "release_listener" || n.Action == "grant_listener_egress" || n.Action == "release_worker") {
 			return FleetStep{n.Action, first.Attempt.Input, n.ActionObservedAt}, nil
 		}
 	}

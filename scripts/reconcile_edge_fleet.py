@@ -453,12 +453,25 @@ def can_continue(state, uid, elapsed):
     if not 0 <= elapsed < 300:
         return False
     attempt = state["attempts"].get(uid, {})
-    if attempt.get("action") not in ("release_listener", paths.ACTION) or attempt.get("phase") != "verified":
+    if attempt.get("phase") != "verified" or uid not in state["nodes"]:
         return False
     if any(a["phase"] != "verified" for a in state["attempts"].values()):
         return False
     rows = state["nodes"]
     if any(row["reason"] == "observation_failed" or row.get("guard") or row.get("frontDrain") for row in rows.values()):
+        return False
+    # Complete the network path of the *same idle process* in this turn.
+    # It has no public selector. Other nodes keep their place in the queue.
+    if attempt.get("action") == "release_worker":
+        row = rows[uid]
+        gap = row.get("path") or {}
+        idle = row.get("idleSlot") or {}
+        return (row["next"] == paths.ACTION and gap.get("reason") == "listener_egress_missing"
+                and idle.get("compatible") is True and idle.get("present") is True
+                and idle.get("version") == attempt.get("target") and attempt.get("target") is not None
+                and idle.get("slot") == attempt.get("slot")
+                and all(gap.get(k) and gap[k] == idle.get(k) for k in ("slot", "podUID", "process")))
+    if attempt.get("action") not in ("release_listener", paths.ACTION):
         return False
     # Stricter than the normal oldest-first selection. Yield to *any*
     # other actionable node even if this node would win a timestamp tie.
@@ -489,9 +502,16 @@ def plan(policy, state, cm, args, *, previous=None):
         except (ValueError, KeyError, OSError, subprocess.SubprocessError, TypeError) as exc:
             row = {**key, "reason": "observation_failed", "next": "check_evidence", "detail": error_detail(exc)}
         rows[uid] = changed(prior, row)
+    if previous and previous["action"] == "release_worker":
+        uid = previous["key"]["nodeUID"]
+        if rows.get(uid, {}).get("path") != state["nodes"][uid].get("path"):
+            return
     state["nodes"] = rows
-    if previous and not can_continue(state, previous["key"]["nodeUID"], round_age()):
-        return
+    if previous:
+        owner = previous["key"]["nodeUID"]
+        if not can_continue(state, owner, round_age()):
+            return
+        pending = [(uid, v) for uid, v in pending if uid == owner]
     report(work, state, "observations")
     cm = store(ns, state, cm)
     if not pending:
@@ -525,7 +545,7 @@ def plan(policy, state, cm, args, *, previous=None):
     delivery = {"key": node_key(v["inventory"]), "attempt": attempt,
                 "stateUID": cm["metadata"]["uid"], "resourceVersion": cm["metadata"]["resourceVersion"]}
     if previous:
-        require(previous["key"] == delivery["key"] and attempt["action"] == "handoff_worker",
+        require(previous["key"] == delivery["key"] and attempt["action"] == row["next"],
                 "continuation changed node or action")
         delivery["previous"] = previous
     write(work / "dispatch.json", delivery)
@@ -629,7 +649,7 @@ def apply(policy, state, cm, args):
     uid = key["nodeUID"]
     if args.phase == "continue-execute":
         require(delivery.get("previous") == verified_previous(state, cm, work.parent)
-                and delivery["previous"]["key"] == key and delivery["attempt"]["action"] == "handoff_worker",
+                and delivery["previous"]["key"] == key and delivery["attempt"]["action"] == state["nodes"][uid]["next"],
                 "continuation does not match the verified first step")
         if not can_continue(state, uid, round_age()):
             return

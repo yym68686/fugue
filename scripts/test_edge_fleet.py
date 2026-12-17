@@ -983,6 +983,28 @@ class OfflineUpgrade(unittest.TestCase):
             with patch.dict(state["nodes"], two=other):
                 self.assertFalse(loop.can_continue(state, "one", 10))
 
+    def test_preparing_idle_worker_only_completes_its_exact_missing_path(self):
+        version = {"digest": "image", "revision": "version"}
+        first = {"phase": "verified", "action": "release_worker", "slot": "a", "target": version}
+        path = {"slot": "a", "podUID": "candidate", "process": "process", "reason": "listener_egress_missing"}
+        idle = dict(path, present=True, compatible=True, version=version)
+        row = {"reason": "listener_egress_missing", "next": loop.paths.ACTION, "path": path, "idleSlot": idle}
+        other = {"reason": "worker_ready", "next": "handoff_worker"}
+        state = {"nodes": {"one": row, "two": other}, "attempts": {"one": first}}
+        self.assertTrue(loop.can_continue(state, "one", 10))
+        self.assertFalse(loop.can_continue(state, "two", 10))
+        for field in ("slot", "podUID", "process", "reason"):
+            with patch.dict(path, {field: "other"}):
+                self.assertFalse(loop.can_continue(state, "one", 10), field)
+        for field, value in (("version", {}), ("present", False), ("compatible", False)):
+            with patch.dict(idle, {field: value}):
+                self.assertFalse(loop.can_continue(state, "one", 10), field)
+        with patch.dict(row, next="handoff_worker"):
+            self.assertFalse(loop.can_continue(state, "one", 10))
+        with patch.dict(other, guard={"remaining": 1}):
+            self.assertFalse(loop.can_continue(state, "one", 10))
+        self.assertFalse(loop.can_continue(state, "one", 300))
+
     def test_second_step_binds_saved_receipt_and_state_before_execution(self):
         key = fleet.node_key(node())
         uid, revision = key["nodeUID"], "d" * 40

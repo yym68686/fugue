@@ -406,6 +406,20 @@ func TestSupersededFleetPlanRequiresAnExclusiveNoWriteReceipt(t *testing.T) {
 	}
 }
 
+func TestWorkerPreparationCannotTurnIntoSelection(t *testing.T) {
+	if !fleetFollowup("release_worker", "grant_listener_egress") {
+		t.Fatal("verified idle Worker cannot prepare listener egress")
+	}
+	for _, action := range []string{"handoff_worker", "release_worker", "select_front", "retire_front"} {
+		if fleetFollowup("release_worker", action) {
+			t.Fatalf("idle preparation claimed %s", action)
+		}
+	}
+	if fleetFollowup("grant_listener_egress", "grant_listener_egress") {
+		t.Fatal("accepted replay of a grant")
+	}
+}
+
 func TestFleetContinuationRequiresAnExactFirstReceipt(t *testing.T) {
 	dir := t.TempDir()
 	next := filepath.Join(dir, "continuation")
