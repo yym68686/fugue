@@ -65,6 +65,8 @@ def name(value):
 
 def validate(config, receipt):
     expected = {"apiVersion", "kind", "generation", "expectedPreviousGeneration", "expectedPreviousDigest", "controllerNamespace", "controllerAccount", "runtimeConfigMap", "tenantNamespaces", "runtime", "artifactReceiptDigest", "artifactSourceCommit", "artifactRunID"}
+    if config.get("artifactScope") == "general-image":
+        expected.add("artifactScope")
     if set(config) != expected or config["apiVersion"] != "ssh.fugue.dev/v1" or config["kind"] != "ManagedSSHRuntimeIntent":
         raise ValueError("invalid managed SSH runtime declaration")
     previous, generation = config["expectedPreviousGeneration"], config["generation"]
@@ -156,7 +158,7 @@ def validate(config, receipt):
             raise ValueError("node transport requires a private numeric address")
         secrets.add(enrollment["tls_secret"])
     expected_release = {"image":receipt.get("image"), "helper_digest":receipt.get("helper_digest"), "architecture":receipt.get("architecture")}
-    verified_release = options["releases"] if local_releases is None else local_releases
+    verified_release = options["releases"] if local_releases is None or config.get("artifactScope") == "general-image" else local_releases
     if verified_release != {receipt.get("architecture"):expected_release} or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", expected_release["image"]) or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_release["helper_digest"]):
         raise ValueError("runtime release differs from verified immutable artifact")
     if not isinstance(options["api_servers"], list) or not 1 <= len(options["api_servers"]) <= 16:
@@ -353,12 +355,29 @@ def objects(config):
     return resources
 
 
+def check_general_image(config, previous, runtime_json):
+    """Only the general image and its helper may change under this receipt.
+
+    Local executors select a separate release by exact workload identity.
+    Their bindings, slots and authorization cannot be created or changed here.
+    """
+    old = previous["runtime"]
+    runtime = config["runtime"]
+    if runtime_json != canonical(old):
+        raise ValueError("live runtime differs from its declaration")
+    if (config["tenantNamespaces"] != previous["tenantNamespaces"] or
+            runtime["releases"].keys() != old["releases"].keys() or
+            dict(runtime, releases=old["releases"]) != old):
+        raise ValueError("general image release cannot modify enrollment or policy")
+
+
 def reconcile(config, receipt, kube=kubectl):
     validate(config, receipt)
     configuration_digest = digest(config)
     namespace, configmap = config["controllerNamespace"], config["runtimeConfigMap"]
     raw = kube(["get", "configmap", configmap, "-n", namespace, "--ignore-not-found", "-o", "json"])
     current = strict_json(raw) if raw.strip() else None
+    general_only = config.get("artifactScope") == "general-image"
     if current:
         metadata = current.get("metadata", {})
         annotations = metadata.get("annotations", {})
@@ -372,34 +391,52 @@ def reconcile(config, receipt, kube=kubectl):
                 raise ValueError("configuration update cannot transfer controller ownership")
         if previous_declaration["runtime"]["namespace"] != config["runtime"]["namespace"] or not set(previous_declaration["tenantNamespaces"]).issubset(config["tenantNamespaces"]):
             raise ValueError("namespace removal requires explicit authorization and serving retirement")
-        if "local_node_releases" in config["runtime"] and previous_declaration["runtime"]["releases"] != config["runtime"]["releases"]:
+        if general_only:
+            check_general_image(config, previous_declaration, current["data"].get("runtime.json"))
+        elif "local_node_releases" in config["runtime"] and previous_declaration["runtime"]["releases"] != config["runtime"]["releases"]:
             raise ValueError("local node artifact publication cannot change the general runtime image")
         if annotations.get(GENERATION) == str(config["generation"]):
             if annotations.get(DIGEST) != configuration_digest or current.get("data", {}).get("runtime.json") != canonical(config["runtime"]):
                 raise ValueError("same-generation runtime substitution")
         elif annotations.get(GENERATION) != str(config["expectedPreviousGeneration"]) or annotations.get(DIGEST) != config["expectedPreviousDigest"]:
             raise ValueError("runtime configuration predecessor changed")
-    elif config["expectedPreviousGeneration"] != 0 or "local_node_releases" in config["runtime"]:
+    elif general_only or config["expectedPreviousGeneration"] != 0 or "local_node_releases" in config["runtime"]:
         raise ValueError("existing runtime configuration missing; explicit restoration required")
     # The controller can automatically select a verified successor. Reject bad
     # live enrollment inputs before touching RBAC or publishing any intent.
-    verify_node_enrollments(config["runtime"], kube)
+    consumers = config["runtime"]
+    if general_only:
+        # External node executors share the general release. Local ones
+        # remain pinned and must never fall back to the general executor.
+        consumers = dict(consumers, node_executors=[
+            e for e in consumers.get("node_executors", []) if e["address"] != LOCAL_NODE])
+    verify_node_enrollments(consumers, kube)
     for tenant in config["tenantNamespaces"]:
         metadata = strict_json(kube(["get", "namespace", tenant, "-o", "json"])).get("metadata", {})
         if metadata.get("name") != tenant or metadata.get("deletionTimestamp"):
             raise ValueError("tenant execution namespace missing or terminating")
-    planned = objects(config)
-    for desired in planned:
+    planned = []
+    for desired in objects(config):
         metadata = desired["metadata"]
         args = ["get", desired["kind"], metadata["name"], "--ignore-not-found", "-o", "json"]
         if metadata.get("namespace"):
             args.extend(["-n", metadata["namespace"]])
         existing = kube(args)
+        if general_only:
+            # Never repair, create or re-apply a grant during an image change.
+            actual = strict_json(existing) if existing.strip() else {}
+            observed = actual.get("metadata", {})
+            if (observed.get("deletionTimestamp") or
+                    any(observed.get("labels", {}).get(k) != v for k, v in metadata["labels"].items()) or
+                    any(actual.get(k) != v for k, v in desired.items() if k != "metadata")):
+                raise ValueError("existing SSH ownership, grants or network policy drifted")
+            continue
         if existing.strip():
             previous = strict_json(existing).get("metadata", {})
             if previous.get("labels", {}).get("app.kubernetes.io/managed-by") != MANAGER or previous.get("deletionTimestamp"):
                 raise ValueError("runtime resource ownership differs from reviewed declaration")
             desired["metadata"]["resourceVersion"] = previous["resourceVersion"]
+        planned.append(desired)
     for desired in planned:
         try:
             kube(["apply", "--server-side", "--field-manager="+MANAGER, "-f", "-"], desired)

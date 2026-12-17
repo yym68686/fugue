@@ -205,6 +205,80 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             runtime.reconcile(config, receipt, kube)
         self.assertEqual(writes, [])
 
+    def general_upgrade(self, local=True):
+        config, receipt, state, writes, kube = self.node_fixture(previous=True)
+        if local:
+            enrollment = config["runtime"]["node_executors"][0]
+            enrollment["address"] = runtime.LOCAL_NODE
+            del enrollment["tls_secret"]
+            config["runtime"]["local_node_releases"] = copy.deepcopy(config["runtime"]["releases"])
+        receipt["checks"].extend(["direct-runtime-api-outage-60s", "local-node-socket-api-outage-60s"])
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        before = runtime.reconcile(config, receipt, kube)
+        config.update(generation=3, expectedPreviousGeneration=2, expectedPreviousDigest=before["digest"],
+                      artifactScope="general-image")
+        receipt["image"] = "registry.example/ssh@sha256:" + "e"*64
+        receipt["helper_digest"] = "sha256:" + "f"*64
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        config["runtime"]["releases"]["amd64"].update(image=receipt["image"], helper_digest=receipt["helper_digest"])
+        writes.clear()
+        return config, receipt, state, writes, kube
+
+    def test_general_release_never_reenrolls_local_targets_or_rewrites_grants(self):
+        config, receipt, state, writes, kube = self.general_upgrade()
+        del state["pod", "test-tenant", "sandbox"]
+        original = copy.deepcopy(state)
+        result = runtime.reconcile(config, receipt, kube)
+        self.assertEqual(result["image"], receipt["image"])
+        self.assertEqual(len(writes), 1)
+        changed = [k for k in state if original[k] != state[k]]
+        self.assertEqual(changed, [("configmap", "test-system", "test-runtime")])
+        self.assertEqual(runtime.reconcile(config, receipt, kube), result)
+
+    def test_general_release_needs_existing_config_and_all_scoped_permissions(self):
+        for missing in (("configmap", "test-system", "test-runtime"),
+                        ("rolebinding", "test-tenant", "managed-ssh-controller")):
+            config, receipt, state, writes, kube = self.general_upgrade()
+            del state[missing]
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                runtime.reconcile(config, receipt, kube)
+            self.assertEqual(writes, [])
+
+    def test_general_release_refuses_policy_enrollment_and_local_artifact_changes(self):
+        config, receipt, state, writes, kube = self.general_upgrade()
+        for field in ("tenantNamespaces", "node_executors", "local_node_releases", "rollback_retention_seconds",
+                      "artifactScope", "expectedPreviousDigest", "releases"):
+            desired = copy.deepcopy(config)
+            if field == "tenantNamespaces":
+                desired[field].append("other")
+            elif field == "node_executors":
+                desired["runtime"][field][0]["target"]["pod_uid"] = "other"
+            elif field == "local_node_releases":
+                desired["runtime"][field] = desired["runtime"]["releases"]
+            elif field == "rollback_retention_seconds":
+                desired["runtime"][field] += 1
+            elif field == "releases":
+                desired["runtime"][field] = desired["runtime"]["local_node_releases"]
+            else:
+                desired[field] = "sha256:" + "0"*64
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                runtime.reconcile(desired, receipt, kube)
+            self.assertEqual(writes, [])
+        state["role", "test-tenant", "managed-ssh-controller"]["rules"] = []
+        with self.assertRaisesRegex(ValueError, "drifted"):
+            runtime.reconcile(config, receipt, kube)
+        self.assertEqual(writes, [])
+
+    def test_general_runtime_preflights_external_targets_and_live_config(self):
+        config, receipt, state, writes, kube = self.general_upgrade(local=False)
+        del state["pod", "test-tenant", "sandbox"]
+        with self.assertRaisesRegex(ValueError, "missing"):
+            runtime.reconcile(config, receipt, kube)
+        state["configmap", "test-system", "test-runtime"]["data"]["runtime.json"] = "{}"
+        with self.assertRaisesRegex(ValueError, "live runtime differs"):
+            runtime.reconcile(config, receipt, kube)
+        self.assertEqual(writes, [])
+
     def test_different_secrets_cannot_share_the_same_gateway_leaf(self):
         config, receipt, state, writes, kube = self.node_fixture(previous=True)
         receipt["checks"].append("direct-runtime-api-outage-60s")
