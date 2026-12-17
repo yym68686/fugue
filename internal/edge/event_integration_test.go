@@ -104,11 +104,6 @@ func TestEventPlaneLoopback(t *testing.T) {
 	defer cancel()
 	ended := make(chan error, 1)
 	go func() { ended <- p.run(ctx, dir, func() error { return nil }) }()
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "tcp4", listener.String())
-		}}}
-	defer client.CloseIdleConnections()
 	for {
 		conn, e := net.DialTimeout("tcp", listener.String(), time.Second)
 		if e == nil {
@@ -123,7 +118,15 @@ func TestEventPlaneLoopback(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	send := func(extra string) *http.Response {
+	transport := &http.Transport{
+		TLSClientConfig:   &tls.Config{RootCAs: roots},
+		ForceAttemptHTTP2: true,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "tcp4", listener.String())
+		},
+	}
+	send := func(client *http.Client, extra string) *http.Response {
+		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, "POST", "https://app.example.test/v1/tasks", bytes.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
@@ -140,12 +143,18 @@ func TestEventPlaneLoopback(t *testing.T) {
 		}
 		return resp
 	}
-	bad := send("X-Fugue-Edge-Route-Host")
+	// Rejecting an unfinished upload can close its HTTP/2 connection.
+	// Keep that pool separate so the valid POST never needs a replay.
+	rejected := &http.Client{Transport: transport.Clone()}
+	bad := send(rejected, "X-Fugue-Edge-Route-Host")
 	bad.Body.Close()
-	if bad.StatusCode < 400 || calls.Load() != 0 {
-		t.Fatal("accepted an untrusted routing header")
+	rejected.CloseIdleConnections()
+	if bad.StatusCode != http.StatusServiceUnavailable || bad.ProtoMajor != 2 || calls.Load() != 0 {
+		t.Fatalf("untrusted routing header got %s over %s, origin calls %d", bad.Status, bad.Proto, calls.Load())
 	}
-	resp := send("")
+	client := &http.Client{Transport: transport}
+	defer client.CloseIdleConnections()
+	resp := send(client, "")
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || resp.Header.Get("Alt-Svc") != "" {
 		t.Fatalf("unexpected response %d %s or unverified announcement", resp.StatusCode, resp.Proto)
