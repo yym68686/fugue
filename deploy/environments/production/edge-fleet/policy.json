@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 8,
+  "generation": 9,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -24,6 +24,10 @@
       {
         "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
         "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
+      },
+      {
+        "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
+        "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
       }
     ],
     "http3": [
@@ -38,20 +42,18 @@
       {
         "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
         "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe"
+      },
+      {
+        "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
+        "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
       }
     ],
-    "worker": [
-      {
-        "revision": "b4391aeb72319015f23761de561dfe4dcfcc22b0",
-        "digest": "sha256:b61470c15002a894d21102180459ff0d6e573fc2ed329a7142acc0046a5e9cfe",
-        "group": "edge-group-country-de"
-      }
-    ]
+    "worker": []
   },
   "target": {
     "repository": "ghcr.io/yym68686/fugue-edge",
-    "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
-    "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
+    "revision": "77811048b46bfec5dc8279c3db7b5f13e14f69ff",
+    "digest": "sha256:d8a9f416f925f32015e2ee45613f59f2e247c9c15731eb2b498a0ae27293acf9"
   },
   "rollout": {
     "frontDrainSeconds": 600,
@@ -68,8 +70,8 @@
     "guardian": {
       "deployment": "fugue-release-guardian",
       "proberDeployment": "fugue-release-canary-prober",
-      "source": "2d37e4f00fa1e1463761c838813f289c9de97956",
-      "imageDigest": "sha256:c6679b6dabc3863f834ac0087692b02d1e36b65463f0c88ee899f04df9683545"
+      "source": "cee6db83c0ccbc46665593e2db26206e0dd1790b",
+      "imageDigest": "sha256:ea86d57046aa12d93feff2e4066284a60f6e7f172d212e0af733968278ef243d"
     }
   }
 }
