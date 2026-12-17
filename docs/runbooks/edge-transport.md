@@ -15,6 +15,22 @@ must refuse new traffic but stay alive to finish existing streams.
 Refresh the unselected Front through its guarded release after confirming
 both ingress selectors, the two Worker identities and zero sessions.
 
+### Recovering a Worker preparation that expired before selection
+
+A Guardian submission belongs to one group and main commit. An occupied
+submission defers a new handoff for that group until a new commit. A
+timeout, a lost writer response or a missing receipt never permits replay.
+
+For `expired_without_cutover`, read the archived Guardian result and compare
+the still-serving activation, process identities and idle installation with
+the original plan. Resolve the cause and verify the changed publication.
+List the exact archived journal digest in `rollout.resumeExpired` in a new
+policy generation. An unrelated push cannot authorize recovery. The next
+eligible turn creates a fresh declaration, rechecks the original outcome
+before dispatch and uses the usual independent canary and drain. Expiry
+does not count as a successful handoff. Remove spent digests when advancing
+the policy. A second expiry has a distinct journal and stops again.
+
 ### Retiring the previous TCP Front
 
 The serving Front's Worker grant cannot account for connections still

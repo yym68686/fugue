@@ -1,5 +1,6 @@
 """Compile a node-local installation or a Guardian handoff from verified component history."""
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -390,15 +391,23 @@ def handoff_config(policy, v, info, tool, *, pinned=None):
     return handoff.validate(cfg)
 
 
+def submission_reserved(namespace, group, commit):
+    # Guardian binds one independent journal per group and source commit.
+    # Presence can only defer a new write. It cannot prove any outcome.
+    key = hashlib.sha256((group + "\n" + commit).encode()).hexdigest()[:32]
+    return bool(release.read_config(namespace, "fugue-node-worker-submit-" + key))
+
+
 def outcome(v, attempt):
     """Recover an uncertain claim by reading its exact Guardian operation only."""
     cfg = attempt["config"]
+    require(transport.digest(cfg) == attempt["input"], "Worker declaration digest changed")
     cluster = handoff.ActiveCluster(cfg)
     guardian = cluster.deployment_actor(cfg["guardian"], "release-guardian")
     raw = cluster.exec_guardian(guardian, "node-worker-status", b"", cfg["group"], attempt["commit"], attempt["input"])
     status = json.loads(raw)
     if status["phase"] not in ("claimed", "archived"):
-        return False
+        return None
     journal, plan, result = status["journal"], status["plan"], status.get("result") or {}
     digest = status["journal_digest"]
     require(handoff.matches(handoff.DIGEST, digest) and plan["journal_digest"] == digest == journal["digest"]
@@ -416,8 +425,16 @@ def outcome(v, attempt):
             and journal["predecessor_process"] == attempt["before"]["workerProcess"]
             and journal["candidate_worker_uid"] == attempt["candidate"]["podUID"]
             and journal["candidate_process"] == attempt["candidate"]["process"], "unrelated Guardian handoff")
+    if status["phase"] == "archived" and result.get("outcome") == "expired_without_cutover":
+        require(result["journal_digest"] == digest and result["activation"] == v["active"] == journal["expected"]
+                and journal["predecessor_worker_uid"] == handoff.obj_uid(v["worker"])
+                and journal["predecessor_process"] == handoff.worker_process(v["worker"])
+                and not status.get("front_drain") and not result.get("witness") and not result.get("drain_start"),
+                "expired handoff does not prove the original Worker is still serving")
+        attempt.update(journal=digest)
+        return "expired_without_cutover"
     if result.get("outcome") != "verified":
-        return False
+        return None
     require(result["journal_digest"] == digest and result["activation"] == v["active"]
             and v["active"]["generation"] == cfg["expected"]["generation"] + 1
             and journal["candidate_worker_uid"] == handoff.obj_uid(v["worker"])
@@ -429,6 +446,6 @@ def outcome(v, attempt):
                 and drain["generation"] == v["active"]["generation"], "drain belongs to another activation")
         idle.require_drain_count(result, drain, natural=cfg.get("drainMode") == "natural")
     elif status["phase"] == "archived":
-        return False
+        return None
     attempt.update(journal=digest, drain="complete" if drain else "retained")
-    return True
+    return "verified"

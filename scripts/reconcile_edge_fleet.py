@@ -362,7 +362,18 @@ def resume(policy, v, row, attempt, tool=None):
     action = attempt.get("action", "release_listener")
     if action not in SELECTORS and ("before" not in attempt or unchanged(v, attempt)):
         if action == "handoff_worker":
-            proven = workers.outcome(v, attempt)
+            outcome = workers.outcome(v, attempt)
+            if outcome == "expired_without_cutover":
+                # Expiry resolves the old operation only. A new declaration must
+                # name that exact archive and pass the normal live preflight.
+                digest = attempt["journal"]
+                if digest not in policy.get("rollout", {}).get("resumeExpired", ()) or attempt["commit"] == os.environ["GITHUB_SHA"]:
+                    return {**row, "reason": outcome, "next": "wait_for_policy", "journal": digest}
+                require(before(v) == attempt["before"] and row.get("idleSlot") == attempt["candidate"]
+                        and row["next"] == "handoff_worker" and not row.get("guard"),
+                        "expired Worker handoff changed before recovery")
+                return {**row, "priorJournal": digest, "priorInput": attempt["input"]}
+            proven = outcome == "verified"
         elif action == retirement.ACTION:
             proven = retirement.observed(policy, v, attempt["config"])
         elif action == paths.ACTION:
@@ -445,6 +456,9 @@ def prepare(policy, v, row, args):
         write(work / "handoff.json", config)
         handoff.validate_declaration(work / "handoff.json")
         attempt.update(config=config, input=transport.digest(config), candidate=row["idleSlot"])
+        if "priorJournal" in row:
+            require(attempt["input"] != row["priorInput"], "unchanged expired Worker declaration")
+            attempt["priorJournal"] = row["priorJournal"]
     return attempt
 
 
@@ -569,6 +583,8 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
             svcs, endpoints = inventory.for_node(node)
             row, v = inspect(policy, node, svcs, endpoints, prior, args.probe)
             row = resume(policy, v, row, attempt, args.tool)
+            if row["next"] == "handoff_worker" and workers.submission_reserved(ns, key["group"], os.environ["GITHUB_SHA"]):
+                row = {**row, "reason": "submission_reserved", "next": "wait_for_new_commit"}
             views[uid] = v
         except (ValueError, KeyError, OSError, subprocess.SubprocessError, TypeError) as exc:
             row = {**key, "reason": "observation_failed", "next": "check_evidence", "detail": error_detail(exc)}
@@ -623,6 +639,13 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
         attempt = prepare(policy, v, row, args)
     except Exception as exc:
         detail = error_detail(exc)
+        if "priorJournal" in row:
+            # A failed local preflight has no new receipt. Preserve the
+            # archived predecessor across subsequent policy observations.
+            row.update(reason="observation_failed", next="check_evidence", detail=detail, changedAt=utc())
+            store(ns, state, cm)
+            report(work, state, "result")
+            raise
         if not previous:
             state["rotation"] = planner.after_turn(state["rotation"], row)
         state["attempts"][uid] = {"action": row["next"], "phase": "prepare_blocked", "fingerprint": fingerprint(row),
@@ -695,6 +718,13 @@ def recheck(policy, state, cm, args, delivery):
                 "selector input changed")
         fronts.replacement.validate_evidence(config, evidence)
     else:
+        require(not workers.submission_reserved(policy["namespace"], key["group"], attempt["commit"]),
+                "Guardian submission already reserved for this group and commit")
+        if "priorJournal" in state["nodes"][uid]:
+            saved = state["attempts"][uid]
+            recovered = resume(policy, v, row, saved, args.tool)
+            require(recovered.get("priorJournal") == attempt.get("priorJournal") == state["nodes"][uid]["priorJournal"],
+                    "expired Worker handoff evidence changed")
         config = workers.handoff_config(policy, v, row["idleSlot"], args.tool,
                                         pinned=attempt["config"]["candidate"]["bundleGeneration"])
         require(config == attempt["config"] == handoff.validate_declaration(args.work / "handoff.json")

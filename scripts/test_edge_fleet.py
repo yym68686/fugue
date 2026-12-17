@@ -293,6 +293,61 @@ class FleetPolicy(unittest.TestCase):
             self.assertEqual(attempt["phase"], "verified")
             evidence.assert_called_once()
 
+    def test_archived_expiry_requires_new_intent_and_exact_live_processes(self):
+        v = view()
+        v.update(tcp={"metadata": {"uid": "front"}}, worker={"metadata": {"uid": "previous"}})
+        cfg = {"expected": v["active"], "group": v["group"], "guardian": {},
+               "front": {"uid": "serving"}, "probeIngress": {"uid": "probe"},
+               "candidate": {"component": "component", "releaseDigest": "release", "slot": "a",
+                             "source": version()["revision"], "imageDigest": version()["digest"], "bundleGeneration": "bundle"},
+               "evidenceProtocol": "independent_canary_v1"}
+        pins = {"workerUID": "previous", "workerProcess": "previous-process"}
+        candidate = {"podUID": "candidate", "process": "next-process"}
+        attempt = {"action": "handoff_worker", "phase": "blocked", "config": cfg, "commit": version()["revision"],
+                   "input": loop.transport.digest(cfg), "candidate": candidate, "before": pins}
+        row = {"next": "handoff_worker", "idleSlot": candidate}
+        digest = version("c")["digest"]
+        plan = {"source_commit": attempt["commit"], "declaration_digest": attempt["input"], "journal_digest": digest,
+                "probe_protocol": cfg["evidenceProtocol"], "scope": "node_local_keep_predecessor"}
+        journal = {"digest": digest, "node_uid": v["nodeUID"], "fixed_rotation": True,
+                   "recipient": {"node": v["node"], "group": v["group"], "pod_uid": "front"},
+                   "service_uid": "serving", "probe_service_uid": "probe", "expected": v["active"],
+                   "candidate_component": "component", "release_digest": "release",
+                   "candidate": worker.handoff.candidate_wire(cfg["candidate"]),
+                   "predecessor_worker_uid": "previous", "predecessor_process": "previous-process",
+                   "candidate_worker_uid": "candidate", "candidate_process": "next-process"}
+        result = {"outcome": "expired_without_cutover", "journal_digest": digest, "activation": v["active"]}
+        status = {"phase": "archived", "result": result, "journal": journal, "journal_digest": digest, "plan": plan}
+        recovery = {**policy(), "rollout": {"resumeExpired": [digest]}}
+        with (patch.object(worker.handoff, "ActiveCluster") as cluster,
+              patch.object(worker.handoff, "worker_process", return_value="previous-process") as process,
+              patch.object(loop, "before", return_value=pins), patch.dict(os.environ, GITHUB_SHA=attempt["commit"])):
+            cluster.return_value.exec_guardian.side_effect = lambda *args: json.dumps(status)
+            self.assertEqual(loop.resume(recovery, v, row, attempt)["next"], "wait_for_policy")
+            os.environ["GITHUB_SHA"] = version("d")["revision"]
+            self.assertEqual(loop.resume(policy(), v, row, attempt)["next"], "wait_for_policy")
+            self.assertEqual(loop.resume(recovery, v, row, attempt)["priorJournal"], digest)
+            with patch.dict(status, phase="claimed"):
+                self.assertEqual(loop.resume(recovery, v, row, attempt)["next"], "reconcile_release_record")
+            with patch.dict(result, activation={"generation": 4}), self.assertRaisesRegex(ValueError, "expired handoff"):
+                loop.resume(recovery, v, row, attempt)
+            with patch.dict(status, front_drain={"generation": 4}), self.assertRaisesRegex(ValueError, "expired handoff"):
+                loop.resume(recovery, v, row, attempt)
+            with patch.dict(row, idleSlot={**candidate, "process": "other"}), self.assertRaisesRegex(ValueError, "changed"):
+                loop.resume(recovery, v, row, attempt)
+            process.return_value = "restarted"
+            with self.assertRaisesRegex(ValueError, "expired handoff"):
+                loop.resume(recovery, v, row, attempt)
+            self.assertEqual(attempt["phase"], "blocked")
+
+    def test_guardian_submission_key_is_scoped_to_group_and_commit(self):
+        with patch.object(release, "read_config", side_effect=[{"immutable": True}, None, None]) as read:
+            self.assertTrue(worker.submission_reserved("ns", "region", version()["revision"]))
+            self.assertFalse(worker.submission_reserved("ns", "elsewhere", version()["revision"]))
+            self.assertFalse(worker.submission_reserved("ns", "region", version("b")["revision"]))
+        self.assertEqual(read.call_args_list[0].args[1], "fugue-node-worker-submit-ce46ea6ad965e5b6ab5e2b793907afe4")
+        self.assertEqual(len({c.args[1] for c in read.call_args_list}), 3)
+
     def test_stale_or_inconsistent_public_read_cannot_confirm_dispatch(self):
         h2 = {"proof": "one", "body": "hash", "altSvc": fleet.ANNOUNCEMENT}
         h3 = {**h2, "altSvc": ""}
@@ -380,6 +435,11 @@ class FrontRetirement(unittest.TestCase):
         for bad in (0, 1, 599, -1, True, "600", 600.0):
             with self.subTest(seconds=bad), self.assertRaisesRegex(ValueError, "ten-minute"):
                 fleet.validate({**p, "rollout": {**p["rollout"], "frontDrainSeconds": bad}})
+        p["rollout"]["resumeExpired"] = [version()["digest"]]
+        fleet.validate(p)
+        for bad in ([], ["partial"], [version()["digest"]] * 2, [None]):
+            with self.subTest(journals=bad), self.assertRaisesRegex(ValueError, "unique expired"):
+                fleet.validate({**p, "rollout": {**p["rollout"], "resumeExpired": bad}})
         del p["rollout"]["frontDrainSeconds"]
         fleet.validate(p)
 
@@ -951,7 +1011,7 @@ class OfflineUpgrade(unittest.TestCase):
                         self.assertEqual(attempt["phase"], phase)
                         dispatch.assert_not_called()
                     with (patch.object(loop, "unchanged", return_value=True),
-                          patch.object(worker, "outcome", return_value=True),
+                          patch.object(worker, "outcome", return_value="verified"),
                           patch.object(loop.retirement, "observed", return_value=True),
                           patch.object(loop.paths, "observed", return_value=True),
                           patch.object(loop, "release_observed", return_value=True)):

@@ -34,7 +34,13 @@ def validate(policy):
             and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
     if "rollout" in policy:
         rollout = policy["rollout"]
-        handoff.fields(rollout, "routes guardian" + (" frontDrainSeconds" if "frontDrainSeconds" in rollout else ""))
+        optional = ("frontDrainSeconds", "resumeExpired")
+        handoff.fields(rollout, "routes guardian" + "".join(" " + k for k in optional if k in rollout))
+        if "resumeExpired" in rollout:
+            journals = rollout["resumeExpired"]
+            require(isinstance(journals, list) and 0 < len(journals) <= 256
+                    and all(handoff.matches(handoff.DIGEST, d) for d in journals)
+                    and len(set(journals)) == len(journals), "unique expired Worker journal digests required")
         if "frontDrainSeconds" in rollout:
             require(type(rollout["frontDrainSeconds"]) is int
                     and rollout["frontDrainSeconds"] == CONTRACT["frontDrainSeconds"],
