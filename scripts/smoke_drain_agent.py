@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a pinned drain observer image against real host TCP connections."""
 
+import datetime
 import json
 import os
 import re
@@ -8,9 +9,11 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 def run(image, source):
@@ -23,7 +26,10 @@ def run(image, source):
     if metadata["Config"]["Labels"]["org.opencontainers.image.revision"] != source:
         raise ValueError("image source differs from release commit")
     name = "fugue-drain-smoke-" + str(os.getpid())
-    with socket.socket() as listener, socket.socket() as reserved:
+    with tempfile.TemporaryDirectory() as directory, socket.socket() as listener, socket.socket() as reserved:
+        projection = Path(directory)
+        (projection / "uid").write_text("probe-uid")
+        (projection / "deadline").write_text("")
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         app_port = listener.getsockname()[1]
@@ -32,6 +38,7 @@ def run(image, source):
         reserved.close()
         try:
             subprocess.run(["docker", "run", "--detach", "--rm", "--network", "host", "--name", name,
+                            "--mount", f"type=bind,source={directory},target=/var/run/fugue-drain-budget,readonly",
                             "-e", f"FUGUE_DRAIN_AGENT_BIND_ADDR=127.0.0.1:{agent_port}",
                             "-e", f"FUGUE_DRAIN_APP_PORTS={app_port}", "-e", "POD_NAME=probe-agent",
                             "-e", "POD_NAMESPACE=probe-namespace", image], check=True, stdout=sys.stderr)
@@ -76,7 +83,22 @@ def run(image, source):
             with urllib.request.urlopen(base + "/metrics", timeout=2) as response:
                 metrics = response.read().decode()
             assert "fugue_app_drain_prestop_requests_total 0" in metrics
-            return {"image": image, "source_commit": source, "idle_before": first,
+            # Model the last seconds of a canonical handoff with a live TCP
+            # connection. The hook must report the timeout before deletion.
+            with socket.create_connection(listener.getsockname(), timeout=2) as connection:
+                accepted, _ = listener.accept()
+                with accepted:
+                    assert observe()["active_connections"] >= 1
+                    end = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=13)
+                    (projection / "deadline").write_text("probe-uid/" + end.isoformat())
+                    with urllib.request.urlopen(base + "/drain/prestop", timeout=9) as response:
+                        hook = json.load(response)
+                    assert hook["reason"] == "timeout" and hook["active_connections"] > 0
+                    assert 0 < hook["waited_ms"] < 9000 and not hook["observer_errors"]
+                    assert datetime.datetime.now(datetime.timezone.utc) < end - datetime.timedelta(seconds=4)
+                    connection.sendall(b"still-open")
+                    assert accepted.recv(64) == b"still-open"
+            return {"image": image, "bounded_hook": hook, "source_commit": source, "idle_before": first,
                     "busy": busy, "idle_after": idle, "prestop_unchanged": True}
         finally:
             subprocess.run(["docker", "rm", "--force", name], stdout=sys.stderr, stderr=sys.stderr, check=False)

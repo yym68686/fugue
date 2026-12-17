@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"fugue/internal/drainbudget"
 	"fugue/internal/drainprotocol"
 )
 
@@ -63,6 +64,7 @@ type config struct {
 	PodName      string
 	Namespace    string
 
+	BudgetDirectory         string
 	TerminationLogPath      string
 	KubernetesEventEnabled  bool
 	KubernetesEventTimeout  time.Duration
@@ -256,6 +258,7 @@ func configFromEnv() (config, error) {
 		PodName:      strings.TrimSpace(os.Getenv("POD_NAME")),
 		Namespace:    strings.TrimSpace(os.Getenv("POD_NAMESPACE")),
 
+		BudgetDirectory:         drainbudget.MountPath,
 		TerminationLogPath:      getenv("FUGUE_DRAIN_TERMINATION_LOG_PATH", defaultTerminationLogPath),
 		KubernetesEventEnabled:  getenvBool("FUGUE_DRAIN_EVENT_ENABLED", getenvBool("FUGUE_DRAIN_KUBERNETES_EVENT_ENABLED", true)),
 		KubernetesEventTimeout:  getenvDurationMillis("FUGUE_DRAIN_EVENT_TIMEOUT_MS", defaultKubernetesEventTimeout),
@@ -369,6 +372,7 @@ func (s *server) handlePreStop(w http.ResponseWriter, r *http.Request) {
 func (s *server) drain(ctx context.Context) drainResult {
 	start := s.now()
 	deadline := start.Add(s.cfg.Timeout)
+	checkBudget := s.cfg.BudgetDirectory != ""
 	var idleSince time.Time
 	maxActive := 0
 	observerErrors := 0
@@ -384,6 +388,21 @@ func (s *server) drain(ctx context.Context) drainResult {
 
 	for {
 		now := s.now()
+		// The projection may arrive after preStop began. Once accepted, a
+		// budget cannot be extended, even if the annotation changes.
+		if checkBudget {
+			end, err := s.canonicalDrainDeadline(start)
+			if err != nil {
+				s.logger.Printf("fugue_drain_budget_error error=%q", err)
+				checkBudget = false
+			} else if !end.IsZero() {
+				checkBudget = false
+				if end.Before(deadline) {
+					deadline = end
+					s.logger.Printf("fugue_drain_budget hook_deadline=%s", deadline.UTC().Format(time.RFC3339Nano))
+				}
+			}
+		}
 		observed, err := s.observe()
 		if err != nil {
 			// Unknown is not zero. An observation gap breaks the quiet period.
