@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 import tempfile
+import zipfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -339,6 +341,92 @@ class FleetPolicy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expired handoff"):
                 loop.resume(recovery, v, row, attempt)
             self.assertEqual(attempt["phase"], "blocked")
+
+    def test_fleet_preflight_failure_preserves_prior_operation_and_stops_identical_plan(self):
+        key = dict(nodeUID="uid", node="edge", group="region")
+        row = dict(key, next="handoff_worker", reason="worker_ready")
+        prior = {"phase": "blocked", "input": "prior"}
+        attempt = dict(action="handoff_worker", fingerprint=loop.fingerprint(row), config={})
+        # A new inventory returns fresh facts, never the mutated decision row.
+        state = {"nodes": {"uid": dict(row)}, "attempts": {"uid": prior}, "rotation": []}
+        with (tempfile.TemporaryDirectory() as folder, patch.object(loop, "recheck", return_value=attempt),
+              patch.object(loop.handoff, "run_independent", side_effect=ValueError("unstable qualification")),
+              patch.object(loop, "store") as persist, patch.object(loop, "report")):
+            args = SimpleNamespace(phase="execute", work=Path(folder))
+            loop.write(args.work / "dispatch.json", {"key": key})
+            with self.assertRaisesRegex(ValueError, "unstable qualification"):
+                loop.apply(policy(), state, None, args)
+            persist.assert_called_once()
+            failed = state["attempts"]["uid"]
+            self.assertEqual(failed["phase"], "prepare_blocked")
+            self.assertEqual(failed["predecessor"], prior)
+            self.assertEqual(loop.resume(policy(), view(), row, failed)["next"], "wait_for_changed_inputs")
+            self.assertEqual(state["rotation"], [])
+
+    def test_uncertain_fleet_cas_never_dispatches_or_writes_a_second_status(self):
+        key = dict(nodeUID="uid", node="edge", group="region")
+        row = dict(key, next="handoff_worker", reason="worker_ready")
+        attempt = dict(action="handoff_worker", before=dict(frontUID="front"), config={})
+        state = {"nodes": {"uid": row}, "attempts": {}, "rotation": []}
+        journal = dict(node_uid="uid", recipient=dict(node="edge", group="region", pod_uid="front"),
+                       digest=version()["digest"])
+        def submit(config, path, before_claim):
+            before_claim(journal)
+            self.fail("claim dispatched despite lost CAS response")
+        with (tempfile.TemporaryDirectory() as folder, patch.object(loop, "recheck", return_value=attempt),
+              patch.object(loop.handoff, "run_independent", side_effect=submit),
+              patch.object(worker, "require_handoff_identity"),
+              patch.object(loop, "store", side_effect=TimeoutError("lost CAS")) as persist):
+            args = SimpleNamespace(phase="execute", work=Path(folder))
+            loop.write(args.work / "dispatch.json", {"key": key})
+            with self.assertRaises(TimeoutError):
+                loop.apply(policy(), state, None, args)
+            persist.assert_called_once()
+            self.assertEqual(state["attempts"]["uid"]["submittedJournal"], journal["digest"])
+
+    def test_unsubmitted_recovery_requires_exact_failed_artifact_and_live_absence(self):
+        key = dict(nodeUID="uid", node="edge", group="region")
+        cfg = dict(key, namespace="system", guardian={}, candidate={"bundleGeneration": "bundle.p4.r2"})
+        delivery = dict(action="handoff_worker", run="12", runAttempt="2", config=cfg,
+                        input=loop.transport.digest(cfg), commit=version()["revision"])
+        old = dict(delivery, phase="blocked", at="then", detail="opaque")
+        evidence = dict(schema="fugue.node-worker-handoff-evidence/v2", source_commit=old["commit"],
+                        declaration_digest=old["input"], evidence_protocol="independent_canary_v1",
+                        guardian=worker.handoff.NO_SUBMISSION, observation="querying_submission", observation_error="opaque")
+        def archive():
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as z:
+                for name, obj in (("dispatch", dict(key=key, stateUID="state", attempt=delivery)),
+                                  ("result", dict(generation=2, attempts={"uid": old})),
+                                  ("guardian", evidence), ("handoff", cfg)):
+                    z.writestr(name + ".json", json.dumps(obj))
+            return out.getvalue()
+        ref = dict(declaration=old["input"], artifactID=42)
+        resolve = dict(recovery=ref, state_uid="state", generation=3)
+        with (patch.dict(os.environ, GITHUB_SHA=version("c")["revision"]),
+              patch.object(worker.handoff, "ActiveCluster") as cluster,
+              patch.object(worker, "submission_reserved", return_value=False) as reserved,
+              patch.object(worker, "read_failed_handoff", side_effect=lambda *_: archive()) as download):
+            read = cluster.return_value.exec_guardian
+            read.return_value = json.dumps(worker.handoff.NO_SUBMISSION)
+            self.assertIsNone(worker.outcome({}, old))
+            with patch.dict(os.environ, GITHUB_SHA=old["commit"]):
+                self.assertIsNone(worker.outcome({}, old, **resolve))
+            download.assert_not_called()
+            self.assertEqual(worker.outcome({}, old, **resolve), "unsubmitted")
+            for change in (dict(qualification={}), dict(submitted_journal_digest=version()["digest"]),
+                           dict(guardian={"phase": "reserved"}), dict(source_commit="foreign")):
+                with self.subTest(change=change), patch.dict(evidence, change), self.assertRaises(ValueError):
+                    worker.outcome({}, old, **resolve)
+            for change in (dict(generation=2), dict(state_uid="changed")):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    worker.outcome({}, old, **{**resolve, **change})
+            read.return_value = json.dumps({"phase": "reserved"})
+            self.assertIsNone(worker.outcome({}, old, **resolve))
+            read.return_value = json.dumps(worker.handoff.NO_SUBMISSION)
+            reserved.return_value = True
+            with self.assertRaisesRegex(ValueError, "reservation"):
+                worker.outcome({}, old, **resolve)
 
     def test_guardian_submission_key_is_scoped_to_group_and_commit(self):
         with patch.object(release, "read_config", side_effect=[{"immutable": True}, None, None]) as read:

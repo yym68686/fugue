@@ -703,6 +703,76 @@ class NodeWorkerDriverTests(unittest.TestCase):
             metrics.return_value["natural"] = 1
             driver.require_drain_mode(config, {}, env)
 
+    def test_qualification_requires_convergence_after_a_forward_publication(self):
+        cfg = independent_declaration()
+        cluster = driver.ActiveCluster(cfg)
+        prior = dict(version="initial.p5.r2", edge=cfg["node"], group=cfg["group"])
+        after = dict(prior, version="current.p6.r2")
+        refused = driver.GuardianCommandError("opaque prober failure")
+        for latest, pair, allowed in (
+            (after, after, True), (prior, prior, False), (dict(after, version="old.p4.r2"), after, False),
+            (dict(after, version="new.p6.r1"), after, False), (dict(after, edge="another"), after, False),
+            (after, prior, False), (after, dict(after, digest="split"), False),
+        ):
+            with (self.subTest(latest=latest, pair=pair),
+                  patch.object(driver.front, "proof", side_effect=[prior, latest]),
+                  patch.object(driver.front, "stable_proof_pair", return_value={"proof": pair}),
+                  patch.object(cluster, "qualify_ingress", side_effect=[refused, "both sessions"]) as check):
+                if allowed:
+                    self.assertEqual(driver.qualify_current_ingress(cluster, {}, {}), "both sessions")
+                    self.assertEqual(check.call_count, 2)
+                else:
+                    with self.assertRaises(ValueError):
+                        driver.qualify_current_ingress(cluster, {}, {})
+                    self.assertEqual(check.call_count, 1)
+
+    def test_fleet_intent_follows_seal_and_precedes_a_single_uncertain_claim(self):
+        config = independent_declaration()
+        guardian = {"metadata": {"uid": "guardian"}, "spec": {}}
+        unsigned = {"created_at": "2026-12-01T00:00:00Z"}
+        for stop in ("probe", "seal", "fence", "claim", "reserved"):
+            events = []
+            def invoke(pod, command, body, *args):
+                events.append(command)
+                if command == "node-worker-status":
+                    if stop == "reserved":
+                        return json.dumps({"phase": "reserved", "journal_digest": "sha256:" + "a" * 64,
+                                           "journal": {"digest": "sha256:" + "a" * 64,
+                                                       "recipient": {"node": config["node"], "group": config["group"]}}}).encode()
+                    return json.dumps(driver.NO_SUBMISSION).encode()
+                if command == "node-worker-seal":
+                    journal = json.loads(body)
+                    if stop == "seal":
+                        journal["different"] = True
+                    return json.dumps(dict(journal, digest="sha256:" + "b" * 64)).encode()
+                raise TimeoutExpired("claim", 1)
+
+            def fence(journal):
+                events.append("fence")
+                if stop == "fence":
+                    raise ValueError("superseded state")
+
+            with (self.subTest(stop=stop), TemporaryDirectory() as td,
+                  patch.dict(driver.os.environ, GITHUB_SHA="a" * 40), patch.object(driver, "ActiveCluster") as fake,
+                  patch.object(driver, "require_independent_submission"),
+                  patch.object(driver, "qualify_current_ingress", return_value={"samples": 2}) as qualify):
+                path = Path(td) / "guardian.json"
+                cluster = fake.return_value
+                cluster.deployment_actor.return_value = guardian
+                cluster.exact_actors.return_value = ({}, guardian, dict(unsigned))
+                cluster.exec_guardian.side_effect = invoke
+                if stop == "probe":
+                    qualify.side_effect = ValueError("split route")
+                with self.assertRaises((ValueError, TimeoutExpired)):
+                    driver.run_independent(config, path, before_claim=fence)
+                record = json.loads(path.read_text())
+                self.assertEqual(events.count("fence"), int(stop in ("fence", "claim")))
+                self.assertEqual(events.count("node-worker-claim"), int(stop == "claim"))
+                self.assertEqual("submitted_journal_digest" in record, stop == "claim")
+                if stop == "claim":
+                    self.assertEqual(events, ["node-worker-status", "node-worker-seal", "fence",
+                                              "node-worker-claim", "node-worker-status"])
+
     def test_independent_resume_consumes_only_guardian_outcome(self):
         config = dict(independent_declaration(), drainMode="natural")
         driver.validate(config)

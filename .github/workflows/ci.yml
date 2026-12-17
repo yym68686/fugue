@@ -7437,7 +7437,7 @@ jobs:
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     timeout-minutes: 30
     steps:
       - &fleet-workspace
@@ -7463,6 +7463,7 @@ jobs:
       - name: Compare feature versions against the live serving paths and prepare one transition
         id: fleet
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet plan "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
@@ -7482,6 +7483,7 @@ jobs:
         id: applied
         if: steps.fleet.outputs.dispatch == 'true'
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet execute "$FLEET_WORK" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"

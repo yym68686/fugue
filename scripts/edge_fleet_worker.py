@@ -1,10 +1,14 @@
 """Compile a node-local installation or a Guardian handoff from verified component history."""
 import copy
 import hashlib
+import io
 import json
-import re
+import os
 from pathlib import Path
+import re
 import subprocess
+from urllib.request import Request, urlopen
+import zipfile
 
 from scripts import edge_fleet_front as fronts
 from scripts import edge_fleet_release as release
@@ -354,14 +358,7 @@ def publication(v, host, pinned=None):
     require(proof["edge"] == v["node"] and proof["group"] == v["group"], "foreign serving publication")
     version = proof["version"]
     if pinned and pinned != version:
-        def parts(value):
-            match = re.fullmatch(r"([a-zA-Z0-9_.:-]+)\.p([0-9]+)\.r([0-9]+)", value)
-            require(match, "unsupported publication version")
-            return match[1], int(match[2]), int(match[3])
-        before, sequence, recovery = parts(pinned)
-        current, new_sequence, new_recovery = parts(version)
-        require(new_recovery >= recovery and (new_sequence > sequence or (sequence == new_sequence and before == current)),
-                "active publication regressed")
+        require(handoff.publication_advanced(pinned, version), "active publication regressed")
     return pinned or version
 
 
@@ -398,7 +395,76 @@ def submission_reserved(namespace, group, commit):
     return bool(release.read_config(namespace, "fugue-node-worker-submit-" + key))
 
 
-def outcome(v, attempt):
+def read_failed_handoff(ref, attempt):
+    """Read the original failed main attempt. Do not forward credentials to blob storage."""
+    run, number = attempt["run"], attempt["runAttempt"]
+    require(all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in (run, number)), "invalid CI identity")
+    base = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/"
+
+    def get(path):
+        request = Request(base + path)
+        request.add_unredirected_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
+        with urlopen(request, timeout=20) as response:
+            data = response.read((2 << 20) + 1)
+        require(len(data) <= 2 << 20, "oversized Fleet evidence")
+        return data
+
+    job = json.loads(get(f"runs/{run}/attempts/{number}"))
+    require(job["id"] == int(run) and job["run_attempt"] == int(number)
+            and job["path"] == ".github/workflows/ci.yml" and job["event"] in ("push", "schedule")
+            and job["head_branch"] == "main" and job["head_sha"] == attempt["commit"]
+            and job["status"] == "completed" and job["conclusion"] == "failure", "unbound or unsettled CI attempt")
+    path = f"artifacts/{ref['artifactID']}"
+    artifact = json.loads(get(path))
+    require(artifact["id"] == ref["artifactID"] and artifact["name"] == f"edge-fleet-result-{run}-{number}"
+            and artifact["workflow_run"]["id"] == int(run) and artifact["workflow_run"]["head_sha"] == job["head_sha"]
+            and not artifact["expired"] and artifact["digest"] == ref["artifactDigest"], "unbound Fleet evidence")
+    raw = get(path + "/zip")
+    require(release.digest(raw) == ref["artifactDigest"], "Fleet archive digest changed")
+    return raw
+
+
+def require_unsubmitted(raw, attempt, state_uid, generation):
+    """A not-found read alone cannot resolve a lost submission response."""
+    cfg = attempt["config"]
+    uid = cfg["nodeUID"]
+    require(zipfile.is_zipfile(io.BytesIO(raw)), "invalid Fleet archive")
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        def read(name):
+            name += ".json"
+            require(archive.namelist().count(name) == 1 and archive.getinfo(name).file_size <= 1 << 20,
+                    "missing or ambiguous handoff evidence")
+            return json.loads(archive.read(name))
+        delivery, result, evidence = read("dispatch"), read("result"), read("guardian")
+        require(read("handoff") == cfg and delivery["stateUID"] == state_uid
+                and delivery["key"] == {k: cfg[k] for k in ("group", "node", "nodeUID")}
+                and delivery["attempt"] == {k: v for k, v in attempt.items() if k not in ("phase", "detail", "at")}
+                and result["attempts"][uid] == attempt and attempt["phase"] == "blocked"
+                and result["generation"] < generation, "failed delivery does not match the pending Fleet operation")
+    # The immutable v2 file records qualification before sealing and the
+    # submitted digest before claim. Reject unknown milestones and fields.
+    evidence.pop("observation_error", None)
+    require(evidence == {
+        "schema": "fugue.node-worker-handoff-evidence/v2", "source_commit": attempt["commit"],
+        "declaration_digest": attempt["input"], "evidence_protocol": "independent_canary_v1",
+        "guardian": handoff.NO_SUBMISSION, "observation": "querying_submission"},
+        "archive does not prove a stop before qualification and claim")
+
+
+def require_handoff_identity(journal, attempt):
+    cfg = attempt["config"]
+    require(journal["service_uid"] == cfg["front"]["uid"] and journal["probe_service_uid"] == cfg["probeIngress"]["uid"]
+            and journal["expected"] == cfg["expected"] and journal.get("fixed_rotation") is True
+            and journal["candidate_component"] == cfg["candidate"]["component"]
+            and journal["release_digest"] == cfg["candidate"]["releaseDigest"]
+            and journal["candidate"] == handoff.candidate_wire(cfg["candidate"])
+            and journal["predecessor_worker_uid"] == attempt["before"]["workerUID"]
+            and journal["predecessor_process"] == attempt["before"]["workerProcess"]
+            and journal["candidate_worker_uid"] == attempt["candidate"]["podUID"]
+            and journal["candidate_process"] == attempt["candidate"]["process"], "unrelated Guardian handoff")
+
+
+def outcome(v, attempt, *, recovery=None, state_uid=None, generation=None):
     """Recover an uncertain claim by reading its exact Guardian operation only."""
     cfg = attempt["config"]
     require(transport.digest(cfg) == attempt["input"], "Worker declaration digest changed")
@@ -406,6 +472,12 @@ def outcome(v, attempt):
     guardian = cluster.deployment_actor(cfg["guardian"], "release-guardian")
     raw = cluster.exec_guardian(guardian, "node-worker-status", b"", cfg["group"], attempt["commit"], attempt["input"])
     status = json.loads(raw)
+    if (status == handoff.NO_SUBMISSION and recovery and recovery["declaration"] == attempt["input"]
+            and attempt["commit"] != os.environ["GITHUB_SHA"] and state_uid):
+        require(not submission_reserved(cfg["namespace"], cfg["group"], attempt["commit"]),
+                "prior Worker submission has a reservation")
+        require_unsubmitted(read_failed_handoff(recovery, attempt), attempt, state_uid, generation)
+        return "unsubmitted"
     if status["phase"] not in ("claimed", "archived"):
         return None
     journal, plan, result = status["journal"], status["plan"], status.get("result") or {}
@@ -416,15 +488,8 @@ def outcome(v, attempt):
             and not plan.get("retirement") and journal["node_uid"] == v["nodeUID"]
             and journal["recipient"]["node"] == v["node"] and journal["recipient"]["group"] == v["group"]
             and journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"])
-            and journal["service_uid"] == cfg["front"]["uid"] and journal["probe_service_uid"] == cfg["probeIngress"]["uid"]
-            and journal["expected"] == cfg["expected"] and journal.get("fixed_rotation") is True
-            and journal["candidate_component"] == cfg["candidate"]["component"]
-            and journal["release_digest"] == cfg["candidate"]["releaseDigest"]
-            and journal["candidate"] == handoff.candidate_wire(cfg["candidate"])
-            and journal["predecessor_worker_uid"] == attempt["before"]["workerUID"]
-            and journal["predecessor_process"] == attempt["before"]["workerProcess"]
-            and journal["candidate_worker_uid"] == attempt["candidate"]["podUID"]
-            and journal["candidate_process"] == attempt["candidate"]["process"], "unrelated Guardian handoff")
+            and attempt.get("submittedJournal", digest) == digest, "unrelated Guardian operation")
+    require_handoff_identity(journal, attempt)
     if status["phase"] == "archived" and result.get("outcome") == "expired_without_cutover":
         require(result["journal_digest"] == digest and result["activation"] == v["active"] == journal["expected"]
                 and journal["predecessor_worker_uid"] == handoff.obj_uid(v["worker"])

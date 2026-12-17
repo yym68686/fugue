@@ -107,6 +107,26 @@ reachability. User requests need independent evidence. Worker drain completion r
 the matching Guardian receipt. Front retirement has a separate ten-minute pin
 and still requires a fresh fenced eviction check after the deadline.
 
+### Worker qualification and uncertain submissions
+
+The independent prober checks both pinned TLS sessions twice before the
+Fleet writer records a submission. An intervening, monotonic route
+publication can trigger one more complete read-only qualification after
+both ports agree. A stable split, failed proof, changed process or second
+failure stops the turn. An identical failed preparation stays blocked.
+The sealed journal, Fleet state update and Guardian claim are ordered.
+Only the claim can dispatch the handoff. Never repeat it on a lost reply.
+
+For a legacy attempt that recorded intent before qualification, a missing
+Guardian record alone cannot authorize recovery. The next policy generation
+may pin the prior declaration digest, Actions artifact ID and artifact SHA-256
+in rollout.resumeUnsubmitted. The original completed failed main run must
+prove a stop before qualification. Planning and execution both compare the
+published dispatch, result, Guardian evidence, live submission and reservation,
+Fleet UID, activation and processes. A fresh declaration requires a newer
+publication and repeats every normal check. A claim that actually expired
+without cutover follows the separate resumeExpired archive rule.
+
 Read the job summary or inspect the current state on a control-plane reader.
 
 ```sh

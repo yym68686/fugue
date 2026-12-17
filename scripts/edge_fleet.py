@@ -34,8 +34,15 @@ def validate(policy):
             and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
     if "rollout" in policy:
         rollout = policy["rollout"]
-        optional = ("frontDrainSeconds", "resumeExpired")
+        optional = ("frontDrainSeconds", "resumeExpired", "resumeUnsubmitted")
         handoff.fields(rollout, "routes guardian" + "".join(" " + k for k in optional if k in rollout))
+        if "resumeUnsubmitted" in rollout:
+            ref = rollout["resumeUnsubmitted"]
+            handoff.fields(ref, "declaration artifactID artifactDigest")
+            require(handoff.matches(handoff.DIGEST, ref["declaration"])
+                    and handoff.matches(handoff.DIGEST, ref["artifactDigest"])
+                    and type(ref["artifactID"]) is int and 0 < ref["artifactID"] < 2**53,
+                    "exact unsubmitted declaration and immutable workflow artifact required")
         if "resumeExpired" in rollout:
             journals = rollout["resumeExpired"]
             require(isinstance(journals, list) and 0 < len(journals) <= 256

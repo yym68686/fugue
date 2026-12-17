@@ -21,6 +21,7 @@ from scripts import retire_front_hostport as parking
 from scripts import stage_front_serving_transport as stage
 
 GUARDIAN = "/usr/local/bin/fugue-release-guardian"
+NO_SUBMISSION = {"phase": "not_found", "journal_digest": ""}
 NATIVE = "/usr/local/bin/fugue-edge-front-cas"
 STATE = "/var/lib/fugue-edge-front/activation.json"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -921,7 +922,48 @@ def require_independent_submission(pod_spec):
             "independent node Worker submission is not enrolled on this Guardian")
 
 
-def run_independent(config, evidence_path):
+def publication_advanced(previous, current):
+    def parts(value):
+        match = re.fullmatch(r"([a-zA-Z0-9_.:-]+)\.p([1-9][0-9]*)\.r(0|[1-9][0-9]*)", value)
+        require(match, "unsupported publication version")
+        return match[1], int(match[2]), int(match[3])
+
+    generation, sequence, recovery = parts(previous)
+    new_generation, new_sequence, new_recovery = parts(current)
+    if new_recovery < recovery:
+        return False
+    if new_sequence == sequence:
+        return new_generation == generation and new_recovery > recovery
+    return new_sequence > sequence
+
+
+def qualify_current_ingress(cluster, selected, guardian):
+    """One new observation is allowed only across a proven publication advance."""
+    cfg = cluster.config
+    probe = cfg["probe"]
+
+    def public_proof():
+        proof = front.proof(cfg["front"]["address"], probe["host"], probe["path"])
+        require(proof["edge"] == cfg["node"] and proof["group"] == cfg["group"],
+                "foreign serving publication during qualification")
+        return proof
+
+    before = public_proof()
+    try:
+        return cluster.qualify_ingress(selected, guardian)
+    except GuardianCommandError:
+        after = public_proof()
+        if not publication_advanced(before["version"], after["version"]):
+            raise
+        # Never accept a stable split or substitute the outer samples for
+        # the two complete rounds on both pinned sockets.
+        pair = front.stable_proof_pair(cfg["front"]["address"], cfg["probeIngress"]["port"],
+                                       probe["host"], probe["path"], cfg["node"], cfg["group"])
+        require(pair["proof"] == after, "ingress did not settle on the new publication")
+        return cluster.qualify_ingress(selected, guardian)
+
+
+def run_independent(config, evidence_path, *, before_claim=None):
     """Submit one exact local handoff and report only Guardian readback."""
     cluster = ActiveCluster(config)
     protocol, commit, declaration = config["evidenceProtocol"], os.environ["GITHUB_SHA"], kube.digest(config)
@@ -966,6 +1008,11 @@ def run_independent(config, evidence_path):
     record(observation="querying_submission")
     try:
         status = readback()
+        if before_claim is not None:
+            # Fleet recovers an existing transaction through its own immutable
+            # attempt. Only a fresh submission can cross this write fence.
+            require(status == NO_SUBMISSION,
+                    "Fleet handoff already has a Guardian submission")
         if status["phase"] in ("not_found", "reserved"):
             if status["phase"] == "reserved":
                 unsigned = {k: v for k, v in status["journal"].items() if k != "digest"}
@@ -973,7 +1020,9 @@ def run_independent(config, evidence_path):
                 require_independent_submission(guardian["spec"])
                 selected, observed_guardian, unsigned = cluster.exact_actors()
                 require(obj_uid(observed_guardian) == obj_uid(guardian), "Guardian changed before submission")
-                record(qualification=cluster.qualify_ingress(selected, guardian))
+                qualification = (qualify_current_ingress(cluster, selected, guardian) if before_claim is not None
+                                 else cluster.qualify_ingress(selected, guardian))
+                record(qualification=qualification)
                 unsigned["created_at"] = handoff.wire_time(front.now())
             sealed = cluster.exec_guardian(guardian, "node-worker-seal", front.canonical(unsigned).encode())
             journal = json.loads(sealed)
@@ -981,6 +1030,8 @@ def run_independent(config, evidence_path):
             if front.timestamp(echoed["created_at"]) == front.timestamp(unsigned["created_at"]):
                 echoed["created_at"] = unsigned["created_at"]
             require(matches(DIGEST, journal.get("digest")) and echoed == unsigned, "Guardian sealed another operation")
+            if before_claim is not None:
+                before_claim(journal)
             record(submitted_journal_digest=journal["digest"])
             reply_lost = False
             try:

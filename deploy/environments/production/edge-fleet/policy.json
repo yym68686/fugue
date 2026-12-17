@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 12,
+  "generation": 13,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -73,8 +73,10 @@
       "source": "cee6db83c0ccbc46665593e2db26206e0dd1790b",
       "imageDigest": "sha256:ea86d57046aa12d93feff2e4066284a60f6e7f172d212e0af733968278ef243d"
     },
-    "resumeExpired": [
-      "sha256:68f5985a71357fe31dfa011a0f2816466463714364b4d65889a4d032677bfa81"
-    ]
+    "resumeUnsubmitted": {
+      "declaration": "sha256:b97fcad03044248c4e4682da261823672a74732a34014200f96871271d4c7a36",
+      "artifactID": 17120415755,
+      "artifactDigest": "sha256:692cc8797c9000ac7d6d96f5653e05ba6e886e419c61d6b689895c5856edd99f"
+    }
   }
 }

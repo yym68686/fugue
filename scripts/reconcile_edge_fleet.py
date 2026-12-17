@@ -199,7 +199,11 @@ def load_state(policy, cm, event, commit, engine):
         require(old["schema"] == SCHEMA and old["generation"] <= policy["generation"], "fleet policy rollback")
         # Changing compatibility cannot settle a write whose result is unknown.
         # A blocked preflight made no write and can use a new policy.
-        attempts = {uid: a for uid, a in old["attempts"].items() if a["phase"] in ("applying", "blocked", "external_pending")}
+        for uid, attempt in old["attempts"].items():
+            if attempt["phase"] in ("applying", "blocked", "external_pending"):
+                attempts[uid] = attempt
+            elif attempt["phase"] == "prepare_blocked" and "predecessor" in attempt:
+                attempts[uid] = attempt["predecessor"]
         # A new runner or image policy must not restart every grace period.
         # Only the exact process, ingress identities and probe routes can reuse it.
         drains = {uid: {"frontDrain": row["frontDrain"]} for uid, row in old["nodes"].items() if row.get("frontDrain")}
@@ -342,13 +346,15 @@ def release_observed(policy, v, row, attempt, tool):
     return True
 
 
-def resume(policy, v, row, attempt, tool=None):
+def resume(policy, v, row, attempt, tool=None, *, state_uid=None):
     if not attempt or not v or attempt["phase"] == "verified":
         return row
     if attempt["phase"] == "prepare_blocked":
-        if attempt.get("fingerprint") != fingerprint(row):
+        if attempt.get("fingerprint") == fingerprint(row):
+            return {**row, "reason": "prepare_blocked", "next": "wait_for_changed_inputs", "detail": attempt["detail"]}
+        attempt = attempt.get("predecessor")
+        if not attempt:
             return row
-        return {**row, "reason": "prepare_blocked", "next": "wait_for_changed_inputs", "detail": attempt["detail"]}
     if attempt["phase"] == "external_pending":
         # A missing finish job can only request another public read. The
         # original write and its short-lived compensation authority expire.
@@ -362,7 +368,15 @@ def resume(policy, v, row, attempt, tool=None):
     action = attempt.get("action", "release_listener")
     if action not in SELECTORS and ("before" not in attempt or unchanged(v, attempt)):
         if action == "handoff_worker":
-            outcome = workers.outcome(v, attempt)
+            recovery = policy.get("rollout", {}).get("resumeUnsubmitted")
+            outcome = workers.outcome(v, attempt, recovery=recovery, state_uid=state_uid,
+                                      generation=policy["generation"])
+            if outcome == "unsubmitted":
+                require(before(v) == attempt["before"] and row.get("idleSlot") == attempt["candidate"]
+                        and row["next"] == "handoff_worker" and not row.get("guard"),
+                        "unsubmitted Worker handoff changed before recovery")
+                return {**row, "priorInput": attempt["input"],
+                        "priorPublication": attempt["config"]["candidate"]["bundleGeneration"]}
             if outcome == "expired_without_cutover":
                 # Expiry resolves the old operation only. A new declaration must
                 # name that exact archive and pass the normal live preflight.
@@ -456,9 +470,14 @@ def prepare(policy, v, row, args):
         write(work / "handoff.json", config)
         handoff.validate_declaration(work / "handoff.json")
         attempt.update(config=config, input=transport.digest(config), candidate=row["idleSlot"])
-        if "priorJournal" in row:
-            require(attempt["input"] != row["priorInput"], "unchanged expired Worker declaration")
-            attempt["priorJournal"] = row["priorJournal"]
+        if "priorInput" in row:
+            require(attempt["input"] != row["priorInput"], "unchanged Worker declaration")
+            attempt["priorInput"] = row["priorInput"]
+            if "priorJournal" in row:
+                attempt["priorJournal"] = row["priorJournal"]
+            else:
+                require(handoff.publication_advanced(row["priorPublication"], config["candidate"]["bundleGeneration"]),
+                        "unsubmitted handoff requires a newer publication")
     return attempt
 
 
@@ -569,6 +588,19 @@ def round_age():
     return time.time() - int(os.environ["FLEET_STARTED"])
 
 
+def preparation_failed(state, uid, row, exc):
+    """Hold identical inputs, retaining the unresolved operation for revalidation."""
+    detail = error_detail(exc)
+    blocked = {"action": row["next"], "phase": "prepare_blocked", "at": utc(),
+               "fingerprint": fingerprint(row), "detail": detail}
+    prior = state["attempts"].get(uid, {})
+    prior = prior.get("predecessor", prior)
+    if prior.get("phase") in ("applying", "blocked"):
+        blocked["predecessor"] = prior
+    state["attempts"][uid] = blocked
+    row.update(reason="prepare_blocked", next="wait_for_changed_inputs", detail=detail, changedAt=utc())
+
+
 def plan(policy, state, cm, args, *, previous=None, extra=None):
     ns, work = policy["namespace"], args.work
     inventory = FleetInventory(*services(ns))
@@ -582,7 +614,7 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
         try:
             svcs, endpoints = inventory.for_node(node)
             row, v = inspect(policy, node, svcs, endpoints, prior, args.probe)
-            row = resume(policy, v, row, attempt, args.tool)
+            row = resume(policy, v, row, attempt, args.tool, state_uid=cm["metadata"]["uid"] if cm else None)
             if row["next"] == "handoff_worker" and workers.submission_reserved(ns, key["group"], os.environ["GITHUB_SHA"]):
                 row = {**row, "reason": "submission_reserved", "next": "wait_for_new_commit"}
             views[uid] = v
@@ -638,19 +670,9 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
     try:
         attempt = prepare(policy, v, row, args)
     except Exception as exc:
-        detail = error_detail(exc)
-        if "priorJournal" in row:
-            # A failed local preflight has no new receipt. Preserve the
-            # archived predecessor across subsequent policy observations.
-            row.update(reason="observation_failed", next="check_evidence", detail=detail, changedAt=utc())
-            store(ns, state, cm)
-            report(work, state, "result")
-            raise
         if not previous:
             state["rotation"] = planner.after_turn(state["rotation"], row)
-        state["attempts"][uid] = {"action": row["next"], "phase": "prepare_blocked", "fingerprint": fingerprint(row),
-                                  "at": utc(), "detail": detail}
-        row.update(reason="prepare_blocked", next="wait_for_changed_inputs", detail=detail, changedAt=utc())
+        preparation_failed(state, uid, row, exc)
         store(ns, state, cm)
         report(work, state, "result")
         raise
@@ -720,11 +742,18 @@ def recheck(policy, state, cm, args, delivery):
     else:
         require(not workers.submission_reserved(policy["namespace"], key["group"], attempt["commit"]),
                 "Guardian submission already reserved for this group and commit")
-        if "priorJournal" in state["nodes"][uid]:
+        planned = state["nodes"][uid]
+        if "priorInput" in planned:
             saved = state["attempts"][uid]
-            recovered = resume(policy, v, row, saved, args.tool)
-            require(recovered.get("priorJournal") == attempt.get("priorJournal") == state["nodes"][uid]["priorJournal"],
-                    "expired Worker handoff evidence changed")
+            recovered = resume(policy, v, row, saved, args.tool, state_uid=cm["metadata"]["uid"])
+            require(recovered.get("priorInput") == attempt.get("priorInput") == planned["priorInput"]
+                    and recovered.get("priorJournal") == attempt.get("priorJournal") == planned.get("priorJournal")
+                    and recovered.get("priorPublication") == planned.get("priorPublication")
+                    and attempt["input"] != planned["priorInput"], "prior Worker evidence changed")
+            if "priorPublication" in recovered:
+                require(handoff.publication_advanced(recovered["priorPublication"],
+                                                     attempt["config"]["candidate"]["bundleGeneration"]),
+                        "recovery publication did not advance")
         config = workers.handoff_config(policy, v, row["idleSlot"], args.tool,
                                         pinned=attempt["config"]["candidate"]["bundleGeneration"])
         require(config == attempt["config"] == handoff.validate_declaration(args.work / "handoff.json")
@@ -750,9 +779,7 @@ def dispatch(policy, attempt, args):
         attempt["grantUID"] = paths.create(attempt["config"], preview=False)
         paths.wait_ready(attempt)
         return
-    if action == "handoff_worker":
-        handoff.run_independent(attempt["config"], work / "guardian.json")
-        return
+    require(action in COMPONENT_ACTIONS, "component dispatch requires a component action")
     if action == "release_worker":
         release.command(["python3", "-B", "-m", "scripts.replace_idle_worker_slot", work / "declaration" / "idle-slot.json",
                          work / "execution", args.tool, work / "terminal.json", work / "worker.json"], timeout=1200)
@@ -786,14 +813,30 @@ def apply(policy, state, cm, args):
         return
     if args.phase == "extra-execute":
         require(0 <= round_age() < 300, "independent turn exceeded preparation budget")
-    # Record the opportunity in the same fenced update as the write intent.
-    if args.phase in ("execute", "extra-execute"):
-        state["rotation"] = planner.after_turn(state["rotation"], state["nodes"][uid])
-    attempt.update(phase="applying", at=utc())
-    state["attempts"][uid] = attempt
-    cm = store(ns, state, cm)
+    applying = False
+
+    def begin_write(journal=None):
+        nonlocal cm, applying
+        if journal is not None:
+            workers.require_handoff_identity(journal, attempt)
+            require(journal["node_uid"] == uid and journal["recipient"]["node"] == key["node"]
+                    and journal["recipient"]["group"] == key["group"]
+                    and journal["recipient"]["pod_uid"] == attempt["before"]["frontUID"], "Front recipient changed")
+            attempt["submittedJournal"] = journal["digest"]
+        if args.phase in ("execute", "extra-execute"):
+            state["rotation"] = planner.after_turn(state["rotation"], state["nodes"][uid])
+        attempt.update(phase="applying", at=utc())
+        state["attempts"][uid] = attempt
+        cm = store(ns, state, cm)
+        applying = True
+
     try:
-        dispatch(policy, attempt, args)
+        if attempt["action"] == "handoff_worker":
+            handoff.run_independent(attempt["config"], work / "guardian.json", before_claim=begin_write)
+            require(applying, "Guardian handoff did not cross the Fleet write fence")
+        else:
+            begin_write()
+            dispatch(policy, attempt, args)
         if attempt["phase"] == "external_pending":
             state["nodes"][uid].update(reason="external_pending", next="wait_for_external_proof", changedAt=utc())
             return
@@ -809,12 +852,21 @@ def apply(policy, state, cm, args):
         require(attempt["phase"] == "verified", "writer result lacks current consumer or release evidence")
         state["nodes"][uid] = changed(state["nodes"][uid], row)
     except Exception as exc:
+        if not applying:
+            # A failed CAS can itself have lost its response. Do not issue
+            # another store. The next read will resolve the durable version.
+            if "phase" not in attempt:
+                preparation_failed(state, uid, state["nodes"][uid], exc)
+                store(ns, state, cm)
+                report(work, state, "result")
+            raise
         attempt.update(phase="blocked", detail=error_detail(exc))
         state["nodes"][uid].update(reason="unresolved_attempt", next="reconcile_release_record", changedAt=utc())
         raise
     finally:
-        cm = store(ns, state, cm)
-        report(work, state, "result")
+        if applying:
+            cm = store(ns, state, cm)
+            report(work, state, "result")
     next_round(state, uid, cm, args)
 
 
