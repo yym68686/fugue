@@ -119,18 +119,28 @@ if ! deny get "nodes/$node" --subresource=proxy || ! deny list nodes || ! deny -
   exit 1
 fi
 
+# Do not let a queued declaration install a different image from another run.
+published() {
+  kube -n "$ns" get deploy fugue-direct-observation-relay -o json | jq -e --arg image "$image" --arg rev "$revision" '
+    .metadata.deletionTimestamp==null and .status.readyReplicas==1 and .status.updatedReplicas==1 and
+    .status.observedGeneration==.metadata.generation and .spec.template.metadata.annotations["fugue.pro/oci-revision"]==$rev and
+    any(.spec.template.spec.containers[]; .name=="relay" and .image==$image)' >/dev/null
+}
 if [[ "$state" == serving ]]; then
   # The direct pair is the only collector now. Never re-enroll or pause it.
   bash scripts/verify_worker_direct_observation.sh "$config" --preflight
-  python3 -B -m scripts.worker_relay_placement "$config"
+  [[ "${BASE_SHA:?}" =~ ^[a-f0-9]{40}$ ]]
+  previous=$(git show "$BASE_SHA:$config")
+  if [[ $(jq -er '.values.relay.image' <<<"$previous") != "$image" ]]; then
+    published
+    python3 -B -m scripts.worker_relay_placement "$config" --upgrade <<<"$previous"
+  else
+    python3 -B -m scripts.worker_relay_placement "$config"
+  fi
   exit 0
 fi
 
-# Do not let a queued declaration install a different image from another run.
-kube -n "$ns" get deploy fugue-direct-observation-relay -o json | jq -e --arg image "$image" --arg rev "$revision" '
-  .metadata.deletionTimestamp==null and .status.readyReplicas==1 and .status.updatedReplicas==1 and
-  .status.observedGeneration==.metadata.generation and .spec.template.metadata.annotations["fugue.pro/oci-revision"]==$rev and
-  any(.spec.template.spec.containers[]; .name=="relay" and .image==$image)' >/dev/null
+published
 bash scripts/verify_worker_direct_observation.sh "$config" --preflight
 edge_tenant=$(jq -r '.edge.tenant // ""' "$config")
 helm template "$stem" deploy/helm/fugue-direct-observation --namespace "$ns" -f "$values" |

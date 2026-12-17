@@ -1,5 +1,6 @@
 """Exercise declaration gates and fenced pause without using a real kubeconfig."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -110,8 +111,8 @@ class WorkerObservationTest(unittest.TestCase):
         self.config.write_text(json.dumps(config))
         return subprocess.run(["bash", "scripts/stage_worker_direct_observation.sh", str(self.config)], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=25)
 
-    def test_promoted_pair_only_changes_exact_placement(self):
-        config = dict(FIXTURE, state="serving", edge={"tenant": "tenant_fixture"})
+    def enrolled_pair(self):
+        config = dict(copy.deepcopy(FIXTURE), state="serving", edge={"tenant": "tenant_fixture"})
         relay = config["values"]["relay"]
         pod = {
             "nodeSelector": {"kubernetes.io/hostname": relay["node"], "fugue.io/tenant-id": "tenant_fixture"},
@@ -126,6 +127,11 @@ class WorkerObservationTest(unittest.TestCase):
             "spec": {"strategy": {"type": "Recreate"}, "replicas": 1, "template": {"spec": pod}},
             "status": dict(observedGeneration=1, readyReplicas=1, availableReplicas=1, updatedReplicas=1),
         }
+        return config, live
+
+    def test_promoted_pair_only_changes_exact_placement(self):
+        config, live = self.enrolled_pair()
+        pod = live["spec"]["template"]["spec"]
         desired = placement.candidate(config, live)
         after = dict(live, spec=desired)
         self.assertIsNone(placement.candidate(config, after))
@@ -144,6 +150,76 @@ class WorkerObservationTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 spec = dict(live["spec"], template={"spec": pod | change})
                 placement.candidate(config, dict(live, spec=spec))
+
+    def upgrade(self, edge):
+        before, live = self.enrolled_pair()
+        pod = live["spec"]["template"]["spec"]
+        if edge:
+            pod["tolerations"].append(placement.DEDICATED)
+        else:
+            del before["edge"], pod["nodeSelector"]["fugue.io/tenant-id"], pod["tolerations"]
+            before["state"] = "compare"
+            before["comparisonAttempt"] = 1
+        after = copy.deepcopy(before)
+        after.pop("comparisonAttempt", None)
+        after["state"] = "serving"
+        after["relayRevision"] = "b" * 40
+        after["values"]["relay"]["image"] = "fixture/relay@sha256:" + "b" * 64
+        return before, after, live
+
+    def test_serving_image_change_is_fenced_and_reversible_on_both_placements(self):
+        for edge in (False, True):
+            with self.subTest(edge=edge):
+                before, after, live = self.upgrade(edge)
+                previous = placement.previous_image(after, before)
+                desired = placement.candidate(after, live, previous)
+                applied = dict(live, spec=desired)
+                self.assertIsNone(placement.candidate(after, applied, previous))
+                for source, target in ((live, applied), (applied, live)):
+                    with mock.patch.object(placement.scrape, "run", return_value=json.dumps(target)) as run:
+                        placement.patch(source, target["spec"], dry=True)
+                        args = run.call_args.args[0]
+                        ops = json.loads(args[args.index("-p") + 1])
+                        self.assertEqual([op["path"] for op in ops], ["/metadata/uid", "/metadata/resourceVersion",
+                                                                    "/spec/template/spec/containers/0/image"])
+                        self.assertEqual(ops[2]["value"], target["spec"]["template"]["spec"]["containers"][0]["image"])
+                with self.assertRaises(ValueError):
+                    placement.candidate(after, live, "unknown")
+                with self.assertRaises(ValueError):
+                    placement.previous_image(after, dict(before, state="paused"))
+                after["values"]["scraper"]["node"] = "other"
+                with self.assertRaises(ValueError):
+                    placement.previous_image(after, before)
+
+    def test_image_verification_failure_only_rolls_back_own_generation(self):
+        before, after, live = self.upgrade(False)
+        self.config.write_text(json.dumps(after))
+        (self.config.parent / "scrape-policy.json").write_text("{}")
+        desired = placement.candidate(after, live, before["values"]["relay"]["image"])
+        for generation in (2, 3):
+            applied = dict(live, spec=desired, metadata=dict(live["metadata"], generation=2))
+            current = dict(applied, metadata=dict(applied["metadata"], generation=generation))
+            with mock.patch.object(placement, "check_direct"), mock.patch.object(placement, "wait_for_scrape_gap"), \
+                 mock.patch.object(placement.scrape, "run", side_effect=[json.dumps(live), json.dumps(current)]), \
+                 mock.patch.object(placement, "patch", return_value=applied) as patch, \
+                 mock.patch.object(subprocess, "run", side_effect=[None, RuntimeError("missing samples"), None]):
+                with self.assertRaisesRegex(RuntimeError, "missing samples"):
+                    placement.reconcile(self.config, False, before)
+                expected = [mock.call(live, desired, dry=True), mock.call(live, desired)]
+                if generation == 2:
+                    expected.append(mock.call(current, live["spec"]))
+                self.assertEqual(patch.call_args_list, expected)
+
+    def test_wait_for_both_jobs_before_replacing_one_listener(self):
+        def ages(kubelet, cadvisor):
+            return [{"metric": {"job": job}, "value": [1, str(age)]} for job, age in (
+                (placement.scrape.KUBELET_DIRECT_JOB, kubelet), (placement.scrape.CADVISOR_DIRECT_JOB, cadvisor))]
+        with mock.patch.object(placement.scrape, "query_prometheus", side_effect=[ages(53, 20), ages(5, 32), []]), \
+             mock.patch.object(placement.time, "sleep") as sleep:
+            placement.wait_for_scrape_gap("fixture")
+            sleep.assert_called_once_with(11)
+            with self.assertRaises(RuntimeError):
+                placement.wait_for_scrape_gap("fixture")
 
     def test_serving_requires_both_promotions_of_current_incarnation(self):
         config = dict(FIXTURE, state="serving", edge={"tenant": "tenant_fixture"})
