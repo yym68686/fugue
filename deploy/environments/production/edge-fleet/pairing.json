@@ -1,7 +1,7 @@
 {
   "schema": "fugue.edge-host-pairing/v1",
-  "generation": 1,
-  "action": "create-identity",
+  "generation": 2,
+  "action": "bind-peer",
   "pair": {
     "sender": "86eabf26-42a9-4f9d-998a-754115f8b829",
     "receiver": "vps-591f4447",
