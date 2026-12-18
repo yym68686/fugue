@@ -41,6 +41,19 @@ class PrivateReceiverTests(unittest.TestCase):
         gateway.configure(spec,None)
         self.assertEqual(self.spec,spec)
 
+    def test_public_observer_uses_only_the_declared_peer(self):
+        # The address is never taken from a request or resolved using DNS.
+        for addr in (None, "::ffff:808:808", "127.0.0.1", "10.0.0.5", "100.64.0.1", "169.254.1.1", "255.255.255.255", "::1", "ff02::1"):
+            with self.subTest(address=addr), self.assertRaises(ValueError):
+                gateway.validate([dict(self.binding,publicPeer=addr)])
+        desired = dict(self.binding,publicPeer="2001:4860:4860::8888")
+        gateway.validate([desired])
+        gateway.configure(self.spec,desired)
+        self.assertTrue(gateway.matches(desired,self.spec))
+        self.assertFalse(gateway.matches(self.binding,self.spec))
+        gateway.configure(self.spec,self.binding)
+        self.assertFalse(gateway.matches(desired,self.spec))
+
     def test_sidecar_does_not_receive_private_key(self):
         gateway.configure(self.spec,self.binding)
         self.spec["containers"][1]["volumeMounts"]=self.spec["containers"][0]["volumeMounts"]

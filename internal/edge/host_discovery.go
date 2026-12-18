@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Fleet issues this short-lived statement only after an independent public
+// The paired observer issues this statement only after an independent public
 // QUIC probe has checked the leaf and HEAD / proof at the selected address.
 // A restart requires new evidence even when the release did not change.
 type hostProbe struct {
@@ -75,18 +75,31 @@ func (s *Service) observeHostProbe(data []byte, now time.Time) {
 }
 
 func (s *Service) startHostDiscovery(ctx context.Context, root string, certs map[string][]byte) error {
-	path := filepath.Join(root, "public-probe.pub")
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return nil
+	// A paired Worker already has a verifier pinned to this recipient.
+	// The signed observation has a distinct message context and lifetime.
+	paired := s.gateway != nil && s.gateway.projection != nil
+	var key []byte
+	var err error
+	if paired {
+		key = s.gateway.projection.verifier
+	} else {
+		path := filepath.Join(root, "public-probe.pub")
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return nil
+		}
+		key, err = readBoundedPrivateFile(path, ed25519.PublicKeySize)
 	}
-	key, err := readBoundedPrivateFile(path, ed25519.PublicKeySize)
 	id := os.Getenv("INVOCATION_ID")
-	if err != nil || len(key) != ed25519.PublicKeySize || id == "" {
+	if err != nil || len(key) != ed25519.PublicKeySize || !eventID.MatchString(id) {
 		return errors.New("invalid public probe verification key or missing service invocation")
 	}
 	s.hostDiscovery = &hostDiscovery{pub: key, invocation: id}
 	if err := s.hostDiscovery.setLeaves(certs); err != nil {
 		return err
+	}
+	if paired {
+		go s.watchHostObservations(ctx)
+		return nil
 	}
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)

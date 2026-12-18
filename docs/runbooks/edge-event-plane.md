@@ -326,3 +326,28 @@ a non-private Pod address or a different node fails admission.
    independent TLS, signed publication, route parity, actual dispatch and
    metering from the paired sender before withdrawing traffic. Preserve the
    current receiver while any sender depends on it.
+
+## Discovery after leaving the cluster
+
+Set `publicPeer` on the paired receiver's assignment to the sender's
+verified public address. The host staging declaration must name this same
+address. The selected receiver can then verify UDP 443 independently of
+the sender and its local network rules. Its egress must permit this
+destination. The probe uses no tenant credential and follows no redirect.
+Only active, authorized root routes from the current group are eligible.
+
+The host requests a signed report over its existing mutual TLS route
+reader. The receiver limits each round to six simultaneous probes and
+30 seconds. A fresh nonce links each HTTP/3 response to the sender's
+current systemd invocation. The receiver checks the TLS chain and
+hostname, negotiated protocol, edge, group, route proof and expiry.
+It rechecks activation and the live root route before signing. The
+sender independently checks the signature, release, invocation, leaf,
+route and time limit. Any missing tuple withholds Alt-Svc for that
+domain. A failed refresh cannot extend a report's 100-second lifetime.
+
+Check both the HTTP/3 root proof and an HTTP/2 response after a launch
+or certificate rotation. The client-facing protocol survives the local
+HAProxy hop. Early responses and failed, fallback or unauthorized
+requests must never create new public readiness evidence. A successful
+probe cannot authorize a Service dispatch or a cluster exit.

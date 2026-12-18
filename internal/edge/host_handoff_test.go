@@ -27,6 +27,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -180,17 +181,22 @@ func TestEventHostHandoff(t *testing.T) {
 	pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(sinkDir, "route-signing.seed"), key.Seed(), 0600))
 	mustNoErr(t, sink.installRouteBundleBootstrap())
-	closeGateway := testkit.Must(sink.startServiceGateway(t.Context(), sinkDir))(t)
-	defer closeGateway()
+	server, listener, err := sink.configureGateway(sinkDir)
+	mustNoErr(t, err)
+	prober := server.Handler.(*serviceGateway)
+	endpoint := available()
+	prober.observer = &hostObserver{address: endpoint, roots: proofRoots}
+	go func() { _ = server.ServeTLS(listener, "", "") }()
+	defer server.Close()
 	t.Setenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR", hostDir)
 	src.URL = "https://" + net.JoinHostPort(cli.RouteHost, strconv.Itoa(int(gateway.Port()))) + edgeControlBundlePath
 	src.BootstrapCAFile = filepath.Join(hostDir, "ca.pem")
 	src.VerifierKeyringFile = filepath.Join(hostDir, "route.pub")
 	mustNoErr(t, os.WriteFile(src.VerifierKeyringFile, pub, 0600))
-	endpoint := available()
 	cfg.CaddyHTTPListenAddr = available().String()
 	clearClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	t.Setenv("INVOCATION_ID", "isolated-host-process")
 	check, err := CheckHost(t.Context(), cfg, src, log.Default(), "serve-worker", root, endpoint.String())
 	if err != nil || check.Active != 1 || check.Hosts != 1 || check.Certificates != 1 || check.ServiceTargets != 1 || check.ControlTargets != 0 {
 		t.Fatalf("cold Service evidence = %+v, err = %v", check, err)
@@ -243,6 +249,35 @@ func TestEventHostHandoff(t *testing.T) {
 			}
 		}
 		tlsClient := &tls.Config{RootCAs: proofRoots, ServerName: host}
+		identity := hostProbe{Node: node, Group: group, Instance: cfg.EdgeInstanceUID, Epoch: cfg.EdgeReleaseEpoch, Invocation: os.Getenv("INVOCATION_ID")}
+		digest := testkit.Must(routeproof.Digest(route))(t)
+		if _, err := publicHostLeaf(ctx, endpoint, host, digest, identity, proofRoots); err != nil {
+			cancel()
+			t.Fatalf("step %d: public H3 proof: %v", i, err)
+		}
+		// Exercise the signed, pinned mTLS round trip without waiting for
+		// a periodic refresh. The observer must never touch a tenant.
+		prober.observer.mu.Lock()
+		prober.observer.last = time.Time{}
+		prober.observer.mu.Unlock()
+		checker := NewServiceWithEdgeSources(cfg, src, InventoryProducerConfig{}, log.Default())
+		mustNoErr(t, checker.installRouteBundleBootstrap())
+		stopVerifier := testkit.Must(checker.startServiceGateway(ctx, hostDir))(t)
+		checker.hostDiscovery = &hostDiscovery{pub: pub, invocation: identity.Invocation}
+		mustNoErr(t, checker.refreshHostObservation(ctx))
+		record := checker.hostDiscovery.current.Load()
+		if record == nil || record.Domains[host].Root != digest || record.Domains[host].Leaf == "" {
+			t.Fatalf("step %d: missing per-host QUIC receipt", i)
+		}
+		if err := checker.refreshHostObservation(ctx); err == nil {
+			t.Fatalf("step %d: second observation within budget interval accepted", i)
+		}
+		stopVerifier()
+		identity.Invocation = "old-attempt"
+		if _, err := publicHostLeaf(ctx, endpoint, host, digest, identity, proofRoots); err == nil {
+			cancel()
+			t.Fatalf("step %d: old process accepted public H3 proof", i)
+		}
 		h2 := &http.Transport{TLSClientConfig: tlsClient.Clone(), ForceAttemptHTTP2: true}
 		h3 := &http3.Transport{TLSClientConfig: tlsClient.Clone()}
 		for j, transport := range []http.RoundTripper{h2, h3} {

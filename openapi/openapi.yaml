@@ -1,4 +1,28 @@
 openapi: 3.1.0
+x-fugue-edge-peer-observation:
+  scope: private-paired-workers-only
+  semantics: >-
+    The private route reader may return an HTTP/3 observation for its single
+    registered peer. This representation is available only on the paired
+    mutual TLS listener. The Core API does not expose the private reader.
+    No request can supply a probe IP address, port, request path, domain
+    or origin. Fleet pins the public address. The selected observer reads
+    current signed root routes and attempts a nonce-bearing HEAD over QUIC
+    with normal certificate verification. The response to a route proof can
+    include X-Fugue-Route-Listener, a nonce-bound digest of the current host
+    launch identity. Only verified domain, listener and certificate tuples
+    may authorize discovery, for at most two minutes. This exchange never
+    performs a tenant dispatch.
+  request:
+    method: GET
+    path: /v1/edge/routes
+    accept: application/vnd.fugue.edge-public-h3+json
+    headers: [X-Fugue-Host-Instance, X-Fugue-Host-Epoch, X-Fugue-Host-Invocation]
+    parameters: [edge_id, edge_group_id]
+  signedResult:
+    context: fugue.edge-public-h3/v1
+    fields: [node, group, instance, epoch, invocation, issued, until, domains, signature]
+    domainFields: [root, leaf]
 x-fugue-compiler-input-history-admission:
   semantics: >-
     PostgreSQL history admission is deployed in two durable phases. Initial

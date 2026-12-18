@@ -1,4 +1,5 @@
 """Compile and verify the same private identity on one selected Worker."""
+import ipaddress
 import re
 
 from scripts import run_node_worker_handoff as handoff
@@ -10,13 +11,20 @@ MOUNT = "/run/fugue/gateway"
 DIRECTORY = "FUGUE_EDGE_SERVICE_GATEWAY_DIR"
 ADDRESS = "FUGUE_EDGE_GATEWAY_POD_IP"
 CONFIG = "FUGUE_EDGE_GATEWAY_SHA256"
+PUBLIC = "FUGUE_EDGE_GATEWAY_PEER_PUBLIC_IP"
 
 
 def validate(items):
     require(isinstance(items, list), "expected gateway assignments")
     seen = set()
     for item in items:
-        handoff.fields(item, "node nodeUID group pair configuration")
+        handoff.fields(item, "node nodeUID group pair configuration" + (" publicPeer" if "publicPeer" in item else ""))
+        if "publicPeer" in item:
+            require(isinstance(item["publicPeer"],str), "public peer must be an IP literal")
+            address = ipaddress.ip_address(item["publicPeer"])
+            require(str(address) == item["publicPeer"] and address.is_global and not address.is_multicast
+                    and not getattr(address, "ipv4_mapped", None)
+                    and "%" not in item["publicPeer"], "invalid public observation address")
         require(handoff.matches(handoff.NAME, item["node"]) and handoff.matches(handoff.UID, item["nodeUID"])
                 and handoff.matches(handoff.NAME, item["group"]) and item["node"] not in seen
                 and all(re.fullmatch("[a-f0-9]{64}", item[k]) for k in ("pair", "configuration")),
@@ -38,6 +46,8 @@ def inputs(item):
     mount = {"name": VOLUME, "mountPath": MOUNT, "readOnly": True}
     env = [{"name": DIRECTORY, "value": MOUNT}, {"name": CONFIG, "value": item["configuration"]},
            {"name": ADDRESS, "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "status.podIP"}}}]
+    if "publicPeer" in item:
+        env.append({"name":PUBLIC, "value":item["publicPeer"]})
     return volume, mount, env
 
 
@@ -48,7 +58,7 @@ def parts(spec):
     bindings = [(c,m) for c in spec["containers"] + spec.get("initContainers", []) + spec.get("ephemeralContainers", [])
                 for m in c.get("volumeMounts", []) if m["name"] == VOLUME or m["mountPath"] == MOUNT]
     require(all(c is edge for c,_ in bindings), "private identity must stay in the Edge container")
-    env = [e for e in edge.get("env", []) if e["name"] in (DIRECTORY, ADDRESS, CONFIG)]
+    env = [e for e in edge.get("env", []) if e["name"] in (DIRECTORY, ADDRESS, CONFIG, PUBLIC)]
     return edge, volumes, [m for _,m in bindings], env
 
 

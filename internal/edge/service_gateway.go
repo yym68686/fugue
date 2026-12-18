@@ -38,6 +38,7 @@ type serviceGateway struct {
 	address    string
 	transport  *http.Transport
 	projection *routeProjection
+	observer   *hostObserver
 }
 
 type gatewayConfig struct {
@@ -122,6 +123,15 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 		s.gateway = g
 		return nil, nil, nil
 	case "receiver":
+		if ip, enabled := os.LookupEnv("FUGUE_EDGE_GATEWAY_PEER_PUBLIC_IP"); enabled {
+			if g.projection == nil {
+				return nil, nil, errors.New("observation requires paired publication")
+			}
+			g.observer, err = newHostObserver(ip)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		cfg.ClientCAs, cfg.ClientAuth = roots, tls.RequireAndVerifyClientCert
 		bind, err := gatewayListen(c.Address)
 		if err != nil {

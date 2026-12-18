@@ -115,6 +115,14 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	if r.Header.Get("Accept") == observationMedia {
+		if len(r.Header.Values("Accept")) != 1 || len(r.Header.Values("If-None-Match")) != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		g.serveHostObservation(w, r, gen)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.RouteBundleSource.URL+"?"+q.Encode(), nil)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)

@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import Path
 
+from scripts import edge_fleet_gateway as gateway
+from scripts.edge_fleet import POLICY
 from scripts.edge_fleet_host import DIGEST, transition
 from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import (HOSTS, PAIRING, completed, digest, distribute, gh, invoke, member,
@@ -105,11 +107,17 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
     intent = transition(doc)
     require(intent["action"] in ("stage","inspect-inputs"), "no activation from package preparation")
     row = member(intent, snapshot, head)
+    binding = read(PAIRING)
+    receiver = binding["pair"]["receiver"]
+    assigned = gateway.assignment(read(POLICY),dict(node=receiver,nodeUID=binding["members"]["receiver"]["nodeUID"],
+                                                    group=binding["pair"]["group"]))
+    require(assigned and assigned["pair"]==intent["gateway"] and assigned.get("publicPeer")==intent["listen"],
+            "private receiver does not observe this public address")
     updater = registration(api, row, intent["action"])
     control = fields(intent, row, updater, head)
     with tempfile.TemporaryDirectory() as tmp:
         m, archive = qualified(intent, Path(tmp), repo)
-        control["inputs"] = launch_inputs(intent, row, read(PAIRING), m, repo)
+        control["inputs"] = launch_inputs(intent, row, binding, m, repo)
         distribute(intent, archive, repo)
     if intent["action"] == "stage":
         require(transition(prev) == {**intent, "action":"inspect-inputs"}, "missing input inspection")
