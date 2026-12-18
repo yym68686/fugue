@@ -1,7 +1,7 @@
 {
   "schema": "fugue.edge-host-enrollment/v1",
-  "action": "enroll",
-  "generation": 4,
+  "action": "check-role",
+  "generation": 5,
   "machine": "machine_1791687416_50fd3159d028",
   "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
   "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
@@ -9,5 +9,8 @@
   "run": 50380612412,
   "attempt": 1,
   "manifest": "153152f5500148543299657b63bfeb1de63c2c184981771eccdee56e9c77699e",
-  "archive": "7c2b5d3fc977fa574bca5d77128381d35c175dd5301ce9c13e748158474850f9"
+  "archive": "7c2b5d3fc977fa574bca5d77128381d35c175dd5301ce9c13e748158474850f9",
+  "role": "edge",
+  "budget": 536870912,
+  "predecessor": "1c40bdd3d7ce7cac43392affef3fe0cf16e4ba8c385297e25d4f0b33339ffec0"
 }
