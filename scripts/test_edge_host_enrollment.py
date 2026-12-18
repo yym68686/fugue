@@ -183,3 +183,96 @@ class TestGatewayEnrollment(unittest.TestCase):
                        dict(result_message=json.dumps({**data,"local":"b"*64}))):
             with self.subTest(change=change),self.assertRaises(ValueError):
                 service.confirm("sender",{**task,**change},cmd)
+
+class HostOperationTests(unittest.TestCase):
+    def setUp(self):
+        from scripts import edge_host_operations as ops
+        self.ops = ops
+        self.host = {"node":"sender-a", "machine":"machine-a", "group":"group-a", "bootID":"boot"}
+        self.identity = {"machine":"machine-a", "nodeUID":"uid-a", "bootHash":enrollment.digest(b"boot")}
+        self.pair = {"action":"bind-peer", "members":{"sender":self.identity},
+                     "pair":{"sender":"sender-a", "group":"group-a", "generation":2}}
+        self.manifest = {"arch":"amd64", "files":{"bin/fugue-edge-host":"a"*64}}
+        self.d = dict(self.identity, role="edge", action="inspect-inputs", generation=1, manager="a"*64,
+                      engine="worker", core_ip="198.51.100.2", listen="198.51.100.1", revision="d"*40, run=7,
+                      manifest="b"*64, attempt=1, archive="c"*64, gateway=ops.digest(ops.canonical(self.pair["pair"])))
+        self.doc = dict(schema="fugue.edge-host-fleet/v1", generation=3, transition=self.d)
+        self.expected = ops.fields(self.d,self.host,"updater-a","e"*40)
+        self.expected["inputs"] = self.inputs(self.d)
+        self.obs = dict(configuration="c"*64, gateway="d"*64,
+                        observed=dict(state="unassigned", digest="f"*64,
+                                      live=dict(machine="machine-a",boot="boot",role="edge",
+                                                current=dict(generation=0,engine="off"))))
+
+    def inputs(self, d):
+        return self.ops.launch_inputs(d,self.host,self.pair,self.manifest,"example/service")
+
+    def test_identity_and_address_scope(self):
+        self.assertEqual(self.ops.transition(self.doc), self.d)
+        for override in (dict(bootHash="0"*64), dict(gateway="b"*64), dict(manager="b"*64),
+                         dict(core_ip=self.d["listen"]), dict(listen="127.0.0.1")):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                self.inputs(dict(self.d, **override))
+        with self.assertRaises(ValueError):
+            self.ops.transition(dict(self.doc, transition=dict(self.d, environment="arbitrary")))
+        self.assertEqual(enrollment.capability("stage"),enrollment.OPERATION)
+        with mock.patch.object(enrollment,"read",return_value=self.doc):
+            self.assertEqual(enrollment.selected([str(enrollment.HOSTS)]),enrollment.HOSTS)
+            with self.assertRaises(ValueError):
+                enrollment.selected([str(enrollment.HOSTS),str(enrollment.CONFIG)])
+
+    def test_tls_projection_is_pinned_and_cannot_name_an_arbitrary_path(self):
+        ref = {"source": "11111111-2222-3333-4444-555555555555", "certificate":"e"*64}
+        for source in (ref["source"], "selected"):
+            intent = dict(self.d, platform=dict(ref, source=source))
+            self.assertEqual(self.ops.transition(dict(self.doc,transition=intent)), intent)
+            self.assertEqual(self.inputs(intent)["platform"], intent["platform"])
+        for bad in (dict(ref,source="../file"), dict(ref,certificate="fed"), dict(ref,path="/file")):
+            with self.subTest(ref=bad), self.assertRaises(ValueError):
+                self.ops.transition(dict(self.doc,transition=dict(self.d,platform=bad)))
+
+    def test_stage_needs_current_certificates_and_unchanged_receiver(self):
+        inspected = self.obs
+        proof = dict(publication="6"*64,expires="2026-01-01T00:00:00Z",
+                     active=9,hosts=8,certificates=12,service_targets=10,control_targets=2)
+        result = dict(staged=self.d["manifest"], configuration=inspected["configuration"],
+                      predecessor=inspected["observed"]["digest"],cold=proof)
+        def verify(data):
+            self.ops.check_stage(dict(result=data),self.d,inspected,1000)
+        verify(result)
+        for override in (dict(certificates=7),dict(active=0),dict(service_targets=8),
+                         dict(publication=""),dict(expires="1970-01-01T00:00:00Z")):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                verify(dict(result,cold=dict(proof,**override)))
+        with self.assertRaises(ValueError):
+            verify(dict(result,predecessor="0"*64))
+
+    def test_inspection_cannot_authorize_a_different_receiver_or_skip_first_worker(self):
+        statement = self.ops.canonical(dict(self.expected,issued=1000,expires=1800))
+        result = dict(machine="machine-a",boot="boot",head="e"*40,action="inspect-inputs",
+                      result=self.obs,statement=enrollment.digest(statement))
+        task = dict(status="completed", type="operate-edge-host", id="task-a", machine_id="machine-a",
+                    node_updater_id="updater-a", cluster_node_name="sender-a",result_message=json.dumps(result),
+                    payload={"statement":base64.b64encode(statement).decode()})
+        receipt = self.ops.confirm(task, self.expected)
+        self.assertEqual(self.ops.inspection(receipt, self.expected),self.obs)
+        with self.assertRaises(ValueError):
+            self.ops.confirm(task,dict(self.expected,inputs=dict(self.expected["inputs"],generation=2)))
+        with self.assertRaises(ValueError):
+            self.ops.inspection(receipt,dict(self.expected,inputs=dict(self.expected["inputs"],engine="haproxy")))
+        with self.assertRaises(ValueError):
+            self.ops.inspection(receipt,dict(self.expected,boot="other-boot"))
+
+    def test_preparation_signs_the_observed_configuration_without_withdrawal(self):
+        private = enrollment.invoke("openssl","genpkey","-algorithm","ed25519")
+        fields = dict(self.expected,action="stage",issued=1000,expires=1800)
+        cmd = json.loads(base64.b64decode(self.ops.stage_command(fields, self.obs, private)))
+        self.assertEqual(cmd["action"], "stage")
+        r = cmd["release"]
+        self.assertEqual((r["withdrawal"], r["predecessor"],r["configuration"]), ("","f"*64,"c"*64))
+        original = r.pop("signature")
+        ordered = {k:r[k] for k in ("schema","machine","boot","role","generation","engine","revision",
+                                       "manifest","configuration","predecessor","withdrawal","issued","expires")}
+        ordered["signature"] = ""
+        data = (r["schema"]+"\n"+json.dumps(ordered,separators=(",",":"))).encode()
+        self.assertEqual(original, enrollment.sign_bytes(data, private))

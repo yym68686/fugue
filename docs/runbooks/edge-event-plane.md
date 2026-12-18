@@ -51,10 +51,10 @@ replica or changes the billing contract.
    The environment, role identity, authority and drop-in are part of the
    generation hash. Check the signed machine, boot, revision, package,
    configuration, role, generation and exact predecessor before execution.
-   The GitHub Actions artifact is an input to the issuer. The runner must
-   supply fresh signed evidence for this exact action under
-   `/run/fugue-edge-fleet/HEAD.json`. Do not paste a signature or a secret
-   into Git. Staging neither stops a service nor binds its ports.
+   The signing job consumes the archived Fleet inventory and the verified
+   source run. It signs an expiring, machine-bound task for the enrolled
+   updater. A signature for staging has no withdrawal digest and cannot
+   authorize a service start, including a restart after a power failure.
 3. Verify coverage and take the target out of selection. Stop advertising
    HTTP/3, let DNS and discovery leases expire, and confirm zero new and
    in-flight traffic. For DNS first check a second authorized server and
@@ -62,7 +62,7 @@ replica or changes the billing contract.
    results and DNSSEC where enabled. Resolve any internal port consumers.
    A managed cluster retirement must independently fence the old controller,
    pending join and repair operations, containers and network redirects.
-   `cluster.fenced` is owned by that operation and blocks the updater.
+   `cluster.fenced` is owned by that operation and blocks cluster tasks.
    Its existence alone does not constitute a withdrawal report. Check that
    the target runs a fence-aware updater (v58 or newer) before retirement.
    A missing or writable fence blocks Edge planning, applying, recovery and
@@ -153,6 +153,48 @@ only, set `PROBE_INTERVAL` to at least `1s` (default `15s` between rounds).
 Qualification requires P99 under one second, maximum under two
 seconds and zero unexpected loss or duplicate dispatch. These tests cannot
 establish whole-machine capacity, WAN throughput or Service gateway capacity.
+
+## Prepositioning the first host generation
+
+Use an enrolled manager and the previously prepared inactive service.
+Install updater v62 or newer with the `operate-edge-host` capability.
+The manager must match the qualified Linux package. Advance the existing
+`hosts.json` generation for each operation. The signing job checks the
+current main commit, release digests, bound pair, current updater, boot
+and independent machine observations before issuing a command. Only
+the node derives local credentials and launch files.
+
+* Use `inspect-inputs` to derive a launch configuration from the bound
+  gateway and local node identity. Pin the service address, an independent
+  API bootstrap IP, gateway pair digest, manager and host identity,
+  engine, generation and qualified source. Check the actual observation,
+  configuration and gateway hashes in the completed receipt.
+* Use `stage` on the next generation of the declaration with identical
+  inputs. Check the prior task result against the successful inspection
+  artifact. The updater rejects a different receiver or configuration
+  before writing a generation. It stores a root-owned HTTPS resolver
+  pin for management independently of the proxy. It neither claims
+  public ports nor restarts cluster services.
+* For shared TLS, bind `platform.certificate` to the SHA-256 of the DER
+  leaf and `platform.source` to the current Worker Pod UID. The updater
+  validates the actual local activation and binding, pins one Kubelet
+  tmpfs revision and verifies the key locally. Keep the private material
+  in the root-controlled generation. For an engine change on the detached
+  host, select `selected` and the already observed fingerprint. A rotation
+  during inspection invalidates the operation.
+* Before reporting a staged version, run its `check-host` entrypoint with
+  the service account, an empty private cache, no bind permission and
+  a 96 MiB cgroup. Check the signed publication, allowlisted certificates
+  and each eligible Service target. Compare the observed listener owner
+  before and after. This check never sends a tenant request. If it fails
+  the generation can exist on disk without an activation or a receipt.
+  Check the actual signed generation and private gateway before proceeding.
+  A successful check still requires fresh withdrawal and public evidence.
+* After fencing, the updater accepts only signed host management tasks.
+  It uses the pinned API address with the original certificate hostname.
+  Delivery and claim both check the advertised ownership. Existing queued
+  cluster operations stay blocked. A lost acknowledgement requires
+  observation of the task, files and service before issuing a new change.
 
 ## First host enrollment
 

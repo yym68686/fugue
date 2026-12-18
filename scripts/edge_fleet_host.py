@@ -3,7 +3,6 @@ from collections import Counter
 import hashlib
 import json
 import re
-from pathlib import Path
 import subprocess
 
 from scripts.edge_fleet import POLICY, node_key, participation, require
@@ -101,7 +100,16 @@ def snapshot(nodes, namespace, query, now, revision):
 
 HOSTS = POLICY.with_name("hosts.json")
 DIGEST = re.compile("[a-f0-9]{64}")
-ACTIONS = {"observe", "stage", "apply", "confirm", "restore"}
+ACTIONS = {"observe", "inspect-inputs", "stage", "apply", "confirm", "restore"}
+
+
+def changed(base):
+    doc = json.loads(HOSTS.read_bytes())
+    if transition(doc) is None:
+        return False
+    require(re.fullmatch("[0-9a-f]{40}", base), "missing host predecessor")
+    previous = json.loads(subprocess.check_output(["git", "show", base + ":" + str(HOSTS)]))
+    return previous != doc
 
 
 def transition(doc):
@@ -114,7 +122,20 @@ def transition(doc):
     fields = {"machine", "role", "action"}
     require(intent["action"] in ACTIONS and intent["role"] in ("dns", "edge") and
             re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", intent["machine"]), "invalid host identity or operation")
-    if intent["action"] in ("stage", "apply"):
+    if intent["action"] in ("inspect-inputs", "stage"):
+        if "platform" in intent:
+            fields.add("platform")
+            tls = intent["platform"]
+            require(set(tls) == {"source", "certificate"} and DIGEST.fullmatch(tls["certificate"]) and
+                    (tls["source"] == "selected" or re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", tls["source"])),
+                    "invalid platform certificate selection")
+        fields.update(("nodeUID", "bootHash", "manager", "listen", "core_ip", "gateway", "engine", "generation",
+                       "run", "attempt", "revision", "manifest", "archive"))
+        require(intent["role"] == "edge" and intent["engine"] in ("worker", "haproxy") and
+                all(type(intent[k]) is int and 0 < intent[k] < 2**53 for k in ("generation", "run", "attempt")) and
+                all(DIGEST.fullmatch(intent[k]) for k in ("gateway", "archive", "manifest", "manager", "bootHash"))
+                and re.fullmatch("[0-9a-f]{40}", intent["revision"]), "invalid package or host inputs")
+    if intent["action"] == "apply":
         fields.update(("revision", "engine", "generation", "manifest", "configuration", "predecessor"))
         engines = ("worker", "haproxy", "off") if intent["role"] == "edge" else ("dns", "off")
         require(intent["engine"] in engines and type(intent["generation"]) is int and
@@ -127,18 +148,6 @@ def transition(doc):
                 "missing independent host observation")
     require(set(intent) == fields, "unexpected host directive fields")
     return intent
-
-
-def manager(command):
-    # No shell interpolation, host key enrollment, caller-selected account,
-    # alternate executable, port forwarding, image transfer or second attempt.
-    alias = "fugue-host-" + command["machine"]
-    argv = ["ssh", "-F", "/etc/fugue-edge-fleet/ssh_config", "-T", "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes", "-oForwardAgent=no", "-oClearAllForwardings=yes",
-            "-oConnectTimeout=10", "-oConnectionAttempts=1", "--", alias, "/usr/libexec/fugue-edge-host", "fleet"]
-    proc = subprocess.run(argv, input=json.dumps(command).encode(), stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, check=True, timeout=155)
-    return json.loads(proc.stdout)
 
 
 def checked_observation(observe, send):
@@ -159,15 +168,6 @@ def execute(intent, signed, rows, send, record):
         require(row["state"] not in ("mixed", "unknown", "held"), "cluster inventory blocks handoff")
         if action == "apply" and intent["role"] == "edge":
             require(row["state"] == "candidate" and not row["dependencies"], "dependent consumers remain")
-    if action == "stage":
-        # Staging checks enrollment and digests only. Public ports can still
-        # belong to the predecessor and only a later operation can move them.
-        require(signed["action"] == "stage" and all(signed["release"].get(k) == v
-                for k, v in intent.items() if k != "action"), "wrong staged version")
-        result = send({**signed, **observe, "action": "stage"})
-        require(result == {"staged": intent["manifest"]}, "staged package does not match")
-        record("staged", result)
-        return
     before = checked_observation(observe, send)
     record("before", before)
     if action == "observe":
@@ -205,26 +205,3 @@ def execute(intent, signed, rows, send, record):
     if action == "confirm":
         require(after["state"] in ("committed", "restored") and after["digest"] == before["digest"],
                 "confirmation did not cover current listener")
-
-
-def reconcile(work, inventory, base, head, write):
-    doc = json.loads(HOSTS.read_text())
-    intent = transition(doc)
-    if intent is None:
-        return False
-    require(re.fullmatch("[a-f0-9]{40}", base) and re.fullmatch("[a-f0-9]{40}", head), "missing push range")
-    previous = json.loads(subprocess.check_output(["git", "show", base + ":" + str(HOSTS)]))
-    if previous == doc:
-        return False
-    require(doc["generation"] == previous["generation"] + 1, "stale host declaration")
-    # The trusted release issuer supplies a short-lived signature and real
-    # drain data after checkout. Never store private input in Actions artifacts.
-    delivery = {}
-    if intent["action"] != "observe":
-        authorization = Path("/run/fugue-edge-fleet") / (head + ".json")
-        delivery = json.loads(authorization.read_bytes())
-        require(delivery.get("machine") == intent["machine"] and delivery.get("role") == intent["role"],
-                "wrong host endorsement")
-    execute(intent, delivery, inventory["nodes"], manager,
-            lambda part, obj: write(work / ("host-" + part + ".json"), obj))
-    return True

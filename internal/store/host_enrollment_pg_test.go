@@ -77,4 +77,25 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 		t.Fatal("signed gateway operation changed or lost priority")
 	}
 	testkit.Must(s.ClaimNodeUpdateTask(staged.ID, command.Updater))(t)
+
+	// A fenced registration only receives signed manager work. Inventory
+	// and a queued cluster action remain ineligible, including direct claims.
+	standalone := model.NodeUpdater{Capabilities: []string{"heartbeat", "standalone-host", hostenrollment.Operation}}
+	testkit.Must(s.UpdateNodeUpdaterHeartbeat(command.Updater, standalone))(t)
+	operation := hostenrollment.OperationStatement{Schema: "fugue.edge-host-operation/v1", Head: command.Head,
+		Action: "observe", Role: "edge", Node: command.Node, Machine: command.Machine, Updater: command.Updater,
+		Boot: command.Boot, Manager: hash, Issued: now, Expires: now + 900}
+	data = testkit.Must(json.Marshal(operation))(t)
+	payload = map[string]string{"statement": base64.StdEncoding.EncodeToString(data), "signature": hex.EncodeToString(ed25519.Sign(priv, data))}
+	observation := testkit.Must(s.CreateNodeUpdateTask(admin, command.Updater, "", "", hostenrollment.Operation, payload))(t)
+	listed = testkit.Must(s.ListPendingNodeUpdateTasks(command.Updater, 20))(t)
+	if len(listed) != 1 || listed[0].ID != observation.ID {
+		t.Fatal("standalone updater did not exclusively receive manager task")
+	}
+	testkit.Must(s.UpdateNodeUpdaterHeartbeat(command.Updater, model.NodeUpdater{Capabilities: []string{"heartbeat", "standalone-host"}}))(t)
+	if _, err := s.ClaimNodeUpdateTask(observation.ID, command.Updater); err == nil {
+		t.Fatal("revoked host operation was claimed")
+	}
+	testkit.Must(s.UpdateNodeUpdaterHeartbeat(command.Updater, standalone))(t)
+	testkit.Must(s.ClaimNodeUpdateTask(observation.ID, command.Updater))(t)
 }

@@ -16,10 +16,15 @@ import (
 	"time"
 )
 
-// A fenced updater advertises only host heartbeat. Do not deliver an old
+// A fenced updater retains host management only. Do not deliver an old
 // task (including an updater downgrade) even to a caller holding its ID.
 const standaloneCapability = "standalone-host"
-const acceptsClusterTasks = `NOT COALESCE(capabilities_json ? '` + standaloneCapability + `', false)`
+
+// The same live role filter applies to delivery and claim. A stale cluster
+// capability cannot reactivate tasks once a standalone heartbeat arrives.
+const acceptsUpdaterTask = `CASE WHEN task_type = '` + hostenrollment.Operation + `'
+ THEN COALESCE(capabilities_json ? '` + hostenrollment.Operation + `', false)
+ ELSE NOT COALESCE(capabilities_json ? '` + standaloneCapability + `', false) END`
 
 const nodeUpdateTaskInventoryMaxWait = 30 * time.Minute
 const nodeUpdateTaskPruneMaxWait = 10 * time.Minute
@@ -404,11 +409,11 @@ func (s *Store) ListPendingNodeUpdateTasks(updaterID string, limit int) ([]model
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks
 WHERE node_updater_id = $1 AND status = $2
-AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND `+acceptsClusterTasks+`)
+AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND `+acceptsUpdaterTask+`)
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
-	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host','pair-edge-gateway') THEN 1
+	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host','pair-edge-gateway','operate-edge-host') THEN 1
 	WHEN task_type = 'expand-lvm-localpv' THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
@@ -669,7 +674,7 @@ func normalizeNodeUpdateTaskType(raw string) string {
 		return model.NodeUpdateTaskTypeReconcileHostZRAM
 	case noderesourcepolicy.TaskType:
 		return noderesourcepolicy.TaskType
-	case hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway:
+	case hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
 		return taskType
 	case noderesourcepolicy.AgentMemoryTask:
 		return noderesourcepolicy.AgentMemoryTask
@@ -686,6 +691,9 @@ func nodeUpdaterSupportsTask(updater model.NodeUpdater, taskType string) bool {
 		return false
 	}
 	capabilities := normalizeStringList(updater.Capabilities)
+	if taskType == hostenrollment.Operation {
+		return slices.Contains(capabilities, hostenrollment.Operation)
+	}
 	if slices.Contains(capabilities, standaloneCapability) {
 		return false
 	}
@@ -918,7 +926,7 @@ func duplicatePendingNodeUpdateTaskQuery(ctx context.Context, q sqlQueryer, upda
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
 	default:
 		return model.NodeUpdateTask{}, false, nil
 	}
@@ -966,7 +974,9 @@ func claimNodeUpdateTaskInTransaction(ctx context.Context, tx *sql.Tx, taskID, u
 	// Serialize the last ownership check with heartbeat updates. The host
 	// lock handles an already claimed command before it starts execution.
 	var enabled bool
-	if err := tx.QueryRowContext(ctx, `SELECT `+acceptsClusterTasks+` FROM fugue_node_updaters WHERE id=$1 FOR SHARE`, strings.TrimSpace(updaterID)).Scan(&enabled); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+acceptsUpdaterTask+`
+FROM fugue_node_updaters AS u JOIN fugue_node_update_tasks AS t ON t.node_updater_id=u.id
+WHERE u.id=$1 AND t.id=$2 FOR SHARE OF u`, strings.TrimSpace(updaterID), strings.TrimSpace(taskID)).Scan(&enabled); err != nil {
 		return model.NodeUpdateTask{}, err
 	}
 	if !enabled {

@@ -667,7 +667,10 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
             write(work / "gateway-plan.json", gateway_plan)
             emit("dispatch")
             return
-        if hosts.reconcile(work, host_report, os.environ.get("FLEET_BASE_SHA", ""), os.environ["GITHUB_SHA"], write):
+        # Signed host operations run only after this inventory has been archived.
+        # Do not rotate a Worker under a host command in the same main push.
+        if hosts.changed(os.environ.get("FLEET_BASE_SHA", "")):
+            report(work, state, "observations")
             return
     write(work / "schedule.json", selection)
     report(work, state, "observations")

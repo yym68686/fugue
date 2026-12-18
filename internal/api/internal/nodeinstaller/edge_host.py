@@ -1,4 +1,4 @@
-"""Authenticated host enrollment and disabled service staging. Never starts a service."""
+"""Authenticated host updater. Only the installed manager can switch a role."""
 import base64
 import grp
 import pwd
@@ -43,7 +43,8 @@ def file_sha(path):
 
 
 def verify(node, desired, kind, text, signature, work):
-    require(len(text) <= 4096 and re.fullmatch("[a-f0-9]{128}", signature), "invalid command")
+    limit = 16384 if kind == "operate-edge-host" else 4096
+    require(len(text) <= limit and re.fullmatch("[a-f0-9]{128}", signature), "invalid command")
     data = base64.b64decode(text, validate=True)
     raw_key = base64.b64decode(ISSUER, validate=True)
     require(raw_key.startswith(bytes.fromhex("302a300506032b6570032100")) and len(raw_key) == 44,
@@ -61,6 +62,9 @@ def verify(node, desired, kind, text, signature, work):
             p["boot"] == BOOT.read_text().strip(), "registration or boot changed")
     require(data == json.dumps(p, sort_keys=True, separators=(",", ":")).encode(), "non-canonical statement")
     fresh(p)
+    if kind == "operate-edge-host":
+        check_operation(p)
+        return p
     if kind == "pair-edge-gateway":
         check_pair(p)
         return p
@@ -77,11 +81,17 @@ def verify(node, desired, kind, text, signature, work):
             require(re.fullmatch("[0-9a-f]{64}", p["predecessor"]) and p["predecessor"] != p["manager"],
                     "invalid manager replacement")
     require(set(p) == keys and p["schema"] == "fugue.edge-host-command/v1", "wrong host schema")
+    check_source(p)
+    require(re.fullmatch("[0-9a-f]{40}",p["head"]) and re.fullmatch("[0-9a-f]{64}",p["manager"]),
+            "invalid release identity")
+    return p
+
+
+def check_source(p):
     require(p["arch"] == {"x86_64": "amd64", "aarch64": "arm64", "arm64":"arm64"}[platform.machine()] and
             re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", p["repository"]) and
-            all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("head", "revision")) and
-            all(re.fullmatch("[0-9a-f]{64}", p[k]) for k in ("archive", "manifest", "manager")), "invalid release identity")
-    return p
+            re.fullmatch("[0-9a-f]{40}", p["revision"]) and
+            all(re.fullmatch("[0-9a-f]{64}", p[k]) for k in ("archive", "manifest")), "invalid release identity")
 
 
 def fresh(p):
@@ -311,7 +321,7 @@ def prepare_role(p, service):
         os.chown(d,0,group)
         d.chmod(mode)
     for f, data in expected.items():
-        publish(f,data,0o644)
+        publish(f,data,0o600 if f.parent == directory/"incoming" else 0o644)
     subprocess.run(["systemctl","daemon-reload"],check=True,timeout=45)
     st = no_receiver(unit)
     require(st["FragmentPath"]==str(unit) and st["UnitFileState"]=="disabled" and
@@ -466,8 +476,8 @@ def main():
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         work = Path(tmp)
         p = verify(node, Path(desired), kind, text, signature, work)
-        if kind == "pair-edge-gateway":
-            result = gateway(p,work)
+        if kind in ("pair-edge-gateway","operate-edge-host"):
+            result = gateway(p,work) if kind=="pair-edge-gateway" else {"result":run_operation(p),"action":p["action"]}
             result.update(machine=p["machine"],boot=p["boot"],head=p["head"],statement=sha(base64.b64decode(text)))
             print(json.dumps(result, separators=(",",":")))
             return

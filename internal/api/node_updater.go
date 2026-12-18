@@ -475,7 +475,7 @@ func nodeUpdateTaskIsRepair(taskType string) bool {
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
 		return true
 	default:
 		return false
@@ -820,6 +820,8 @@ func (s *Server) appendNodeUpdateTaskMaintenanceAudit(principal model.Principal,
 		}
 	case hostenrollment.Task:
 		action = "edge_host_enrollment_" + task.Status
+	case hostenrollment.Operation:
+		action = "edge_host_operation_" + task.Status
 	case hostenrollment.Gateway:
 		action = "edge_gateway_identity_" + task.Status
 	case hostenrollment.Prepare:

@@ -4,7 +4,7 @@ set -euo pipefail
 FUGUE_API_BASE="${FUGUE_API_BASE:-__FUGUE_API_BASE__}"
 FUGUE_NODE_UPDATER_SCRIPT_VERSION="__FUGUE_NODE_UPDATER_SCRIPT_VERSION__"
 FUGUE_NODE_UPDATER_VERSION="${FUGUE_NODE_UPDATER_SCRIPT_VERSION}"
-FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,reconcile-edge-host,prepare-edge-host,pair-edge-gateway,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
+FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,reconcile-edge-host,prepare-edge-host,pair-edge-gateway,operate-edge-host,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
 export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES
 FUGUE_NODE_UPDATER_WORK_DIR="${FUGUE_NODE_UPDATER_WORK_DIR:-/var/lib/fugue-node-updater}"
 FUGUE_NODE_UPDATER_LAST_ERROR_FILE="${FUGUE_NODE_UPDATER_LAST_ERROR_FILE:-${FUGUE_NODE_UPDATER_WORK_DIR}/last-error}"
@@ -1670,7 +1670,7 @@ __FUGUE_RUNTIME_FENCE__
 fugue_host_heartbeat() {
   api_form POST /v1/node-updater/heartbeat \
     --data-urlencode "updater_version=$FUGUE_NODE_UPDATER_VERSION" \
-    --data-urlencode "capabilities=heartbeat,standalone-host" \
+    --data-urlencode "capabilities=heartbeat,standalone-host,operate-edge-host" \
     --data-urlencode "os=$(uname -s)" \
     --data-urlencode "arch=$(uname -m)" >/dev/null
 }
@@ -1877,11 +1877,27 @@ record_last_error() {
   printf '%s\n' "$*" >"${FUGUE_NODE_UPDATER_LAST_ERROR_FILE}"
 }
 
+updater_control_curl() {
+  if fugue_cluster_execution_allowed; then
+    curl -fsSL --retry 3 --retry-delay 2 "$@"
+    return $?
+  fi
+  local file=/etc/fugue-host/core.resolve pin=""
+  [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -c %u:%a "$file")" = 0:600 ] || return 1
+  IFS= read -r pin < "$file" || return 1
+  case "$FUGUE_API_BASE" in
+    "https://${pin%%:*}"|"https://${pin%%:*}/") [[ "$pin" == *:443:* ]] || return 1 ;;
+    "https://${pin%%:*}:"*) [[ "$pin" == "${FUGUE_API_BASE#https://}:"* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  curl -q -fsS --noproxy '*' --proto '=https' --resolve "$pin" --connect-timeout 10 --max-time 40 "$@"
+}
+
 api_form() {
   local method="$1"
   local path="$2"
   shift 2
-  curl -fsSL --retry 3 --retry-delay 2 -X "${method}" "${FUGUE_API_BASE}${path}" \
+  updater_control_curl -X "${method}" "${FUGUE_API_BASE}${path}" \
     -H "Authorization: Bearer ${FUGUE_NODE_UPDATER_TOKEN:?FUGUE_NODE_UPDATER_TOKEN is required}" \
     -H "Content-Type: application/x-www-form-urlencoded" \
     "$@"
@@ -1891,7 +1907,7 @@ api_json() {
   local method="$1"
   local path="$2"
   local body="${3:-{}}"
-  curl -fsSL --retry 3 --retry-delay 2 -X "${method}" "${FUGUE_API_BASE}${path}" \
+  updater_control_curl -X "${method}" "${FUGUE_API_BASE}${path}" \
     -H "Authorization: Bearer ${FUGUE_NODE_UPDATER_TOKEN:?FUGUE_NODE_UPDATER_TOKEN is required}" \
     -H "Content-Type: application/json" \
     --data "${body}"
@@ -4357,12 +4373,12 @@ FUGUE_LOCALPV_EXPAND_PY
 reconcile_edge_host() {
   local result="" node=""
   node="$(node_deep_health_cluster_node_name)" || return 1
-  if ! result="$(python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
+  if ! result="$(FUGUE_API_BASE="$FUGUE_API_BASE" python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
     "$FUGUE_NODE_UPDATE_TASK_TYPE" "$FUGUE_NODE_UPDATE_TASK_STATEMENT" "$FUGUE_NODE_UPDATE_TASK_SIGNATURE" <<'PY_EDGE_HOST'
 __FUGUE_EDGE_HOST_PYTHON__
 PY_EDGE_HOST
   )"; then
-    FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Host enrollment refused or not confirmed"
+    FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Host operation refused or not confirmed"
     return 1
   fi
   FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="$result"
@@ -4414,6 +4430,13 @@ print("unchanged" if r["previous"] == r["target"] and r["runtime_matches"] else 
 __FUGUE_POD_CAPACITY_LIBRARY__
 
 run_task() {
+  if [ "${FUGUE_NODE_UPDATE_TASK_TYPE}" = operate-edge-host ]; then
+    # No cluster action follows a manager operation. Drop our shared
+    # cluster lock before the manager takes its exclusive ownership lock.
+    exec 8>&-
+    reconcile_edge_host
+    return $?
+  fi
   if ! fugue_cluster_execution_allowed; then
     FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Cluster task superseded by host ownership"
     return 1
@@ -4523,12 +4546,11 @@ PY_NODE_RESOURCE_POLICY
 run_once() {
   if ! fugue_enter_cluster_execution; then
     if ! fugue_cluster_execution_allowed; then
-      fugue_host_heartbeat
+      fugue_host_heartbeat || return 1
+      poll_task standalone
     fi
     return 0
   fi
-  local task_env=""
-  local rc=0
   mkdir -p "${FUGUE_NODE_UPDATER_WORK_DIR}"
   if load_cached_env_file "${FUGUE_NODE_UPDATER_DISCOVERY_ENV_FILE}"; then
     log "loaded cached discovery env"
@@ -4543,6 +4565,19 @@ run_once() {
     log "node state reconciliation did not make changes or could not complete"
   fi
   heartbeat reconcile-observe || log "heartbeat failed"
+  poll_task cluster
+}
+
+post_task_heartbeat() {
+  if [ "$1" = standalone ] || ! fugue_cluster_execution_allowed; then
+    fugue_host_heartbeat
+  else
+    heartbeat post-task
+  fi
+}
+
+poll_task() {
+  local mode="$1" task_env="" rc=0
   task_env="$(mktemp)"
   if ! api_form GET "/v1/node-updater/tasks?format=env&limit=1" >"${task_env}"; then
     record_last_error "task poll failed; continuing in degraded offline mode"
@@ -4556,6 +4591,9 @@ run_once() {
   if [ -z "${FUGUE_NODE_UPDATE_TASK_ID:-}" ]; then
     log "no pending task"
     return 0
+  fi
+  if [ "$mode" = standalone ] && [ "${FUGUE_NODE_UPDATE_TASK_TYPE}" != operate-edge-host ]; then
+    return 1
   fi
   log "claiming task ${FUGUE_NODE_UPDATE_TASK_ID} (${FUGUE_NODE_UPDATE_TASK_TYPE})"
   claim_task
@@ -4574,17 +4612,17 @@ run_once() {
     if ! complete_task completed "${FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE:-node update task completed}"; then
       record_last_error "task ${FUGUE_NODE_UPDATE_TASK_ID} completion acknowledgement failed"
       log "task completion acknowledgement failed"
-      heartbeat post-task || true
+      post_task_heartbeat "$mode" || true
       return 1
     fi
-    heartbeat post-task || true
+    post_task_heartbeat "$mode" || true
     return 0
   fi
   record_last_error "${FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE:-task ${FUGUE_NODE_UPDATE_TASK_ID} failed with exit code ${rc}}"
   if ! complete_task failed "node update task failed" "$(last_error)"; then
     log "task failure acknowledgement failed"
   fi
-  heartbeat post-task || true
+  post_task_heartbeat "$mode" || true
   return "${rc}"
 }
 
@@ -4606,7 +4644,7 @@ case "${1:-run-once}" in
     ;;
   capabilities)
     if ! fugue_cluster_execution_allowed; then
-      printf '%s\n' 'heartbeat,standalone-host'
+      printf '%s\n' 'heartbeat,standalone-host,operate-edge-host'
       exit 0
     fi
     printf '%s\n' "${FUGUE_NODE_UPDATER_CAPABILITIES}"

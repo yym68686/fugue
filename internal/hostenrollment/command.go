@@ -18,7 +18,9 @@ import (
 const Task = "reconcile-edge-host"
 const Prepare = "prepare-edge-host"
 
-func IsTask(kind string) bool { return kind == Task || kind == Prepare || kind == Gateway }
+func IsTask(kind string) bool {
+	return kind == Task || kind == Prepare || kind == Gateway || kind == Operation
+}
 
 const IssuerEnv = "FUGUE_EDGE_HOST_ISSUER_SPKI"
 
@@ -76,7 +78,11 @@ type Statement struct {
 }
 
 func Validate(kind string, payload map[string]string, updater, machine, node string, now time.Time) error {
-	if len(payload) != 2 || len(payload["statement"]) > 4096 || len(payload["signature"]) != 2*ed25519.SignatureSize {
+	limit := 4096
+	if kind == Operation {
+		limit = 16384
+	}
+	if len(payload) != 2 || len(payload["statement"]) > limit || len(payload["signature"]) != 2*ed25519.SignatureSize {
 		return errors.New("expected exactly a host statement and signature")
 	}
 	pub, err := key(os.Getenv(IssuerEnv))
@@ -90,6 +96,9 @@ func Validate(kind string, payload map[string]string, updater, machine, node str
 	sig, err := hex.DecodeString(payload["signature"])
 	if err != nil || hex.EncodeToString(sig) != payload["signature"] || !ed25519.Verify(pub, data, sig) {
 		return errors.New("invalid host statement signature")
+	}
+	if kind == Operation {
+		return validateOperation(data, updater, machine, node, now)
 	}
 	if kind == Gateway {
 		return validateGateway(data, updater, machine, node, now)

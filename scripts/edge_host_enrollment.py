@@ -15,6 +15,8 @@ from scripts.publish_node_resource_policy import API
 
 CONFIG = Path("deploy/environments/production/edge-fleet/enrollment.json")
 PAIRING = CONFIG.with_name("pairing.json")
+HOSTS = CONFIG.with_name("hosts.json")
+OPERATION = "operate-edge-host"
 PAIR = "pair-edge-gateway"
 TASK = "reconcile-edge-host"
 PREPARE = "prepare-edge-host"
@@ -23,6 +25,8 @@ PREREQUISITE = {"enroll":"inspect", "prepare-role":"check-role"}
 
 
 def capability(action):
+    if action in ("inspect-inputs", "observe", "stage", "plan", "apply", "resolve"):
+        return OPERATION
     if action in ("create-identity","bind-peer"):
         return PAIR
     return PREPARE if action in ("check-role","prepare-role") else TASK
@@ -42,8 +46,10 @@ def read(path):
 
 
 def selected(paths):
-    updates = [path for path in (CONFIG, PAIRING) if str(path) in paths]
+    updates = [path for path in (CONFIG, PAIRING, HOSTS) if str(path) in paths]
     require(len(updates) <= 1, "only one host action per release")
+    if updates == [HOSTS]:
+        return HOSTS if read(HOSTS)["transition"] is not None else None
     if updates and read(updates[0])["action"] != "disabled":
         return updates[0]
     return None
@@ -71,6 +77,10 @@ def target(d, snapshot, head):
             all(type(d[k]) is int and d[k] > 0 for k in ("generation", "run", "attempt")) and
             all(re.fullmatch("[0-9a-f]{64}", d[k]) for k in ("manifest", "archive", "bootHash")) and
             re.fullmatch("[0-9a-f]{40}", d["revision"]), "incomplete enrollment")
+    return member(d, snapshot, head)
+
+
+def member(d, snapshot, head):
     require(snapshot["revision"] == head and snapshot["schema"] == "fugue.edge-host-inventory/v1", "stale inventory")
     rows = [v for v in snapshot["nodes"] if v["machine"] == d["machine"]]
     require(len(rows) == 1, "ambiguous machine inventory")
@@ -92,7 +102,8 @@ def registration(api, row, action):
     item = matches[0]
     when = datetime.fromisoformat((item.get("last_heartbeat_at") or item["last_seen_at"]).replace("Z", "+00:00"))
     age = (datetime.now(timezone.utc)-when).total_seconds()
-    require(-5 <= age < 900 and capability(action) in item["capabilities"] and "standalone-host" not in item["capabilities"],
+    permitted = capability(action) == OPERATION or "standalone-host" not in item["capabilities"]
+    require(-5 <= age < 900 and capability(action) in item["capabilities"] and permitted,
             "host cannot accept a fresh enrollment")
     return item["id"]
 
@@ -189,11 +200,15 @@ def issue(d, row, m, updater, head, repo, private):
 
 def sign(fields, private):
     data = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    return {"statement": base64.b64encode(data).decode(), "signature": sign_bytes(data, private)}
+
+
+def sign_bytes(data, private):
     with tempfile.TemporaryDirectory() as name:
         path = Path(name)/"statement"
         path.write_bytes(data)
         sig = invoke("openssl", "pkeyutl", "-sign", "-rawin", "-in", str(path), "-inkey", "/dev/stdin", data=private)
-    return {"statement": base64.b64encode(data).decode(), "signature": sig.hex()}
+    return sig.hex()
 
 
 def receipt(payload, fields):
@@ -278,7 +293,7 @@ def main():
     d = read(path)
     prev = json.loads(invoke("git","show",base+":"+str(path)))
     require(d["generation"] == prev["generation"]+1, "expected exactly one enrollment change")
-    if d["action"] in PREREQUISITE:
+    if path != HOSTS and d["action"] in PREREQUISITE:
         require(prev["action"] == PREREQUISITE[d["action"]] and {**prev,"action":d["action"],"generation":d["generation"]} == d,
                 "inspection did not target this host release")
     snapshot = read(sys.argv[1])
@@ -288,6 +303,11 @@ def main():
     installer = api("GET", "/install/node-updater.sh")
     require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
             "API issuer differs from production signer")
+    if path == HOSTS:
+        from scripts.edge_host_operations import operate
+        result = operate(api, d, prev, snapshot, repo, base, head, private)
+        Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True)+"\n")
+        return
     if path == PAIRING:
         from scripts.edge_gateway_pair import pair_hosts
         result = pair_hosts(api, d, prev, snapshot, repo, base, head, private)

@@ -35,6 +35,7 @@ func TestHostOwnershipSuppressesClusterExecution(t *testing.T) {
 api_form() {
   case "$*" in
     *"/v1/node-updater/heartbeat"*"capabilities=heartbeat,standalone-host"*) echo "heartbeat" >&2 ;;
+    *"/v1/node-updater/tasks?format=env&limit=1"*) echo "polled" >&2 ;;
     *) exit 29 ;;
   esac
 }
@@ -48,7 +49,7 @@ if fugue_enter_cluster_execution; then exit 24; fi
 `
 	c := exec.Command("bash")
 	c.Stdin = strings.NewReader(harness)
-	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "heartbeat") {
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "heartbeat") || !strings.Contains(string(out), "polled") {
 		t.Fatalf("unexpected cluster action or missing heartbeat: %v %s", err, out)
 	}
 }
