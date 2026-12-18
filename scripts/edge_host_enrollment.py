@@ -1,0 +1,228 @@
+"""Deliver a previously qualified release to one unassigned host via its own updater."""
+import base64
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+from scripts.publish_node_resource_policy import API
+
+CONFIG = Path("deploy/environments/production/edge-fleet/enrollment.json")
+TASK = "reconcile-edge-host"
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def digest(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def invoke(*args, data=None):
+    return subprocess.run(args, input=data, check=True, stdout=subprocess.PIPE, timeout=180).stdout
+
+
+def gh(*args):
+    return json.loads(invoke("gh", "api", *args))
+
+
+def target(d, snapshot, head):
+    require(set(d) == set("schema generation action machine nodeUID bootHash run attempt revision manifest archive".split()) and
+            d["schema"] == "fugue.edge-host-enrollment/v1" and d["action"] in ("enroll", "inspect") and
+            all(type(d[k]) is int and d[k] > 0 for k in ("generation", "run", "attempt")) and
+            all(re.fullmatch("[0-9a-f]{64}", d[k]) for k in ("manifest", "archive", "bootHash")) and
+            re.fullmatch("[0-9a-f]{40}", d["revision"]), "incomplete enrollment")
+    require(snapshot["revision"] == head and snapshot["schema"] == "fugue.edge-host-inventory/v1", "stale inventory")
+    rows = [v for v in snapshot["nodes"] if v["machine"] == d["machine"]]
+    require(len(rows) == 1, "ambiguous machine inventory")
+    row = rows[0]
+    require(row["nodeUID"] == d["nodeUID"] and row["bootID"] and digest(row["bootID"].encode()) == d["bootHash"]
+            and row["state"] in ("candidate", "blocked") and not row["clusterRoles"] and
+            set(row["dependencies"]) <= {"dns_handoff", "ssh_handoff"} and any(row["roles"].values()),
+            "machine changed or carries other workloads")
+    return row
+
+
+def registration(api, row):
+    items = api("GET", "/v1/node-updaters")["node_updaters"]
+    matches = [v for v in items if v.get("machine_id") == row["machine"] and v.get("status") == "active" and
+               v.get("cluster_node_name") == row["node"]]
+    require(len(matches) == 1, "expected one active updater")
+    item = matches[0]
+    when = datetime.fromisoformat((item.get("last_heartbeat_at") or item["last_seen_at"]).replace("Z", "+00:00"))
+    age = (datetime.now(timezone.utc)-when).total_seconds()
+    require(-5 <= age < 900 and TASK in item["capabilities"] and "standalone-host" not in item["capabilities"],
+            "host cannot accept a fresh enrollment")
+    return item["id"]
+
+
+def qualified(d, work, repo):
+    source = gh(f"repos/{repo}/actions/runs/{d['run']}/attempts/{d['attempt']}")
+    require(source["head_sha"] == d["revision"] and source["event"] == "push" and
+            source["head_branch"] == "main" and source["path"] == ".github/workflows/ci.yml" and
+            source["conclusion"] == "success" and source["head_repository"]["full_name"] == repo,
+            "unqualified source run")
+    invoke("git", "merge-base", "--is-ancestor", d["revision"], "HEAD")
+    invoke("gh", "run", "download", str(d["run"]), "-n", f"edge-event-qualification-{d['run']}-{d['attempt']}",
+           "-D", str(work))
+    m = read(work/"manifest.json")
+    require(digest((work/"manifest.json").read_bytes()) == d["manifest"] and m["revision"] == d["revision"]
+            and m["schema"] == "fugue.edge-host-package/v1" and m["arch"] in ("amd64", "arm64") and
+            (work/"verified-manifest.sha256").read_text().strip() == d["manifest"], "manifest mismatch")
+    archive = work/("edge-host-linux-" + m["arch"] + ".tar.gz")
+    require(archive.stat().st_size <= 256 << 20 and digest(archive.read_bytes()) == d["archive"], "package mismatch")
+    return m, archive
+
+
+def distribute(d, archive, repo):
+    tag = "edge-host-" + d["revision"]
+    # Never overwrite an asset or change the default release for CLI users.
+    refs = gh(f"repos/{repo}/git/matching-refs/tags/{tag}")
+    if not refs:
+        folder = archive.parent
+        source = invoke("git", "show", d["revision"]+":tests/edge-event/qualify.sh").decode()
+        url = re.search(r"https://www\.haproxy\.org/download/[0-9.]+/src/haproxy-[0-9.]+\.tar\.gz", source)
+        require(url, "missing upstream source")
+        original = folder / url.group(0).split("/")[-1]
+        invoke("curl", "-fsS", "--max-time", "90", url.group(0), "-o", str(original))
+        require(digest(original.read_bytes()) == (folder/"checksums").read_text().split()[0],
+                "upstream source differs from qualification")
+        invoke("gh", "release", "create", tag, "--target", d["revision"], "--latest=false", "--prerelease",
+               "--title", "Dedicated Edge " + d["revision"][:12], "--notes",
+               "Linux host package from CI. Build instructions, local changes and the HAProxy filter are in tests/edge-event at this revision.",
+               str(archive), str(folder/"manifest.json"), str(folder/"package.sha256"), str(original))
+    release = gh(f"repos/{repo}/releases/tags/{tag}")
+    ref = gh(f"repos/{repo}/git/ref/tags/{tag}")
+    require(ref["object"]["type"] == "commit" and ref["object"]["sha"] == d["revision"] and
+            not release["draft"] and release["prerelease"], "wrong release tag")
+    assets = [a for a in release["assets"] if a["name"] == archive.name]
+    require(len(assets) == 1 and assets[0]["digest"] == "sha256:"+d["archive"] and
+            assets[0]["size"] == archive.stat().st_size, "unexpected published package")
+
+
+def command(d, row, m, updater, head, repo):
+    now = int(time.time())
+    return dict(schema="fugue.edge-host-command/v1", action=d["action"], machine=row["machine"],
+                  node=row["node"], boot=row["bootID"], updater=updater, issued=now, expires=now+900,
+                  head=head, repository=repo, revision=d["revision"], archive=d["archive"], manifest=d["manifest"],
+                  arch=m["arch"], manager=m["files"]["bin/fugue-edge-host"], predecessor="absent")
+
+
+def issue(d, row, m, updater, head, repo, private):
+    fields = command(d, row, m, updater, head, repo)
+    data = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    with tempfile.TemporaryDirectory() as name:
+        path = Path(name)/"statement"
+        path.write_bytes(data)
+        sig = invoke("openssl", "pkeyutl", "-sign", "-rawin", "-in", str(path), "-inkey", "/dev/stdin", data=private)
+    return {"statement": base64.b64encode(data).decode(), "signature": sig.hex()}, fields
+
+
+def receipt(payload, fields):
+    expected = {k: fields[k] for k in ("machine", "boot", "head", "manager", "manifest")}
+    expected["statement"] = digest(base64.b64decode(payload["statement"]))
+    expected["state"] = "verified" if fields["action"] == "inspect" else "enrolled"
+    return expected
+
+
+def observed_task(api, task_id):
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,160}", task_id), "invalid inspection reference")
+    items = api("GET", "/v1/node-update-tasks?task_id="+task_id+"&limit=1")["tasks"]
+    require(len(items) == 1 and items[0]["id"] == task_id, "missing updater readback")
+    return items[0]
+
+
+def verify_inspection(api, prior, expected):
+    task = observed_task(api, prior["task"])
+    require(task["status"] == "completed", "previous inspection did not finish")
+    payload = task["payload"]
+    observed = json.loads(base64.b64decode(payload["statement"], validate=True))
+    # The API verified the signature at creation and claim. Compare the full
+    # command except the per-issuance validity interval and the changed action.
+    inspected = {**expected, "action":"inspect", "issued":observed["issued"], "expires":observed["expires"]}
+    require(observed == inspected and readback(task, inspected) == receipt(payload, inspected) and
+            prior == {**receipt(payload, inspected), "task":task["id"]}, "previous inspection differs")
+
+
+def previous_receipt(repo, base):
+    runs = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={base}&branch=main&event=push&status=success")
+    matches = [r for r in runs["workflow_runs"] if r["head_sha"] == base and r["run_attempt"] == 1 and
+               r["head_repository"]["full_name"] == repo and r["path"] == ".github/workflows/ci.yml"]
+    require(len(matches) == 1, "missing successful inspection push")
+    run = str(matches[0]["id"])
+    with tempfile.TemporaryDirectory() as tmp:
+        invoke("gh", "run", "download", run, "-n", f"edge-host-enrollment-{run}-1", "-D", tmp)
+        return read(Path(tmp)/"registration.json")
+
+
+def deliver(api, payload, fields):
+    task = api("POST", "/v1/node-update-tasks", {"node_updater_id": fields["updater"], "type": TASK, "payload": payload})["task"]
+    expected = receipt(payload, fields)
+    for delay in (10, 20, 35, 60, 90, 120, 150, 180, 180, 90):
+        if task["status"] == "completed":
+            require(readback(task,fields) == expected, "host receipt mismatch")
+            return {**expected,"task":task["id"]}
+        require(task["status"] in ("pending", "running"), "host declined operation")
+        time.sleep(delay)
+        task = observed_task(api, task["id"])
+    require(task["status"] == "completed" and readback(task, fields) == expected, "inspect task status before any new enrollment")
+    return {**expected,"task":task["id"]}
+
+
+def readback(task, fields):
+    require(task["type"] == TASK and task["node_updater_id"] == fields["updater"] and
+            task["machine_id"] == fields["machine"] and task["cluster_node_name"] == fields["node"],
+            "receipt targets another machine")
+    return json.loads(task["result_message"])
+
+
+def main():
+    private = os.environ.pop("FUGUE_EDGE_HOST_SIGNING_KEY_V1").strip().encode()+b"\n"
+    token = os.environ.pop("FUGUE_API_KEY")
+    repo, head, base = (os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_SHA","FLEET_BASE_SHA"))
+    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
+            os.environ["GITHUB_RUN_ATTEMPT"] == "1" and re.fullmatch("[0-9a-f]{40}",base), "requires a fresh main push")
+    require(invoke("git","rev-parse","HEAD").decode().strip()==head, "unexpected checkout")
+    d = read(CONFIG)
+    prev = json.loads(invoke("git","show",base+":"+str(CONFIG)))
+    require(d["generation"] == prev["generation"]+1, "expected exactly one enrollment change")
+    if d["action"] == "enroll":
+        require(prev["action"] == "inspect" and {**prev,"action":"enroll","generation":d["generation"]} == d,
+                "inspection did not target this host release")
+    row = target(d,read(sys.argv[1]),head)
+    cfg = read(CONFIG.parent.parent/"node-resource-policy"/"targets.json")
+    api = API(cfg["origin"], token)
+    spki = invoke("openssl", "pkey", "-pubout", "-outform", "DER", data=private)
+    installer = api("GET", "/install/node-updater.sh")
+    require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
+            "API issuer differs from production signer")
+    with tempfile.TemporaryDirectory() as tmp:
+        m,archive=qualified(d,Path(tmp),repo)
+        updater=registration(api,row)
+        require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded enrollment")
+        if d["action"] == "enroll":
+            inspected_head = invoke("git", "log", "-1", "--format=%H", base, "--", str(CONFIG)).decode().strip()
+            verify_inspection(api, previous_receipt(repo, inspected_head),
+                              command(prev, row, m, updater, inspected_head, repo))
+        distribute(d,archive,repo)
+        require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded before signature")
+        payload, fields = issue(d,row,m,updater,head,repo,private)
+        result = deliver(api,payload,fields)
+        Path(sys.argv[2]).write_text(json.dumps(result,sort_keys=True)+"\n")
+        print("Observed",result["state"],"for",row["node"],"manifest",result["manifest"])
+
+
+if __name__ == "__main__":
+    main()

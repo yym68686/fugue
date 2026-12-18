@@ -1147,6 +1147,7 @@ jobs:
       traffic_safety_changed: ${{ steps.release.outputs.traffic_safety_changed }}
       declaration_only: ${{ steps.release.outputs.declaration_only }}
       edge_event: ${{ steps.release.outputs.edge_event }}
+      host_enrollment: ${{ steps.release.outputs.host_enrollment }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {fetch-depth: 0, persist-credentials: false}
@@ -7514,6 +7515,40 @@ jobs:
         with:
           name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.FLEET_WORK }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  edge_host_enrollment:
+    needs: [release_plan, prepush, edge_fleet, deploy_api, node_resource_policy_tasks]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.release_plan.outputs.host_enrollment == 'true' && needs.prepush.result == 'success' &&
+      needs.edge_fleet.result == 'success' && needs.node_resource_policy_tasks.result == 'success' &&
+      needs.deploy_api.result != 'failure'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: {contents: write, actions: read}
+    concurrency: {group: fugue-production-host-enrollment, cancel-in-progress: false}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, persist-credentials: false}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-readback
+      - run: python3 -B -m unittest scripts.test_edge_host_enrollment
+      - name: Verify the successful source run and register the exact host manager
+        env:
+          FLEET_BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          FUGUE_EDGE_HOST_SIGNING_KEY_V1: ${{ secrets.FUGUE_EDGE_HOST_SIGNING_KEY_V1 }}
+          FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
+        run: python3 -B -m scripts.edge_host_enrollment "$RUNNER_TEMP/fleet-readback/host-inventory.json" "$RUNNER_TEMP/registration.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-host-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/registration.json
           if-no-files-found: error
           retention-days: 30
 

@@ -153,3 +153,34 @@ only, set `PROBE_INTERVAL` to at least `1s` (default `15s` between rounds).
 Qualification requires P99 under one second, maximum under two
 seconds and zero unexpected loss or duplicate dispatch. These tests cannot
 establish whole-machine capacity, WAN throughput or Service gateway capacity.
+
+## First host enrollment
+
+The production environment stores the Ed25519 private key in
+`FUGUE_EDGE_HOST_SIGNING_KEY_V1`. Only its SPKI is declared in the API
+release. Rotate a compromised authority by disabling enrollment, replacing
+the API public key and updater trust, and rechecking the installed issuer on
+each machine before any new change. The first enrollment path cannot
+replace a manager or change a machine identity.
+
+1. Publish the API and verify its installer advertises the expected SPKI.
+   Raise the selected node's updater floor (v59 or later). Check the
+   actual registration, boot and heartbeat. Enrollment is off by default.
+2. Advance `deploy/environments/production/edge-fleet/enrollment.json` one
+   generation to `inspect` with the machine ID, Node UID, SHA-256 of the
+   boot ID, successful main run and attempt, source revision and the two
+   SHA-256 digests of its manifest and Linux archive. CI publishes a
+   non-latest prerelease under that revision and verifies the asset.
+   The registered updater verifies the signed, expiring command and the
+   archive and checks local ownership. It makes no persistent changes.
+3. Check the successful run and the matching updater result. Advance one
+   generation to `enroll` with all other inputs unchanged. Both records
+   must agree on the previous command and the current node must still match.
+   Registration installs only the machine ID, public key and host manager.
+   If completion is uncertain inspect the task, boot, hashes and actual
+   predecessor before deciding how to recover. Never synthesize a receipt.
+
+The inventory may still report a DNS or SSH handoff dependency during
+enrollment. Registration neither resolves it nor enables traffic, assigns
+ports, modifies DNS or stops a cluster process. Host selection and the
+event-plane rollout retain their own release and live predecessor gates.

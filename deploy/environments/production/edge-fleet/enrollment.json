@@ -1,0 +1,5 @@
+{
+  "schema": "fugue.edge-host-enrollment/v1",
+  "generation": 1,
+  "action": "disabled"
+}

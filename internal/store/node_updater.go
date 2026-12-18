@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/noderesourcepolicy"
 	"fugue/internal/storagerecovery"
@@ -270,6 +271,11 @@ func (s *Store) CreateNodeUpdateTask(principal model.Principal, updaterID, clust
 		return model.NodeUpdateTask{}, fmt.Errorf("%w: scheduled LocalPV inventory requires a scoped command", ErrInvalidInput)
 	}
 	taskType = normalizeNodeUpdateTaskType(taskType)
+	if taskType == hostenrollment.Task {
+		if !principal.IsPlatformAdmin() || updaterID == "" || clusterNodeName != "" || runtimeID != "" {
+			return model.NodeUpdateTask{}, fmt.Errorf("%w: host enrollment requires platform admin and only a pinned updater ID", ErrInvalidInput)
+		}
+	}
 	if taskType == noderesourcepolicy.AgentMemoryTask {
 		if !principal.IsPlatformAdmin() || strings.TrimSpace(updaterID) == "" || clusterNodeName != "" || runtimeID != "" {
 			return model.NodeUpdateTask{}, fmt.Errorf("%w: agent memory requires platform admin and only a pinned updater ID", ErrInvalidInput)
@@ -662,6 +668,8 @@ func normalizeNodeUpdateTaskType(raw string) string {
 		return model.NodeUpdateTaskTypeReconcileHostZRAM
 	case noderesourcepolicy.TaskType:
 		return noderesourcepolicy.TaskType
+	case hostenrollment.Task:
+		return hostenrollment.Task
 	case noderesourcepolicy.AgentMemoryTask:
 		return noderesourcepolicy.AgentMemoryTask
 	case model.NodeUpdateTaskTypeReconcileHostJournaldPolicy:
@@ -761,6 +769,11 @@ func (s *Store) pgCreateNodeUpdateTask(principal model.Principal, updaterID, clu
 		}
 		if !principal.IsPlatformAdmin() && strings.TrimSpace(updater.TenantID) != strings.TrimSpace(principal.TenantID) {
 			return model.NodeUpdateTask{}, ErrNotFound
+		}
+		if taskType == hostenrollment.Task {
+			if err := hostenrollment.Validate(payload, updater.ID, updater.MachineID, updater.ClusterNodeName, time.Now()); err != nil {
+				return model.NodeUpdateTask{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			}
 		}
 		if taskType == noderesourcepolicy.AgentMemoryTask {
 			checked, err := noderesourcepolicy.AgentMemoryPayload(payload, updater.ClusterNodeName)
@@ -904,7 +917,7 @@ func duplicatePendingNodeUpdateTaskQuery(ctx context.Context, q sqlQueryer, upda
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task:
 	default:
 		return model.NodeUpdateTask{}, false, nil
 	}

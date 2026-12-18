@@ -41,6 +41,11 @@ from scripts.prepush_shadow import edge_event_scope
 print("declaration_only=" + str(declaration_only(sys.argv[1])).lower())
 scope = edge_event_scope(Path(sys.argv[2]).read_text().splitlines())
 print("edge_event=" + scope)
+enrollment = Path("deploy/environments/production/edge-fleet/enrollment.json")
+if str(enrollment) in Path(sys.argv[2]).read_text().splitlines():
+    import json
+    if json.loads(enrollment.read_text())["action"] != "disabled":
+        print("host_enrollment=true")
 PYTHON
 fi
 cat "$tmp/plan"

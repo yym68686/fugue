@@ -4,7 +4,7 @@ set -euo pipefail
 FUGUE_API_BASE="${FUGUE_API_BASE:-__FUGUE_API_BASE__}"
 FUGUE_NODE_UPDATER_SCRIPT_VERSION="__FUGUE_NODE_UPDATER_SCRIPT_VERSION__"
 FUGUE_NODE_UPDATER_VERSION="${FUGUE_NODE_UPDATER_SCRIPT_VERSION}"
-FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
+FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,reconcile-edge-host,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
 export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES
 FUGUE_NODE_UPDATER_WORK_DIR="${FUGUE_NODE_UPDATER_WORK_DIR:-/var/lib/fugue-node-updater}"
 FUGUE_NODE_UPDATER_LAST_ERROR_FILE="${FUGUE_NODE_UPDATER_LAST_ERROR_FILE:-${FUGUE_NODE_UPDATER_WORK_DIR}/last-error}"
@@ -4354,6 +4354,20 @@ FUGUE_LOCALPV_EXPAND_PY
   FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="LocalPV pool expansion verified and inventory refreshed"
 }
 
+reconcile_edge_host() {
+  local result="" node=""
+  node="$(node_deep_health_cluster_node_name)" || return 1
+  if ! result="$(python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
+    "$FUGUE_NODE_UPDATE_TASK_STATEMENT" "$FUGUE_NODE_UPDATE_TASK_SIGNATURE" <<'PY_EDGE_HOST'
+__FUGUE_EDGE_HOST_PYTHON__
+PY_EDGE_HOST
+  )"; then
+    FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Host enrollment refused or not confirmed"
+    return 1
+  fi
+  FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="$result"
+}
+
 agent_memory_operation() {
   python3 - "${FUGUE_NODE_UPDATE_TASK_POLICY_JSON:-}" "$@" <<'PY_AGENT_MEMORY'
 __FUGUE_AGENT_MEMORY_PYTHON__
@@ -4416,6 +4430,9 @@ run_task() {
         return 0
       fi
       return 1
+      ;;
+    reconcile-edge-host)
+      reconcile_edge_host
       ;;
     reconcile-k3s-agent-memory)
       reconcile_k3s_agent_memory
