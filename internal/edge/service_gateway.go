@@ -1,0 +1,296 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/originbinding"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// A private hop between two Workers consuming the same signed publication.
+// No origin URL is accepted on the wire. The peer certificate identifies
+// exactly one Edge in this group. There is no alternate dispatch on error.
+const gatewayProof = "X-Fugue-Service-Proof"
+
+type serviceGateway struct {
+	service   *Service
+	peer      string
+	address   string
+	transport *http.Transport
+}
+
+type gatewayConfig struct {
+	Role    string         `json:"role"`
+	Address netip.AddrPort `json:"address"`
+	Peer    string         `json:"peer"`
+	PeerSAN string         `json:"peer_san"`
+	Node    string         `json:"node"`
+	Group   string         `json:"group"`
+}
+
+// A pinned overlay peer may use shared address space (RFC 6598).
+// Keep the exact Node, group and certificate checks for every address.
+func privateGatewayAddress(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+}
+
+func (s *Service) configureGateway(root string) (*http.Server, net.Listener, error) {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || !s.edgeControlRouteSourceEnabled() {
+		return nil, nil, errors.New("service gateway needs a private directory and signed group source")
+	}
+	raw, err := readBoundedPrivateFile(filepath.Join(root, "gateway.json"), 4096)
+	if err != nil {
+		return nil, nil, err
+	}
+	var c gatewayConfig
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF || c.Group == "" || c.Group != s.Config.EdgeGroupID ||
+		c.Node == "" || c.Node != s.Config.EdgeID || c.Peer == "" || c.Peer == c.Node || len(validation.IsDNS1123Subdomain(c.PeerSAN)) != 0 ||
+		!c.Address.IsValid() || c.Address.Port() == 0 || c.Address.Addr().Zone() != "" || c.Address.Addr().Is4In6() ||
+		!privateGatewayAddress(c.Address.Addr()) {
+		return nil, nil, errors.New("invalid service gateway identity or private endpoint")
+	}
+	cert, err := readBoundedPrivateFile(filepath.Join(root, "identity.pem"), 1<<20)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer zeroBytes(cert)
+	identity, err := tls.X509KeyPair(cert, cert)
+	if err != nil {
+		return nil, nil, err
+	}
+	roots := x509.NewCertPool()
+	ca, err := readBoundedPrivateFile(filepath.Join(root, "ca.pem"), 1<<20)
+	if err != nil || !roots.AppendCertsFromPEM(ca) {
+		return nil, nil, errors.New("missing service gateway trust")
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{identity},
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 || !relayCertificateName(state.PeerCertificates[0], c.PeerSAN) {
+				return errors.New("unexpected service gateway peer")
+			}
+			return nil
+		}}
+	g := &serviceGateway{service: s, peer: c.Peer, address: c.Address.String()}
+	switch c.Role {
+	case "sender":
+		cfg.RootCAs, cfg.ServerName = roots, c.PeerSAN
+		// Fresh TLS for the compatibility hop prevents an implicit HTTP retry
+		// on a previously used connection, including POST with idempotency keys.
+		tr := newDefaultEdgeProxyTransport().(*http.Transport)
+		tr.Proxy = nil
+		tr.TLSClientConfig = cfg
+		tr.Protocols = new(http.Protocols)
+		tr.Protocols.SetHTTP1(true)
+		tr.MaxIdleConnsPerHost = -1
+		g.transport = tr
+		s.gateway = g
+		return nil, nil, nil
+	case "receiver":
+		cfg.ClientCAs, cfg.ClientAuth = roots, tls.RequireAndVerifyClientCert
+		listener, err := net.Listen("tcp", g.address)
+		if err != nil {
+			return nil, nil, err
+		}
+		srv := &http.Server{Handler: g, TLSConfig: cfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 20}
+		return srv, listener, nil
+	default:
+		return nil, nil, errors.New("invalid service gateway role")
+	}
+}
+
+type gatewayTarget struct {
+	route   model.EdgeRouteBinding
+	proof   string
+	release string
+	role    string
+}
+
+// Both ends use the same index as public traffic. A Service address only
+// authorizes the final connection, never an instance connection pool.
+func (g *serviceGateway) target(host, path, release string, now time.Time) (gatewayTarget, error) {
+	s := g.service
+	idx := s.currentRouteIndex()
+	match, fallback, owner := idx.match(host, path)
+	if match == nil || owner != idx || fallback || idx.publication.Candidate || !idx.validUntil.After(now) ||
+		match.proofDigest == "" || s.Config.Draining {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	route := match.route
+	if route.Status != model.EdgeRouteStatusActive || route.EdgeGroupID != s.Config.EdgeGroupID ||
+		s.routeExcluded(route) || slices.Contains(route.ExcludedEdgeIDs, g.peer) ||
+		route.RouteGeneration == "" || route.Hostname != host || s.originDirectApplication(route) {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	if _, active := s.cacheWarmupActivation(); !active {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	var role string
+	if len(route.Upstreams) > 0 {
+		found := false
+		for _, u := range route.Upstreams {
+			if u.ReleaseID != release {
+				continue
+			}
+			if found || release == "" || u.OriginBinding != nil || u.Weight <= 0 || (u.Status != "" && u.Status != model.EdgeRouteStatusActive) {
+				return gatewayTarget{}, originbinding.ErrInvalid
+			}
+			route = edgeRouteWithUpstream(route, u)
+			role = u.Role
+			found = true
+		}
+		if !found {
+			return gatewayTarget{}, originbinding.ErrInvalid
+		}
+	} else if release != "" {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	if route.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	switch route.UpstreamScope {
+	case model.EdgeRouteUpstreamScopeLocalService:
+		if route.TenantID == "" || route.AppID == "" {
+			return gatewayTarget{}, originbinding.ErrInvalid
+		}
+	case model.EdgeRouteUpstreamScopeCluster:
+		if route.RouteKind != model.EdgeRouteKindControlPlaneAPI && route.RouteKind != "control-plane-mesh" {
+			return gatewayTarget{}, originbinding.ErrInvalid
+		}
+	default:
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	if _, err := originbinding.ServiceAddress(route.UpstreamURL, route.ServicePort); err != nil {
+		return gatewayTarget{}, err
+	}
+	// The route proof deliberately excludes generations and decision IDs.
+	// Bind these separately so a grant from an earlier rollout is unusable.
+	binding, _ := json.Marshal([4]string{match.proofDigest, route.RouteGeneration, route.DecisionID, release})
+	proof := fmt.Sprintf("%x", sha256.Sum256(binding))
+	return gatewayTarget{route: route, proof: proof, release: release, role: role}, nil
+}
+
+func (g *serviceGateway) RoundTrip(req *http.Request) (*http.Response, error) {
+	host, release := req.Header.Get("X-Fugue-Edge-Route"), req.Header.Get("X-Fugue-Release-Id")
+	target, err := g.target(host, req.URL.Path, release, time.Now())
+	if err == nil {
+		origin, _ := url.Parse(target.route.UpstreamURL)
+		if origin.Host != req.URL.Host || origin.Scheme != req.URL.Scheme ||
+			req.Header.Get("X-Fugue-Edge-App-Id") != target.route.AppID || req.Header.Get("X-Fugue-Release-Role") != target.role {
+			err = originbinding.ErrInvalid
+		}
+	}
+	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	out := req.Clone(req.Context())
+	out.GetBody = nil
+	out.URL.Scheme, out.URL.Host, out.Host = "https", g.address, host
+	out.Header.Set(gatewayProof, target.proof)
+	return g.transport.RoundTrip(out)
+}
+
+func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 ||
+		!now.Before(r.TLS.PeerCertificates[0].NotAfter) || r.Method == http.MethodConnect ||
+		r.URL.IsAbs() || r.URL.Host != "" || !strings.HasPrefix(r.URL.Path, "/") ||
+		len(r.Header.Values(gatewayProof)) != 1 || len(r.Header.Values("X-Fugue-Release-Id")) > 1 {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	target, err := g.target(r.Host, r.URL.Path, r.Header.Get("X-Fugue-Release-Id"), now)
+	if err != nil || r.Header.Get(gatewayProof) != target.proof || r.Header.Get("X-Fugue-Edge-Route") != target.route.Hostname ||
+		r.Header.Get("X-Fugue-Edge-App-Id") != target.route.AppID || r.Header.Get("X-Fugue-Release-Role") != target.role {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	s := g.service
+	shape := requestFlow(r)
+	shape.originKey = edgeOriginTransportKeyForRoute(target.route, target.release)
+	flow, err := s.flows.acquireRequest(r.Context(), target.route.TenantID, shape)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	defer flow.finish()
+	// Revalidate after queuing, before consuming the body or dialing.
+	fresh, err := g.target(r.Host, r.URL.Path, target.release, time.Now())
+	if err != nil || target.proof != fresh.proof || target.route.UpstreamURL != fresh.route.UpstreamURL {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	flow.trackUpload(r)
+	origin, _ := url.Parse(target.route.UpstreamURL)
+	observed := &edgeProxyObservation{Route: target.route, ReleaseID: target.release}
+	proxy := httputil.ReverseProxy{
+		BufferPool: flow.responseBuffers(edgeRequestWantsSSE(r)),
+		Transport:  s.edgeProxyBaseForObservation(observed),
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			out := pr.Out
+			out.GetBody = nil
+			out.URL.Scheme, out.URL.Host, out.Host = origin.Scheme, origin.Host, origin.Host
+			out.Header.Del(gatewayProof)
+			stripOriginRelayHeaders(out.Header)
+			for _, k := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"} {
+				if v := pr.In.Header.Get(k); v != "" {
+					out.Header.Set(k, v)
+				}
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			flow.recordOrigin(resp.StatusCode, false)
+			flow.headers()
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			flow.recordOrigin(0, true)
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+func (s *Service) startServiceGateway(ctx context.Context, root string) (func(), error) {
+	srv, listener, err := s.configureGateway(root)
+	if err != nil {
+		return nil, fmt.Errorf("service gateway: %w", err)
+	}
+	if srv == nil {
+		return s.gateway.transport.CloseIdleConnections, nil
+	}
+	go func() {
+		if err := srv.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.Logger.Printf("private service gateway unavailable: %v", err)
+		}
+	}()
+	return func() {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if srv.Shutdown(stop) != nil {
+			_ = srv.Close()
+		}
+	}, nil
+}

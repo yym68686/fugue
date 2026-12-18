@@ -446,6 +446,7 @@ func (s *Server) registerGeneratedRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/edge/ssh/ack", http.HandlerFunc(s.handleAcknowledgeEdgeSSHRoutes))
 	mux.Handle("GET /v1/edge/ssh/routes", http.HandlerFunc(s.handleEdgeSSHRoutes))
 	mux.Handle("GET /v1/edge/tls/ask", http.HandlerFunc(s.handleEdgeTLSAsk))
+	mux.Handle("POST /v1/edge/transfer-receipts", http.HandlerFunc(s.handleEdgeTransferReceipts))
 	mux.Handle("GET /v1/image-locations", s.auth.RequireAPI(http.HandlerFunc(s.handleListImageLocations)))
 	mux.Handle("POST /v1/image-locations", s.auth.RequireAPI(http.HandlerFunc(s.handleReportImageLocation)))
 	mux.Handle("GET /v1/image-replication-tasks", s.auth.RequireAPI(http.HandlerFunc(s.handleListImageReplicationTasks)))

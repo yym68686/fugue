@@ -1,0 +1,339 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"fugue/internal/config"
+	"fugue/internal/controlbootstrap"
+	"fugue/internal/model"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// serveWorker is only reachable from this generation's private HAProxy socket.
+// Reuse the Worker for cache, WebSockets, body policy and non-mesh Services.
+// A failed admission or failed origin is never redirected to this path.
+func (p *eventPlane) serveWorker(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	draining := p.draining
+	if !draining {
+		p.inWorker++
+	}
+	p.mu.Unlock()
+	if draining {
+		w.WriteHeader(503)
+		return
+	}
+	defer func() { p.mu.Lock(); p.inWorker--; p.mu.Unlock() }()
+	if !p.service.hostRequestAllowed(r, r.Header.Get("X-Fugue-Edge-Route-Host"), time.Now()) {
+		w.WriteHeader(421)
+		return
+	}
+	switch proto := r.Header.Get(edgeClientProtocolHeader); proto {
+	case "HTTP/2.0", "HTTP/3.0", "HTTP/1.1":
+		r.Proto = proto
+	default:
+		w.WriteHeader(400)
+		return
+	}
+	// Only the private listener may replace the peer address. Give the
+	// ReverseProxy the original peer once, so SetXForwarded cannot add
+	// a synthetic localhost hop or propagate a caller's address chain.
+	ip, err := netip.ParseAddr(r.Header.Get("X-Forwarded-For"))
+	port, ok := strings.CutPrefix(r.Header.Get(edgeClientRemoteAddrHeader), ip.String()+":")
+	if err != nil || ip.Zone() != "" || !ok {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	r.RemoteAddr = net.JoinHostPort(ip.String(), port)
+	r.Header.Del("X-Forwarded-For")
+	r.Header.Set(edgeClientRemoteAddrHeader, r.RemoteAddr)
+	p.service.handleProxy(w, r)
+}
+
+// A missing endpoint file means compatibility-only operation. A present
+// but invalid grant set fails the generation instead of silently rerouting.
+func (s *Service) hostPools(root string, now time.Time) (*eventPlane, []byte, error) {
+	idx := s.currentRouteIndex()
+	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate {
+		return nil, nil, errors.New("no current host publication")
+	}
+	// The installed trust roots remain immutable. Refreshable leases are
+	// written atomically by the issuer into a separate read-only mount.
+	grants := os.Getenv("FUGUE_EDGE_INSTANCE_LEASE_DIR")
+	if grants != "" {
+		if !filepath.IsAbs(grants) || filepath.Clean(grants) != grants {
+			return nil, nil, errors.New("invalid instance lease directory")
+		}
+	} else {
+		grants = root
+	}
+	if _, err := os.Lstat(filepath.Join(root, "endpoint.pub")); os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(grants, "endpoints.json")); !os.IsNotExist(err) || grants != root {
+			return nil, nil, errors.New("instance grants need a pinned authority")
+		}
+		return &eventPlane{service: s, pools: map[string]*eventPool{}, active: map[string]*eventStream{}}, nil, nil
+	}
+	key, err := readBoundedPrivateFile(filepath.Join(root, "endpoint.pub"), ed25519.PublicKeySize)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, nil, errors.New("invalid endpoint authority")
+	}
+	ca, err := readBoundedPrivateFile(filepath.Join(root, "ca.pem"), 1<<20)
+	if err != nil || !x509.NewCertPool().AppendCertsFromPEM(ca) {
+		return nil, nil, errors.New("invalid endpoint trust")
+	}
+	p, err := s.loadEventSnapshot(grants, key, ca, now)
+	return p, ca, err
+}
+
+func (s *Service) hostCertificates(ctx context.Context, root string, now time.Time) (map[string][]byte, error) {
+	idx := s.currentRouteIndex()
+	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate {
+		return nil, errors.New("expired or unselected host publication")
+	}
+	certs := map[string][]byte{}
+	for host, items := range idx.byHost {
+		for _, item := range items {
+			r := item.route
+			if r.Status != model.EdgeRouteStatusActive || !s.routeAllowedForThisEdge(r) || s.routeExcluded(r) {
+				continue
+			}
+			if len(validation.IsDNS1123Subdomain(host)) != 0 || !s.routeCanIssueTLS(r, idx.tlsAllowlist) {
+				return nil, errors.New("invalid TLS selection")
+			}
+			pem, err := s.authorizedHostPEM(ctx, root, host, now)
+			if err != nil {
+				return nil, fmt.Errorf("obtain authorized certificate for %s: %w", host, err)
+			}
+			certs[host] = pem
+			break
+		}
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("empty TLS selection")
+	}
+	return certs, nil
+}
+
+// RunHost uses the installed identity projection for both listener engines. It cannot take over an
+// existing cluster Worker or update its activation record. A signed source
+// and a finite, shared cgroup are mandatory even on a cold start.
+func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceConfig, logger *log.Logger, engine, root, address string) error {
+	listen, err := netip.ParseAddrPort(address)
+	if err != nil || listen.Port() == 0 || listen.Addr().Zone() != "" || listen.Addr().Is4In6() || !filepath.IsAbs(root) || filepath.Clean(root) != root || cfg.EdgeID == "" || cfg.EdgeGroupID == "" || cfg.Draining || cfg.CachePath == "" ||
+		src.CandidateURL != "" || src.ReporterImageRef != nil || src.PrewarmPredecessor != nil || src.VerifierKeyringFile == "" || !strings.HasPrefix(src.URL, "https://") || src.BootstrapIP == "" || src.BootstrapCAFile == "" {
+		return errors.New("missing standalone identity, HTTPS authority, bootstrap or listener")
+	}
+	if engine != "serve-worker" && engine != "serve-haproxy" {
+		return errors.New("unknown standalone forwarding engine")
+	}
+	cfg.CaddyEnabled = false
+	cfg.PeerFallbackEnabled = false
+	cfg.CacheWarmupEnabled = false
+	cfg.CaddyHTTP3ExternalIngress = false
+	cfg.CaddyHTTP3AdvertisePort = ""
+	// The control API and the signed route authority have separate trust
+	// roots. No DNS resolver, HTTP proxy or redirect may change either hop.
+	core, err := controlbootstrap.Transport(cfg.APIURL, os.Getenv("FUGUE_EDGE_CORE_BOOTSTRAP_IP"), os.Getenv("FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE"), cfg.HTTPTimeout)
+	if err != nil {
+		return fmt.Errorf("standalone Core API bootstrap: %w", err)
+	}
+	defer core.CloseIdleConnections()
+	s := NewServiceWithEdgeSources(cfg, src, InventoryProducerConfig{}, logger)
+	s.PlatformTokenFile = os.Getenv("FUGUE_EDGE_PLATFORM_TOKEN_FILE")
+	s.HTTPClient = newEdgeRouteBundleHTTPClient(cfg.HTTPTimeout)
+	s.HTTPClient.Transport = core
+	if !s.heartbeatEnabled() {
+		return errors.New("standalone Edge requires an unfenced projected heartbeat identity")
+	}
+	if err := s.installRouteBundleBootstrap(); err != nil {
+		return err
+	}
+	if err := s.validateConfig(); err != nil {
+		return err
+	}
+	if err := s.reserveHostedRoutesOnRestart(); err != nil {
+		return err
+	}
+	if err := s.LoadCache(); err != nil {
+		return err
+	}
+	if err := s.SyncOnce(ctx); err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if engine == "serve-haproxy" {
+		s.flows.streamBytes = eventBufferBytes
+	}
+	s.flows.sample = hostResources
+	if r := hostResources(); r.containerLimit <= 0 || r.containerUsed < 0 {
+		return errors.New("host requires a shared finite memory limit")
+	}
+	if gateway := os.Getenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR"); gateway != "" {
+		closeGateway, err := s.startServiceGateway(ctx, gateway)
+		if err != nil {
+			return err
+		}
+		defer closeGateway()
+		if s.gateway == nil {
+			return errors.New("standalone Edge needs a sender")
+		}
+	}
+	defer s.closeEdgeProxyTransports()
+	now := time.Now()
+	certs, err := s.hostCertificates(ctx, root, now)
+	if err != nil {
+		return err
+	}
+	for _, items := range s.currentRouteIndex().byHost {
+		for _, item := range items {
+			if item.route.Status == model.EdgeRouteStatusActive && item.route.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService && !s.routeExcluded(item.route) && s.gateway == nil {
+				return errors.New("standalone Service routes need an authenticated cluster gateway")
+			}
+		}
+	}
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if err := s.startHostDiscovery(runCtx, root, certs); err != nil {
+		return err
+	}
+	if cfg.CaddyHTTPListenAddr != "" {
+		closeHTTP, err := s.startHostHTTP(listen, cancel)
+		if err != nil {
+			return err
+		}
+		defer closeHTTP()
+	}
+	go s.runHTTPCacheGC(runCtx)
+	var dir string
+	p := &eventPlane{service: s}
+	if engine == "serve-haproxy" {
+		var ca []byte
+		p, ca, err = s.hostPools(root, now)
+		if err != nil {
+			return err
+		}
+		p.host, p.quic = true, true
+		dir, err = os.MkdirTemp("", "fugue-host-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if err := p.stageHost(dir, listen, ca, certs); err != nil {
+			return err
+		}
+	}
+	if err := p.setReceipts(filepath.Join(filepath.Dir(cfg.CachePath), "receipts")); err != nil {
+		return err
+	}
+	// A return to Worker still delivers the previous engine's outbox.
+	go p.receipts.run(runCtx, s)
+	if engine == "serve-worker" {
+		err := s.runHostWorker(runCtx, root, listen, certs)
+		if errors.Is(err, context.Canceled) {
+			return context.Cause(runCtx)
+		}
+		return err
+	}
+	err = p.run(runCtx, dir, func() error {
+		if err := s.SyncOnce(runCtx); err != nil && runCtx.Err() != nil {
+			return runCtx.Err()
+		}
+		now := time.Now()
+		// Requests check the publication and grant at dispatch. An outage
+		// cannot extend either lease. Keep polling instead of trapping an
+		// otherwise healthy listener in a drain behind long-lived streams.
+		if !s.hostPublicationCurrent(now) {
+			return nil
+		}
+		next, _, err := s.hostPools(root, now)
+		if err != nil || !p.refresh(next) {
+			p.suspendDirect()
+		}
+		fresh, err := s.hostCertificates(runCtx, root, now)
+		if err != nil {
+			return err
+		}
+		if !sameCertificates(certs, fresh) {
+			if s.hostDiscovery != nil {
+				s.hostDiscovery.leaves.Store(nil)
+			}
+			if err := p.rotateHostCertificates(runCtx, dir, certs, fresh); err != nil {
+				return err
+			}
+			if err := s.hostDiscovery.setLeaves(fresh); err != nil {
+				return err
+			}
+			certs = fresh
+		}
+		return nil
+	})
+	if errors.Is(err, context.Canceled) {
+		return context.Cause(runCtx)
+	}
+	return err
+}
+
+func sameCertificates(a, b map[string][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for h, pem := range a {
+		if !bytes.Equal(pem, b[h]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *eventPlane) stageHost(dir string, listener netip.AddrPort, ca []byte, certs map[string][]byte) error {
+	if !p.host || len(certs) == 0 {
+		return errors.New("missing host listener credentials")
+	}
+	cfg, err := p.render(listener)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for name := range certs {
+		if len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return errors.New("invalid certificate name")
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	p.listener, p.probeName = listener, names[0]
+	pair, err := validHostPair(certs[names[0]], names[0], time.Now())
+	if err != nil {
+		return err
+	}
+	p.probeLeaf = pair.Certificate[0]
+	var list strings.Builder
+	for _, name := range names {
+		file := name + ".pem"
+		if err := os.WriteFile(filepath.Join(dir, file), certs[name], 0600); err != nil {
+			return err
+		}
+		fmt.Fprintf(&list, "%s %s\n", file, name)
+	}
+	cfg = strings.ReplaceAll(cfg, " crt tls.pem ", " crt-list certificates.list ")
+	cfg = strings.Replace(cfg, "global\n", "global\n  stats socket unix@admin.sock mode 600 level admin\n", 1)
+	for name, data := range map[string][]byte{"meter.lua": eventMeter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "certificates.list": []byte(list.String())} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}

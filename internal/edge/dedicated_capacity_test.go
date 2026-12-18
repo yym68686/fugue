@@ -1,0 +1,437 @@
+package edge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fugue/internal/bundleauth"
+	"fugue/internal/edgetransfer"
+	"fugue/internal/lkgcache"
+	"fugue/internal/testkit"
+	"github.com/quic-go/quic-go/http3"
+)
+
+// Run only with the isolated Linux network and an empty fixture directory.
+// This process serves signed publications and the upstream, and owns every
+// downstream. Only the system under test is in the 1-CPU 967 MiB cgroup.
+func TestDedicatedEdgeCapacity(t *testing.T) {
+	if os.Getenv("FUGUE_ISOLATED_CAPACITY_LAB") != "1" {
+		t.Skip("opt in to isolated capacity lab")
+	}
+	const dir = "/lab"
+	const host = "app.example.test"
+	const keyID = "key-a"
+	const signing = "fixture-signing-0123456789abcdef01234567"
+	const reader = "fixture-reader-0123456789abcdef012345678"
+	const apiName = "lab-api.example.test"
+	const gateway = "127.0.0.1:18443"
+	n := testkit.Must(strconv.Atoi(os.Getenv("FLOWS")))(t)
+	count := testkit.Must(strconv.Atoi(os.Getenv("POOLS")))(t)
+	soak := testkit.Must(time.ParseDuration(os.Getenv("HOLD")))(t)
+	ramp := testkit.Must(time.ParseDuration(os.Getenv("RAMP")))(t)
+	wire := os.Getenv("PROTO")
+	if n <= 0 || count <= 0 || count > n || count > 20000 || n > 20000 || soak < 0 || ramp < 0 || wire != "2" && wire != "3" {
+		t.Fatal("invalid lab shape")
+	}
+	ptrs := testkit.Must(net.Interfaces())(t)
+	for _, v := range ptrs {
+		if v.Flags&net.FlagLoopback == 0 {
+			t.Fatal("lab requires --network none")
+		}
+	}
+	write := func(path string, raw []byte) {
+		t.Helper()
+		mustNoErr(t, lkgcache.AtomicWriteFile(filepath.Join(dir, path), raw, 0600))
+	}
+	var ready, origin, early, wrong, duplicates, handshakes, peak, readouts, probes atomic.Int64
+	var seen sync.Map
+	var finish sync.Once
+	release := make(chan struct{})
+	closeAll := func() { finish.Do(func() { close(release) }) }
+	payload := bytes.Repeat([]byte{'s'}, 1456108)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, used := seen.LoadOrStore(r.URL.Path, true); used {
+			duplicates.Add(1)
+		}
+		if r.Header.Get("X-Fugue-Release-Id") != "release-a" || r.Header.Get(edgeRequestIDHeader) == "" || r.ProtoMajor != 2 || r.Host != "origin.example.test" {
+			wrong.Add(1)
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.Method == http.MethodPost {
+			b, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(b, payload) {
+				wrong.Add(1)
+				w.WriteHeader(400)
+				return
+			}
+			probes.Add(1)
+			_, _ = io.WriteString(w, "data: ok\n\n")
+			return
+		}
+		origin.Add(1)
+		cur := ready.Add(1)
+		defer ready.Add(-1)
+		for old := peak.Load(); cur > old; old = peak.Load() {
+			if peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		emit := func(s string) bool {
+			_, err := io.WriteString(w, "data: "+s+"\n\n")
+			if err == nil {
+				w.(http.Flusher).Flush()
+			}
+			return err == nil
+		}
+		if !emit("start") {
+			early.Add(1)
+			return
+		}
+		timer := time.NewTicker(10 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-release:
+				emit("end")
+				return
+			case <-r.Context().Done():
+				early.Add(1)
+				return
+			case <-timer.C:
+				if !emit("ping") {
+					early.Add(1)
+					return
+				}
+			}
+		}
+	}))
+	leaf, priv := testCaddyTLSKeyPairAt(t, "instance-a.origin.example.test", time.Now().Add(-time.Hour), time.Now().Add(4*time.Hour))
+	server.EnableHTTP2 = true
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(leaf), []byte(priv)))(t)}}
+	server.StartTLS()
+	defer server.Close()
+	defer closeAll()
+	ca := []byte(leaf + "\n")
+	s, g, k := eventFixture(t, netip.MustParseAddrPort(server.Listener.Addr().String()), ca)
+	b, _ := s.Bundle()
+	b.EdgeID = ""
+	b.Issuer = "fugue-edge-control"
+	b.Generation = "capacity"
+	b.Version = groupPublicationVersion(b.Generation, 1, 0)
+	b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(signing, keyID, "", "", nil), 2*time.Hour)
+	write("endpoint.pub", k.Public().(ed25519.PublicKey))
+	write("ca.pem", ca)
+	write("reader", []byte(reader))
+	writeEdgeVerifierKeyring(t, filepath.Join(dir, "verifier"), b.EdgeGroupID, keyID, []byte(signing))
+	for name, value := range map[string]string{"edge_id": s.Config.EdgeID, "edge_group_id": s.Config.EdgeGroupID, "instance_uid": "lab-owner", "slot": "a", "release_epoch": strings.Repeat("a", 40)} {
+		write("identity/"+name, []byte(value))
+	}
+	mustNoErr(t, os.Mkdir(filepath.Join(dir, "leases"), 0700))
+	renew := func() {
+		ep := g.Endpoint
+		ep.Issued = time.Now()
+		ep.Until = ep.Issued.Add(12 * time.Minute)
+		grant := signEventGrant(t, ep, k)
+		write("leases/endpoints.json", testkit.Must(json.Marshal([]eventGrant{grant}))(t))
+	}
+	renew()
+	cert, secret := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(4*time.Hour))
+	root := x509.NewCertPool()
+	root.AppendCertsFromPEM([]byte(cert))
+	start := make(chan struct{}, 1)
+	control := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case edgeControlBundlePath:
+			if r.Header.Get("Authorization") != "Bearer "+reader {
+				w.WriteHeader(403)
+				return
+			}
+			w.Header().Set("ETag", strconv.Quote(b.Version))
+			w.Header().Set(edgeControlGroupHeader, b.EdgeGroupID)
+			w.Header().Set(edgeControlGenerationHeader, b.Generation)
+			w.Header().Set(edgeControlPublicationHeader, "1")
+			w.Header().Set(edgeControlRecoveryEpochHeader, "0")
+			if r.Header.Get("If-None-Match") == strconv.Quote(b.Version) {
+				w.WriteHeader(304)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(b)
+		case "/v1/edge/transfer-receipts":
+			data, err := io.ReadAll(r.Body)
+			var batch edgetransfer.Batch
+			if err != nil || json.Unmarshal(data, &batch) != nil || !batch.Valid() {
+				w.WriteHeader(400)
+				return
+			}
+			f, err := os.OpenFile("/lab/collected", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if _, err = f.Write(append(data, '\n')); err == nil {
+				err = f.Sync()
+			}
+			_ = f.Close()
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(edgetransfer.Ack{Digest: eventHash(data)})
+		case "/v1/edge/heartbeat":
+			w.WriteHeader(204)
+			select {
+			case start <- struct{}{}:
+			default:
+			}
+		case "/v1/edge/domains/" + host + "/tls-bundle":
+			_ = json.NewEncoder(w).Encode(map[string]any{"certificate": caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: secret}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	ctrl, key := testCaddyTLSKeyPairAt(t, apiName, time.Now().Add(-time.Hour), time.Now().Add(4*time.Hour))
+	control.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(ctrl), []byte(key)))(t)}}
+	control.StartTLS()
+	defer control.Close()
+	write("core.pem", []byte(ctrl))
+	api := "https://" + net.JoinHostPort(apiName, strconv.Itoa(control.Listener.Addr().(*net.TCPAddr).Port))
+	write("env", []byte("FUGUE_API_URL="+api+"\nFUGUE_EDGE_ROUTE_BUNDLE_URL="+api+edgeControlBundlePath+"\n"))
+	select {
+	case <-start:
+	case <-time.After(65 * time.Second):
+		t.Fatal("no Edge heartbeat")
+	}
+	tlsCfg := &tls.Config{ServerName: host, RootCAs: root}
+	mk := func(h string) http.RoundTripper {
+		if h == "3" {
+			return &http3.Transport{TLSClientConfig: tlsCfg.Clone()}
+		}
+		return &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true, MaxConnsPerHost: 1, MaxIdleConnsPerHost: 1, IdleConnTimeout: 2 * time.Minute}
+	}
+	dispose := func(tr http.RoundTripper) {
+		switch c := tr.(type) {
+		case *http.Transport:
+			c.CloseIdleConnections()
+		case *http3.Transport:
+			_ = c.Close()
+		}
+	}
+	pools := make([]http.RoundTripper, count)
+	for i := range pools {
+		pools[i] = mk(wire)
+	}
+	defer func() {
+		for _, c := range pools {
+			dispose(c)
+		}
+	}()
+	var wg sync.WaitGroup
+	var failed, rejected, completed, opened atomic.Int64
+	lat := make(chan int64, n)
+	launch := time.Now()
+	one := func(i int) {
+		defer wg.Done()
+		started := time.Now()
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			if !info.Reused {
+				handshakes.Add(1)
+			}
+		}})
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+gateway+"/events/"+strconv.Itoa(i), nil)
+		req.Host = host
+		req.Header.Set("Accept", "text/event-stream")
+		res, err := pools[i%count].RoundTrip(req)
+		if err != nil {
+			if failed.Add(1) <= 2 {
+				t.Logf("load %v", err)
+			}
+			return
+		}
+		defer res.Body.Close()
+		if res.StatusCode == 503 {
+			rejected.Add(1)
+			return
+		}
+		if res.StatusCode != 200 || strconv.Itoa(res.ProtoMajor) != wire {
+			failed.Add(1)
+			return
+		}
+		scanner := bufio.NewScanner(res.Body)
+		if !scanner.Scan() || scanner.Text() != "data: start" {
+			failed.Add(1)
+			return
+		}
+		lat <- time.Since(started).Microseconds()
+		opened.Add(1)
+		end := false
+		for scanner.Scan() {
+			switch scanner.Text() {
+			case "data: end":
+				end = true
+			case "data: ping":
+				readouts.Add(1)
+			case "":
+			default:
+				failed.Add(1)
+				return
+			}
+		}
+		if !end || scanner.Err() != nil {
+			if failed.Add(1) <= 5 {
+				t.Logf("first premature SSE id=%d age=%v end=%v err=%v", i, time.Since(started), end, scanner.Err())
+			}
+			return
+		}
+		completed.Add(1)
+	}
+	for i := 0; i < n; i++ {
+		if delay := time.Until(launch.Add(ramp * time.Duration(i) / time.Duration(n))); delay > 0 {
+			time.Sleep(delay)
+		}
+		wg.Add(1)
+		go one(i)
+	}
+	deadline := time.Now().Add(50 * time.Second)
+	for opened.Load()+rejected.Load()+failed.Load() < int64(n) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("ramp open=%d live=%d rejected=%d failed=%d elapsed=%s", opened.Load(), ready.Load(), rejected.Load(), failed.Load(), time.Since(launch))
+	stats := func(ms []int64) map[string]int64 {
+		if len(ms) == 0 {
+			return nil
+		}
+		slices.Sort(ms)
+		pct := func(p float64) int64 { return ms[int(math.Ceil(float64(len(ms))*p))-1] }
+		return map[string]int64{"n": int64(len(ms)), "p50": pct(.50), "p95": pct(.95), "p99": pct(.99), "max": ms[len(ms)-1]}
+	}
+	timings := map[string][]int64{}
+	var unsuccessful int
+	probePools := map[string]http.RoundTripper{wire: pools[0]}
+	for _, proto := range []string{"2", "3"} {
+		if proto != wire {
+			probePools[proto] = mk(proto)
+			defer dispose(probePools[proto])
+		}
+	}
+	index := 0
+	doProbe := func(h string, fresh bool) {
+		index++
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		var reused atomic.Bool
+		var up atomic.Int64
+		at := time.Now()
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(in httptrace.GotConnInfo) { reused.Store(in.Reused) }, WroteRequest: func(httptrace.WroteRequestInfo) { up.Store(time.Since(at).Microseconds()) }})
+		c := probePools[h]
+		if fresh {
+			c = mk(h)
+			defer dispose(c)
+		}
+		r, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("https://%s/probe/%d", gateway, index), bytes.NewReader(payload))
+		r.GetBody = nil
+		r.Host = host
+		r.Header.Set("Accept", "text/event-stream")
+		res, err := c.RoundTrip(r)
+		if err != nil {
+			unsuccessful++
+			t.Logf("probe %d: %v", index, err)
+			return
+		}
+		defer res.Body.Close()
+		buf := make([]byte, 1)
+		_, err = io.ReadFull(res.Body, buf)
+		first := time.Since(at).Microseconds()
+		rest, e := io.ReadAll(res.Body)
+		if e != nil || err != nil || string(append(buf, rest...)) != "data: ok\n\n" || res.StatusCode != 200 || strconv.Itoa(res.ProtoMajor) != h {
+			unsuccessful++
+			t.Logf("probe %d status=%d err=%v", index, res.StatusCode, err)
+			return
+		}
+		key := "h" + h + "_new"
+		if reused.Load() {
+			key = "h" + h + "_reused"
+		}
+		timings[key] = append(timings[key], first)
+		if up.Load() != 0 {
+			timings[key+"_wrote"] = append(timings[key+"_wrote"], up.Load())
+		}
+	}
+	began := time.Now()
+	until := began.Add(soak)
+	nextRenew := began.Add(5 * time.Minute)
+	slowest := ready.Load()
+	rounds := 0
+	for {
+		rounds++
+		for _, h := range []string{"2", "3"} {
+			doProbe(h, false)
+			doProbe(h, true)
+		}
+		slowest = min(slowest, ready.Load())
+		if rounds%4 == 0 {
+			t.Logf("steady elapsed=%s active=%d probes=%d ok=%d lost=%d", time.Since(began), ready.Load(), index, probes.Load(), early.Load())
+		}
+		if time.Now().After(nextRenew) {
+			renew()
+			nextRenew = time.Now().Add(5 * time.Minute)
+		}
+		if rounds >= 3 && (time.Now().After(until) || slowest < int64(n) || unsuccessful > 1) {
+			break
+		}
+		if time.Now().Before(until) {
+			time.Sleep(min(15*time.Second, time.Until(until)))
+		}
+	}
+	held := time.Since(began)
+	closeAll()
+	wg.Wait()
+	close(lat)
+	var lats []int64
+	for us := range lat {
+		lats = append(lats, us)
+	}
+	series := map[string]any{}
+	for k, v := range timings {
+		series[k] = stats(v)
+	}
+	data := map[string]any{"n": n, "pools": count, "proto": wire, "connections": handshakes.Load(), "peak": peak.Load(), "min_live": slowest, "opened": opened.Load(), "completed": completed.Load(), "reject": rejected.Load(), "failed": failed.Load(), "premature": early.Load(), "duplicate": duplicates.Load(), "wrong": wrong.Load(), "origin": origin.Load(), "post": index, "post_received": probes.Load(), "post_failed": unsuccessful, "probes_us": series, "sse_us": stats(lats), "pings": readouts.Load(), "steady_seconds": held.Seconds()}
+	report, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("RESULT %s", report)
+	write("result", report)
+	for _, key := range []string{"h2_new", "h2_reused", "h3_new", "h3_reused"} {
+		bucket := stats(timings[key])
+		if bucket["n"] == 0 || bucket["p99"] >= 1_000_000 || bucket["max"] >= 2_000_000 {
+			t.Errorf("POST first body byte outside target for %s: %v", key, bucket)
+		}
+	}
+	if held < soak || failed.Load() != 0 || rejected.Load() != 0 || early.Load() != 0 || slowest != int64(n) || completed.Load() != int64(n) || origin.Load() != int64(n) || unsuccessful != 0 || duplicates.Load() != 0 || wrong.Load() != 0 || probes.Load() != int64(index) {
+		t.Fatal("capacity conditions not met")
+	}
+}

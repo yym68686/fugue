@@ -53,6 +53,7 @@ func validateExternalHTTP3ReadyURL(raw string) error {
 // The listener probe and every attempted announcement expose their own
 // evidence. Never use a prior response or a successful probe as admission.
 type discoveryDecision struct {
+	host       string
 	reason     discoveryReason
 	observedAt time.Time
 	validUntil time.Time
@@ -176,7 +177,11 @@ func (s *Service) listenerDecision(now time.Time) discoveryDecision {
 // The UDP ingress authenticates each SNI with an ordinary HEAD / proof.
 // A path-specific success alone cannot authorize discovery for the host.
 func (s *Service) responseDiscovery(obs *edgeProxyObservation, now time.Time) discoveryDecision {
-	d := s.listenerDecision(now)
+	var host string
+	if obs != nil {
+		host = obs.Host
+	}
+	d := s.discoveryFor(host, now)
 	if d.reason != discoveryAllowed {
 		return d
 	}
@@ -226,7 +231,20 @@ func (s *Service) responseDiscovery(obs *edgeProxyObservation, now time.Time) di
 // The route proof already checked the exact signed route. Neither observation
 // can reserve admission or change the behavior of an established connection.
 func (s *Service) advertiseHTTP3Proof(h http.Header, now, until time.Time) {
-	d := s.listenerDecision(now)
+	s.advertiseDomainProof(h, "", now, until)
+}
+
+func (s *Service) discoveryFor(host string, now time.Time) discoveryDecision {
+	if s.hostDiscovery == nil {
+		return s.listenerDecision(now)
+	}
+	d := s.hostListenerDecision(host, now)
+	d.host = host
+	return d
+}
+
+func (s *Service) advertiseDomainProof(h http.Header, host string, now, until time.Time) {
+	d := s.discoveryFor(host, now)
 	if until.Before(d.validUntil) {
 		d.validUntil = until
 	}
@@ -246,7 +264,7 @@ func (s *Service) discoveryOutcome(d discoveryDecision, now time.Time) discovery
 		return routeExpired
 	}
 	// The monitor can withdraw readiness during the origin check.
-	if latest := s.listenerDecision(now); latest.reason != discoveryAllowed {
+	if latest := s.discoveryFor(d.host, now); latest.reason != discoveryAllowed {
 		return latest.reason
 	}
 	switch s.flows.admissionLimit(now) {

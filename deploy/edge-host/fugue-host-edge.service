@@ -1,0 +1,48 @@
+[Unit]
+Description=Fugue dedicated Edge
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/fugue-host/cluster.fenced
+ConditionPathExists=/var/lib/fugue-host/edge/selected/edge.env
+StartLimitIntervalSec=10min
+StartLimitBurst=2
+
+[Service]
+Type=exec
+User=fugue-edge
+Group=fugue-edge
+WorkingDirectory=/var/lib/fugue-host/edge/selected
+EnvironmentFile=/var/lib/fugue-host/edge/selected/edge.env
+Environment=PATH=/var/lib/fugue-host/edge/selected/bin
+BindReadOnlyPaths=/var/lib/fugue-host/edge/selected/identity:/run/fugue/edge-identity
+StateDirectory=fugue-host-edge
+StateDirectoryMode=0700
+RuntimeDirectory=fugue-host-edge
+RuntimeDirectoryMode=0700
+Environment=TMPDIR=/run/fugue-host-edge
+ExecStartPre=/usr/libexec/fugue-edge-host check-selected edge
+ExecStart=/var/lib/fugue-host/edge/selected/bin/fugue-edge $FUGUE_HOST_ENGINE /var/lib/fugue-host/edge/selected/authority $FUGUE_HOST_LISTEN
+Restart=on-failure
+RestartSec=10s
+KillMode=mixed
+TimeoutStopSec=infinity
+UMask=0077
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

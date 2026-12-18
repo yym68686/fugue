@@ -32,8 +32,7 @@ if [[ -n "${2:-}" ]]; then
   fi
   # Independent checks can start before the fixture compiler. Use the same
   # conservative scope as prepush, including for a missing push base.
-  python3 -B - "${1:-}" "$tmp/paths" "$tmp/plan" >>"$2" <<'PYTHON'
-import json
+  python3 -B - "${1:-}" "$tmp/paths" >>"$2" <<'PYTHON'
 from pathlib import Path
 import sys
 from scripts.prepush import declaration_only
@@ -41,8 +40,6 @@ from scripts.prepush_shadow import edge_event_scope
 
 print("declaration_only=" + str(declaration_only(sys.argv[1])).lower())
 scope = edge_event_scope(Path(sys.argv[2]).read_text().splitlines())
-if scope == "isolated" and json.loads(Path(sys.argv[3]).read_bytes()).get("releases"):
-    sys.exit("isolated Edge qualification unexpectedly selected a production component")
 print("edge_event=" + scope)
 PYTHON
 fi

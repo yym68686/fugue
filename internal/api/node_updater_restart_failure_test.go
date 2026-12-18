@@ -16,8 +16,10 @@ func TestNodeUpdaterReportsHeartbeatTransportFailure(t *testing.T) {
 	testkit.Require(t, found, "missing node updater heartbeat")
 	body, _, found := strings.Cut(tail, "\n}\n")
 	testkit.Require(t, found, "missing node updater heartbeat body")
+	// Exercise the cluster heartbeat branch in this isolated function harness.
 	harness := `
 set -e
+fugue_cluster_execution_allowed() { return 0; }
 k3s_version() { printf v1.34.0; }
 command() { [ "$*" = "-v python3" ]; }
 node_deep_health_heartbeat_json() {

@@ -108,6 +108,7 @@ type Service struct {
 	routeSourceCompiler           dnsroutesource.Compiler
 	Config                        config.DNSConfig
 	HTTPClient                    *http.Client
+	bootstrapClient               *http.Client
 	Logger                        *log.Logger
 
 	mu          sync.Mutex
@@ -403,6 +404,10 @@ func (s *Service) newZoneService(zone string) *Service {
 	childCfg.CachePath = dnsZoneCachePath(s.Config.CachePath, zone)
 	child := NewService(childCfg, s.Logger)
 	child.platformParent = s
+	if s.bootstrapClient != nil {
+		child.HTTPClient = s.bootstrapClient
+		child.bootstrapClient = s.bootstrapClient
+	}
 	return child
 }
 

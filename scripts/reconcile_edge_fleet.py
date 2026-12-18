@@ -14,6 +14,7 @@ from scripts import edge_fleet_worker as workers
 from scripts import edge_fleet_access as paths
 from scripts import reconcile_front_probe_transport as transport
 from scripts import edge_fleet_plan as planner
+from scripts import edge_fleet_host as hosts
 from scripts.edge_fleet_plan import ACTIONS, COMPONENT_ACTIONS, SELECTORS
 from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, POLICY, WIRE, capabilities, eligibility, front, handoff,
                                 node_key, node_view, observed_features, participation, ready_for, release_of, require, selected,
@@ -23,7 +24,7 @@ from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mi
 
 from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
 
-INPUTS = [str(POLICY), WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
+INPUTS = [str(POLICY), str(hosts.HOSTS), WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
           "scripts/check_unselected_front_roll.py", "scripts/run_node_worker_handoff.py", "scripts/retire_front_hostport.py",
@@ -605,6 +606,14 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
     ns, work = policy["namespace"], args.work
     inventory = FleetInventory(*services(ns))
     nodes = list_items("nodes", "-l", "fugue.io/role.edge=true")
+    if os.environ.get("GITHUB_EVENT_NAME") == "push" and not previous and not extra:
+        report_nodes = {n["metadata"]["uid"]: n for n in nodes}
+        for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
+            report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
+        host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
+        write(work / "host-inventory.json", host_report)
+        if hosts.reconcile(work, host_report, os.environ.get("FLEET_BASE_SHA", ""), os.environ["GITHUB_SHA"], write):
+            return
     rows, views = {}, {}
     for node in sorted(nodes, key=lambda n: n["metadata"]["name"]):
         key = node_key(node)

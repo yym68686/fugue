@@ -128,6 +128,7 @@ type Service struct {
 	originDispatchMu              sync.Mutex
 	originDispatches              map[string]originDispatchResult
 	originDispatchSweepAfter      time.Time
+	gateway                       *serviceGateway  // optional signed local Service transport for standalone Edge
 	originRelay                   *edgeOriginRelay // assigned before serving starts
 	proxyTransportMu              sync.Mutex
 	proxyTransportPrototype       *http.Transport
@@ -172,6 +173,7 @@ type Service struct {
 	frontNetworkInFlight     atomic.Bool
 	frontNetworkLast         atomic.Int64
 	discovery                http3Discovery
+	hostDiscovery            *hostDiscovery
 	cacheRevalidating        map[string]struct{}
 	bodyBufferActiveMu       sync.Mutex
 	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
@@ -718,6 +720,14 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	if err := s.reserveHostedRoutesOnRestart(); err != nil {
 		return fmt.Errorf("load host selection directory: %w", err)
+	}
+
+	if root := os.Getenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR"); root != "" {
+		closeGateway, err := s.startServiceGateway(ctx, root)
+		if err != nil {
+			return err
+		}
+		defer closeGateway()
 	}
 
 	if relayServer, relayListener, err := s.initOriginRelay(); err != nil {
@@ -1541,7 +1551,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, bindingErr.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	peerFallbackAllowed := !directOrigin && publication.HostedDecision == "" && s.peerFallbackAllowed(r, observed)
+	peerFallbackAllowed := s.gateway == nil && !directOrigin && publication.HostedDecision == "" && s.peerFallbackAllowed(r, observed)
 	r, releaseRequestBodyPolicy, handled, policyStatus := s.applyEdgeRequestBodyPolicy(w, r, selectedRoute)
 	if handled {
 		observed.StatusCode = policyStatus
@@ -1553,7 +1563,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	observeEdgeProxyRequestBody(r, &observed, flow)
 	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
 	observedWriter.flow = flow
-	if s.Config.CaddyHTTP3ExternalIngress {
+	if s.Config.CaddyHTTP3ExternalIngress || s.hostDiscovery != nil {
 		observedWriter.http3Discovery = s
 	}
 	observed.Proxied = true
@@ -1586,7 +1596,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 	}
 	flow.trackUpload(r)
-	if s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, host, &observed) {
+	if s.gateway == nil && s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, host, &observed) {
 		return
 	}
 	proxy := s.newEdgeReverseProxy(host, target, selectedRoute, &observed, peerFallbackAllowed, &cacheDecision)
@@ -1715,7 +1725,7 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 	}
 	writer := newEdgeProxyObservationResponseWriter(newEdgeCacheRevalidationResponseWriter(), time.Now(), &observed)
 	writer.flow = flow
-	if s.Config.CaddyHTTP3ExternalIngress {
+	if s.Config.CaddyHTTP3ExternalIngress || s.hostDiscovery != nil {
 		writer.http3Discovery = s
 	}
 	cacheDecision := decision
@@ -1818,6 +1828,9 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 				publicHost = host
 			}
 			req.Out.Header.Set("X-Forwarded-Host", publicHost)
+			req.Out.Header.Del(gatewayProof)
+			req.Out.Header.Del("X-Fugue-Release-ID")
+			req.Out.Header.Del("X-Fugue-Release-Role")
 			req.Out.Header.Set("X-Fugue-Edge-Route", strings.TrimSpace(route.Hostname))
 			req.Out.Header.Set("X-Fugue-Edge-App-ID", strings.TrimSpace(route.AppID))
 			if observed != nil {
@@ -1890,6 +1903,9 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 			if resp != nil {
 				resp.Header.Del(routeproof.OriginDispatchHeader)
 				resp.Header.Del(routeproof.OriginDispatchCapabilityHeader)
+				// Alternative transports are a property of the public listener.
+				// Discard origin hints before cache capture and protocol upgrade.
+				resp.Header.Del("Alt-Svc")
 			}
 			if observed != nil && resp != nil {
 				// The client may omit Accept (or use */*); classify the actual
@@ -2780,7 +2796,11 @@ func (s *Service) newEdgeProxyTransport(observation *edgeProxyObservation) http.
 	}
 	base := http.RoundTripper(nil)
 	if s != nil {
-		base = s.edgeProxyBaseForObservation(observation)
+		if s.gateway != nil && observation != nil && observation.Route.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService {
+			base = s.gateway
+		} else {
+			base = s.edgeProxyBaseForObservation(observation)
+		}
 	}
 	if base == nil {
 		base = newDefaultEdgeProxyTransport()
@@ -5576,6 +5596,9 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 	if w.wroteHeader {
 		return
 	}
+	// Only the public listener can authorize discovery. This applies to
+	// cache hits and informational responses even without a Caddy hop.
+	w.Header().Del("Alt-Svc")
 	// Informational responses are forwarded without committing final state.
 	// 101 is terminal because it upgrades the connection.
 	if statusCode >= 100 && statusCode < 200 && statusCode != http.StatusSwitchingProtocols {
@@ -5595,10 +5618,6 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 		w.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
 			observed.StatusCode = statusCode
 		})
-	}
-	if w.http3Discovery != nil {
-		// Discovery belongs to this edge, never to an origin or a cache entry.
-		w.Header().Del("Alt-Svc")
 	}
 	if w.cacheDecision != nil {
 		w.headerSnapshot = cloneHTTPHeader(w.ResponseWriter.Header())

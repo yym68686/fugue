@@ -9,10 +9,16 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/noderesourcepolicy"
 	"fugue/internal/storagerecovery"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
+
+// A fenced updater advertises only host heartbeat. Do not deliver an old
+// task (including an updater downgrade) even to a caller holding its ID.
+const standaloneCapability = "standalone-host"
+const acceptsClusterTasks = `NOT COALESCE(capabilities_json ? '` + standaloneCapability + `', false)`
 
 const nodeUpdateTaskInventoryMaxWait = 30 * time.Minute
 const nodeUpdateTaskPruneMaxWait = 10 * time.Minute
@@ -392,6 +398,7 @@ func (s *Store) ListPendingNodeUpdateTasks(updaterID string, limit int) ([]model
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks
 WHERE node_updater_id = $1 AND status = $2
+AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND `+acceptsClusterTasks+`)
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
@@ -669,10 +676,13 @@ func nodeUpdaterSupportsTask(updater model.NodeUpdater, taskType string) bool {
 	if taskType == "" {
 		return false
 	}
+	capabilities := normalizeStringList(updater.Capabilities)
+	if slices.Contains(capabilities, standaloneCapability) {
+		return false
+	}
 	if taskType == model.NodeUpdateTaskTypeUpgradeUpdater {
 		return true
 	}
-	capabilities := normalizeStringList(updater.Capabilities)
 	if len(capabilities) == 0 {
 		return legacyNodeUpdaterSupportsTask(taskType)
 	}
@@ -939,6 +949,15 @@ func (s *Store) pgClaimPreparedNodeUpdateTask(ctx context.Context, taskID, updat
 }
 
 func claimNodeUpdateTaskInTransaction(ctx context.Context, tx *sql.Tx, taskID, updaterID string) (model.NodeUpdateTask, error) {
+	// Serialize the last ownership check with heartbeat updates. The host
+	// lock handles an already claimed command before it starts execution.
+	var enabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT `+acceptsClusterTasks+` FROM fugue_node_updaters WHERE id=$1 FOR SHARE`, strings.TrimSpace(updaterID)).Scan(&enabled); err != nil {
+		return model.NodeUpdateTask{}, err
+	}
+	if !enabled {
+		return model.NodeUpdateTask{}, ErrConflict
+	}
 	return scanNodeUpdateTask(tx.QueryRowContext(ctx, `
 UPDATE fugue_node_update_tasks
 SET status = $3, claimed_at = COALESCE(claimed_at, $4), updated_at = $4

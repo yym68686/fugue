@@ -1,0 +1,179 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/gorilla/websocket"
+)
+
+func TestServiceGateway(t *testing.T) {
+	const host = "tenant.example.test"
+	const serviceURL = "http://app.ns.svc.cluster.local:8080"
+	var calls atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Host != "app.ns.svc.cluster.local:8080" || r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(gatewayProof) != "" {
+			t.Errorf("origin identity or private proof leaked: %s %s", r.Host, r.Header.Get(gatewayProof))
+		}
+		switch r.URL.Path {
+		case "/stream":
+			first := make([]byte, 4)
+			if _, err := io.ReadFull(r.Body, first); err != nil || string(first) != "part" {
+				t.Error("lost upload prefix")
+				return
+			}
+			rest, err := io.ReadAll(r.Body)
+			if err != nil || string(rest) != "-two" || r.URL.RawQuery != "q=a%20b" || r.Header.Get("Authorization") != "Bearer fixture" {
+				t.Error("request changed in transit")
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: ready\n\n")
+			w.(http.Flusher).Flush()
+		case "/ws":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_ = conn.WriteMessage(websocket.TextMessage, []byte("connected"))
+		case "/closed":
+			c, _, _ := w.(http.Hijacker).Hijack()
+			_ = c.Close()
+		default:
+			w.WriteHeader(204)
+		}
+	}))
+	defer origin.Close()
+	now := time.Now().UTC()
+	root, _, cert := relayFixtureCertificates(t, now)
+	route := model.EdgeRouteBinding{Hostname: host, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain,
+		TenantID: "tenant", AppID: "app", EdgeGroupID: "group-a", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled,
+		RouteGeneration: "g1", DecisionID: "decision-a", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService,
+		UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: serviceURL, ServicePort: 8080,
+		Upstreams: []model.EdgeRouteUpstream{{UpstreamURL: serviceURL, ReleaseID: "release-a", Role: "stable", Weight: 100}}}
+	publish := func(s *Service, r model.EdgeRouteBinding) {
+		b := bundleauth.SignEdgeRouteBundle(model.EdgeRouteBundle{Version: r.RouteGeneration, EdgeGroupID: r.EdgeGroupID, GeneratedAt: now, Routes: []model.EdgeRouteBinding{r}}, "fixture-signing", "key", time.Hour)
+		if err := bundleauth.VerifyEdgeRouteBundle(b, "fixture-signing", "key", now); err != nil {
+			t.Fatal("test publication is not signed")
+		}
+		s.recordSyncSuccess(b, "", now, false)
+	}
+	edge := func(id string) *Service {
+		s := NewService(config.EdgeConfig{EdgeID: id, EdgeGroupID: "group-a", CaddyEnabled: true}, log.New(io.Discard, "", 0))
+		s.RouteBundleSource.URL = "https://controller.example.test/v1/edge/routes"
+		s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+		publish(s, route)
+		return s
+	}
+	receiver, sender := edge("worker-a"), edge("worker-b")
+	tr := newDefaultEdgeProxyTransport().(*http.Transport)
+	var dials atomic.Int64
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		if addr != "app.ns.svc.cluster.local:8080" {
+			t.Errorf("unbound origin %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", origin.Listener.Addr().String())
+	}
+	receiver.proxyBase = tr
+	probe := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
+	endpoint := netip.MustParseAddrPort(probe.Addr().String())
+	_ = probe.Close()
+	server := gatewayConfig{Node: "worker-a", Peer: "worker-b", Group: "group-a", Address: endpoint, PeerSAN: "sender.example.test", Role: "receiver"}
+	client := gatewayConfig{Node: "worker-b", Peer: "worker-a", Group: "group-a", Address: endpoint, PeerSAN: "receiver.example.test", Role: "sender"}
+	closeServer := testkit.Must(receiver.startServiceGateway(t.Context(), writeGatewayFixture(t, root, server, cert(client.PeerSAN, 2))))(t)
+	defer closeServer()
+	closeClient := testkit.Must(sender.startServiceGateway(t.Context(), writeGatewayFixture(t, root, client, cert(server.PeerSAN, 3))))(t)
+	defer closeClient()
+	call := func(path string, body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "https://"+host+path, body)
+		req.Header.Set("Authorization", "Bearer fixture")
+		req.Header.Set("Idempotency-Key", "fixture")
+		req.Header.Set("X-Fugue-Release-ID", "forged")
+		req.Header.Set(gatewayProof, "forged")
+		w := httptest.NewRecorder()
+		sender.ProxyHandler().ServeHTTP(w, req)
+		return w
+	}
+	resp := call("/stream?q=a%20b", strings.NewReader("part-two"))
+	if resp.Code != 200 || !bytes.Contains(resp.Body.Bytes(), []byte("data: ready")) {
+		t.Fatalf("SSE status %d, %s", resp.Code, resp.Body)
+	}
+	if res := call("/empty", nil); res.Code != 204 || dials.Load() != 2 {
+		t.Fatalf("Service must resolve per request: %d, dials %d", res.Code, dials.Load())
+	}
+	wsServer := httptest.NewServer(sender.ProxyHandler())
+	defer wsServer.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsServer.URL, "http")+"/ws", http.Header{"Host": {host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, msg, err := ws.ReadMessage()
+	_ = ws.Close()
+	if err != nil || string(msg) != "connected" {
+		t.Fatalf("websocket: %q %v", msg, err)
+	}
+	if res := call("/closed", strings.NewReader("only once")); res.Code != 502 || calls.Load() != 4 {
+		t.Fatalf("unknown POST result: %d, calls %d", res.Code, calls.Load())
+	}
+	swapped := route
+	swapped.RouteGeneration = "g2"
+	publish(receiver, swapped)
+	if res := call("/empty", nil); res.Code != 403 || calls.Load() != 4 {
+		t.Fatalf("old generation reached origin: %d %d", res.Code, calls.Load())
+	}
+	publish(sender, swapped)
+	if res := call("/empty", nil); res.Code != 204 || calls.Load() != 5 {
+		t.Fatalf("new generation unavailable: %d", res.Code)
+	}
+	swapped.ExcludedEdgeIDs = []string{client.Node}
+	publish(receiver, swapped)
+	if res := call("/empty", nil); res.Code != 403 || calls.Load() != 5 {
+		t.Fatal("receiver ignored edge exclusion")
+	}
+	publish(receiver, route)
+	publish(sender, route)
+	unauthorized := edge("worker-b")
+	stop := testkit.Must(unauthorized.startServiceGateway(t.Context(), writeGatewayFixture(t, root, client, cert("other.example.test", 4))))(t)
+	defer stop()
+	sender = unauthorized
+	if res := call("/empty", nil); res.Code != 502 || calls.Load() != 5 {
+		t.Fatal("certificate with the wrong SAN accepted")
+	}
+}
+
+func writeGatewayFixture(t *testing.T, root *x509.Certificate, c gatewayConfig, pair tls.Certificate) string {
+	t.Helper()
+	path := t.TempDir()
+	key := testkit.Must(x509.MarshalPKCS8PrivateKey(pair.PrivateKey))(t)
+	identity := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
+	identity = append(identity, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})...)
+	for k, v := range map[string][]byte{"gateway.json": testkit.Must(json.Marshal(c))(t), "identity.pem": identity, "ca.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})} {
+		if err := os.WriteFile(filepath.Join(path, k), v, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}

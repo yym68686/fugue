@@ -530,7 +530,7 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 		}
 	}
 	if !reflect.DeepEqual(join.Needs, []string{"release_plan", "release_preflight", "repository_checks", "postgres_regressions", "static_edge_checks"}) ||
-		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.release_plan.outputs.edge_event != 'isolated' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}" {
+		join.If != "${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}" {
 		t.Fatal("prepush must require successful regression selection and a successful main preflight")
 	}
 	if !reflect.DeepEqual(candidate.Permissions, map[string]string{"contents": "read", "actions": "read"}) || candidate.Steps[0].With["persist-credentials"] != "false" {

@@ -1286,7 +1286,7 @@ jobs:
         env:
           FUGUE_TEST_OCI_CANDIDATE: "1"
         run: go test -count=1 -run '^TestCandidateRoundTrip$' -v ./cmd/fugue-declarative-release
-      - name: Check Edge qualification against the real loopback proxy
+      - name: Exercise standalone Edge handoff and package the qualified proxy
         id: edge_event
         if: needs.release_plan.outputs.edge_event != ''
         timeout-minutes: 10
@@ -1411,9 +1411,7 @@ jobs:
 
   prepush:
     needs: [release_plan, release_preflight, repository_checks, postgres_regressions, static_edge_checks]
-    # A pure lab push still runs make prepush in repository_checks. Never open
-    # the production gates or advance Fleet from that validation-only push.
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.release_plan.outputs.edge_event != 'isolated' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && needs.repository_checks.result == 'success' && needs.postgres_regressions.result == 'success' && needs.static_edge_checks.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
     permissions: {contents: read, actions: read}
     outputs:
@@ -7463,6 +7461,7 @@ jobs:
       - name: Compare feature versions against the live serving paths and prepare one transition
         id: fleet
         env:
+          FLEET_BASE_SHA: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}

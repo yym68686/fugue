@@ -2,17 +2,15 @@ package edge
 
 import (
 	"bytes"
-	"context"
-	"crypto/tls"
-	"crypto/x509"
+
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
+
 	"net/http"
-	"net/netip"
+
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +21,7 @@ import (
 	"time"
 
 	"fugue/internal/bundleauth"
+	"fugue/internal/controlbootstrap"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 )
@@ -225,40 +224,7 @@ func (s *Service) routeBundleBootstrapTransport() (*http.Transport, error) {
 		}
 		return nil, nil
 	}
-	addr, err := netip.ParseAddr(cfg.BootstrapIP)
-	u, urlErr := url.Parse(cfg.URL)
-	if err != nil || addr.Is4In6() || addr.Zone() != "" || (!addr.IsGlobalUnicast() && !addr.IsLoopback()) ||
-		urlErr != nil || u.Scheme != "https" || u.Hostname() == "" ||
-		!filepath.IsAbs(cfg.BootstrapCAFile) || filepath.Clean(cfg.BootstrapCAFile) != cfg.BootstrapCAFile {
-		return nil, errors.New("route authority bootstrap requires a literal IP and a CA file for the HTTPS authority")
-	}
-	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
-		return nil, errors.New("route authority bootstrap requires a named TLS identity")
-	}
-	pem, err := os.ReadFile(cfg.BootstrapCAFile)
-	if err != nil {
-		return nil, fmt.Errorf("read route authority bootstrap CA: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return nil, errors.New("invalid route authority bootstrap CA")
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	transport := newEdgeRouteBundleHTTPClient(s.Config.HTTPTimeout).Transport.(*http.Transport)
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: u.Hostname()}
-	dial := transport.DialContext
-	logical := net.JoinHostPort(u.Hostname(), port)
-	physical := net.JoinHostPort(addr.String(), port)
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if network != "tcp" || address != logical {
-			return nil, errors.New("route authority bootstrap dial target differs from configured identity")
-		}
-		return dial(ctx, network, physical)
-	}
-	return transport, nil
+	return controlbootstrap.Transport(cfg.URL, cfg.BootstrapIP, cfg.BootstrapCAFile, s.Config.HTTPTimeout)
 }
 
 func (s *Service) installRouteBundleBootstrap() error {

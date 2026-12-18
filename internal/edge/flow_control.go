@@ -78,6 +78,7 @@ type edgeFlow struct {
 	pendingBytes int64
 	cacheBytes   int64
 	cost         int64
+	steady       int64
 }
 
 type edgeFlowResources struct {
@@ -217,16 +218,20 @@ func edgeWorkingMemory(used int64, stat, key string) int64 {
 }
 
 func sampleEdgeFlowResources() edgeFlowResources {
+	return sampleFlowResourcesAt("/sys/fs/cgroup", true)
+}
+
+func sampleFlowResourcesAt(group string, worker bool) edgeFlowResources {
 	var r edgeFlowResources
-	r.pressure.CPU = stallPercent("/sys/fs/cgroup/cpu.pressure", "some")
-	r.pressure.Disk = stallPercent("/sys/fs/cgroup/io.pressure", "full")
+	r.pressure.CPU = stallPercent(group+"/cpu.pressure", "some")
+	r.pressure.Disk = stallPercent(group+"/io.pressure", "full")
 	if info, err := os.ReadFile("/proc/meminfo"); err == nil {
 		r.nodeTotal, r.nodeAvailable = nodeMemory(string(info))
 	}
-	r.memoryLimit = readResourceValue("/sys/fs/cgroup/memory.max")
-	r.memoryUsed = readResourceValue("/sys/fs/cgroup/memory.current")
-	stat, key := "/sys/fs/cgroup/memory.stat", "inactive_file"
-	if r.memoryLimit <= 0 || r.memoryUsed < 0 {
+	r.memoryLimit = readResourceValue(group + "/memory.max")
+	r.memoryUsed = readResourceValue(group + "/memory.current")
+	stat, key := group+"/memory.stat", "inactive_file"
+	if worker && (r.memoryLimit <= 0 || r.memoryUsed < 0) {
 		r.memoryLimit = readResourceValue("/sys/fs/cgroup/memory/memory.limit_in_bytes")
 		r.memoryUsed = readResourceValue("/sys/fs/cgroup/memory/memory.usage_in_bytes")
 		stat, key = "/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"
@@ -239,7 +244,7 @@ func sampleEdgeFlowResources() edgeFlowResources {
 		}
 	}
 	r.containerLimit, r.containerUsed = r.memoryLimit, r.memoryUsed
-	if limit := debug.SetMemoryLimit(-1); limit < math.MaxInt64 || r.memoryLimit <= 0 || r.memoryUsed < 0 {
+	if limit := debug.SetMemoryLimit(-1); worker && (limit < math.MaxInt64 || r.memoryLimit <= 0 || r.memoryUsed < 0) {
 		r.memoryLimit = limit
 		samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
 		metrics.Read(samples)
@@ -367,6 +372,7 @@ func (c *edgeFlowControl) fitsLocked(f *edgeFlow) bool {
 // Use the request's wire shape without reading or retaining the body. The
 // waiting budget always leaves time for the origin on a bounded request.
 type flowRequest struct {
+	steady       int64
 	originKey    string
 	bytes        int64
 	wait         time.Duration
@@ -462,7 +468,12 @@ func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q f
 	if owner == nil {
 		owner = &edgeFlowOwner{name: tenant}
 	}
-	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, responseOnly: q.responseOnly}
+	// The same tenant may have direct mux streams and regular Worker copies.
+	// Only the former can give back the Go transport and copy-buffer budget.
+	if q.steady == 0 {
+		q.steady = edgeFlowWorkingSet
+	}
+	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, responseOnly: q.responseOnly, steady: q.steady}
 	if c.fitsLocked(flow) && c.firstDispatchableLocked(owner) == nil {
 		c.grantLocked(flow)
 		c.admitted++

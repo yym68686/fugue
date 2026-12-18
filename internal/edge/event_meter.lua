@@ -1,6 +1,4 @@
 local socket = os.getenv("FUGUE_POLICY_SOCKET")
--- A stream may enqueue at most three receipts. Keep its reservation
--- until the policy process acknowledges the terminal update.
 local updates = core.queue()
 local function post(path, data)
     local response = core.httpclient():post{
@@ -8,18 +6,33 @@ local function post(path, data)
     }
     if response and response.status == 200 then return response.body end
 end
+local announcements = {}
+if os.getenv("FUGUE_PUBLIC_PROBE") == "1" then
+    core.register_task(function()
+        while true do
+            local fresh = {}
+            local data = post("announcements", "current") or ""
+            for pool, until_sec in data:gmatch("(%w+) (%d+)\n") do
+                fresh[pool] = tonumber(until_sec)
+            end
+            announcements = fresh
+            core.msleep(1000)
+        end
+    end)
+end
 local meter = {id="fugue-meter",flags=filter.FLT_CFG_FL_HTX}
 function meter:new()
     return setmetatable({}, {__index=self})
 end
--- The native filter counts DATA in both directions without Lua callbacks
--- on payloads. A response may finish before a client finishes uploading.
+-- The native filter owns DATA. A Lua DATA callback would allocate a
+-- transaction object per chunk and stall other streams during collection.
 function meter:start_analyze(txn,chn)
-    if not chn:is_resp() then filter.register_data_filter(self,chn) end
+    filter.register_data_filter(self,chn)
 end
 function meter:http_end(txn,msg)
     local key = txn:get_var("txn.token")
-    if key and txn:get_var("txn.fugue_up_eom") == 1 then
+    if key and not self.uploaded and txn:get_var("txn.fugue_up_eom") == 1 then
+        self.uploaded = true
         updates:push(key .. " upload " .. txn:get_var("txn.fugue_up") .. " 0")
     end
 end
@@ -40,14 +53,25 @@ end
 core.register_filter("meter", meter, function(f,args) return f end)
 core.register_action("admission", {"http-req"}, function(txn)
     local f = txn.sf
-    for header, _ in pairs(txn.http:req_get_headers()) do
-        if string.sub(string.lower(header),1,8) == "x-fugue-" then return end
+    local host = f:req_hdr("host") or ""
+    local sni = f:ssl_fc_sni() or ""
+    if sni == "" or sni:lower() ~= host:lower():gsub(":443$", "") then return end
+    local headers = txn.http:req_get_headers()
+    local direct = f:req_hdr("accept") == "text/event-stream" and
+        not headers["upgrade"] and not headers["transfer-encoding"] and not headers["expect"]
+    for header, _ in pairs(headers) do
+        if string.sub(string.lower(header),1,8) == "x-fugue-" then direct = false end
     end
     local length = f:req_hdr("content-length")
-    if not length and f:method() == "GET" then length = "0" end
-    if not length then return end
-    local payload = table.concat({f:ssl_fc_sni() or "", f:req_hdr("host"), f:method(), f:path(), length, f:src(), f:ssl_fc_alpn() or ""}, "\n")
+    if (not length or length == "") and f:method() == "GET" then length = "0" end
+    if not length or length == "" then direct = false end
+    if not direct then
+        if os.getenv("FUGUE_COMPAT") == "1" then txn:set_var("txn.pool","worker") end
+        return
+    end
+    local payload = table.concat({sni, host, f:method(), f:path() or "", length, f:src(), f:ssl_fc_alpn() or "http/1.1"}, "\n")
     local grant = post("grant", payload)
+    if grant == "worker" then txn:set_var("txn.pool","worker"); return end
     if not grant then return end
     local key, pool = grant:match("^(%w+) (%w+)$")
     if not key then return end
@@ -57,7 +81,13 @@ end)
 core.register_action("origin", {"http-res"}, function(txn)
     local key = txn:get_var("txn.token")
     local status = tonumber(txn.sf:status())
-    if key and status and status >= 200 then updates:push(key .. " headers " .. status .. " 0") end
+    if key and status and status >= 200 then
+        updates:push(key .. " headers " .. status .. " 0")
+        local until_sec = announcements[txn:get_var("txn.pool")]
+        if until_sec and core.now().sec < until_sec and txn.sf:ssl_fc_alpn() ~= "h3" then
+            txn.http:res_set_header("alt-svc", 'h3=":443"; ma=60')
+        end
+    end
 end)
 core.register_task(function()
     while true do

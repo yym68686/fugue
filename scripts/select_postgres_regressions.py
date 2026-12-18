@@ -18,11 +18,9 @@ FULL_INPUTS = ("internal/store/", "internal/testpostgres/", "internal/schemamigr
 
 def local_edits(changes):
     """None means unknown/shared input. An empty list proves no SQL impact."""
-    from scripts import prepush, prepush_shadow, script_tests
+    from scripts import prepush, script_tests
     if any(status not in ("A", "M") for status in changes.values()):
         return None
-    if prepush_shadow.edge_event_scope(changes) == "isolated":
-        return []
     sources = []
     scripts = []
     for path in changes:

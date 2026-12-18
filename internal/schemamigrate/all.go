@@ -85,6 +85,9 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateImageCacheManifestGraph(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate image-cache manifest graph schema: %w", err)
 	}
+	if err := MigrateEdgeTransfers(ctx, databaseURL); err != nil {
+		return fmt.Errorf("migrate edge transfer receipts: %w", err)
+	}
 	if err := MigrateEdgeInstanceFencing(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate edge-instance fencing schema: %w", err)
 	}

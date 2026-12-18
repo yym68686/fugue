@@ -9,18 +9,20 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	_ "embed"
 	"fugue/internal/model"
 	"fugue/internal/originbinding"
 	"fugue/internal/routeproof"
-	"fugue/tests/edge-event/assets"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
+
+//go:embed event_meter.lua
+var eventMeter []byte
 
 const eventBufferBytes = 16 << 10
 
@@ -153,18 +155,35 @@ func (s *Service) newEventPlane(grants []eventGrant, key ed25519.PublicKey, ca [
 // All inputs to the HAProxy grammar are numeric, validated identifiers or
 // derived hex. Files are relative to a private per-generation directory.
 func (p *eventPlane) render(listener netip.AddrPort) (string, error) {
-	if !listener.Addr().IsLoopback() || listener.Port() == 0 || listener.Addr().Zone() != "" {
+	if !listener.IsValid() || listener.Port() == 0 || listener.Addr().Zone() != "" || listener.Addr().Is4In6() {
+		return "", errors.New("invalid HAProxy address")
+	}
+	if !listener.Addr().IsLoopback() && !p.host {
 		return "", errors.New("event plane qualification requires an isolated loopback listener")
 	}
+	bind := "bind " + listener.String() + " ssl crt tls.pem strict-sni alpn h2,http/1.1"
+	if p.quic {
+		proto := "quic4@"
+		if listener.Addr().Is6() {
+			proto = "quic6@"
+		}
+		bind += "\n  bind " + proto + listener.String() + " ssl crt tls.pem strict-sni alpn h3"
+	}
+	// Keep the same request-stream credit across TLS transports. With
+	// HAProxy's QUIC default, 100 long responses prevent even the next
+	// request headers from reaching admission on that connection.
+	const requestStreams = 200
 	var b strings.Builder
 	fmt.Fprintf(&b, `global
   nbthread 1
+  httpclient.retries 0
   tune.lua.bool-sample-conversion normal
   lua-load meter.lua
   tune.bufsize %d
   tune.ssl.cachesize 512
   tune.h2.be.max-concurrent-streams 200
-  tune.h2.fe.max-concurrent-streams 200
+  tune.h2.fe.max-concurrent-streams %d
+  tune.quic.frontend.max-streams-bidi %d
 defaults
   mode http
   retries 0
@@ -174,30 +193,36 @@ defaults
   timeout server 140s
   timeout queue 5s
 frontend event
-  bind %s ssl crt tls.pem strict-sni alpn h2,http/1.1
+  %s
   filter fugue-body
   filter lua.meter
   http-request deny unless { req.hdr_cnt(host) eq 1 }
-  http-request deny if { req.hdr(early-data) -m found } or { req.hdr(upgrade) -m found }
+  http-request deny if { req.hdr(early-data) -m found }
   http-request deny if { req.hdr_cnt(content-length) gt 1 }
-  http-request deny if { req.hdr(transfer-encoding) -m found } or { req.hdr(expect) -m found }
-  http-request deny unless { req.hdr(accept) -i text/event-stream }
   http-request lua.admission
-  http-request deny deny_status 503 unless { var(txn.token) -m found }
+  http-request deny deny_status 503 unless { var(txn.pool) -m found }
   http-request del-header forwarded
   http-request del-header x-forwarded-port
   http-request del-header x-real-ip
   http-request set-header x-forwarded-for %%[src]
   http-request set-header x-forwarded-proto https
   http-request set-header x-forwarded-host %%[req.hdr(host)]
-  http-request set-header x-fugue-edge-request-id %%[var(txn.token)]
-  http-request set-header x-fugue-trace-id %%[var(txn.token)]
+  http-request set-header x-fugue-edge-route-host %%[ssl_fc_sni]
+  http-request set-header x-fugue-edge-client-remote-addr %%[src]:%%[src_port]
+  http-request set-header x-fugue-edge-client-protocol HTTP/1.1
+  http-request set-header x-fugue-edge-client-protocol HTTP/2.0 if { ssl_fc_alpn -m str h2 }
+  http-request set-header x-fugue-edge-client-protocol HTTP/3.0 if { ssl_fc_alpn -m str h3 }
+  http-request set-header x-fugue-edge-request-id %%[var(txn.token)] if { var(txn.token) -m found }
+  http-request set-header x-fugue-trace-id %%[var(txn.token)] if { var(txn.token) -m found }
+  http-response del-header alt-svc unless { var(txn.pool) -m str worker }
   http-response lua.origin
-  http-response del-header alt-svc
-  http-response set-header x-fugue-edge-request-id %%[var(txn.token)]
-  http-response set-header x-fugue-trace-id %%[var(txn.token)]
+  http-response set-header x-fugue-edge-request-id %%[var(txn.token)] if { var(txn.token) -m found }
+  http-response set-header x-fugue-trace-id %%[var(txn.token)] if { var(txn.token) -m found }
   use_backend %%[var(txn.pool)]
-`, eventBufferBytes, listener)
+`, eventBufferBytes, requestStreams, requestStreams, bind)
+	if p.host {
+		b.WriteString("backend worker\n  http-reuse never\n  server local unix@worker.sock\n")
+	}
 	names := make([]string, 0, len(p.pools))
 	for k := range p.pools {
 		names = append(names, k)
@@ -208,6 +233,9 @@ frontend event
 		u := pool.route.Upstreams[0]
 		fmt.Fprintf(&b, `backend %s
   http-reuse always
+  http-request del-header x-fugue-edge-route-host
+  http-request del-header x-fugue-edge-client-remote-addr
+  http-request del-header x-fugue-edge-client-protocol
   http-request set-header host %s
   http-request set-header x-fugue-edge-app-id %s
   http-request set-header x-fugue-edge-route %s
@@ -217,17 +245,4 @@ frontend event
 `, pool.name, pool.authority, pool.route.AppID, pool.route.Hostname, u.ReleaseID, u.Role, pool.endpoint.Address, pool.endpoint.ServerName, pool.endpoint.ServerName)
 	}
 	return b.String(), nil
-}
-
-func (p *eventPlane) stage(dir string, listener netip.AddrPort, ca, pem []byte) error {
-	cfg, err := p.render(listener)
-	if err != nil {
-		return err
-	}
-	for name, data := range map[string][]byte{"meter.lua": eventassets.Meter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "tls.pem": pem} {
-		if err := os.WriteFile(dir+"/"+name, data, 0600); err != nil {
-			return err
-		}
-	}
-	return nil
 }

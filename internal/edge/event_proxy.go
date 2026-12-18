@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"path"
@@ -22,11 +23,20 @@ import (
 // The private socket belongs to one proxy generation. It carries metadata
 // only. A grant is never a dial address and cannot select an arbitrary pool.
 type eventPlane struct {
-	service  *Service
-	pools    map[string]*eventPool // immutable, keyed by signed route digest
-	mu       sync.Mutex
-	draining bool
-	active   map[string]*eventStream
+	receipts  *usageJournal
+	receiptMu sync.Mutex
+	listener  netip.AddrPort
+	probeName string
+	probeLeaf []byte
+	inWorker  int
+	host      bool
+	quic      bool
+	service   *Service
+	pools     map[string]*eventPool // immutable, keyed by signed route digest
+	mu        sync.Mutex
+	draining  bool
+	suspended bool
+	active    map[string]*eventStream
 }
 
 type eventStream struct {
@@ -38,6 +48,8 @@ type eventStream struct {
 	status                                 int
 	ttfb                                   time.Duration
 	uploaded                               bool
+	progressUp, progressDown               int64
+	sequence                               int64
 }
 
 // A lease renewal can only prolong the exact installed set. A changed
@@ -55,13 +67,26 @@ func (p *eventPlane) refresh(next *eventPlane) bool {
 		}
 	}
 	p.pools = next.pools
+	p.suspended = false
 	return true
+}
+
+// Do not discard the installed pool identities on revocation. A later
+// refresh may resume only the same installation, with a non-older lease.
+// Existing streams hold their own grants and can still report receipts.
+func (p *eventPlane) suspendDirect() {
+	p.mu.Lock()
+	p.suspended = true
+	p.mu.Unlock()
 }
 
 // Caller holds p.mu through final selection and grant registration.
 func (p *eventPlane) selectPool(host, uri string, now time.Time) (*eventPool, string) {
 	s := p.service
 	index := s.currentRouteIndex()
+	if p.suspended || index == nil {
+		return nil, ""
+	}
 	match, fallback, owner := index.match(host, uri)
 	if match == nil || fallback || owner != index || index.publication.Candidate ||
 		index.bundleVersion == "" || !index.validUntil.After(now) ||
@@ -93,6 +118,8 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	}
 	proto := fields[6]
 	switch proto {
+	case "h3":
+		proto = "HTTP/3.0"
 	case "h2":
 		proto = "HTTP/2.0"
 	case "http/1.1":
@@ -107,13 +134,23 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		return "", 503
 	}
 	pool, bundle := p.selectPool(host, uri, now)
+	compat := false
+	if pool == nil && p.host {
+		if idx := p.service.currentRouteIndex(); idx != nil {
+			item, _, _ := idx.match(host, uri)
+			compat = item != nil && p.pools[item.proofDigest] == nil
+		}
+	}
 	p.mu.Unlock()
 	if pool == nil {
+		if compat {
+			return "worker", 200
+		}
 		return "", 503
 	}
 	s := p.service
 	s.flows.observeProtocol(proto)
-	q := flowRequest{originKey: pool.name, bytes: s.flows.streamReservation(), wait: time.Second}
+	q := flowRequest{originKey: pool.name, bytes: eventBufferBytes, steady: eventBufferBytes, wait: time.Second}
 	// Only the mux owns a request buffer. Retain the extra reservation
 	// until its filter has observed EOM, including on an early response.
 	if length > 0 {
@@ -139,17 +176,25 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		return "", 503
 	}
 	token := hex.EncodeToString(nonce[:])
+	if err := p.saveUsage([]eventUsage{p.usage(stream, token, "pending", 0, 0)}); err != nil {
+		f.finish()
+		return "", 503
+	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	// Queuing must not authorize a retired endpoint or an old release.
 	current, version := p.selectPool(host, uri, time.Now())
-	if current == nil || current.name != pool.name || version != bundle || ctx.Err() != nil || p.draining {
+	// Leave time for the local socket reply. A timed out policy request
+	// must not retain active capacity for an undispatched transaction.
+	if current == nil || current.name != pool.name || version != bundle || ctx.Err() != nil || time.Since(now) >= 2*time.Second || p.draining {
+		p.mu.Unlock()
+		_ = p.saveUsage([]eventUsage{p.usage(stream, token, "withdrawn", 0, 0)})
 		f.finish()
 		return "", 503
 	}
 	stream.pool = current
 	p.active[token] = stream
 	atomic.AddInt64(&s.activeProxyRequests, 1)
+	p.mu.Unlock()
 	return token + " " + pool.name, 200
 }
 
@@ -163,46 +208,113 @@ func (st *eventStream) observation(token string) edgeProxyObservation {
 		Duration: time.Since(st.start), Upload: st.length > 0, Streaming: true, SSE: true, CacheStatus: edgeCacheStatusBypass}
 }
 
-// Receipt delivery is at least once. Only the first transition for a live
-// token can change its reservation, dispatch window or terminal usage.
-func (p *eventPlane) receipt(line string) bool {
-	fields := strings.Split(line, " ")
-	if len(fields) != 4 || len(fields[0]) != 32 {
-		return false
+// HAProxy supplies an ordered batch. Validate against a private copy before
+// fsync. Durability precedes every release, including early responses. Only
+// receipt handlers serialize. New grants never hold the stream lock on I/O.
+func (p *eventPlane) receipt(body string) bool {
+	p.receiptMu.Lock()
+	defer p.receiptMu.Unlock()
+	type change struct {
+		stream   *eventStream
+		next     eventStream
+		stage    string
+		up, down int64
 	}
-	token, stage := fields[0], fields[1]
-	up, err := strconv.ParseInt(fields[2], 10, 64)
-	down, err2 := strconv.ParseInt(fields[3], 10, 64)
-	if err != nil || err2 != nil || up < 0 || down < 0 {
-		return false
-	}
-	p.mu.Lock()
-	st := p.active[token]
-	if st == nil {
-		p.mu.Unlock()
-		return true
-	}
-	if stage == "headers" || stage == "upload" {
-		defer p.mu.Unlock()
-		if stage == "headers" {
-			if up < 200 || up > 599 {
+	changes := map[string]*change{}
+	for line := range strings.SplitSeq(body, "\n") {
+		fields := strings.Split(line, " ")
+		if len(fields) != 4 || !relayValidID(fields[0]) {
+			return false
+		}
+		key, stage := fields[0], fields[1]
+		up, err := strconv.ParseInt(fields[2], 10, 64)
+		down, err2 := strconv.ParseInt(fields[3], 10, 64)
+		if err != nil || err2 != nil || up < 0 || down < 0 {
+			return false
+		}
+		update := changes[key]
+		if update == nil {
+			p.mu.Lock()
+			st := p.active[key]
+			p.mu.Unlock()
+			if st == nil {
+				continue
+			}
+			update = &change{stream: st, next: *st}
+			changes[key] = update
+		}
+		if update.stage == "ok" || update.stage == "abort" {
+			continue
+		}
+		st := &update.next
+		switch stage {
+		case "headers":
+			if up < 200 || up > 599 || down != 0 {
 				return false
 			}
 			if st.status == 0 {
 				st.status, st.ttfb = int(up), time.Since(st.start)
-				st.flow.recordOrigin(st.status, false)
-				st.flow.headers()
 			}
-		} else if up == st.length && !st.uploaded {
+		case "upload":
+			if up != st.length || down != 0 {
+				return false
+			}
+			if !st.uploaded {
+				st.uploaded = true
+				if up > 0 {
+					update.stage, update.up, update.down = "uploaded", up, st.progressDown
+					st.progressUp = up
+				}
+			}
+		case "progress":
+			if up > st.length {
+				return false
+			}
+			if up <= st.progressUp && down <= st.progressDown {
+				continue
+			}
+			st.progressUp, st.progressDown = max(up, st.progressUp), max(down, st.progressDown)
+			update.stage, update.up, update.down = "progress", st.progressUp, st.progressDown
+		case "ok", "abort":
+			if up > st.length || up < st.progressUp || down < st.progressDown {
+				return false
+			}
+			update.stage, update.up, update.down = stage, up, down
+		default:
+			return false
+		}
+	}
+	var batch []eventUsage
+	for token, c := range changes {
+		if c.stage != "" {
+			batch = append(batch, p.usage(&c.next, token, c.stage, c.up, c.down))
+		}
+	}
+	if len(batch) != 0 && p.saveUsage(batch) != nil {
+		return false
+	}
+	for token, c := range changes {
+		st := c.stream
+		st.sequence = c.next.sequence
+		st.progressUp, st.progressDown = c.next.progressUp, c.next.progressDown
+		if st.status == 0 && c.next.status != 0 {
+			st.status, st.ttfb = c.next.status, c.next.ttfb
+			st.flow.recordOrigin(st.status, false)
+			st.flow.headers()
+		}
+		if c.next.uploaded && !st.uploaded {
 			st.uploaded = true
 			st.flow.uploadDone()
 		}
-		return true
+		if c.stage == "ok" || c.stage == "abort" {
+			p.finishStream(st, token, c.stage, c.up, c.down)
+		}
 	}
-	if stage != "ok" && stage != "abort" {
-		p.mu.Unlock()
-		return false
-	}
+	return true
+}
+
+func (p *eventPlane) finishStream(st *eventStream, token, stage string, up, down int64) {
+	p.mu.Lock()
 	delete(p.active, token)
 	p.mu.Unlock()
 	s := p.service
@@ -224,7 +336,6 @@ func (p *eventPlane) receipt(line string) bool {
 	}
 	s.recordProxyObservation(obs)
 	s.logProxyObservation(obs)
-	return true
 }
 
 // This handler is private to the same-UID proxy over a mode-0600 Unix
@@ -244,15 +355,57 @@ func (p *eventPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out, code := p.admit(r.Context(), string(raw))
 		w.WriteHeader(code)
 		_, _ = io.WriteString(w, out)
+	case "/announcements":
+		_, _ = io.WriteString(w, p.announcements(time.Now()))
 	case "/receipt":
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			if !p.receipt(line) {
-				w.WriteHeader(400)
-				return
-			}
+		if !p.receipt(string(raw)) {
+			w.WriteHeader(400)
+			return
 		}
 		_, _ = fmt.Fprint(w, "ok")
 	default:
 		w.WriteHeader(404)
 	}
+}
+
+// Checkpoints are best-effort cumulative evidence. The durable pending
+// record remains unresolved without an ordered terminal receipt. Limit
+// queued metadata regardless of disk latency and leave backpressure on
+// the nonblocking sender when this queue fills.
+func (p *eventPlane) collectProgress(conn *net.UnixConn) {
+	frames := make(chan string, 1024)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for line := range frames {
+			batch := []string{line}
+		more:
+			for len(batch) < 64 {
+				select {
+				case next, ok := <-frames:
+					if !ok {
+						break more
+					}
+					batch = append(batch, next)
+				default:
+					break more
+				}
+			}
+			if !p.receipt(strings.Join(batch, "\n")) && p.service.Logger != nil {
+				p.service.Logger.Print("edge progress checkpoint not persisted")
+			}
+		}
+	}()
+	var buf [128]byte
+	for {
+		n, err := conn.Read(buf[:])
+		if err != nil {
+			break
+		}
+		if n > 42 && n < len(buf) && string(buf[32:42]) == " progress " {
+			frames <- string(buf[:n])
+		}
+	}
+	close(frames)
+	<-done
 }

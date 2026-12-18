@@ -1,0 +1,275 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/quic-go/quic-go/http3"
+)
+
+// No Kubernetes API, resolvable control hostname or local Service route.
+// Only the receiver has an origin dialer. Every run starts a new service.
+func TestEventHostHandoff(t *testing.T) {
+	bin := os.Getenv("FUGUE_TEST_HAPROXY_BINARY")
+	if bin == "" {
+		t.Skip("Linux standalone handoff with the pinned native binary")
+	}
+	root := t.TempDir()
+	mustNoErr(t, os.Symlink(bin, filepath.Join(root, "haproxy")))
+	t.Setenv("PATH", root)
+	const host = "tenant.example.test"
+	const group = "group-a"
+	const node = "sender-a"
+	const serviceURL = "http://app.ns.svc.cluster.local:8080"
+	const keyID = "bundle-a"
+	const signing = "123456789abcdef0123456789abcdef0"
+	const reader = "reader-0123456789abcdef0123456789abcdef"
+	const token = "heartbeat-fixture"
+	route := model.EdgeRouteBinding{Hostname: host, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain,
+		TenantID: "tenant", AppID: "app", EdgeGroupID: group, RuntimeEdgeGroupID: group, Status: model.EdgeRouteStatusActive,
+		RoutePolicy: model.EdgeRoutePolicyEnabled, RouteGeneration: "version-a", DecisionID: "decision-a", RuntimeID: "runtime-a",
+		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
+		UpstreamURL: serviceURL, ServicePort: 8080, Streaming: true, Upstreams: []model.EdgeRouteUpstream{{UpstreamURL: serviceURL, ReleaseID: "release-a", Role: "stable", Weight: 100}}}
+	now := time.Now().UTC()
+	sign := func(seq uint64) model.EdgeRouteBundle {
+		gen := fmt.Sprintf("generation-%d", seq)
+		return bundleauth.SignEdgeRouteBundleWithKeyring(model.EdgeRouteBundle{Version: groupPublicationVersion(gen, seq, 0),
+			Issuer: "fugue-edge-control", GeneratedAt: now, Generation: gen, EdgeGroupID: group, Routes: []model.EdgeRouteBinding{route}},
+			bundleauth.NewKeyring(signing, keyID, "", "", nil), 30*time.Minute)
+	}
+	var generation atomic.Uint64
+	generation.Store(1)
+	var unavailable atomic.Bool
+	var issued, requests, originCalls atomic.Int32
+	heartbeat := make(chan struct{}, 8)
+	public, priv := testCaddyTLSKeyPair(t, host)
+	proofRoots := x509.NewCertPool()
+	proofRoots.AppendCertsFromPEM([]byte(public))
+	makeTLS := func(name string, handler http.HandlerFunc) (string, string) {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(handler)
+		ca, key := testCaddyTLSKeyPair(t, name)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(ca), []byte(key)))(t)}}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		file := filepath.Join(root, name+".pem")
+		mustNoErr(t, os.WriteFile(file, []byte(ca), 0600))
+		return "https://" + net.JoinHostPort(name, strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port)), file
+	}
+	api, apiRoot := makeTLS("core.example.test", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/acme/http-01/"+host+"/") {
+			if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
+				t.Error("credential in public challenge")
+			}
+			_, _ = io.WriteString(w, strings.Repeat("a", 43)+".proof")
+			return
+		}
+		if r.URL.Query().Get("token") != token {
+			t.Error("Core credential not scoped correctly")
+			w.WriteHeader(403)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/edge/heartbeat":
+			w.WriteHeader(http.StatusNoContent)
+			heartbeat <- struct{}{}
+		case "/v1/edge/domains/" + host + "/tls-bundle":
+			issued.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"certificate": caddyTLSCertificateBundle{CertificatePEM: public, PrivateKeyPEM: priv}})
+		default:
+			t.Errorf("unexpected Core request %s", r.URL.Path)
+			w.WriteHeader(403)
+		}
+	})
+	routes, routeRoot := makeTLS("routes.example.test", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != edgeControlBundlePath || r.Header.Get("Authorization") != "Bearer "+reader || r.URL.Query().Get("edge_id") != node || r.URL.Query().Get("edge_group_id") != group {
+			t.Error("unexpected route source identity")
+			w.WriteHeader(403)
+			return
+		}
+		requests.Add(1)
+		if unavailable.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		seq := generation.Load()
+		bundle := sign(seq)
+		w.Header().Set("ETag", strconv.Quote(bundle.Version))
+		w.Header().Set(edgeControlGroupHeader, group)
+		w.Header().Set(edgeControlGenerationHeader, bundle.Generation)
+		w.Header().Set(edgeControlPublicationHeader, strconv.FormatUint(seq, 10))
+		w.Header().Set(edgeControlRecoveryEpochHeader, "0")
+		if r.Header.Get("If-None-Match") == strconv.Quote(bundle.Version) {
+			w.WriteHeader(304)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(bundle)
+	})
+	t.Setenv("FUGUE_EDGE_CORE_BOOTSTRAP_IP", "127.0.0.1")
+	t.Setenv("FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE", apiRoot)
+	cfg := config.EdgeConfig{EdgeID: node, EdgeGroupID: group, APIURL: api, EdgeToken: token, EdgeSlot: "a", EdgeInstanceUID: "instance-a",
+		EdgeReleaseEpoch: strings.Repeat("a", 40), HTTPTimeout: time.Second, CachePath: filepath.Join(root, "routes.json"),
+		SyncInterval: time.Minute, HeartbeatInterval: time.Minute, MaxStale: time.Hour, RequestBodyBufferPath: filepath.Join(root, "uploads")}
+	src := RouteBundleSourceConfig{URL: routes + edgeControlBundlePath, BootstrapIP: "127.0.0.1", BootstrapCAFile: routeRoot,
+		TokenFile: filepath.Join(root, "reader"), VerifierKeyringFile: filepath.Join(root, "verifier")}
+	writeEdgeVerifierKeyring(t, src.VerifierKeyringFile, group, keyID, []byte(signing))
+	mustNoErr(t, os.WriteFile(src.TokenFile, []byte(reader), 0600))
+	payload := bytes.Repeat([]byte("x"), 1456108)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originCalls.Add(1)
+		got, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(got, payload) || r.Host != "app.ns.svc.cluster.local:8080" || r.Header.Get("X-Fugue-Release-ID") != "release-a" ||
+			r.Header.Get("X-Forwarded-For") != "127.0.0.1" || r.Header.Get("X-Forwarded-Proto") != "https" || r.Header.Get(gatewayProof) != "" {
+			t.Errorf("dispatch changed, bytes=%d client=%q scheme=%q release=%q", len(got), r.Header.Get("X-Forwarded-For"), r.Header.Get("X-Forwarded-Proto"), r.Header.Get("X-Fugue-Release-ID"))
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Alt-Svc", `h3=":8443"`)
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	defer origin.Close()
+	available := func() netip.AddrPort {
+		probe := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
+		defer probe.Close()
+		return netip.MustParseAddrPort(probe.Addr().String())
+	}
+	gateway := available()
+	ca, _, cert := relayFixtureCertificates(t, now)
+	srv := gatewayConfig{Node: "receiver-a", Peer: node, Group: group, Address: gateway, PeerSAN: "sender.example.test", Role: "receiver"}
+	cli := gatewayConfig{Node: node, Peer: srv.Node, Group: group, Address: gateway, PeerSAN: "receiver.example.test", Role: "sender"}
+	sink := NewService(config.EdgeConfig{EdgeID: srv.Node, EdgeGroupID: group}, log.New(io.Discard, "", 0))
+	sink.RouteBundleSource = src
+	sink.recordSyncSuccess(sign(1), "", now, false)
+	sink.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	tr := newDefaultEdgeProxyTransport().(*http.Transport)
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "app.ns.svc.cluster.local:8080" {
+			return nil, errors.New("wrong Service destination")
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", origin.Listener.Addr().String())
+	}
+	sink.proxyBase = tr
+	closeGateway := testkit.Must(sink.startServiceGateway(t.Context(), writeGatewayFixture(t, ca, srv, cert(cli.PeerSAN, 2))))(t)
+	defer closeGateway()
+	t.Setenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR", writeGatewayFixture(t, ca, cli, cert(srv.PeerSAN, 3)))
+	endpoint := available()
+	cfg.CaddyHTTPListenAddr = available().String()
+	clearClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for i, engine := range []string{"serve-worker", "serve-haproxy", "serve-worker", "serve-haproxy"} {
+		unavailable.Store(i == 2)
+		if i == 3 {
+			generation.Store(2)
+			sink.recordSyncSuccess(sign(2), "", now, false)
+		}
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		done := make(chan error, 1)
+		go func() { done <- RunHost(ctx, cfg, src, log.Default(), engine, root, endpoint.String()) }()
+		select {
+		case err := <-done:
+			cancel()
+			t.Fatalf("step %d startup: %v", i, err)
+		case <-heartbeat:
+		case <-ctx.Done():
+			cancel()
+			t.Fatalf("step %d heartbeat unavailable", i)
+		}
+		for _, tc := range []struct {
+			domain, path string
+			code         int
+		}{
+			{host, "/path?q=a%20b", 308}, {"unknown.example.test", "/", 421},
+			{host, "/.well-known/acme-challenge/" + strings.Repeat("a", 43), 200},
+		} {
+			req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, "http://"+cfg.CaddyHTTPListenAddr+tc.path, nil))(t)
+			req.Host = tc.domain
+			res, err := clearClient.Do(req)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			data, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if err != nil || res.StatusCode != tc.code || tc.code == 308 && res.Header.Get("Location") != "https://"+host+tc.path ||
+				tc.code == 200 && string(data) != strings.Repeat("a", 43)+".proof" {
+				cancel()
+				t.Fatalf("unexpected cleartext response: %d %q %q", res.StatusCode, res.Header.Get("Location"), data)
+			}
+		}
+		tlsClient := &tls.Config{RootCAs: proofRoots, ServerName: host}
+		h2 := &http.Transport{TLSClientConfig: tlsClient.Clone(), ForceAttemptHTTP2: true}
+		h3 := &http3.Transport{TLSClientConfig: tlsClient.Clone()}
+		for j, transport := range []http.RoundTripper{h2, h3} {
+			req := testkit.Must(http.NewRequestWithContext(ctx, "POST", "https://"+endpoint.String()+"/stream", bytes.NewReader(payload)))(t)
+			req.Host = host
+			req.Header.Set("Accept", "text/event-stream")
+			req.Header.Set("Idempotency-Key", "fixture")
+			req.Header.Set("X-Forwarded-For", "192.0.2.1")
+			req.GetBody = nil
+			res, err := transport.RoundTrip(req)
+			if err != nil {
+				cancel()
+				t.Fatalf("step %d transport %d: %v", i, j, err)
+			}
+			got, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if res.StatusCode != 200 || res.ProtoMajor != j+2 || err != nil || string(got) != "data: ok\n\n" || res.Header.Get("Alt-Svc") != "" {
+				cancel()
+				t.Fatalf("step %d: %s %d %q %v advertisement=%q", i, res.Proto, res.StatusCode, got, err, res.Header.Get("Alt-Svc"))
+			}
+		}
+		elapsed := time.Since(started)
+		h2.CloseIdleConnections()
+		_ = h3.Close()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("step %d drain: %v", i, err)
+		}
+		t.Logf("step=%d engine=%s two uploads finished in %s, drain=%s routeUnavailable=%t", i, engine, elapsed, time.Since(started)-elapsed, unavailable.Load())
+	}
+	if issued.Load() != 1 || requests.Load() != 4 || originCalls.Load() != 8 {
+		t.Fatalf("certificates=%d publications=%d upstreams=%d", issued.Load(), requests.Load(), originCalls.Load())
+	}
+	var cache cacheFile
+	mustNoErr(t, json.Unmarshal(testkit.Must(os.ReadFile(cfg.CachePath))(t), &cache))
+	if cache.Bundle.Version != sign(2).Version {
+		t.Errorf("did not converge after outage, got %s", cache.Bundle.Version)
+	}
+}
+
+func TestEventHostCgroupAccounting(t *testing.T) {
+	dir := t.TempDir()
+	for k, v := range map[string]string{"memory.max": "134217728", "memory.current": "10485760", "memory.stat": "inactive_file 2097152\n"} {
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, k), []byte(v), 0600))
+	}
+	got := sampleFlowResourcesAt(dir, false)
+	if got.containerLimit != 128<<20 || got.containerUsed != 8<<20 || got.memoryUsed != got.containerUsed {
+		t.Fatal("failed to account for shared service memory")
+	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "memory.max"), []byte("max"), 0600))
+	if got := sampleFlowResourcesAt(dir, false); got.containerLimit > 0 || got.memoryLimit > 0 {
+		t.Fatal("unlimited service fell back to worker heap")
+	}
+}

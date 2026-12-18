@@ -14,6 +14,9 @@ import (
 
 const Version = noderesourcepolicy.UpdaterVersion
 
+//go:embed runtime_fence.sh
+var runtimeFence string
+
 //go:embed updater.sh
 var updaterShell string
 
@@ -28,6 +31,7 @@ var nodeDNSProbePython string
 
 func RenderJoin(apiBase, discoveryEnvPython string) string {
 	script := strings.ReplaceAll(joinShell, "__FUGUE_JOIN_API_BASE__", strconv.Quote(apiBase))
+	script = strings.ReplaceAll(script, "__FUGUE_RUNTIME_FENCE__", runtimeFence)
 	script = strings.ReplaceAll(script, "__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython)
 	script = strings.ReplaceAll(script, "__FUGUE_POD_CAPACITY_UID_PYTHON__", PodCapacityUIDPython())
 	return strings.ReplaceAll(script, "__FUGUE_HOST_MEMORY_SAFETY_LIBRARY__", nodehostpolicy.MemorySafetyShell())
@@ -37,6 +41,7 @@ func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	dnsProbe, _ := json.Marshal(nodeDNSProbePython)
 	return strings.NewReplacer(
 		"__FUGUE_API_BASE__", apiBase,
+		"__FUGUE_RUNTIME_FENCE__", runtimeFence,
 		"__FUGUE_AGENT_MEMORY_PYTHON__", agentMemoryPython,
 		"__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython,
 		"__FUGUE_NODE_UPDATER_SCRIPT_VERSION__", Version,

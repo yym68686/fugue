@@ -340,35 +340,14 @@ def graph_command():
 
 
 def edge_event_scope(paths):
-    """Only the loopback test and its private inputs may finish without release work."""
-    lab = "tests/edge-event/"
-    event = {p for p in paths if p.startswith(lab) or re.fullmatch(r"internal/edge/event_\w+_test\.go", p)}
-    if not event:
-        return "shared" if any(p.startswith("internal/edge/flow_") for p in paths) else ""
-    if event != set(paths):
+    """HAProxy, the meter, and the compatibility transport now ship together."""
+    if any(path.startswith(("tests/edge-event/", "internal/edge/event_", "internal/edge/flow_",
+                            "internal/edge/service", "internal/edge/host_", "Dockerfile.edge",
+                            "cmd/fugue-edge/", "internal/edgetransfer/", "internal/edgehost/", "cmd/fugue-edge-host/",
+                            "internal/dnsserver/", "cmd/fugue-dns/", "internal/controlbootstrap/",
+                            "deploy/edge-host/", "scripts/package_edge_host.sh")) for path in paths):
         return "shared"
-    for path in event:
-        file = prepush.ROOT / path
-        if not file.is_file() or file.resolve() != file:
-            return "shared"
-    # Check test imports, embedded resources and reverse consumers on both
-    # shipping platforms. Keep the normal gates for any unclassified file.
-    inputs = event - {lab + name for name in ("build.sh", "fugue_body.c", "qualify.sh")}
-    inputs.add(lab + "assets/event_meter.lua")
-    for profile in ARTIFACT_PROFILES:
-        system, arch = profile.split("/")
-        env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0")
-        stream = subprocess.check_output(graph_command(), cwd=prepush.ROOT, env=env, text=True)
-        try:
-            result = go_impact(inputs, packages_from_stream(stream), prepush.ROOT)
-        except ValueError as exc:
-            print(f"Unresolved qualification dependency for {profile}: {exc}", file=sys.stderr)
-            return "shared"
-        if (result.compiled != {"fugue/tests/edge-event/assets"} or result.implicit_tests or
-                result.test_packages != {"./internal/edge", "./tests/edge-event/assets"}):
-            raise ValueError(f"Edge qualification escaped its test boundary on {profile}")
-        print(f"{profile} Edge qualification affects {sorted(result.test_packages)}", file=sys.stderr)
-    return "isolated"
+    return ""
 
 
 def changed_sources(base):

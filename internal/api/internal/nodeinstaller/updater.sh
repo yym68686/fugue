@@ -1665,7 +1665,18 @@ reconcile_edge_node_env() {
   return 1
 }
 
+__FUGUE_RUNTIME_FENCE__
+
+fugue_host_heartbeat() {
+  api_form POST /v1/node-updater/heartbeat \
+    --data-urlencode "updater_version=$FUGUE_NODE_UPDATER_VERSION" \
+    --data-urlencode "capabilities=heartbeat,standalone-host" \
+    --data-urlencode "os=$(uname -s)" \
+    --data-urlencode "arch=$(uname -m)" >/dev/null
+}
+
 reconcile_node_state() {
+  fugue_cluster_execution_allowed || return 1
   local k3s_runtime_config_changed=0
   local cluster_rejoin_changed=0
   mkdir -p "${FUGUE_NODE_UPDATER_STATE_DIR}"
@@ -2936,6 +2947,10 @@ PY_NODE_DEEP_HEALTH
 }
 
 heartbeat() {
+  if ! fugue_cluster_execution_allowed; then
+    fugue_host_heartbeat
+    return $?
+  fi
   local current_k3s=""
   local body=""
   current_k3s="$(k3s_version)"
@@ -4385,6 +4400,10 @@ print("unchanged" if r["previous"] == r["target"] and r["runtime_matches"] else 
 __FUGUE_POD_CAPACITY_LIBRARY__
 
 run_task() {
+  if ! fugue_cluster_execution_allowed; then
+    FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Cluster task superseded by host ownership"
+    return 1
+  fi
   case "${FUGUE_NODE_UPDATE_TASK_TYPE}" in
     refresh-join-config)
       if [ -n "${FUGUE_NODE_UPDATE_TASK_POD_CAPACITY_MODE:-}" ]; then
@@ -4485,6 +4504,12 @@ PY_NODE_RESOURCE_POLICY
 }
 
 run_once() {
+  if ! fugue_enter_cluster_execution; then
+    if ! fugue_cluster_execution_allowed; then
+      fugue_host_heartbeat
+    fi
+    return 0
+  fi
   local task_env=""
   local rc=0
   mkdir -p "${FUGUE_NODE_UPDATER_WORK_DIR}"
@@ -4563,6 +4588,10 @@ case "${1:-run-once}" in
     printf '%s\n' "${FUGUE_NODE_UPDATER_VERSION}"
     ;;
   capabilities)
+    if ! fugue_cluster_execution_allowed; then
+      printf '%s\n' 'heartbeat,standalone-host'
+      exit 0
+    fi
     printf '%s\n' "${FUGUE_NODE_UPDATER_CAPABILITIES}"
     ;;
   *)

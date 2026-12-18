@@ -1983,6 +1983,11 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+__FUGUE_RUNTIME_FENCE__
+if ! fugue_enter_cluster_execution; then
+  echo "Cluster join unavailable while host ownership is held or uncertain" >&2
+  exit 1
+fi
 require_cmd systemctl
 ensure_join_prerequisites
 require_cmd curl

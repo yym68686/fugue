@@ -585,6 +585,7 @@ var (
 	opAcknowledgeEdgeSSHRoutes                   = openAPIEndpoint{Method: "POST", Path: "/v1/edge/ssh/ack", Field: ""}
 	opEdgeSSHRoutes                              = openAPIEndpoint{Method: "GET", Path: "/v1/edge/ssh/routes", Field: ""}
 	opEdgeTLSAsk                                 = openAPIEndpoint{Method: "GET", Path: "/v1/edge/tls/ask", Field: ""}
+	opRecordEdgeTransferReceipts                 = openAPIEndpoint{Method: "POST", Path: "/v1/edge/transfer-receipts", Field: "sha256"}
 	opListImageLocations                         = openAPIEndpoint{Method: "GET", Path: "/v1/image-locations", Field: "image_locations"}
 	opReportImageLocation                        = openAPIEndpoint{Method: "POST", Path: "/v1/image-locations", Field: "image_location"}
 	opListImageReplicationTasks                  = openAPIEndpoint{Method: "GET", Path: "/v1/image-replication-tasks", Field: "tasks"}

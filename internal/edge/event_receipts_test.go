@@ -1,0 +1,244 @@
+package edge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"fugue/internal/edgetransfer"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"fugue/internal/testkit"
+)
+
+func TestEventDurableReceipts(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	p.host = true
+	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	dir := filepath.Join(t.TempDir(), "receipts")
+	if err := p.setReceipts(dir); err != nil {
+		t.Fatal(err)
+	}
+	grant, code := p.admit(t.Context(), streamRequest)
+	if code != 200 {
+		t.Fatal(code)
+	}
+	key := strings.Fields(grant)[0]
+	read := func() eventUsage {
+		t.Helper()
+		var u eventUsage
+		for _, name := range testkit.Must(filepath.Glob(dir + "/*.wal"))(t) {
+			raw := testkit.Must(os.ReadFile(name))(t)
+			for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+				checksum, data, ok := strings.Cut(line, " ")
+				if !ok || eventHash([]byte(data)) != checksum {
+					t.Fatal("corrupt transaction")
+				}
+				var batch []eventUsage
+				if err := json.Unmarshal([]byte(data), &batch); err != nil {
+					t.Fatal(err)
+				}
+				for _, item := range batch {
+					if item.Transaction != key || item.Tenant != "t" || item.Release != "release-a" {
+						t.Fatalf("unexpected receipt %+v", item)
+					}
+					if item.Updated.After(u.Updated) {
+						u = item
+					}
+				}
+			}
+		}
+		return u
+	}
+	if u := read(); u.Phase != "pending" || u.RequestForwarded != 0 {
+		t.Fatal(u)
+	}
+	if !p.receipt(key + " upload 256 0") {
+		t.Fatal("upload receipt failed")
+	}
+	if u := read(); u.Phase != "uploaded" || u.RequestForwarded != 256 {
+		t.Fatal(u)
+	}
+	if err := os.Rename(dir, dir+".unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	if p.receipt(key+" ok 256 1000") || p.service.activeProxyRequests != 1 {
+		t.Fatal("lost an uncommitted receipt")
+	}
+	if _, code := p.admit(t.Context(), streamRequest); code != 503 {
+		t.Fatal("admitted without a durable outbox")
+	}
+	if err := os.Rename(dir+".unmounted", dir); err != nil {
+		t.Fatal(err)
+	}
+	if !p.receipt(key+" headers 200 0") || !p.receipt(key+" ok 256 1000") {
+		t.Fatal("unable to settle after storage recovery")
+	}
+	closed := read()
+	if closed.Phase != "ok" || closed.ResponseForwarded != 1000 || closed.HTTPStatus != 200 {
+		t.Fatal(closed)
+	}
+	if !p.receipt(key+" abort 0 0") || read() != closed {
+		t.Fatal("a duplicate changed the terminal state")
+	}
+	checkFlowDrained(t, &p.service.flows)
+}
+
+func TestHostMixedFlowBudgets(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	flows := &p.service.flows
+	flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	normal := testkit.Must(flows.acquireRequest(t.Context(), "t", flowRequest{bytes: edgeLargeUploadBytes}))(t)
+	grant, code := p.admit(t.Context(), streamRequest)
+	if code != 200 {
+		t.Fatalf("admission: %d", code)
+	}
+	token := strings.Fields(grant)[0]
+	normal.uploadDone()
+	if !p.receipt(token+" upload 256 0") || flows.activeBytes != edgeFlowWorkingSet+eventBufferBytes {
+		t.Fatalf("mixed stream floor %d", flows.activeBytes)
+	}
+	normal.finish()
+	if !p.receipt(token + " abort 256 0") {
+		t.Fatal("cancel")
+	}
+	checkFlowDrained(t, flows)
+}
+
+func TestEventOutboxReplayAckLossAndInterruptedWrite(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	p.host = true
+	s := p.service
+	s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	dir := filepath.Join(t.TempDir(), "outbox")
+	testkit.NoErr(t, p.setReceipts(dir))
+	var mu sync.Mutex
+	var received [][]byte
+	core := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/edge/transfer-receipts" || r.URL.Query().Get("token") != "node-only" {
+			t.Error("unexpected replay target")
+			w.WriteHeader(403)
+			return
+		}
+		data, err := io.ReadAll(r.Body)
+		var batch edgetransfer.Batch
+		if err != nil || json.Unmarshal(data, &batch) != nil || !batch.Valid() || len(batch.Receipts) != 1 || batch.Receipts[0].Phase != "ok" {
+			t.Error("invalid replay metadata")
+			w.WriteHeader(400)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		received = append(received, data)
+		ack := eventHash(data)
+		if len(received) == 1 {
+			ack = eventHash(nil)
+		}
+		_ = json.NewEncoder(w).Encode(edgetransfer.Ack{Digest: ack})
+	}))
+	defer core.Close()
+	s.Config.APIURL, s.Config.EdgeToken, s.HTTPClient = core.URL, "node-only", core.Client()
+	if s.Config.EdgeGroupID == "" {
+		s.Config.EdgeGroupID = "group"
+	}
+	grant, status := p.admit(t.Context(), streamRequest)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	token := strings.Fields(grant)[0]
+	if !p.receipt(token + " upload 256 0\n" + token + " headers 200 0\n" + token + " ok 256 321") {
+		t.Fatal("terminal batch rejected")
+	}
+	j := p.receipts
+	if err := j.deliver(t.Context(), s); !errors.Is(err, errDeferred) || j.used == 0 {
+		t.Fatalf("lost acknowledgement discarded segment: %v", err)
+	}
+	testkit.NoErr(t, p.setReceipts(dir))
+	if p.receipts.used != j.used {
+		t.Fatal("restart lost outstanding transactions")
+	}
+	testkit.NoErr(t, p.receipts.deliver(t.Context(), s))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 2 || string(received[0]) != string(received[1]) || p.receipts.used != 0 {
+		t.Fatal("terminal transaction did not replay identically")
+	}
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "batch-crash.wal"), []byte("unfinished"), 0600))
+	testkit.NoErr(t, p.setReceipts(dir))
+	if err := p.receipts.deliver(t.Context(), s); !errors.Is(err, errReview) {
+		t.Fatal("torn segment was acknowledged")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "batch-crash.wal.review")); err != nil {
+		t.Fatal(err)
+	}
+	p.receipts.used = journalLimit * 3 / 4
+	if _, code := p.admit(t.Context(), streamRequest); code != 503 {
+		t.Fatal("reserved terminal space consumed by new admission")
+	}
+	checkFlowDrained(t, &s.flows)
+}
+
+func TestEventAdmissionSharesSyncAndRejectsLostCaller(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	p.host = true
+	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	dir := filepath.Join(t.TempDir(), "outbox")
+	testkit.NoErr(t, p.setReceipts(dir))
+	j := p.receipts
+	// Suspend only the disk writer. All callers must wait for their own sync.
+	j.writing.Lock()
+	const n = 96
+	results := make(chan error, n)
+	for i := range n {
+		go func() { results <- j.reserve(eventUsage{Phase: "pending", Transaction: fmt.Sprintf("%032x", i)}) }()
+	}
+	wait := func(want int) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			j.queued.Lock()
+			got := 0
+			if j.pending != nil {
+				got = len(j.pending.records)
+			}
+			j.queued.Unlock()
+			if got == want {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		j.writing.Unlock()
+		t.Fatalf("failed to queue %d writes", want)
+	}
+	wait(n)
+	if len(results) != 0 {
+		t.Fatal("unsynced grants returned")
+	}
+	j.writing.Unlock()
+	for range n {
+		testkit.NoErr(t, <-results)
+	}
+	body := testkit.Must(os.ReadFile(j.path))(t)
+	if strings.Count(string(body), "\n") != 1 {
+		t.Fatal("slow storage amplified admission I/O")
+	}
+	j.writing.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	code := make(chan int, 1)
+	go func() { _, status := p.admit(ctx, streamRequest); code <- status }()
+	wait(1)
+	cancel()
+	j.writing.Unlock()
+	if <-code != 503 || len(p.active) != 0 {
+		t.Fatal("lost admission retained a stream")
+	}
+	checkFlowDrained(t, &p.service.flows)
+}

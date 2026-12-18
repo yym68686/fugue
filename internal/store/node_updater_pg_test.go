@@ -59,6 +59,7 @@ func TestPGListPendingNodeUpdateTasksPromotesOverdueInventory(t *testing.T) {
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks
 WHERE node_updater_id = $1 AND status = $2
+AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND NOT COALESCE(capabilities_json ? 'standalone-host', false))
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
@@ -79,4 +80,40 @@ LIMIT $4
 	tasks := testkit.Must(stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1))(t)
 	testkit.Requiref(t, len(tasks) == 0, "expected no mocked tasks, got %+v", tasks)
 	mustNoErr(t, mock.ExpectationsWereMet())
+}
+
+func TestHostHeartbeatFencesPreviouslyQueuedClusterTasks(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `
+ INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at)
+ VALUES ('owner','active','test','test',now(),now());
+ INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,status,payload_json,created_at,updated_at)
+ VALUES ('queued','owner','restart-k3s-agent','pending','{}',now(),now())`)))
+	if got := testkit.Must(s.ListPendingNodeUpdateTasks("owner", 1))(t); len(got) != 1 {
+		t.Fatal("cluster work missing before migration")
+	}
+	host := testkit.Must(s.UpdateNodeUpdaterHeartbeat("owner", model.NodeUpdater{Capabilities: []string{"heartbeat", "standalone-host"}}))(t)
+	if nodeUpdaterSupportsTask(host, model.NodeUpdateTaskTypeUpgradeUpdater) {
+		t.Fatal("host accepted cluster updater replacement")
+	}
+	if got := testkit.Must(s.ListPendingNodeUpdateTasks("owner", 1))(t); len(got) != 0 {
+		t.Fatal("listed stale tasks after migration")
+	}
+	if job, err := s.ClaimNodeUpdateTask("queued", "owner"); err == nil || job.ID != "" {
+		t.Fatal("stale claim accepted")
+	}
+	var status string
+	testkit.NoErr(t, s.db.QueryRowContext(t.Context(), "SELECT status FROM fugue_node_update_tasks WHERE id='queued'").Scan(&status))
+	if status != "pending" {
+		t.Fatal("blocked claim changed task")
+	}
+}
+
+func TestHostCapabilityOverridesMixedUpdaterList(t *testing.T) {
+	updater := model.NodeUpdater{Capabilities: []string{"standalone-host", "restart-k3s-agent", "upgrade-node-updater"}}
+	for _, task := range []string{model.NodeUpdateTaskTypeRestartK3SAgent, model.NodeUpdateTaskTypeUpgradeUpdater} {
+		if nodeUpdaterSupportsTask(updater, task) {
+			t.Fatalf("standalone updater allowed to run %s", task)
+		}
+	}
 }

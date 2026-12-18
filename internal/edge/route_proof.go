@@ -114,7 +114,9 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !retained && expectedState == "" && !selected && r.URL.Path == "/" {
-		s.advertiseHTTP3Proof(w.Header(), now, until)
+		if s.hostDiscovery == nil || r.Proto != "HTTP/3.0" {
+			s.advertiseDomainProof(w.Header(), host, now, until)
+		}
 	}
 	w.Header().Set(routeproof.DigestHeader, match.proofDigest)
 	w.Header().Set(routeproof.NonceHeader, r.Header.Get(routeproof.NonceHeader))

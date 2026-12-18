@@ -1348,3 +1348,87 @@ class FleetRotation(unittest.TestCase):
             emit.reset_mock()
             loop.next_round(state, "uid-a", cm, args)
             emit.assert_not_called()
+
+
+class HostInventory(unittest.TestCase):
+    def test_host_candidates_preserve_other_consumers_and_mixed_roles(self):
+        n = node()
+        n["metadata"]["labels"]["fugue.io/machine-id"] = "machine"
+        n["status"]["nodeInfo"] = {"bootID": "boot"}
+        pod = {"metadata": {"namespace": "system", "uid": "workload", "resourceVersion": "20"},
+               "spec": {"nodeName": "one", "containers": [{"name": "edge", "env": [{"value": "private"}]}]}}
+        row = loop.hosts.disposition(n, [pod], "system")
+        self.assertEqual(row["state"], "candidate")
+        self.assertNotIn("private", json.dumps(row))
+        pod["spec"]["containers"].extend([{"name": "ssh-front"}, {"name": "dns"}])
+        n["metadata"]["labels"]["fugue.io/role.dns"] = "true"
+        row = loop.hosts.disposition(n, [pod], "system")
+        self.assertEqual(row["dependencies"], ["dns_handoff", "ssh_handoff"])
+        self.assertEqual(row["state"], "blocked")
+        pod["spec"]["volumes"] = [{"persistentVolumeClaim": {"claimName": "data"}}]
+        self.assertEqual(loop.hosts.disposition(n, [pod], "system")["next"], "retain_cluster")
+        pod["spec"]["volumes"].clear()
+        n["metadata"]["labels"]["fugue.io/role.builder"] = "true"
+        self.assertEqual(loop.hosts.disposition(n, [pod], "system")["state"], "mixed")
+
+    def test_held_or_unobservable_host_never_becomes_candidate(self):
+        held = node("off")
+        held["status"]["conditions"][0]["status"] = "Unknown"
+        def denied(*args):
+            self.assertEqual(args[-1], "spec.nodeName=one")
+            raise subprocess.CalledProcessError(1, "get")
+        result = loop.hosts.snapshot([node(), held], "system", denied, "now", "a" * 40)
+        self.assertEqual({row["node"]: row["state"] for row in result["nodes"]}, {"off": "held", "one": "unknown"})
+
+
+class HostTransitionTests(unittest.TestCase):
+    def setUp(self):
+        self.live = {"machine": "machine-a", "role": "edge", "boot": "boot-a"}
+        self.before = {"state": "unassigned", "digest": "1"*64, "live": self.live}
+        self.version = {"generation": 4, "revision": "a"*40, "engine": "worker",
+                        "manifest": "2"*64, "configuration": "3"*64}
+        self.plan = {"transaction": "4"*64, "before": self.live, "after": self.version}
+        self.after = {"transaction": self.plan["transaction"], "state": "awaiting_external_proof",
+                      "digest": "5"*64, "live": {**self.live, "current": self.version}}
+        self.intent = {**self.version, "action": "apply", "machine": "machine-a", "role": "edge",
+                       "predecessor": self.before["digest"]}
+        self.signed = {"release": {**self.intent}, "action": "apply"}
+        self.history = {}
+        self.calls = []
+
+    def run_operation(self, rows, sequence):
+        def send(command):
+            self.calls.append(command["action"])
+            response = sequence.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+        loop.hosts.execute(self.intent, self.signed, rows, send, self.history.__setitem__)
+
+    def test_no_mutation_on_unknown_outcome_or_active_dependencies(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_operation([], [self.before, self.plan, subprocess.TimeoutExpired("apply", 5), self.after])
+        self.assertEqual(self.calls, ["observe", "plan", "apply", "observe"])
+        self.assertEqual(self.history["after"], self.after)
+        self.calls.clear()
+        for state in ("mixed", "blocked", "held", "unknown"):
+            with self.assertRaises(ValueError):
+                self.run_operation([{"machine": "machine-a", "state": state}], [])
+        self.assertEqual(self.calls, [])
+
+    def test_current_signature_receipt_and_public_verification_are_separate(self):
+        self.run_operation([], [self.before, self.plan, {"transaction": self.plan["transaction"]}, self.after])
+        self.assertEqual(self.history["after"]["state"], "awaiting_external_proof")
+        self.intent = {"machine": "machine-a", "role": "edge", "action": "confirm",
+                       "transaction": self.plan["transaction"], "observation": self.after["digest"]}
+        self.signed = {"action": "resolve", "evidence": {**self.intent}}
+        self.run_operation([], [self.after, self.plan, {**self.after, "state": "committed"}])
+        self.assertEqual(self.calls[-3:], ["observe", "resolve", "observe"])
+        with self.assertRaises(ValueError):
+            self.run_operation([], [{**self.after, "digest": "6"*64}])
+
+    def test_default_is_observation_only(self):
+        self.assertIsNone(loop.hosts.transition({"schema": "fugue.edge-host-fleet/v1", "generation": 1, "transition": None}))
+        with self.assertRaises(ValueError):
+            loop.hosts.transition({"schema":"fugue.edge-host-fleet/v1", "generation":1,
+                                   "transition": {**self.intent, "machine": "../untrusted"}})

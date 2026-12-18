@@ -26,6 +26,9 @@ func main() {
 	}
 
 	service := dnsserver.NewService(cfg, logger)
+	if err := service.ConfigureBootstrap(os.Getenv("FUGUE_DNS_BOOTSTRAP_IP"), os.Getenv("FUGUE_DNS_BOOTSTRAP_CA_FILE")); err != nil {
+		logger.Fatal(err)
+	}
 	service.PlatformTokenFile = os.Getenv("FUGUE_DNS_PLATFORM_TOKEN_FILE")
 	reportDiagnostic := func(err error) { logger.Printf("DNS Passive ASN diagnostics: %v", err) }
 	if stopDiagnostic, err := passivebackend.StartBackendFromEnv(observationdiagnostics.DNS, service.PassiveDiagnosticHandler(), reportDiagnostic); err != nil {

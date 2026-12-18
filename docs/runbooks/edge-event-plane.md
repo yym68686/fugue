@@ -1,44 +1,135 @@
-# Event-driven Edge qualification
+# Dedicated Edge runtime and transport
 
-The production Worker continues to serve ordinary HTTP, QUIC, cache and policy traffic. The separate qualification command runs an isolated HTTPS listener on loopback. It never registers itself with Front, emits a production readiness receipt or makes a DNS change. No live Service is moved to this path. Public selection requires a production endpoint issuer, verified certificate lifecycle, live release and consumer evidence, drain and rollback. A Service address alone cannot authorize a persistent origin connection.
+A normal push to main builds the components declared in `deploy/releases`. A
+host-related change also runs the isolated qualification in `ci.yml`. A
+successful build produces a package. Active Worker selection, the DNS
+Service targets and the decision to leave the cluster have separate proofs.
+The ordinary cluster image does not launch HAProxy.
 
-## Reproduce the CI check
+## Production readiness
 
-Run `bash tests/edge-event/qualify.sh /tmp/edge-event-result` from the checkout with a new output directory. Set `HAPROXY_ARCHIVE` to a local copy of the pinned source for an offline proxy build. The Linux test executable, HAProxy, TLS client and synthetic HTTP/2 origin use a container without external networking. The job checks upload release, cancellation, replay, metering and drain. It fails on a skipped loopback test.
+Start with `host-inventory.json` in the Fleet plan artifact. It includes the
+observed boot, Node UID, machine label, Pod set digest, declared roles,
+unclassified consumers and the next check. Missing observations keep the
+machine in its current runtime. Application, builder, control, storage or
+relay dependencies retain cluster placement. Account for SSH forwarding,
+storage and mounts, internal consumers and pending tasks even if both Edge
+and DNS are lightweight. A clean Kubernetes inventory can only nominate a
+candidate. It cannot prove host readiness or authorize a stop.
 
-The read-only repository job publishes `edge-event-qualification-RUN-ATTEMPT` with the commit, toolchain, checksums, build log and test events. For a pure lab change, the impact check follows Go imports and embedded resources for Linux amd64 and arm64. Only the lab asset package and Edge tests may consume those inputs. A zero-component plan is also required. This path runs repository checks without opening the production release gate or advancing Fleet. The scheduled reconciler remains independent. Shared changes follow the normal release and database checks.
+Before enrollment there must be an independently reachable management path,
+a verified root-owned manager, an enrolled machine ID and release verification
+key under `/etc/fugue-host`, Fleet SSH host keys, and a trusted release
+issuer on the self-hosted runner. Never learn any of those from an incoming
+package. The manager reads the current Linux boot ID at operation time.
+Each role needs a dedicated OS account, a root-owned group-readable
+`/var/lib/fugue-host/ROLE`, a matching unit installed in
+`/etc/systemd/system` and its single `budget.conf` drop-in containing a
+finite byte-valued MemoryMax. The budget includes the proxy and the policy
+process. Reserve separate capacity for the host, DNS if enabled, handoff
+and reconciliation. Host mode needs Linux cgroup v2.
 
-## Running the isolated path
+The production declaration in `deploy/environments/production/edge-fleet/hosts.json`
+is deliberately empty until these dependencies are met. This release does
+not grant a cluster exit, install root trust or move port ownership by itself.
+No manager command uninstalls K3s, modifies SSH routing, creates an origin
+replica or changes the billing contract.
 
-Build the qualification binary from the [HAProxy 3.2.28 archive](https://www.haproxy.org/download/3.2/src/haproxy-3.2.28.tar.gz) on Alpine with build-base, openssl-dev, lua5.4-dev, linux-headers and pcre2-dev installed. The offline script checks the source digest, links the GPL-2.0-or-later body filter and verifies its registration. Stock builds lack the filter and fail config validation. Requalify the HTX filter on any HAProxy source change.
+## Release and recovery
+
+1. Use only a new main declaration through `ci.yml`. Name the enrolled
+   machine, role and one operation. A scheduled reconciliation cannot
+   initiate the handoff. The effective role choices are Edge Worker, Edge
+   HAProxy or Edge off, independently of DNS on or off. Start with the host
+   Worker. A previously unassigned Edge cannot select HAProxy directly.
+2. Stage the Linux archive using the pinned artifact bootstrap or a verified
+   local archive. Keep role inputs under the private `incoming` directory.
+   The environment, role identity, authority and drop-in are part of the
+   generation hash. Check the signed machine, boot, revision, package,
+   configuration, role, generation and exact predecessor before execution.
+   The GitHub Actions artifact is an input to the issuer. The runner must
+   supply fresh signed evidence for this exact action under
+   `/run/fugue-edge-fleet/HEAD.json`. Do not paste a signature or a secret
+   into Git. Staging neither stops a service nor binds its ports.
+3. Verify coverage and take the target out of selection. Stop advertising
+   HTTP/3, let DNS and discovery leases expire, and confirm zero new and
+   in-flight traffic. For DNS first check a second authorized server and
+   the responses over TCP and UDP including serials, delegation, negative
+   results and DNSSEC where enabled. Resolve any internal port consumers.
+   A managed cluster retirement must independently fence the old controller,
+   pending join and repair operations, containers and network redirects.
+   `cluster.fenced` is owned by that operation and blocks the updater.
+   Its existence alone does not constitute a withdrawal report.
+4. Apply only after a fresh signed report covering the live receiver.
+   The host locks ownership, persists the handoff, stops the exact observed
+   instance, checks socket vacancy and switches the generation symlink.
+   It reads back the systemd invocation, start ticks, executable digests,
+   cgroup and kernel socket inodes. A timeout means the outcome is unknown.
+   Inspect the journal and current receiver. Do not repeat a switch.
+5. Before restoring selection, independently verify HTTP, TLS, H2 and H3,
+   certificate names, correct upstream release, one dispatch and transfer
+   records. Confirm the observed transaction and digest using a new signed
+   declaration. A changed boot or listener requires new observation.
+   Restore only the failing role to its prior verified generation while
+   withdrawn. A failed first handoff requires a separately verified return
+   to cluster ownership. Keep the old installation and its data through
+   the observation window.
+
+## Authority and request handling
+
+The host has pinned HTTPS bootstrap addresses and CAs for the Core API,
+signed group publication and DNS updates. No lookup may rely on the host's
+own Edge or DNS. The Worker and the HAProxy compatibility listener use the
+same route and request policy. The Worker handles ordinary HTTP, upgrades,
+cache, body policy and other requests outside the direct subset. A
+Kubernetes Service needs an explicitly configured private gateway in an
+existing authorized receiver. The mTLS receiver checks peer identity and the
+current route, tenant, decision and release before opening the last hop.
+Never promote a Service IP to a verified instance pool.
+
+Direct dispatch needs a signed publication and an independently signed
+instance grant with a dedicated trust root. Put `endpoint.pub` and `ca.pem`
+in the immutable authority directory. Mount replenished `endpoints.json`
+read-only using `FUGUE_EDGE_INSTANCE_LEASE_DIR`. The grant is bound to the
+machine scope, instance UID, origin name, address, CA and exact route
+proof. Only lease renewal preserves the pool. A changed installation needs
+a new generation. Stale authority stops new dispatch. The proxy never
+replays a submitted POST. Public HTTP/3 announcements additionally require
+a current external domain proof for the observed invocation, certificate
+and root route. Local listener readiness cannot replace that proof.
+
+The native filter counts forwarded body bytes. A private journal reserves
+each direct transaction before dispatch and checkpoints cumulative progress.
+Only receipts can be replayed. `POST /v1/edge/transfer-receipts` requires
+the matching node and group and acknowledges a digest of the complete
+batch. An interrupted or conflicting record needs reconciliation. Unknown
+delivery stays unknown. These observations carry no automatic charge.
+
+## Qualification
+
+Use a clean checkout. The pinned [HAProxy source](https://www.haproxy.org/download/3.2/src/haproxy-3.2.29.tar.gz)
+includes the fix for the QUIC idle timer on ACK-only traffic. The offline
+build verifies the archive digest and statically links the filter, OpenSSL
+and Lua. A stock HAProxy binary cannot supply the required measurements.
+The published `edge-event-qualification-RUN-ATTEMPT` contains the source
+revision, checksums, toolchain, test events, manager results and archive.
+The following optional capacity experiment runs only on isolated loopback.
 
 ```sh
-mkdir -p "$private_dir/bin"
-tests/edge-event/build.sh haproxy-3.2.28.tar.gz "$private_dir/bin/haproxy"
-export PATH="$private_dir/bin:$PATH"
+bash tests/edge-event/qualify.sh /tmp/edge-result
+bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h2-streams 10000 100 1h 120s 2
+bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h3-streams 10000 100 130s 150s 3
 ```
 
-Use an absolute path for the private directory and a finite Linux memory cgroup shared by the policy process and its HAProxy child. The cgroup mount must expose their combined memory and pressure counters. The lab supplies the binary on PATH. The regular production image has no dependency on HAProxy. Mount the usual Edge identity, signed route cache and route verifier keyring. Provide the following private files under a dedicated directory with mode 0600.
-
-| File | Authority |
-| --- | --- |
-| endpoint.pub | Pinned 32-byte Ed25519 verification key of the independent endpoint authority |
-| endpoints.json | Array of signed grants as defined in internal/edge/event_config_test.go |
-| ca.pem | Dedicated trust root for origin instance certificates |
-| tls.pem | Listener certificate chain and private key covering the selected route names |
-
-```sh
-go test -c -o "$private_dir/bin/edge-event.test" ./internal/edge
-"$private_dir/bin/edge-event.test" qualify-event-plane "$private_dir" 127.0.0.1:9443
-FUGUE_TEST_HAPROXY_BINARY="$(command -v haproxy)" go test -count=1 ./internal/edge -run TestEvent
-```
-
-Both signatures are required. A grant binds the node, group, route proof, route generation, decision, immutable endpoint UID, address, TLS instance name, CA digest, issue time and expiry. The TLS issuer must enforce per-instance names. Do not assign a shared wildcard leaf to the origin. Grant lifetimes and the clock margin follow the existing origin binding policy. Only a current, single-release, streaming HTTPS mesh target without a cache or upload policy is eligible. Direct Service routes, candidate bundles, excluded nodes, hosted reservations, ambiguous paths and internal forwarding headers fail closed. Use disposable, synthetic routes and test data.
-
-HAProxy terminates TLS and multiplexes directly to a verified HTTP/2 backend. A native filter counts only HTTP data blocks in each direction. It observes message completion separately from channel shutdown so a response held open cannot pin a complete upload. These are bytes forwarded at the filter, excluding trailers, framing and TLS overhead. They do not prove delivery to the client. The Lua callbacks only handle metadata at admission and phase changes. The private metadata protocol returns a pool identifier and a unique transaction ID. Resource grants are shared fairly across tenants. Upload completion releases one buffer charge, final origin headers return dispatch capacity and the terminal receipt settles byte usage once. Delivery retries carry only receipt metadata. There is no application retry or fallback after dispatch. On authority changes the old pool stops admitting new work and allows existing work to drain within the Worker deadline. A changed instance or TLS generation needs a fresh process. A lost final receipt remains outstanding and causes drain failure. This in-memory qualification protocol cannot substitute for durable billing or activation evidence.
-
-## Qualification gates
-
-Check the exact command and filters against a real proxy. Verify signed publication replay, endpoint replacement, upload EOM after early response, duplicate receipts, client aborts, isolation of protected headers and no POST replay. For capacity tests measure the policy process and proxy together including transient drain memory. Keep the client and origin synthetic. Record concurrent streams separately from TCP connections. Measure both steady low-rate SSE and synchronized traffic, and account for the production node's existing runtime, kernel, DNS, image, certificate, rollback, and daemon costs before making a capacity claim.
-
-The existing HTTP/3 listener and readiness-gated Alt-Svc remain on the production path. This loopback path strips origin announcements. Its results do not attest HTTP/3 capacity or production multi-domain rollout.
+The last five arguments select flows, connection pools, hold time, ramp time
+and protocol. Use one pool per flow for independent connections. Each output
+directory must be new. Keep the fixture data private. The client, authority
+and test upstream are outside the 1 CPU, 967 MiB, zero-swap Edge cgroup.
+This measures one route with authorized direct HTTP/2 origin multiplexing.
+Report the actual number of connections, live and completed streams,
+rejections, resets, memory including shutdown, POST latency distribution
+and per-transaction reconciliation. The probe uses 1,456,108 bytes and
+checks time to first body byte separately on new and reused H2/H3
+connections. Qualification requires P99 under one second, maximum under two
+seconds and zero unexpected loss or duplicate dispatch. These tests cannot
+establish whole-machine capacity, WAN throughput or Service gateway capacity.
