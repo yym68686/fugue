@@ -115,8 +115,16 @@ delivery stays unknown. These observations carry no automatic charge.
 ## Qualification
 
 Use a clean checkout. The pinned [HAProxy source](https://www.haproxy.org/download/3.2/src/haproxy-3.2.29.tar.gz)
-includes the fix for the QUIC idle timer on ACK-only traffic. The offline
-build verifies the archive digest and statically links the filter, OpenSSL
+includes the fix for the QUIC idle timer on ACK-only traffic. The local
+[QUIC fix](../../tests/edge-event/quic-stream-credit.patch) returns one
+bidirectional stream credit for each closed stream. With half the stream
+window held open by long responses, waiting for more than half to close
+can stop uploads indefinitely. Adjacent updates still owned by the mux
+share one frame. The initial limit, RFC 9000 section 4.6 ceiling and POST retry
+policy are unchanged. Retire the patch when an upstream release passes the
+single-connection regression with 100 and 199 of 200 streams held open.
+The offline build verifies both the upstream archive and patched source
+digest and statically links the filter, OpenSSL
 and Lua. A stock HAProxy binary cannot supply the required measurements.
 The published `edge-event-qualification-RUN-ATTEMPT` contains the source
 revision, checksums, toolchain, test events, manager results and archive.
@@ -125,7 +133,7 @@ The following optional capacity experiment runs only on isolated loopback.
 ```sh
 bash tests/edge-event/qualify.sh /tmp/edge-result
 bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h2-streams 10000 100 1h 120s 2
-bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h3-streams 10000 100 130s 150s 3
+bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h3-streams 10000 100 1h 150s 3
 ```
 
 The last five arguments select flows, connection pools, hold time, ramp time
@@ -137,6 +145,11 @@ Report the actual number of connections, live and completed streams,
 rejections, resets, memory including shutdown, POST latency distribution
 and per-transaction reconciliation. The probe uses 1,456,108 bytes and
 checks time to first body byte separately on new and reused H2/H3
-connections. Qualification requires P99 under one second, maximum under two
+connections. The lab records connection acquisition, client write completion,
+origin headers and full body read, along with datagram drops for the paired
+sockets. These timestamps share a monotonic clock. The client write callback
+is not proof that the server has received the request. For diagnostic runs
+only, set `PROBE_INTERVAL` to at least `1s` (default `15s` between rounds).
+Qualification requires P99 under one second, maximum under two
 seconds and zero unexpected loss or duplicate dispatch. These tests cannot
 establish whole-machine capacity, WAN throughput or Service gateway capacity.

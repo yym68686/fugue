@@ -52,6 +52,13 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	soak := testkit.Must(time.ParseDuration(os.Getenv("HOLD")))(t)
 	ramp := testkit.Must(time.ParseDuration(os.Getenv("RAMP")))(t)
 	wire := os.Getenv("PROTO")
+	probeInterval := 15 * time.Second
+	if interval := os.Getenv("PROBE_INTERVAL"); interval != "" {
+		probeInterval = testkit.Must(time.ParseDuration(interval))(t)
+		if probeInterval < time.Second {
+			t.Fatal("probe pacing requires at least 1s between rounds")
+		}
+	}
 	if n <= 0 || count <= 0 || count > n || count > 20000 || n > 20000 || soak < 0 || ramp < 0 || wire != "2" && wire != "3" {
 		t.Fatal("invalid lab shape")
 	}
@@ -66,7 +73,8 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		mustNoErr(t, lkgcache.AtomicWriteFile(filepath.Join(dir, path), raw, 0600))
 	}
 	var ready, origin, early, wrong, duplicates, handshakes, peak, readouts, probes atomic.Int64
-	var seen sync.Map
+	var seen, arrivals sync.Map
+	type arrival struct{ headers, read time.Time }
 	var finish sync.Once
 	release := make(chan struct{})
 	closeAll := func() { finish.Do(func() { close(release) }) }
@@ -82,7 +90,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if r.Method == http.MethodPost {
+			headers := time.Now()
 			b, err := io.ReadAll(r.Body)
+			arrivals.Store(r.URL.Path, arrival{headers, time.Now()})
 			if err != nil || !bytes.Equal(b, payload) {
 				wrong.Add(1)
 				w.WriteHeader(400)
@@ -343,9 +353,27 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		var reused atomic.Bool
-		var up atomic.Int64
+		var up, connected atomic.Int64
+		var localPort atomic.Int32
+		var drops map[string]int64
+		if h == "3" {
+			drops = labUDPDrops(t)
+		}
 		at := time.Now()
-		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(in httptrace.GotConnInfo) { reused.Store(in.Reused) }, WroteRequest: func(httptrace.WroteRequestInfo) { up.Store(time.Since(at).Microseconds()) }})
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(in httptrace.GotConnInfo) {
+				connected.Store(time.Since(at).Microseconds())
+				reused.Store(in.Reused)
+				if a, ok := in.Conn.LocalAddr().(*net.UDPAddr); ok {
+					localPort.Store(int32(a.Port))
+				}
+			},
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					up.Store(time.Since(at).Microseconds())
+				}
+			},
+		})
 		c := probePools[h]
 		if fresh {
 			c = mk(h)
@@ -358,7 +386,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		res, err := c.RoundTrip(r)
 		if err != nil {
 			unsuccessful++
-			t.Logf("probe %d: %v", index, err)
+			t.Logf("probe %d h%s fresh=%t reused=%t connected_us=%d upload_us=%d: %v", index, h, fresh, reused.Load(), connected.Load(), up.Load(), err)
 			return
 		}
 		defer res.Body.Close()
@@ -374,6 +402,28 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		key := "h" + h + "_new"
 		if reused.Load() {
 			key = "h" + h + "_reused"
+		}
+		got, ok := arrivals.LoadAndDelete(r.URL.Path)
+		if !ok {
+			t.Fatalf("missing origin timestamps for probe %d", index)
+		}
+		origin := got.(arrival)
+		headers, read := origin.headers.Sub(at).Microseconds(), origin.read.Sub(at).Microseconds()
+		timings[key+"_connected"] = append(timings[key+"_connected"], connected.Load())
+		timings[key+"_origin"] = append(timings[key+"_origin"], headers)
+		timings[key+"_read"] = append(timings[key+"_read"], read)
+		if h == "3" {
+			after := labUDPDrops(t)
+			server := fmt.Sprintf("%04X", netip.MustParseAddrPort(gateway).Port())
+			client := fmt.Sprintf("%04X", localPort.Load())
+			for side, port := range map[string]string{"edge": server + ":" + client, "listener": server + ":0000", "client": client + ":0000"} {
+				if count := after[port] - drops[port]; count > 0 {
+					t.Logf("probe=%d %s %s_udp_drops=%d first_us=%d", index, key, side, count, first)
+				}
+			}
+		}
+		if first >= 250000 {
+			t.Logf("probe=%d %s connected_us=%d upload_us=%d origin_us=%d read_us=%d first_us=%d", index, key, connected.Load(), up.Load(), headers, read, first)
 		}
 		timings[key] = append(timings[key], first)
 		if up.Load() != 0 {
@@ -403,7 +453,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 			break
 		}
 		if time.Now().Before(until) {
-			time.Sleep(min(15*time.Second, time.Until(until)))
+			time.Sleep(min(probeInterval, time.Until(until)))
 		}
 	}
 	held := time.Since(began)
@@ -418,7 +468,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	for k, v := range timings {
 		series[k] = stats(v)
 	}
-	data := map[string]any{"n": n, "pools": count, "proto": wire, "connections": handshakes.Load(), "peak": peak.Load(), "min_live": slowest, "opened": opened.Load(), "completed": completed.Load(), "reject": rejected.Load(), "failed": failed.Load(), "premature": early.Load(), "duplicate": duplicates.Load(), "wrong": wrong.Load(), "origin": origin.Load(), "post": index, "post_received": probes.Load(), "post_failed": unsuccessful, "probes_us": series, "sse_us": stats(lats), "pings": readouts.Load(), "steady_seconds": held.Seconds()}
+	data := map[string]any{"n": n, "pools": count, "proto": wire, "connections": handshakes.Load(), "peak": peak.Load(), "min_live": slowest, "opened": opened.Load(), "completed": completed.Load(), "reject": rejected.Load(), "failed": failed.Load(), "premature": early.Load(), "duplicate": duplicates.Load(), "wrong": wrong.Load(), "origin": origin.Load(), "post": index, "post_received": probes.Load(), "post_failed": unsuccessful, "probes_us": series, "sse_us": stats(lats), "pings": readouts.Load(), "steady_seconds": held.Seconds(), "probe_interval": probeInterval.String()}
 	report, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
@@ -434,4 +484,29 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	if held < soak || failed.Load() != 0 || rejected.Load() != 0 || early.Load() != 0 || slowest != int64(n) || completed.Load() != int64(n) || origin.Load() != int64(n) || unsuccessful != 0 || duplicates.Load() != 0 || wrong.Load() != 0 || probes.Load() != int64(index) {
 		t.Fatal("capacity conditions not met")
 	}
+}
+
+// Both ends run in one isolated network namespace. Snapshot the actual
+// per-socket counters before closing a short-lived HTTP/3 transport.
+func labUDPDrops(t *testing.T) map[string]int64 {
+	t.Helper()
+	drops := map[string]int64{}
+	for _, path := range []string{"/proc/net/udp", "/proc/net/udp6"} {
+		b, err := os.ReadFile(path)
+		if os.IsNotExist(err) && path == "/proc/net/udp6" {
+			continue
+		}
+		mustNoErr(t, err)
+		for _, row := range strings.Split(string(b), "\n") {
+			fields := strings.Fields(row)
+			if len(fields) < 13 || fields[0] == "sl" {
+				continue
+			}
+			value := testkit.Must(strconv.ParseInt(fields[len(fields)-1], 10, 64))(t)
+			_, local, _ := strings.Cut(fields[1], ":")
+			_, remote, _ := strings.Cut(fields[2], ":")
+			drops[local+":"+remote] += value
+		}
+	}
+	return drops
 }

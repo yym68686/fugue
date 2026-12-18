@@ -12,6 +12,9 @@ cp "$1" "$dir/source.tgz"
 printf '%s  %s\n' "$digest" "$dir/source.tgz" | sha256sum -c -
 tar -C "$dir" -xzf "$dir/source.tgz"
 src="$dir/haproxy-3.2.29"
+# Apply the scoped MAX_STREAMS fix to this exact upstream source only.
+(cd "$src" && patch -p1) < "$(dirname "$0")/quic-stream-credit.patch"
+printf '%s  %s\n' "b8185ef7972fc428f1284b61e7408c3d4e3bc29c71c98ad0265096cd9a62db44" "$src/src/mux_quic.c" | sha256sum -c -
 cp "$(dirname "$0")/fugue_body.c" "$src/src/"
 # This is a standalone PIE. The musl startup relocator cannot initialize
 # a dynamic thread offset for the main executable on every architecture.

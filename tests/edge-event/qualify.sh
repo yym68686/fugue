@@ -35,6 +35,7 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   -test.run '^Test(Event|HostMixedFlowBudgets|ServiceGateway|UploadReleaseTracksFinalReadAndNotResponse|DelayedTransportReadCannotReleaseAnotherStream|EdgeFlowCancelGrantRace)' \
   | go tool test2json -t -p fugue/internal/edge | tee "$report/events.jsonl"
 jq -se 'any(.[]; .Test == "TestEventPlaneLoopback" and .Action == "pass")
+  and any(.[]; .Test == "TestEventQUICReturnsCreditWhileResponsesStayOpen" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostWorker" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostHandoff" and .Action == "pass")
   and all(.[]; .Action != "skip" and .Action != "fail")' "$report/events.jsonl" >/dev/null

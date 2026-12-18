@@ -1,0 +1,25 @@
+--- a/src/mux_quic.c
++++ b/src/mux_quic.c
+@@ -2389,3 +2389,3 @@
+-		++qcc->lfctl.cl_bidi_r;
+-		/* MAX_STREAMS needed if closed streams value more than twice
+-		 * the initial window or reaching the stream ID limit.
++		/* A long response may keep the other streams open indefinitely.
++		 * Return one credit per closed stream. Coalesce adjacent updates
++		 * only while the frame is still owned by the mux (qcc_emit_fctl).
+@@ -2393,2 +2393,3 @@
+-		if (qcc->lfctl.cl_bidi_r > qcc->lfctl.ms_bidi_init / 2 ||
+-		    qcc->lfctl.cl_bidi_r + qcc->lfctl.ms_bidi == QUIC_MAX_STREAMS_MAX_ID) {
++		frm = LIST_ISEMPTY(&qcc->lfctl.frms) ? NULL :
++		      LIST_ELEM(qcc->lfctl.frms.p, struct quic_frame *, list);
++		if (!frm || frm->type != QUIC_FT_MAX_STREAMS_BIDI) {
+@@ -2402,2 +2402,0 @@
+-			frm->max_streams_bidi.max_streams = qcc->lfctl.ms_bidi +
+-			                                    qcc->lfctl.cl_bidi_r;
+@@ -2406,4 +2405,2 @@
+-
+-			qcc->lfctl.ms_bidi += qcc->lfctl.cl_bidi_r;
+-			qcc->lfctl.cl_bidi_r = 0;
+-		}
++		}
++		frm->max_streams_bidi.max_streams = ++qcc->lfctl.ms_bidi;

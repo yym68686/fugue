@@ -47,7 +47,7 @@ cleanup(){
  done
 }
 trap cleanup EXIT
-docker run -d --network none --user "$id" --cap-drop ALL --memory 2304m --cpus 3 --ulimit nofile=65536:65536 -v "$tools:/tools:ro" -v "$out/input:/lab" -e FUGUE_ISOLATED_CAPACITY_LAB=1 -e FLOWS="$2" -e POOLS="$3" -e HOLD="$4" -e RAMP="$5" -e PROTO="$6" "$img" /tools/lab.test -test.v -test.run '^TestDedicatedEdgeCapacity$' -test.timeout 80m >"$out/client-id"
+docker run -d --network none --user "$id" --cap-drop ALL --memory 2304m --cpus 3 --ulimit nofile=65536:65536 -v "$tools:/tools:ro" -v "$out/input:/lab" -e FUGUE_ISOLATED_CAPACITY_LAB=1 -e FLOWS="$2" -e POOLS="$3" -e HOLD="$4" -e RAMP="$5" -e PROTO="$6" -e PROBE_INTERVAL="${PROBE_INTERVAL:-15s}" "$img" /tools/lab.test -test.v -test.run '^TestDedicatedEdgeCapacity$' -test.timeout 80m >"$out/client-id"
 client=$(cat "$out/client-id")
 for attempt in {1..20}; do if test -s "$out/input/env"; then break; fi; sleep 0.5; done
 test -s "$out/input/env" || exit 1
