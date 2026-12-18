@@ -242,3 +242,29 @@ func TestEventAdmissionSharesSyncAndRejectsLostCaller(t *testing.T) {
 	}
 	checkFlowDrained(t, &p.service.flows)
 }
+
+func TestEventProgressCheckpointsBatchAcrossReads(t *testing.T) {
+	frames := make(chan string)
+	done := make(chan []string, 1)
+	go func() { done <- progressBatch("first", frames) }()
+	// An unbuffered transfer requires the consumer to stay around for
+	// another read. A nonblocking drain alone syncs each frame separately.
+	select {
+	case frames <- "second":
+	case <-done:
+		t.Fatal("checkpoint flushed before a second read")
+	case <-time.After(time.Second):
+		t.Fatal("consumer did not read progress")
+	}
+	close(frames)
+	if got := <-done; len(got) != 2 || got[0] != "first" || got[1] != "second" {
+		t.Fatal(got)
+	}
+	burst := make(chan string, 80)
+	for range cap(burst) {
+		burst <- "frame"
+	}
+	if got := progressBatch("start", burst); len(got) != 64 || len(burst) != 17 {
+		t.Fatal("unbounded progress batch")
+	}
+}

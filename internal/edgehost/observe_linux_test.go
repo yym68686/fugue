@@ -54,3 +54,46 @@ func TestLinuxProcessAndTables(t *testing.T) {
 		t.Fatalf("ipv6 UDP listener missing %v %v", found, err)
 	}
 }
+
+func TestFenceCoversRebootAndRestoreButNotIndependentDNS(t *testing.T) {
+	root := t.TempDir()
+	actions := []string{"check-selected", "apply", "plan", "resolve"}
+	for _, action := range actions {
+		if err := checkFence("edge", action, root); err == nil {
+			t.Errorf("allowed Edge %s with cluster execution enabled", action)
+		}
+		if err := checkFence("dns", action, root); err != nil {
+			t.Errorf("blocked independent DNS %s: %v", action, err)
+		}
+	}
+	for _, action := range []string{"observe", "stage"} {
+		if err := checkFence("edge", action, root); err != nil {
+			t.Errorf("unexpected %s failure: %v", action, err)
+		}
+	}
+	marker := filepath.Join(root, "cluster.fenced")
+	if err := os.Symlink("/dev/null", marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFence("edge", "check-selected", root); err == nil {
+		t.Fatal("symlink accepted as host fence")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(marker, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFence("edge", "check-selected", root); err == nil {
+		t.Fatal("writable marker accepted as host fence")
+	}
+	if err := os.Chmod(marker, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFence("edge", "check-selected", root); (err == nil) != (os.Geteuid() == 0) {
+		t.Fatalf("root ownership check failed: %v", err)
+	}
+}

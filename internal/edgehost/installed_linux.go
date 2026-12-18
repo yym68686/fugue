@@ -88,7 +88,7 @@ func (o linuxOwner) verifyDir(dir string, sel Selection) error {
 	if err != nil || h != sel.Manifest {
 		return errors.New("host package mismatch")
 	}
-	cfg, err := Configuration(dir, o.role, sel.Engine)
+	cfg, err := installedConfiguration(dir, o.role, sel.Engine)
 	if err != nil {
 		return err
 	}
@@ -142,12 +142,28 @@ func enrolled(role string) (linuxOwner, ed25519.PublicKey, error) {
 	return owner, pub, err
 }
 
+// DNS may leave the cluster while other roles remain there. Edge cannot
+// change ownership or restart after a reboot if the cluster fence is lost.
+// Inventory and staging do not acquire any public ports.
+func checkFence(role, action, root string) error {
+	if role == "dns" || action == "observe" || action == "stage" {
+		return nil
+	}
+	if err := owned(filepath.Join(root, "cluster.fenced"), false); err != nil {
+		return errors.New("cluster execution still enabled")
+	}
+	return nil
+}
+
 // Execute is deliberately local. Even a privileged caller cannot supply
 // shell commands, unit names, a different root, or an alternate trust key.
 func Execute(action, role string) (any, error) {
 	if action == "check-selected" {
 		o, key, err := enrolled(role)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkFence(role, action, stateDir); err != nil {
 			return nil, err
 		}
 		dir := filepath.Join(o.dir, "selected")
@@ -196,6 +212,9 @@ func ExecuteCommand(c Command) (any, error) {
 	}
 	defer lock.Close()
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, err
+	}
+	if err := checkFence(role, action, stateDir); err != nil {
 		return nil, err
 	}
 	m := manager{dir: o.dir, key: key, owner: o, now: time.Now}
@@ -256,11 +275,6 @@ func ExecuteCommand(c Command) (any, error) {
 		}
 		if action == "plan" {
 			return m.plan(r, withdrawal)
-		}
-		if role == "edge" {
-			if err = owned(filepath.Join(stateDir, "cluster.fenced"), false); err != nil {
-				return nil, errors.New("cluster execution still enabled")
-			}
 		}
 		// Staging may precede the withdrawal window. Seal its exact fresh
 		// release before any service transition, never update a live selection.

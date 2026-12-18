@@ -1,9 +1,9 @@
 {
   "enabled": true,
-  "generation": 13,
+  "generation": 14,
   "minimum_updater_version": "v49",
   "minimum_updater_version_by_node": {
-    "86eabf26-42a9-4f9d-998a-754115f8b829": "v57",
+    "86eabf26-42a9-4f9d-998a-754115f8b829": "v58",
     "vps-591f4447": "v57",
     "vps-84c8f0a9": "v57"
   },

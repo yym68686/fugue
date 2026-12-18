@@ -176,8 +176,12 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		return "", 503
 	}
 	token := hex.EncodeToString(nonce[:])
-	if err := p.saveUsage([]eventUsage{p.usage(stream, token, "pending", 0, 0)}); err != nil {
+	reserveAt := time.Now()
+	err = p.saveUsage([]eventUsage{p.usage(stream, token, "pending", 0, 0)})
+	reserved := time.Now()
+	if err != nil {
 		f.finish()
+		p.logAdmission(token, "journal_failed", now, reserveAt, reserved)
 		return "", 503
 	}
 	p.mu.Lock()
@@ -187,6 +191,7 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	// must not retain active capacity for an undispatched transaction.
 	if current == nil || current.name != pool.name || version != bundle || ctx.Err() != nil || time.Since(now) >= 2*time.Second || p.draining {
 		p.mu.Unlock()
+		p.logAdmission(token, "withdrawn", now, reserveAt, reserved)
 		_ = p.saveUsage([]eventUsage{p.usage(stream, token, "withdrawn", 0, 0)})
 		f.finish()
 		return "", 503
@@ -195,7 +200,17 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	p.active[token] = stream
 	atomic.AddInt64(&s.activeProxyRequests, 1)
 	p.mu.Unlock()
+	if time.Since(now) >= 250*time.Millisecond {
+		p.logAdmission(token, "slow", now, reserveAt, reserved)
+	}
 	return token + " " + pool.name, 200
+}
+
+func (p *eventPlane) logAdmission(token, outcome string, began, queued, persisted time.Time) {
+	if logger := p.service.Logger; logger != nil {
+		logger.Printf("edge admission transaction=%s outcome=%s acquire_ms=%d journal_ms=%d recheck_ms=%d",
+			token, outcome, queued.Sub(began).Milliseconds(), persisted.Sub(queued).Milliseconds(), time.Since(persisted).Milliseconds())
+	}
 }
 
 func (st *eventStream) observation(token string) edgeProxyObservation {
@@ -378,19 +393,7 @@ func (p *eventPlane) collectProgress(conn *net.UnixConn) {
 	go func() {
 		defer close(done)
 		for line := range frames {
-			batch := []string{line}
-		more:
-			for len(batch) < 64 {
-				select {
-				case next, ok := <-frames:
-					if !ok {
-						break more
-					}
-					batch = append(batch, next)
-				default:
-					break more
-				}
-			}
+			batch := progressBatch(line, frames)
 			if !p.receipt(strings.Join(batch, "\n")) && p.service.Logger != nil {
 				p.service.Logger.Print("edge progress checkpoint not persisted")
 			}
@@ -408,4 +411,26 @@ func (p *eventPlane) collectProgress(conn *net.UnixConn) {
 	}
 	close(frames)
 	<-done
+}
+
+// A checkpoint represents a minute of progress. Accumulate up to 100 ms
+// of these snapshots before taking the receipt lock. Sparse streams would
+// otherwise cause one fsync per frame on the same path as a new upload.
+// Pending grants and terminal receipts never wait for this timer.
+func progressBatch(first string, frames <-chan string) []string {
+	batch := []string{first}
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	for len(batch) < 64 {
+		select {
+		case next, ok := <-frames:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, next)
+		case <-timer.C:
+			return batch
+		}
+	}
+	return batch
 }

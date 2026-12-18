@@ -78,7 +78,14 @@ func TestRoleConfigurationPinsAuthorityAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Configuration(dir, "dns", "off"); err == nil {
+	empty, err := installedConfiguration(t.TempDir(), "dns", "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled, err := Configuration(dir, "dns", "off"); err != nil || disabled != empty {
+		t.Fatalf("disabling DNS should stage an empty generation without moving credentials: %s %v", disabled, err)
+	}
+	if _, err = installedConfiguration(dir, "dns", "off"); err == nil {
 		t.Fatal("disabled service still has launch data")
 	}
 	put("authority/zone.pem", "b")

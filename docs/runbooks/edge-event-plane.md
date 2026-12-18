@@ -42,6 +42,10 @@ replica or changes the billing contract.
    initiate the handoff. The effective role choices are Edge Worker, Edge
    HAProxy or Edge off, independently of DNS on or off. Start with the host
    Worker. A previously unassigned Edge cannot select HAProxy directly.
+   For an off transition Fleet signs the digest of an empty launch set.
+   Staging leaves incoming credentials untouched and copies none of them
+   into the disabled generation. The manager checks the installed directory
+   before selection. The other role keeps its own generation and service.
 2. Stage the Linux archive using the pinned artifact bootstrap or a verified
    local archive. Keep role inputs under the private `incoming` directory.
    The environment, role identity, authority and drop-in are part of the
@@ -59,7 +63,10 @@ replica or changes the billing contract.
    A managed cluster retirement must independently fence the old controller,
    pending join and repair operations, containers and network redirects.
    `cluster.fenced` is owned by that operation and blocks the updater.
-   Its existence alone does not constitute a withdrawal report.
+   Its existence alone does not constitute a withdrawal report. Check that
+   the target runs a fence-aware updater (v58 or newer) before retirement.
+   A missing or writable fence blocks Edge planning, applying, recovery and
+   startup, including after reboot. DNS ownership is independent.
 4. Apply only after a fresh signed report covering the live receiver.
    The host locks ownership, persists the handoff, stops the exact observed
    instance, checks socket vacancy and switches the generation symlink.

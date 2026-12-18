@@ -12,9 +12,19 @@ import (
 	"strings"
 )
 
-// Include every byte available to the service at launch. Per-request
-// authorizations and the writable state cache live outside this tree.
+// Configuration is the digest Fleet signs for the next generation. Turning
+// off a role never reads, moves or deletes the incoming launch credentials.
+// An empty generation has no service inputs, even when a next version is ready.
 func Configuration(dir, role, engine string) (string, error) {
+	if engine == "off" && (role == "edge" || role == "dns") {
+		return digest([]byte("{}")), nil
+	}
+	return installedConfiguration(dir, role, engine)
+}
+
+// Always inspect the actual generation. In particular, a disabled generation
+// must contain no launch inputs even if its selection says "off".
+func installedConfiguration(dir, role, engine string) (string, error) {
 	if role != "edge" && role != "dns" {
 		return "", errors.New("invalid role")
 	}
