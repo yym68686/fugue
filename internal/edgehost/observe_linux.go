@@ -335,6 +335,38 @@ func (o linuxOwner) start(want Selection) error {
 	if err := o.vacant(); err != nil {
 		return err
 	}
-	_, err := o.systemd("start")
-	return err
+	// systemd counts normal starts too. Give the newly authorized
+	// generation its own crash budget, only after the exact predecessor
+	// is gone. Automatic restarts never pass through this path.
+	if _, err := o.systemd("reset-failed"); err != nil {
+		return err
+	}
+	if _, err := o.systemd("start"); err != nil {
+		return err
+	}
+	// Type=exec only proves execve. The controller must not perform its
+	// final read while the service is still fetching routes and binding.
+	// Wait for the first invocation only. Never issue a second start.
+	first, err := o.status()
+	if err != nil || first.state != "active" || first.pid <= 1 || first.invocation == "" {
+		return errors.New("new service invocation is not active")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for pause := 100 * time.Millisecond; ; pause = min(2*pause, 2*time.Second) {
+		live, readErr := o.observe()
+		if readErr == nil {
+			if !live.Vacant && live.Current == want && live.Invocation == first.invocation {
+				return nil
+			}
+			return errors.New("unexpected listener after service start")
+		}
+		u, err := o.status()
+		if err != nil || u != first {
+			return errors.New("service invocation changed during launch")
+		}
+		if time.Until(deadline) <= pause {
+			return fmt.Errorf("waiting for new listener: %w", readErr)
+		}
+		time.Sleep(pause)
+	}
 }

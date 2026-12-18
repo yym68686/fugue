@@ -954,3 +954,56 @@ func TestStandbyRecoveryAfterRollbackStillRequiresInstalledArtifact(t *testing.T
 	testkit.WantErr(t, previous.CheckPredecessor(release), "failed attempt cannot satisfy an isolated standby predecessor")
 	testkit.WantErr(t, previous.ValidateDegradedPredecessor(release), "non-installed recovery cannot execute")
 }
+
+// A failed replacement can leave a ready old ReplicaSet and the unready
+// rollback ReplicaSet at the same source. The image has already been
+// verified as the predecessor. Asking about the candidate would verify
+// the same digest against an unrelated source revision.
+func TestPrepareRecoveryWithSurvivingReadyPodAndUnavailableReplacement(t *testing.T) {
+	plan := boundAPIPlan(t)
+	plan.PlanDigest = ""
+	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
+	unsigned, err := CanonicalJSON(plan)
+	mustNoErr(t, err)
+	plan.PlanDigest = digestOf(unsigned)
+	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
+	lkg.Unavailable = 1
+	rollback := casOnlyObservation(lkg)
+	fake := &fakeCluster{observations: []Observation{lkg}, cas: []Observation{rollback, rollback, rollback}}
+	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
+	mustNoErr(t, err)
+	if !prepared.DegradedPredecessor || prepared.AlreadyConverged || len(fake.healthTargets) != 0 ||
+		len(fake.verifiedTargets) != 1 || fake.verifiedTargets[0] != prepared.LKG || fake.dryRuns != 2 {
+		t.Fatalf("wrong recovery path: degraded=%t converged=%t health=%v verified=%v dry runs=%d",
+			prepared.DegradedPredecessor, prepared.AlreadyConverged, fake.healthTargets, fake.verifiedTargets, fake.dryRuns)
+	}
+	fake.health = []Observation{forward}
+	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
+	if result.Status != "verified" || fake.applies != 1 || len(fake.healthTargets) != 1 || fake.healthTargets[0] != prepared.Forward {
+		t.Fatalf("expected a single apply and a verified new target, got %+v", result)
+	}
+}
+
+func TestUnavailableReplacementCannotAuthorizeRecoveryOrHideDrift(t *testing.T) {
+	plan, receipt, rendered, lkg, _ := executionFixture(t)
+	lkg.Unavailable = 1
+	fake := &fakeCluster{observations: []Observation{lkg}}
+	_, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
+	if err == nil || !errors.Is(err, ErrDegradedPredecessorHealth) || fake.applies != 0 || fake.dryRuns != 0 || len(fake.verifiedTargets) != 0 || len(fake.healthTargets) != 0 {
+		t.Fatalf("unexpected recovery without a failed intent: %v", err)
+	}
+	plan.PlanDigest = ""
+	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
+	raw, err := CanonicalJSON(plan)
+	mustNoErr(t, err)
+	plan.PlanDigest = digestOf(raw)
+	plan, receipt, rendered, lkg, _ = executionFixtureForPlan(t, plan)
+	lkg.Unavailable = 1
+	first, second := casOnlyObservation(lkg), casOnlyObservation(lkg)
+	second.UID = "different-workload"
+	fake = &fakeCluster{observations: []Observation{lkg}, cas: []Observation{first, second}}
+	_, err = PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
+	if err == nil || fake.applies != 0 || fake.dryRuns != 0 || len(fake.verifiedTargets) != 1 {
+		t.Fatalf("degraded rollout did not stop on a change of workload owner: %v", err)
+	}
+}

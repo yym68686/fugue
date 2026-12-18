@@ -355,6 +355,17 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 		prewrite, lkgObserveErr = cluster.Observe(ctx, release, lkg, lkgObservationManifest)
 		lkgMatched := lkgObserveErr == nil && prewrite.Matches(lkg, release, true)
 		lkgHealthVerified := false
+		// A surviving ready Pod can verify the exact predecessor while
+		// Kubernetes also reports an unavailable replacement. This is a
+		// health mismatch, not evidence of a different release. Preserve
+		// the observed identity through recovery instead of probing its
+		// registry digest against the candidate revision.
+		knownPredecessor := lkgObserveErr == nil && release.ExpectedPreviousPresent &&
+			prewrite.Present && prewrite.MatchesIdentity(lkg, false)
+		if knownPredecessor && prewrite.ObservedGeneration == prewrite.Generation &&
+			prewrite.Unavailable > int32(release.Workload.PreservedUnavailable) {
+			lkgObserveErr = fmt.Errorf("%w: predecessor has %d unavailable replicas", ErrDegradedPredecessorHealth, prewrite.Unavailable)
+		}
 		if release.ExpectedPreviousPresent && lkgObserveErr == nil && !lkgMatched &&
 			prewrite.MatchesSupersededFailedAtom(release) {
 			prewrite, err = prepareOwnedDegradedPredecessor(ctx, cluster, release, rendered.Forward,
@@ -385,9 +396,9 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 				lkgHealthVerified = lkgMatched
 			}
 		}
-		if degradedPredecessor {
-			// The exact immutable predecessor is stable at the resource CAS but
-			// its Pod health cannot recover without replacing the workload.
+		if degradedPredecessor || knownPredecessor && predecessorPreparationFailure != nil {
+			// Recovery has already resolved or refused this exact predecessor.
+			// A candidate health check cannot replace that decision.
 		} else if lkgMatched {
 			if release.ExpectedPreviousPresent {
 				if !lkgHealthVerified {
