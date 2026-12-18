@@ -184,6 +184,13 @@ replace a manager or change a machine identity.
    If completion is uncertain inspect the task, boot, hashes and actual
    predecessor before deciding how to recover. Never synthesize a receipt.
 
+Before either role is selected, the same two steps can replace only the
+manager. Set `predecessor` in both declarations to the installed binary's
+exact SHA-256. The updater checks the existing issuer, machine, boot and
+absence of any selected role or fence again before an atomic replacement.
+It preserves the previous binary by digest. Omit this field for the first
+enrollment. An absent-predecessor command never replaces an installed file.
+
 The inventory may still report a DNS or SSH handoff dependency during
 enrollment. Registration neither resolves it nor enables traffic, assigns
 ports, modifies DNS or stops a cluster process. Host selection and the
@@ -219,3 +226,33 @@ held rollouts. No response can extend the original lease. Network or
 authorization failures never cause a fallback to a different reader.
 This path does not select a Worker, publish a network Service or grant
 a direct endpoint lease.
+
+## Pairing a dedicated host with an existing receiver
+
+An explicitly selected group can reuse its existing cluster Worker.
+Use the production `edge-fleet/pairing.json` declaration only after the
+sender has an enrolled manager and both updaters advertise `pair-edge-gateway`.
+One node is a dedicated sender. The other retains cluster service access.
+Their members bind the machine, Node UID and current boot hash. The pair
+binds the group, a generation, two node IDs, their distinct private IPs
+and one unprivileged TCP port. Neither node can instruct the other to
+select a new address or supply an executable command.
+
+1. Use `create-identity` with the declaration's next generation as the
+   pair generation. Each updater verifies the local overlay IP and managed
+   node identity and creates a private, self-signed Ed25519 leaf with one
+   role-specific SAN for 90 days. The receiver generates the independent
+   route projection key. Only public facts return to CI.
+2. Inspect both receipts. Advance the declaration generation by one for
+   `bind-peer`, retaining the entire pair and its generation. The signer
+   checks the preceding successful main run, live tasks and both identities
+   before binding. Each node keeps only the exact peer leaf in its trust
+   pool. A different key requires a new pair generation. If either result
+   is unknown, read back both tasks and immutable files before proceeding.
+
+The role accounts cannot modify these root-owned files. Publication of
+the staged pair does not attach a volume, create a Service, bind the
+planned port, restart a Worker, detach K3s or change traffic selection.
+Those changes require their own release and live checks. Rotate before
+expiry using a fresh pair, preserving the previous authorized generations
+for the full rollback window.

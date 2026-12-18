@@ -14,6 +14,8 @@ import time
 from scripts.publish_node_resource_policy import API
 
 CONFIG = Path("deploy/environments/production/edge-fleet/enrollment.json")
+PAIRING = CONFIG.with_name("pairing.json")
+PAIR = "pair-edge-gateway"
 TASK = "reconcile-edge-host"
 PREPARE = "prepare-edge-host"
 OUTCOME = {"inspect":"verified","enroll":"enrolled","check-role":"role-verified","prepare-role":"role-prepared"}
@@ -21,6 +23,8 @@ PREREQUISITE = {"enroll":"inspect", "prepare-role":"check-role"}
 
 
 def capability(action):
+    if action in ("create-identity","bind-peer"):
+        return PAIR
     return PREPARE if action in ("check-role","prepare-role") else TASK
 
 
@@ -37,6 +41,14 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
+def selected(paths):
+    updates = [path for path in (CONFIG, PAIRING) if str(path) in paths]
+    require(len(updates) <= 1, "only one host action per release")
+    if updates and read(updates[0])["action"] != "disabled":
+        return updates[0]
+    return None
+
+
 def invoke(*args, data=None):
     return subprocess.run(args, input=data, check=True, stdout=subprocess.PIPE, timeout=180).stdout
 
@@ -51,6 +63,9 @@ def target(d, snapshot, head):
         keys.update(("role","budget","predecessor"))
         require(d["role"] in ("edge","dns") and type(d["budget"]) is int and 0 < d["budget"] < 2**63 and
                 re.fullmatch("[0-9a-f]{64}", d["predecessor"]), "invalid role scope")
+    elif "predecessor" in d:
+        keys.add("predecessor")
+        require(re.fullmatch("[0-9a-f]{64}",d["predecessor"]), "invalid manager predecessor")
     require(set(d) == keys and
             d["schema"] == "fugue.edge-host-enrollment/v1" and d["action"] in OUTCOME and
             all(type(d[k]) is int and d[k] > 0 for k in ("generation", "run", "attempt")) and
@@ -159,20 +174,26 @@ def command(d, row, m, updater, head, repo):
     fields = dict(schema="fugue.edge-host-command/v1", action=d["action"], machine=row["machine"],
                   node=row["node"], boot=row["bootID"], updater=updater, issued=now, expires=now+900,
                   head=head, repository=repo, revision=d["revision"], archive=d["archive"], manifest=d["manifest"],
-                  arch=m["arch"], manager=m["files"]["bin/fugue-edge-host"], predecessor="absent")
+                  arch=m["arch"], manager=m["files"]["bin/fugue-edge-host"], predecessor=d.get("predecessor","absent"))
     if capability(d["action"]) == PREPARE:
-        fields.update(role=d["role"], budget=d["budget"], predecessor=d["predecessor"])
+        fields.update(role=d["role"], budget=d["budget"])
+    else:
+        require(fields["predecessor"] != fields["manager"], "unchanged manager")
     return fields
 
 
 def issue(d, row, m, updater, head, repo, private):
     fields = command(d, row, m, updater, head, repo)
+    return sign(fields, private), fields
+
+
+def sign(fields, private):
     data = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
     with tempfile.TemporaryDirectory() as name:
         path = Path(name)/"statement"
         path.write_bytes(data)
         sig = invoke("openssl", "pkeyutl", "-sign", "-rawin", "-in", str(path), "-inkey", "/dev/stdin", data=private)
-    return {"statement": base64.b64encode(data).decode(), "signature": sig.hex()}, fields
+    return {"statement": base64.b64encode(data).decode(), "signature": sig.hex()}
 
 
 def receipt(payload, fields):
@@ -212,17 +233,29 @@ def previous_receipt(repo, base):
         return read(Path(tmp)/"registration.json")
 
 
-def deliver(api, payload, fields):
-    task = api("POST", "/v1/node-update-tasks", {"node_updater_id": fields["updater"], "type": capability(fields["action"]), "payload": payload})["task"]
-    expected = receipt(payload, fields)
+def submit(api, payload, fields):
+    return api("POST", "/v1/node-update-tasks", {"node_updater_id": fields["updater"],
+               "type": capability(fields["action"]), "payload": payload})["task"]
+
+
+def completed(api, tasks):
     for delay in (10, 20, 35, 60, 90, 120, 150, 180, 180, 90):
-        if task["status"] == "completed":
-            require(readback(task,fields) == expected, "host receipt mismatch")
-            return {**expected,"task":task["id"]}
-        require(task["status"] in ("pending", "running"), "host declined operation")
+        pending = [key for key, t in tasks.items() if t["status"] != "completed"]
+        if not pending:
+            return
+        require(all(tasks[key]["status"] in ("pending","running") for key in pending), "host declined operation")
         time.sleep(delay)
-        task = observed_task(api, task["id"])
-    require(task["status"] == "completed" and readback(task, fields) == expected, "inspect task status before any new enrollment")
+        for key in pending:
+            tasks[key] = observed_task(api, tasks[key]["id"])
+    require(all(t["status"] == "completed" for t in tasks.values()), "inspect task status before any new enrollment")
+
+
+def deliver(api, payload, fields):
+    tasks = {"enrollment": submit(api, payload, fields)}
+    completed(api, tasks)
+    task = tasks["enrollment"]
+    expected = receipt(payload, fields)
+    require(readback(task,fields) == expected, "host receipt mismatch")
     return {**expected,"task":task["id"]}
 
 
@@ -240,19 +273,27 @@ def main():
     require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
             os.environ["GITHUB_RUN_ATTEMPT"] == "1" and re.fullmatch("[0-9a-f]{40}",base), "requires a fresh main push")
     require(invoke("git","rev-parse","HEAD").decode().strip()==head, "unexpected checkout")
-    d = read(CONFIG)
-    prev = json.loads(invoke("git","show",base+":"+str(CONFIG)))
+    path = selected(invoke("git","diff","--no-renames","--name-only",base+"..."+head,"--",str(CONFIG.parent)).decode().splitlines())
+    require(path is not None,"missing host action")
+    d = read(path)
+    prev = json.loads(invoke("git","show",base+":"+str(path)))
     require(d["generation"] == prev["generation"]+1, "expected exactly one enrollment change")
     if d["action"] in PREREQUISITE:
         require(prev["action"] == PREREQUISITE[d["action"]] and {**prev,"action":d["action"],"generation":d["generation"]} == d,
                 "inspection did not target this host release")
-    row = target(d,read(sys.argv[1]),head)
+    snapshot = read(sys.argv[1])
     cfg = read(CONFIG.parent.parent/"node-resource-policy"/"targets.json")
     api = API(cfg["origin"], token)
     spki = invoke("openssl", "pkey", "-pubout", "-outform", "DER", data=private)
     installer = api("GET", "/install/node-updater.sh")
     require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
             "API issuer differs from production signer")
+    if path == PAIRING:
+        from scripts.edge_gateway_pair import pair_hosts
+        result = pair_hosts(api, d, prev, snapshot, repo, base, head, private)
+        Path(sys.argv[2]).write_text(json.dumps(result,sort_keys=True)+"\n")
+        return
+    row = target(d,snapshot,head)
     with tempfile.TemporaryDirectory() as tmp:
         m,archive=qualified(d,Path(tmp),repo)
         updater=registration(api,row,d["action"])

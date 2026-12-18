@@ -10,7 +10,7 @@ import (
 )
 
 const TaskType = "reconcile-host-inotify-policy"
-const UpdaterVersion = "v60"
+const UpdaterVersion = "v61"
 
 type Policy struct {
 	Schema                string `json:"schema"`

@@ -27,6 +27,17 @@ class HostEnrollment(unittest.TestCase):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 enrollment.target(self.policy, {**self.snapshot, "nodes": [{**self.row, **changed}]}, self.head)
 
+    def test_manager_replacement_carries_an_exact_predecessor(self):
+        d = dict(self.policy,predecessor="b"*64)
+        row = enrollment.target(d,self.snapshot,self.head)
+        manifest = {"arch":"amd64", "files":{"bin/fugue-edge-host":"f"*64}}
+        command = enrollment.command(d,row,manifest,"updater-a",self.head,"example/platform")
+        self.assertEqual(command["predecessor"], d["predecessor"])
+        with self.assertRaises(ValueError):
+            enrollment.target(dict(d,predecessor="any"),self.snapshot,self.head)
+        with self.assertRaises(ValueError):
+            enrollment.command(dict(d,predecessor="f"*64),row,manifest,"updater-a",self.head,"example/platform")
+
     def test_ephemeral_signing_key_and_exact_task_status(self):
         private = enrollment.invoke("openssl", "genpkey", "-algorithm", "ed25519")
         public = enrollment.invoke("openssl", "pkey", "-pubout", data=private)
@@ -121,3 +132,54 @@ class HostEnrollment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enrollment.distribute(self.policy,archive,"example/platform")
             invoke.assert_not_called()
+
+
+class TestGatewayEnrollment(unittest.TestCase):
+    def setUp(self):
+        from scripts import edge_gateway_pair as service
+        self.service = service
+        self.rev = "a"*40
+        self.src = dict(machine="machine-a",node="node-1",group="group-1",nodeUID="node-uid",bootID="base",roles={"edge":True},
+                        state="blocked",runtime="cluster",dependencies=["ssh_handoff"],clusterRoles=[])
+        self.dst = {**self.src,"node":"node-2","nodeUID":"uid-2","machine":"machine-b","state":"mixed","clusterRoles":["volume"]}
+        self.facts = dict(revision=self.rev,schema="fugue.edge-host-inventory/v1",nodes=[self.src,self.dst])
+        ids = {s:dict(machine=m["machine"],nodeUID=m["nodeUID"],bootHash=enrollment.digest(m["bootID"].encode()))
+               for s,m in (("sender",self.src),("receiver",self.dst))}
+        pair = dict(sender="node-1",receiver="node-2",sender_ip="100.64.0.1",receiver_ip="100.64.0.2",
+                    generation=1,port=19907,group="group-1")
+        self.before = dict(schema="fugue.edge-host-pairing/v1",generation=0,action="disabled")
+        self.current = dict(schema=self.before["schema"],generation=1,action="create-identity",members=ids,pair=pair)
+
+    def test_exclusive_action_and_both_live_members(self):
+        with self.assertRaises(ValueError):
+            enrollment.selected([str(enrollment.CONFIG),str(enrollment.PAIRING)])
+        check = self.service.pairing
+        self.assertEqual(check(self.current,self.before,self.facts,self.rev),{"sender":self.src,"receiver":self.dst})
+        bind = {**self.current,"generation":2,"action":"bind-peer"}
+        check(bind,self.current,self.facts,self.rev)
+        for change in (dict(group="other"),dict(port=443),dict(receiver_ip="203.0.113.7"),dict(generation=2)):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                check({**self.current,"pair":{**self.current["pair"],**change}},self.before,self.facts,self.rev)
+        for change in (dict(machine="other"),dict(bootID="other"),dict(nodeUID="new"),dict(state="held")):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                check(bind,self.current,{**self.facts,"nodes":[self.src,{**self.dst,**change}]},self.rev)
+        with self.assertRaises(ValueError):
+            check({**bind,"pair":{**bind["pair"],"port":19111}},self.current,self.facts,self.rev)
+
+    def test_registration_confirms_signed_generation_and_peer(self):
+        service = self.service
+        p = self.current["pair"]
+        cmd = service.fields("create-identity",p,self.src,"source",self.rev)
+        raw = service.canonical(dict(cmd,issued=1,expires=2))
+        data = dict(statement=enrollment.digest(raw),pair=enrollment.digest(service.canonical(p)),local=enrollment.digest(b"cert"),
+                    boot=cmd["boot"],machine=cmd["machine"],head=self.rev,role="sender",state="identity-ready",
+                    certificate=base64.b64encode(b"cert").decode())
+        task = dict(id="t",status="completed",type=enrollment.PAIR,node_updater_id="source",machine_id=self.src["machine"],
+                    cluster_node_name=self.src["node"],payload=dict(statement=base64.b64encode(raw).decode()),
+                    result_message=json.dumps(data))
+        self.assertEqual(service.confirm("sender",task,cmd),{**data,"task":"t"})
+        for change in (dict(status="running"),dict(node_updater_id="receiver"),
+                       dict(result_message=json.dumps({**data,"role":"receiver"})),
+                       dict(result_message=json.dumps({**data,"local":"b"*64}))):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                service.confirm("sender",{**task,**change},cmd)

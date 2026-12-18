@@ -4,6 +4,7 @@ import grp
 import pwd
 import shutil
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,15 @@ def verify(node, desired, kind, text, signature, work):
                     "-rawin", "-in", "message", "-sigfile", "signature"],
                    cwd=work, timeout=10, stdout=subprocess.DEVNULL, check=True)
     p = json.loads(data)
+    reg = json.loads(desired.read_bytes())["desired_state"]["node_updater"]
+    require(reg["status"] == "active" and node and p["node"] == node == reg["cluster_node_name"] and
+            p["machine"] and p["machine"] == reg["machine_id"] and p["updater"] == reg["id"] and
+            p["boot"] == BOOT.read_text().strip(), "registration or boot changed")
+    require(data == json.dumps(p, sort_keys=True, separators=(",", ":")).encode(), "non-canonical statement")
+    fresh(p)
+    if kind == "pair-edge-gateway":
+        check_pair(p)
+        return p
     fields = "action arch archive boot expires head issued machine manager manifest node predecessor repository revision schema updater"
     keys = set(fields.split())
     if kind == "prepare-edge-host":
@@ -62,19 +72,15 @@ def verify(node, desired, kind, text, signature, work):
                 type(p["budget"]) is int and 0 < p["budget"] < 2**63 and
                 re.fullmatch("[0-9a-f]{64}", p["predecessor"]), "invalid role preparation")
     else:
-        require(kind == "reconcile-edge-host" and p["action"] in ("inspect", "enroll") and
-                p["predecessor"] == "absent", "wrong host operation")
-    require(set(p) == keys and p["schema"] == "fugue.edge-host-command/v1" and
-            data == json.dumps(p, sort_keys=True, separators=(",", ":")).encode(), "wrong host schema")
-    reg = json.loads(desired.read_bytes())["desired_state"]["node_updater"]
-    require(reg["status"] == "active" and node and p["node"] == node == reg["cluster_node_name"] and
-            p["machine"] and p["machine"] == reg["machine_id"] and p["updater"] == reg["id"] and
-            p["boot"] == BOOT.read_text().strip(), "registration or boot changed")
+        require(kind == "reconcile-edge-host" and p["action"] in ("inspect", "enroll"), "wrong host operation")
+        if p["predecessor"] != "absent":
+            require(re.fullmatch("[0-9a-f]{64}", p["predecessor"]) and p["predecessor"] != p["manager"],
+                    "invalid manager replacement")
+    require(set(p) == keys and p["schema"] == "fugue.edge-host-command/v1", "wrong host schema")
     require(p["arch"] == {"x86_64": "amd64", "aarch64": "arm64", "arm64":"arm64"}[platform.machine()] and
             re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", p["repository"]) and
             all(re.fullmatch("[0-9a-f]{40}", p[k]) for k in ("head", "revision")) and
             all(re.fullmatch("[0-9a-f]{64}", p[k]) for k in ("archive", "manifest", "manager")), "invalid release identity")
-    fresh(p)
     return p
 
 
@@ -146,6 +152,43 @@ def publish(path, data, mode):
         os.close(fd)
 
 
+def check_manager(p, inputs):
+    require(absent(STATE/"cluster.fenced") and absent(STATE/"edge"/"selected") and
+            absent(STATE/"dns"/"selected"), "host ownership changed")
+    initial = p["predecessor"] == "absent"
+    for path, data in inputs.items():
+        if initial and absent(path):
+            continue
+        s = trusted(path, False)
+        require(s.st_size == len(data) and stat.S_IMODE(s.st_mode)==0o644 and path.read_bytes()==data,
+                "enrollment conflict")
+    if initial:
+        require(absent(MANAGER), "host predecessor changed")
+    else:
+        require(stat.S_IMODE(trusted(MANAGER, False).st_mode) == 0o755 and
+                file_sha(MANAGER) == p["predecessor"], "manager predecessor changed")
+    fresh(p)
+
+
+def replace_manager(p, binary, inputs):
+    # The updater holds its single-writer lock. Preserve the exact predecessor
+    # before the atomic rename. Neither a role nor the issuer changes here.
+    backup = MANAGER.with_name(MANAGER.name + "." + p["predecessor"])
+    publish(backup, MANAGER.read_bytes(), 0o755)
+    require(file_sha(backup) == p["predecessor"], "manager backup mismatch")
+    with tempfile.TemporaryDirectory(dir=MANAGER.parent) as directory:
+        candidate = Path(directory)/MANAGER.name
+        publish(candidate, binary, 0o755)
+        require(file_sha(candidate) == p["manager"], "manager candidate mismatch")
+        check_manager(p, inputs)
+        os.replace(candidate, MANAGER)
+        fd = os.open(MANAGER.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def apply(p, binary):
     if p["action"] in ("check-role", "prepare-role"):
         return prepare_role(p, binary)
@@ -155,16 +198,9 @@ def apply(p, binary):
         for parent in reversed((d, *d.parents)):
             if not absent(parent):
                 trusted(parent, True)
-    require(absent(STATE/"cluster.fenced") and absent(STATE/"edge"/"selected") and
-            absent(STATE/"dns"/"selected") and absent(MANAGER), "host predecessor changed")
     issuer = ("-----BEGIN PUBLIC KEY-----\n" + ISSUER + "\n-----END PUBLIC KEY-----\n").encode()
     inputs = {TRUST/"machine-id": (p["machine"]+"\n").encode(), TRUST/"fleet.pem": issuer}
-    for path, data in inputs.items():
-        if not absent(path):
-            s = trusted(path,False)
-            require(s.st_size == len(data) and stat.S_IMODE(s.st_mode)==0o644 and path.read_bytes()==data,
-                    "enrollment conflict")
-    fresh(p)
+    check_manager(p, inputs)
     if p["action"] == "inspect":
         return "verified"
     for d in dirs:
@@ -174,8 +210,11 @@ def apply(p, binary):
         trusted(d, True)
     for path, data in inputs.items():
         publish(path, data, 0o644)
-    require(absent(STATE/"cluster.fenced") and absent(MANAGER), "ownership changed")
-    publish(MANAGER, binary, 0o755)
+    if p["predecessor"] == "absent":
+        check_manager(p, inputs)
+        publish(MANAGER, binary, 0o755)
+    else:
+        replace_manager(p,binary,inputs)
     require(file_sha(MANAGER) == p["manager"] and all(path.read_bytes() == value for path,value in inputs.items()),
             "host enrollment readback failed")
     return "enrolled"
@@ -281,12 +320,157 @@ def prepare_role(p, service):
     return "role-prepared"
 
 
+def check_pair(p):
+    pair = p["pair"]
+    expected = {"group", "generation", "sender", "receiver", "sender_ip", "receiver_ip", "port"}
+    require(set(pair) == expected and type(pair["generation"]) is int and 0 < pair["generation"] < 2**63 and
+            type(pair["port"]) is int and 1024 <= pair["port"] <= 65535, "invalid gateway endpoints")
+    require(all(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", pair[k]) for k in ("sender","receiver","group"))
+            and p["node"] in (pair["sender"], pair["receiver"]) and pair["sender"] != pair["receiver"],
+            "different gateway scope")
+    require(pair["sender_ip"] != pair["receiver_ip"], "endpoints must be distinct")
+    for addr in (pair["sender_ip"], pair["receiver_ip"]):
+        ip = ipaddress.ip_address(addr)
+        require(str(ip) == addr and "%" not in addr and
+                any(ip in ipaddress.ip_network(n) for n in
+                    ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10","fc00::/7")),
+                "expected explicit private endpoint")
+    keys = set("action boot expires head issued machine node pair schema updater".split())
+    if p["action"] == "bind-peer":
+        keys.update(("local","peer","projection"))
+        require(all(re.fullmatch("[a-f0-9]{64}", p[k]) for k in ("local","projection")) and
+                len(p["peer"]) < 1400, "missing local or peer identity")
+    else:
+        require(p["action"] == "create-identity","invalid gateway operation")
+    require(set(p) == keys and re.fullmatch("[a-f0-9]{40}",p["head"]) and
+            p["schema"] == "fugue.edge-gateway-command/v1", "invalid gateway statement")
+
+
+def tls(*args, data=None):
+    return subprocess.run(["openssl", *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=10, check=True).stdout
+
+
+def pair_scope(p):
+    pair = p["pair"]
+    role = "sender" if p["node"] == pair["sender"] else "receiver"
+    addresses = subprocess.run(["ip","-j","address","show","up"], capture_output=True, check=True, timeout=10)
+    require(any(info["local"] == pair[role+"_ip"] for item in json.loads(addresses.stdout)
+                for info in item.get("addr_info",[]) if info.get("scope") == "global"), "local interface changed")
+    auth = Path("/etc/fugue/edge-node.env")
+    trusted(auth.parent, True)
+    trusted(auth, False)
+    facts = {}
+    for line in auth.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key in ("FUGUE_EDGE_ID", "FUGUE_EDGE_GROUP_ID"):
+            require(key not in facts,"ambiguous edge credentials")
+            facts[key] = value
+    require(facts == {"FUGUE_EDGE_ID": p["node"], "FUGUE_EDGE_GROUP_ID": pair["group"]},
+            "gateway requires this node's managed Edge group")
+    require(absent(STATE/"cluster.fenced"), "cluster ownership changed")
+    if role == "sender":
+        trusted(TRUST, True)
+        for f in (TRUST/"machine-id", TRUST/"fleet.pem", MANAGER):
+            trusted(f, False)
+        require((TRUST/"machine-id").read_text() == p["machine"]+"\n" and
+                (TRUST/"fleet.pem").read_text() == "-----BEGIN PUBLIC KEY-----\n"+ISSUER+"\n-----END PUBLIC KEY-----\n",
+                "dedicated host is not enrolled by this issuer")
+    return role
+
+
+def identity_files(home, name, role, create):
+    keypair = home/"identity.pem"
+    if create and absent(keypair):
+        key = tls("genpkey","-algorithm","ed25519")
+        usage = "clientAuth" if role == "sender" else "serverAuth"
+        cert = tls("req","-new","-x509","-days","90","-key","/dev/stdin","-subj","/CN="+name,
+                   "-addext","subjectAltName=DNS:"+name,"-addext","basicConstraints=critical,CA:FALSE",
+                   "-addext","keyUsage=critical,digitalSignature","-addext","extendedKeyUsage="+usage,data=key)
+        publish(keypair,cert+key,0o400)
+    info = trusted(keypair, False)
+    require(stat.S_IMODE(info.st_mode) == 0o400 and info.st_size < 8192, "invalid gateway identity")
+    pem = keypair.read_bytes()
+    require(tls("x509","-pubkey","-noout",data=pem) == tls("pkey","-pubout",data=pem),
+            "private key did not match gateway identity")
+    tls("x509","-checkend","0","-noout",data=pem)
+    cert = tls("x509","-outform","DER",data=pem)
+    names = tls("x509","-noout","-ext","subjectAltName",data=pem)
+    require(names.splitlines()[-1].strip()==("DNS:"+name).encode(),"different gateway identity")
+    result = {"certificate":base64.b64encode(cert).decode(), "local":sha(cert)}
+    if role == "receiver":
+        seed = home/"route-signing.seed"
+        if create and absent(seed):
+            publish(seed,os.urandom(32),0o400)
+        info = trusted(seed,False)
+        require(stat.S_IMODE(info.st_mode) == 0o400 and info.st_size == 32, "invalid route signer")
+        # RFC 8410 PKCS#8 wrapper for the Ed25519 seed consumed by the Worker.
+        key = bytes.fromhex("302e020100300506032b657004220420") + seed.read_bytes()
+        public = tls("pkey","-inform","DER","-pubout","-outform","DER",data=key)
+        require(public.startswith(bytes.fromhex("302a300506032b6570032100")) and len(public)==44, "invalid signer")
+        result["projection"] = public[-32:].hex()
+    return result
+
+
+def gateway(p, work):
+    role = pair_scope(p)
+    pair = p["pair"]
+    other = "receiver" if role == "sender" else "sender"
+    raw = json.dumps(pair,sort_keys=True,separators=(",",":")).encode()
+    stamp = sha(raw)
+    names = {side:side+"."+stamp[:32]+".edge.invalid" for side in ("sender","receiver")}
+    root = Path("/etc/fugue-gateway")
+    home = root/stamp
+    create = p["action"] == "create-identity"
+    fresh(p)
+    for path in (root,home):
+        trusted(path.parent,True)
+        if create and absent(path):
+            path.mkdir(mode=0o700)
+        require(stat.S_IMODE(trusted(path,True).st_mode)==0o700, "unsafe gateway directory")
+    result = identity_files(home,names[role],role,create)
+    result.update(pair=stamp,role=role,state="identity-ready")
+    if create:
+        return result
+    require(p["local"] == result["local"] and p["projection"]==result.get("projection",p["projection"]),
+            "local gateway predecessor changed")
+    der = base64.b64decode(p["peer"],validate=True)
+    cert = tls("x509","-inform","DER","-outform","PEM",data=der)
+    require(tls("x509","-outform","DER",data=cert)==der and
+            tls("x509","-noout","-ext","subjectAltName",data=cert).splitlines()[-1].strip() ==
+            ("DNS:"+names[other]).encode(), "wrong peer identity")
+    peer = work/"peer.pem"
+    peer.write_bytes(cert)
+    purpose = "sslserver" if role=="sender" else "sslclient"
+    tls("verify","-trusted",str(peer),"-check_ss_sig","-purpose",purpose,str(peer))
+    address = pair["receiver_ip"]
+    if ":" in address:
+        address = "["+address+"]"
+    cfg = dict(role=role, group=pair["group"], node=p["node"], peer=pair[other], peer_san=names[other],
+               route_host=names["receiver"], address=address+":"+str(pair["port"]))
+    fresh(p)
+    publish(home/"ca.pem",cert,0o400)
+    if role == "sender":
+        publish(home/"projection.pub",bytes.fromhex(p["projection"]),0o400)
+    # The complete config is the commit point. It cannot be replaced, even
+    # after an ambiguous response. No process watches or starts from here.
+    publish(home/"gateway.json",json.dumps(cfg,sort_keys=True,separators=(",",":")).encode(),0o400)
+    result.update(state="peer-bound",peer=sha(der),configuration=file_sha(home/"gateway.json"))
+    return result
+
+
+
 def main():
     node, desired, kind, text, signature = sys.argv[1:]
     require(os.geteuid() == 0, "requires root updater")
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         work = Path(tmp)
         p = verify(node, Path(desired), kind, text, signature, work)
+        if kind == "pair-edge-gateway":
+            result = gateway(p,work)
+            result.update(machine=p["machine"],boot=p["boot"],head=p["head"],statement=sha(base64.b64decode(text)))
+            print(json.dumps(result, separators=(",",":")))
+            return
         archive = work/"package.tar.gz"
         download(p, archive)
         state = apply(p, package_input(p, archive))

@@ -18,7 +18,7 @@ import (
 const Task = "reconcile-edge-host"
 const Prepare = "prepare-edge-host"
 
-func IsTask(kind string) bool { return kind == Task || kind == Prepare }
+func IsTask(kind string) bool { return kind == Task || kind == Prepare || kind == Gateway }
 
 const IssuerEnv = "FUGUE_EDGE_HOST_ISSUER_SPKI"
 
@@ -91,6 +91,9 @@ func Validate(kind string, payload map[string]string, updater, machine, node str
 	if err != nil || hex.EncodeToString(sig) != payload["signature"] || !ed25519.Verify(pub, data, sig) {
 		return errors.New("invalid host statement signature")
 	}
+	if kind == Gateway {
+		return validateGateway(data, updater, machine, node, now)
+	}
 	var p Statement
 	if json.Unmarshal(data, &p) != nil {
 		return errors.New("invalid host statement")
@@ -101,7 +104,8 @@ func Validate(kind string, payload map[string]string, updater, machine, node str
 	}
 	switch kind {
 	case Task:
-		if (p.Action != "inspect" && p.Action != "enroll") || p.Predecessor != "absent" || p.Budget != 0 || p.Role != "" {
+		validManager := p.Predecessor == "absent" || (digest.MatchString(p.Predecessor) && p.Predecessor != p.Manager)
+		if (p.Action != "inspect" && p.Action != "enroll") || !validManager || p.Budget != 0 || p.Role != "" {
 			return errors.New("incorrect host enrollment or predecessor")
 		}
 	case Prepare:
@@ -111,13 +115,17 @@ func Validate(kind string, payload map[string]string, updater, machine, node str
 	default:
 		return errors.New("unsupported host task")
 	}
-	if p.Updater != updater || p.Machine != machine || p.Node != node || !id.MatchString(updater) || !id.MatchString(machine) || !id.MatchString(node) || !boot.MatchString(p.Boot) {
-		return errors.New("host command targets another registration")
-	}
 	if !repository.MatchString(p.Repository) || !commit.MatchString(p.Head) || !commit.MatchString(p.Revision) || (p.Arch != "amd64" && p.Arch != "arm64") || !digest.MatchString(p.Archive) || !digest.MatchString(p.Manifest) || !digest.MatchString(p.Manager) {
 		return errors.New("invalid host release source or digests")
 	}
-	if p.Issued < now.Unix()-900 || p.Issued > now.Unix() || p.Expires <= now.Unix() || p.Expires > p.Issued+900 {
+	return validateOwner(p.Updater, p.Machine, p.Node, p.Boot, p.Issued, p.Expires, updater, machine, node, now)
+}
+
+func validateOwner(target, host, name, session string, issued, expires int64, updater, machine, node string, now time.Time) error {
+	if target != updater || host != machine || name != node || !id.MatchString(updater) || !id.MatchString(machine) || !id.MatchString(node) || !boot.MatchString(session) {
+		return errors.New("host command targets another registration")
+	}
+	if issued < now.Unix()-900 || issued > now.Unix() || expires <= now.Unix() || expires > issued+900 {
 		return errors.New("host enrollment expired or outside the signing window")
 	}
 	return nil

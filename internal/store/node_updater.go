@@ -408,7 +408,7 @@ AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND `+acceptsClusterTa
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
-	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host') THEN 1
+	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host','pair-edge-gateway') THEN 1
 	WHEN task_type = 'expand-lvm-localpv' THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
@@ -621,7 +621,8 @@ func nodeUpdaterPrincipal(updater model.NodeUpdater) model.Principal {
 }
 
 func normalizeNodeUpdateTaskType(raw string) string {
-	switch strings.TrimSpace(strings.ToLower(raw)) {
+	taskType := strings.TrimSpace(strings.ToLower(raw))
+	switch taskType {
 	case model.NodeUpdateTaskTypeRefreshJoinConfig:
 		return model.NodeUpdateTaskTypeRefreshJoinConfig
 	case model.NodeUpdateTaskTypeUpgradeK3SAgent:
@@ -668,10 +669,8 @@ func normalizeNodeUpdateTaskType(raw string) string {
 		return model.NodeUpdateTaskTypeReconcileHostZRAM
 	case noderesourcepolicy.TaskType:
 		return noderesourcepolicy.TaskType
-	case hostenrollment.Task:
-		return hostenrollment.Task
-	case hostenrollment.Prepare:
-		return hostenrollment.Prepare
+	case hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway:
+		return taskType
 	case noderesourcepolicy.AgentMemoryTask:
 		return noderesourcepolicy.AgentMemoryTask
 	case model.NodeUpdateTaskTypeReconcileHostJournaldPolicy:
@@ -919,7 +918,7 @@ func duplicatePendingNodeUpdateTaskQuery(ctx context.Context, q sqlQueryer, upda
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway:
 	default:
 		return model.NodeUpdateTask{}, false, nil
 	}

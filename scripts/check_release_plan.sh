@@ -43,11 +43,9 @@ paths = Path(sys.argv[2]).read_text().splitlines()
 print("edge_event=" + edge_event_scope(paths))
 if "deploy/edge-host/package.json" in paths:
     print("host_publication=true")
-enrollment = Path("deploy/environments/production/edge-fleet/enrollment.json")
-if str(enrollment) in paths:
-    import json
-    if json.loads(enrollment.read_text())["action"] != "disabled":
-        print("host_enrollment=true")
+from scripts.edge_host_enrollment import selected
+if selected(paths):
+    print("host_enrollment=true")
 PYTHON
 fi
 cat "$tmp/plan"

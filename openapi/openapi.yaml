@@ -32765,8 +32765,11 @@ components:
         for at most 15 minutes and binds action, machine, node, updater,
         Linux boot, architecture, main revision, source revision, the
         archive and manifest SHA-256 digests and, for enrollment, the
-        manager and its exact predecessor. Inspect does not install.
-        Enroll only stages an authenticated package and manager trust.
+        manager and its exact predecessor. An absent predecessor permits
+        first enrollment only. A SHA-256 predecessor permits replacement
+        of that manager under unchanged machine identity and issuer, before
+        either role is selected or cluster ownership is relinquished.
+        Inspect does not install. Enroll stages only the manager and trust.
         Neither operation changes service ownership or traffic selection.
         prepare-edge-host uses the same signing and targeting rules and
         requires a cluster-mode registered updater. Its statement selects
@@ -32777,6 +32780,20 @@ components:
         per-role account, a disabled unit with its memory ceiling and local
         staging inputs. No restart, implicit role selection, resource
         reservation, billing change or cluster exit is authorized.
+        pair-edge-gateway uses the same admin, caller, boot, signature,
+        and lifetime checks for a registered cluster updater. Its canonical
+        statement (fugue.edge-gateway-command/v1) binds the main revision,
+        node, machine, boot and updater IDs, issue and expiry seconds, and
+        one immutable pairing. Pairing includes a positive generation,
+        group, sender and receiver node IDs, and their individual private
+        addresses and port. create-identity creates only a local private
+        TLS identity and returns its public certificate, plus the public
+        projection key for the receiver. bind-peer additionally requires
+        the local identity digest, the peer certificate (base64 DER), and
+        the receiver projection key (hex Ed25519). It stages authenticated
+        files only. Results contain the statement digest and public facts.
+        No private key, executable input, path, restart, resource change,
+        port assignment or traffic selection is accepted by these actions.
         A host command never authorizes cluster tasks after retirement.
         reconcile-k3s-agent-memory requires platform-admin, a task claimed
         within 15 minutes, and an updater advertising this capability. Supply

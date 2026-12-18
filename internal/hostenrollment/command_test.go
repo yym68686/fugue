@@ -39,6 +39,17 @@ func TestHostRegistrationAndAuthority(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	upgrade := p
+	upgrade.Predecessor = strings.Repeat("c", 64)
+	if err := check(sign(upgrade)); err != nil {
+		t.Fatal(err)
+	}
+	for _, prev := range []string{hash, "", "latest"} {
+		upgrade.Predecessor = prev
+		if check(sign(upgrade)) == nil {
+			t.Fatalf("accepted invalid manager predecessor %q", prev)
+		}
+	}
 	role := p
 	role.Action = "check-role"
 	role.Role = "edge"

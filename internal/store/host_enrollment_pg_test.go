@@ -20,7 +20,7 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `
     INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,machine_id,cluster_node_name,capabilities_json,created_at,updated_at)
-    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host","prepare-edge-host","report-lvm-localpv-inventory"]',now(),now())`)))
+    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host","prepare-edge-host","pair-edge-gateway","report-lvm-localpv-inventory"]',now(),now())`)))
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	testkit.NoErr(t, err)
 	t.Setenv(hostenrollment.IssuerEnv, base64.StdEncoding.EncodeToString(testkit.Must(x509.MarshalPKIXPublicKey(pub))(t)))
@@ -64,4 +64,17 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 		t.Fatal("short-lived role preparation delayed behind ordinary inventory")
 	}
 	testkit.Must(s.ClaimNodeUpdateTask(preparation.ID, "updater-a"))(t)
+	pair := hostenrollment.Pair{Group: "group-a", Generation: 1, Port: 17803, Sender: "node-a", SenderIP: "100.64.5.2", Receiver: "node-b", ReceiverIP: "100.64.5.3"}
+	gateway := hostenrollment.GatewayStatement{Schema: "fugue.edge-gateway-command/v1", Action: "create-identity", Pair: pair, Node: command.Node, Machine: command.Machine, Updater: command.Updater, Head: command.Head, Boot: command.Boot, Issued: now, Expires: now + 900}
+	data = testkit.Must(json.Marshal(gateway))(t)
+	payload = map[string]string{"statement": base64.StdEncoding.EncodeToString(data), "signature": hex.EncodeToString(ed25519.Sign(priv, data))}
+	if _, err := s.CreateNodeUpdateTask(model.Principal{}, command.Updater, "", "", hostenrollment.Gateway, payload); err == nil {
+		t.Fatal("unauthenticated gateway task accepted")
+	}
+	staged := testkit.Must(s.CreateNodeUpdateTask(admin, command.Updater, "", "", hostenrollment.Gateway, payload))(t)
+	listed = testkit.Must(s.ListPendingNodeUpdateTasks(command.Updater, 1))(t)
+	if len(listed) != 1 || listed[0].ID != staged.ID || listed[0].Payload["signature"] != payload["signature"] {
+		t.Fatal("signed gateway operation changed or lost priority")
+	}
+	testkit.Must(s.ClaimNodeUpdateTask(staged.ID, command.Updater))(t)
 }
