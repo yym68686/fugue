@@ -1,7 +1,7 @@
 {
   "schema": "fugue.edge-host-enrollment/v1",
   "action": "inspect",
-  "generation": 7,
+  "generation": 8,
   "machine": "machine_1791687416_50fd3159d028",
   "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
   "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
