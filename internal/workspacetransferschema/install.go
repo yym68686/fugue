@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/schemamigrate/backupacl"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -59,7 +61,7 @@ func Install(ctx context.Context, databaseURL string) error {
 	}
 	var confined bool
 	if err := tx.QueryRowContext(ctx, `
-WITH scope AS (
+WITH `+backupacl.Source+`, scope AS (
     SELECT n.* FROM pg_namespace n WHERE nspname='fugue_workspace_transfer_expiry' AND nspowner=(current_user::regrole)::oid
 ), expected(signature, definer) AS (
     VALUES ('claim_v1(text,timestamptz,uuid,boolean)',false),('list_v1(text,timestamptz,uuid)',true),
@@ -78,7 +80,7 @@ SELECT EXISTS(SELECT FROM scope)
     AND NOT EXISTS (
         SELECT FROM scope n
         CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
-        WHERE acl.grantee<>n.nspowner
+        WHERE `+backupacl.UnexpectedNamespaceGrant+`
         UNION ALL
         SELECT FROM routines r
         CROSS JOIN LATERAL aclexplode(COALESCE(r.proacl,acldefault('f',r.proowner))) acl

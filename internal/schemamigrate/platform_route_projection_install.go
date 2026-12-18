@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+
+	"fugue/internal/schemamigrate/backupacl"
 )
 
 //go:embed platform_route_projection_install.sql
@@ -72,18 +74,18 @@ func MigrateRouteProjectionInstaller(ctx context.Context, databaseURL string) er
 		return errors.New("unexpected route projection installer objects or ownership")
 	}
 	var unexpectedGrant bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+	if err := tx.QueryRowContext(ctx, `WITH `+backupacl.Source+` SELECT EXISTS (
 	    SELECT FROM pg_class c
 	    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) acl
 	    WHERE c.oid='fugue_platform_ownership.route_projection_install_intent'::regclass
-	        AND acl.grantee<>c.relowner
+	        AND `+backupacl.UnexpectedTableGrant+`
 	    UNION ALL
 	    SELECT FROM pg_proc p
 	    CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
 	    WHERE p.oid IN ('fugue_platform_ownership.install_route_projection_v1(bytea,bytea)'::regprocedure,
 	        'fugue_platform_ownership.route_projection_install_source_v1(text,bigint,bigint)'::regprocedure)
 	        AND acl.grantee<>p.proowner
-	        AND (NOT $1 OR acl.grantee=0
+	        AND (NOT $1 OR acl.grantee=0 OR acl.grantee IN (SELECT oid FROM backup_reader)
 	             OR p.oid='fugue_platform_ownership.route_projection_install_source_v1(text,bigint,bigint)'::regprocedure
 	             OR acl.is_grantable)
 	)`, existing).Scan(&unexpectedGrant); err != nil {

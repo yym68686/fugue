@@ -4,6 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+
+	"fugue/internal/schemamigrate/backupacl"
 )
 
 //go:embed workspace_maintenance_queue.sql
@@ -48,7 +50,7 @@ func MigrateWorkspaceMaintenanceQueue(ctx context.Context, databaseURL string) e
 	}
 	var confined bool
 	if err := tx.QueryRowContext(ctx, `
-WITH scope AS (
+WITH `+backupacl.Source+`, scope AS (
     SELECT n.* FROM pg_namespace n WHERE nspname='fugue_workspace_maintenance' AND nspowner=(current_user::regrole)::oid
 ), expected(signature, definer) AS (
     VALUES ('owner_v1()',true),('admitted_v1()',false),('next_transfer_expiry_v1(text)',true),
@@ -67,7 +69,7 @@ SELECT EXISTS(SELECT FROM scope)
     AND NOT EXISTS (
         SELECT FROM scope n
         CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
-        WHERE acl.grantee<>n.nspowner
+        WHERE `+backupacl.UnexpectedNamespaceGrant+`
         UNION ALL
         SELECT FROM routines r
         CROSS JOIN LATERAL aclexplode(COALESCE(r.proacl,acldefault('f',r.proowner))) acl

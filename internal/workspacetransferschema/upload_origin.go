@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"fugue/internal/schemamigrate/backupacl"
 )
 
 func installUploadOrigin(ctx context.Context, tx *sql.Tx) error {
@@ -18,7 +20,7 @@ func installUploadOrigin(ctx context.Context, tx *sql.Tx) error {
 	}
 	var confined bool
 	if err := tx.QueryRowContext(ctx, `
-WITH scope AS (
+WITH `+backupacl.Source+`, scope AS (
     SELECT n.* FROM pg_namespace n WHERE nspname='fugue_workspace_upload_origin' AND nspowner=(current_user::regrole)::oid
 ), expected(signature, definer) AS (
     VALUES ('record_v1(text,timestamptz,jsonb)',false),
@@ -41,15 +43,15 @@ SELECT EXISTS(SELECT FROM scope)
     AND NOT EXISTS (
         SELECT FROM scope n
         CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
-        WHERE acl.grantee<>n.nspowner
+        WHERE `+backupacl.UnexpectedNamespaceGrant+`
         UNION ALL
         SELECT FROM routines r
         CROSS JOIN LATERAL aclexplode(COALESCE(r.proacl,acldefault('f',r.proowner))) acl
         WHERE acl.grantee<>r.proowner
         UNION ALL
-        SELECT FROM relations r
-        CROSS JOIN LATERAL aclexplode(COALESCE(r.relacl,acldefault('r',r.relowner))) acl
-        WHERE r.relkind='r' AND acl.grantee<>r.relowner
+        SELECT FROM relations c
+        CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) acl
+        WHERE c.relkind='r' AND `+backupacl.UnexpectedTableGrant+`
         UNION ALL
         SELECT FROM relations r JOIN pg_attribute a ON a.attrelid=r.oid
         CROSS JOIN LATERAL aclexplode(a.attacl) acl
