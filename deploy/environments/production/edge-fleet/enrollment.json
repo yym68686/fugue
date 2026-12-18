@@ -1,16 +1,14 @@
 {
   "schema": "fugue.edge-host-enrollment/v1",
-  "action": "prepare-role",
-  "generation": 6,
+  "action": "inspect",
+  "generation": 7,
   "machine": "machine_1791687416_50fd3159d028",
   "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
   "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
-  "revision": "4fa280950a11f0186551511140bdcd436e58b94c",
-  "run": 50380612412,
+  "revision": "85b0d48a73617d1c9a2ad7f4180060a185320df7",
+  "run": 50409169489,
   "attempt": 1,
-  "manifest": "153152f5500148543299657b63bfeb1de63c2c184981771eccdee56e9c77699e",
-  "archive": "7c2b5d3fc977fa574bca5d77128381d35c175dd5301ce9c13e748158474850f9",
-  "role": "edge",
-  "budget": 536870912,
+  "manifest": "0f10e65bb887e4a71ef2af8bc5ab4b9ad961f4097e0dc819d0737e3f96739ca4",
+  "archive": "ad9557f86894e14709f44cfff9022f619a8e811c5fbd353956062cee63ebc522",
   "predecessor": "1c40bdd3d7ce7cac43392affef3fe0cf16e4ba8c385297e25d4f0b33339ffec0"
 }

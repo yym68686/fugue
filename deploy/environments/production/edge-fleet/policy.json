@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 14,
+  "generation": 15,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -48,12 +48,17 @@
         "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
       }
     ],
-    "worker": []
+    "worker": [
+      {
+        "revision": "6bba722106efeac996239e9c1dcdad93687b4667",
+        "digest": "sha256:d1c644f70ea7e8d9c662622d3b6e81b470e3f7ea33444a00e9826459c1ed2d2a"
+      }
+    ]
   },
   "target": {
     "repository": "ghcr.io/yym68686/fugue-edge",
-    "revision": "6bba722106efeac996239e9c1dcdad93687b4667",
-    "digest": "sha256:d1c644f70ea7e8d9c662622d3b6e81b470e3f7ea33444a00e9826459c1ed2d2a"
+    "revision": "85b0d48a73617d1c9a2ad7f4180060a185320df7",
+    "digest": "sha256:41326e5f46ebe91c158d614267ff9fde323981db28d0dcb9d8fa26553bb8e556"
   },
   "rollout": {
     "frontDrainSeconds": 600,
@@ -72,6 +77,16 @@
       "proberDeployment": "fugue-release-canary-prober",
       "source": "cee6db83c0ccbc46665593e2db26206e0dd1790b",
       "imageDigest": "sha256:ea86d57046aa12d93feff2e4066284a60f6e7f172d212e0af733968278ef243d"
-    }
+    },
+    "gateways": [
+      {
+        "publicPeer": "154.51.41.196",
+        "node": "vps-591f4447",
+        "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+        "group": "edge-group-country-us",
+        "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
+        "configuration": "3866398f657b273ac83b0bab7babc64a91e1c7271b2c7ffd0d218edb21da8053"
+      }
+    ]
   }
 }
