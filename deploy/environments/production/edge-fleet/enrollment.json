@@ -1,5 +1,13 @@
 {
   "schema": "fugue.edge-host-enrollment/v1",
-  "generation": 1,
-  "action": "disabled"
+  "generation": 2,
+  "action": "inspect",
+  "machine": "machine_1791687416_50fd3159d028",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
+  "run": 50360963383,
+  "attempt": 1,
+  "revision": "8dadfe29553cbefe119409b5d403ca77c14b778e",
+  "manifest": "096fc6989504633803939422a09c6fb2be3d1f1db9cc2fa2859547ab796d3e97",
+  "archive": "84c4ff6710574f01da211b4102ab9c81b1cd3fb20c0ddf1d924253a42bbd74dd"
 }
