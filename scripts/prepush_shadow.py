@@ -345,7 +345,9 @@ def edge_event_scope(paths):
                             "internal/edge/service", "internal/edge/host_", "Dockerfile.edge",
                             "cmd/fugue-edge/", "internal/edgetransfer/", "internal/edgehost/", "cmd/fugue-edge-host/",
                             "internal/dnsserver/", "cmd/fugue-dns/", "internal/controlbootstrap/",
-                            "deploy/edge-host/", "scripts/package_edge_host.sh")) for path in paths):
+                            "deploy/edge-host/", "scripts/package_edge_host.sh",
+                            "scripts/edge_fleet_host.py", "scripts/reconcile_edge_fleet.py",
+                            "internal/edge/dedicated_capacity_test.go")) for path in paths):
         return "shared"
     return ""
 

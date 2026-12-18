@@ -852,7 +852,8 @@ class FleetTransitions(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
               patch.object(loop, "list_items", return_value=[target]),
               patch.object(loop, "inspect", return_value=(row, {"inventory": target})),
-              patch.dict(os.environ, GITHUB_SHA="older"),
+              patch.dict(os.environ, GITHUB_SHA="older", GITHUB_EVENT_NAME="push"),
+              patch.object(loop.hosts, "snapshot") as host_snapshot,
               patch.object(loop, "report") as report, patch.object(release, "command", return_value="newer") as head,
               patch.object(loop, "store") as store, patch.object(loop, "prepare") as prepare,
               patch.object(loop, "emit") as emit):
@@ -863,6 +864,7 @@ class FleetTransitions(unittest.TestCase):
             self.assertEqual((receipt["commit"], receipt["main"], receipt["writes"]), ("older", "newer", 0))
             self.assertEqual(receipt["changedInputs"], ["refs/heads/main"])
             self.assertEqual(list(work.iterdir()), [work / "superseded.json"])
+            host_snapshot.assert_not_called()
             report.assert_not_called()
             store.assert_not_called()
             prepare.assert_not_called()

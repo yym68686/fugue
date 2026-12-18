@@ -606,14 +606,6 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
     ns, work = policy["namespace"], args.work
     inventory = FleetInventory(*services(ns))
     nodes = list_items("nodes", "-l", "fugue.io/role.edge=true")
-    if os.environ.get("GITHUB_EVENT_NAME") == "push" and not previous and not extra:
-        report_nodes = {n["metadata"]["uid"]: n for n in nodes}
-        for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
-            report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
-        host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
-        write(work / "host-inventory.json", host_report)
-        if hosts.reconcile(work, host_report, os.environ.get("FLEET_BASE_SHA", ""), os.environ["GITHUB_SHA"], write):
-            return
     rows, views = {}, {}
     for node in sorted(nodes, key=lambda n: n["metadata"]["name"]):
         key = node_key(node)
@@ -657,6 +649,16 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
         if head != os.environ["GITHUB_SHA"]:
             superseded_plan(work, ["refs/heads/main"], worker_main=head)
             print("A newer main commit superseded the Worker installation before preparation.")
+            return
+    # An obsolete installation must have exactly one zero-write receipt.
+    # Host inventory and dispatch belong to the accepted plan only.
+    if os.environ.get("GITHUB_EVENT_NAME") == "push" and not previous and not extra:
+        report_nodes = {n["metadata"]["uid"]: n for n in nodes}
+        for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
+            report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
+        host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
+        write(work / "host-inventory.json", host_report)
+        if hosts.reconcile(work, host_report, os.environ.get("FLEET_BASE_SHA", ""), os.environ["GITHUB_SHA"], write):
             return
     write(work / "schedule.json", selection)
     report(work, state, "observations")
