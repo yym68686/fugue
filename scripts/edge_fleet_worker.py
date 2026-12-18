@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from scripts import edge_fleet_front as fronts
+from scripts import edge_fleet_gateway as gateway
 from scripts import edge_fleet_release as release
 from scripts import http3_worker_access as access
 from scripts import reconcile_front_probe_transport as transport
@@ -121,7 +122,8 @@ def slot_state(policy, v, *, history):
         version = release_of(pod, "edge", policy)
         info.update(podUID=handoff.obj_uid(pod), version=version, process=handoff.worker_process(pod),
                     compatible=accepts(policy, "worker", version, group=v["group"]) and worker_discovery(
-                        environment(pod, "edge"), v["workload"], v["namespace"]))
+                        environment(pod, "edge"), v["workload"], v["namespace"])
+                    and gateway.matches(gateway.assignment(policy,v), pod["spec"]))
     if not history or info["compatible"]:
         return info
     evidence = head(v, parking.Cluster(v))
@@ -215,7 +217,7 @@ def isolated_health(previous, name):
     return health
 
 
-def render(v, cfg, previous, forward):
+def render(v, cfg, previous, forward, *, receiver=None):
     """Keep the enrolled workload contract and move only slot-owned fields."""
     manifest = copy.deepcopy(forward)
     resources = manifest["items"]
@@ -266,6 +268,7 @@ def render(v, cfg, previous, forward):
                           "FUGUE_EDGE_CADDY_HTTP3_EXTERNAL_INGRESS": "true",
                           "FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT": "443",
                           "FUGUE_EDGE_CADDY_HTTP3_READY_URL": f"http://{v['workload']}-health.{v['namespace']}.svc:7834/readyz"})
+    gateway.configure(pod, receiver)
     targets = copy.deepcopy(previous["artifactTargets"])
     primary = edge["image"]
     for entry in targets:
@@ -312,7 +315,7 @@ def declaration(policy, v, info, tool):
     release.require_upgrade(policy, v["versions"]["worker"])
     prior, forward, record = verified_worker(policy, template, tool)
     cfg = guard_for(policy, v, info, prior, record, tool)
-    workload, health, manifest, targets = render(v, cfg, prior, forward)
+    workload, health, manifest, targets = render(v, cfg, prior, forward, receiver=gateway.assignment(policy,v))
     return release.component_files(policy, v, cfg["next"]["component"], workload, health, manifest, cfg,
                                    None, None, targets=targets)
 

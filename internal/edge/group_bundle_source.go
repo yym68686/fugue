@@ -149,7 +149,14 @@ func validateEdgeControlRouteSourceConfig(cfg configEdgeRouteSource) error {
 	if cfg.url == "" && cfg.tokenFile == "" && cfg.verifierFile == "" {
 		return nil
 	}
-	if cfg.url == "" || cfg.tokenFile == "" || cfg.verifierFile == "" {
+	if cfg.projected {
+		if cfg.tokenFile != "" || cfg.candidateURL != "" || !strings.HasPrefix(cfg.url, "https://") {
+			return errors.New("a paired reader only uses its pinned mutual TLS identity")
+		}
+	} else if cfg.tokenFile == "" {
+		return errors.New("FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE is required for a group reader")
+	}
+	if cfg.url == "" || cfg.verifierFile == "" {
 		return errors.New("FUGUE_EDGE_ROUTE_BUNDLE_URL, FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE, and FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE must be configured together")
 	}
 	parsed, err := url.Parse(cfg.url)
@@ -160,6 +167,9 @@ func validateEdgeControlRouteSourceConfig(cfg configEdgeRouteSource) error {
 		name string
 		path string
 	}{{"FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE", cfg.tokenFile}, {"FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE", cfg.verifierFile}} {
+		if cfg.projected && item.name == "FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE" {
+			continue
+		}
 		if !filepath.IsAbs(item.path) || filepath.Clean(item.path) != item.path {
 			return fmt.Errorf("%s must be an absolute normalized path", item.name)
 		}
@@ -177,6 +187,7 @@ func validateEdgeControlRouteSourceConfig(cfg configEdgeRouteSource) error {
 }
 
 type configEdgeRouteSource struct {
+	projected      bool
 	url            string
 	candidateURL   string
 	tokenFile      string
@@ -238,6 +249,7 @@ func (s *Service) installRouteBundleBootstrap() error {
 
 func (s *Service) edgeRouteSourceConfig() configEdgeRouteSource {
 	return configEdgeRouteSource{
+		projected:      s.gateway != nil && s.gateway.projection != nil,
 		url:            strings.TrimSpace(s.RouteBundleSource.URL),
 		candidateURL:   strings.TrimSpace(s.RouteBundleSource.CandidateURL),
 		tokenFile:      strings.TrimSpace(s.RouteBundleSource.TokenFile),
@@ -516,7 +528,7 @@ func readBoundedPrivateFile(path string, maximum int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	privateMode := info.Mode().Perm() == 0o600
+	privateMode := info.Mode().Perm() == 0o600 || info.Mode().Perm() == 0o400
 	if info.Mode().Perm() == 0o640 {
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Gid) == os.Getegid() {
 			privateMode = true

@@ -114,6 +114,9 @@ func (j Journal) permits(r Release, pub ed25519.PublicKey, machine string) error
 	if err := r.verifyIdentity(pub, machine); err != nil {
 		return err
 	}
+	if r.Withdrawal == "" {
+		return errors.New("staging never authorizes launch")
+	}
 	if j.Before.Machine != machine || j.Before.Role != r.Role || !digestPattern.MatchString(j.Transaction) || r.Engine == "off" {
 		return errors.New("wrong launch journal")
 	}

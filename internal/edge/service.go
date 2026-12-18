@@ -3447,10 +3447,6 @@ func (s *Service) newRoutesRequestWithSelection(ctx context.Context) (*http.Requ
 	}
 	routeSource := selection.config
 	baseURL := routeSource.url
-	token, err := s.routeReaderToken(routeSource.tokenFile)
-	if err != nil {
-		return nil, routeSourceSelection{}, err
-	}
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
 		return nil, routeSourceSelection{}, fmt.Errorf("invalid edge route bundle URL")
@@ -3468,7 +3464,13 @@ func (s *Service) newRoutesRequestWithSelection(ctx context.Context) (*http.Requ
 	if err != nil {
 		return nil, routeSourceSelection{}, fmt.Errorf("build edge routes request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if !routeSource.projected {
+		token, err := s.routeReaderToken(routeSource.tokenFile)
+		if err != nil {
+			return nil, routeSourceSelection{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if etag := s.currentETag(); etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}

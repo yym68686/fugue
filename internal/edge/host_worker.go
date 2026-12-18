@@ -81,7 +81,7 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 			return nil
 		}
 		for _, item := range idx.byHost[strings.ToLower(name)] {
-			if s.routeAllowedForThisEdge(item.route) && !s.routeExcluded(item.route) && s.routeCanIssueTLS(item.route, idx.tlsAllowlist) {
+			if s.hostTLSAllowed(item.route, idx) {
 				return pair
 			}
 		}

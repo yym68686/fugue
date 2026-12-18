@@ -29,6 +29,18 @@ func main() {
 		return
 	}
 	cfg := config.EdgeFromEnv()
+	if len(os.Args) == 5 && os.Args[1] == "check-host" {
+		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		check, err := edge.CheckHost(ctx, cfg, edge.RouteBundleSourceFromEnv(), logger, os.Args[2], os.Args[3], os.Args[4])
+		if err != nil {
+			logger.Fatal(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(check); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 4 && (os.Args[1] == "serve-haproxy" || os.Args[1] == "serve-worker") {
 		if err := edge.RunHost(ctx, cfg, edge.RouteBundleSourceFromEnv(), logger, os.Args[1], os.Args[2], os.Args[3]); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Fatal(err)

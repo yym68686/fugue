@@ -47,7 +47,7 @@ func TestEventHostHandoff(t *testing.T) {
 	const serviceURL = "http://app.ns.svc.cluster.local:8080"
 	const keyID = "bundle-a"
 	const signing = "123456789abcdef0123456789abcdef0"
-	const reader = "reader-0123456789abcdef0123456789abcdef"
+	readerFile, readerKey := writeInventoryProducerKeyringFixture(t, group)
 	const token = "heartbeat-fixture"
 	route := model.EdgeRouteBinding{Hostname: host, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain,
 		TenantID: "tenant", AppID: "app", EdgeGroupID: group, RuntimeEdgeGroupID: group, Status: model.EdgeRouteStatusActive,
@@ -106,7 +106,7 @@ func TestEventHostHandoff(t *testing.T) {
 		}
 	})
 	routes, routeRoot := makeTLS("routes.example.test", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != edgeControlBundlePath || r.Header.Get("Authorization") != "Bearer "+reader || r.URL.Query().Get("edge_id") != node || r.URL.Query().Get("edge_group_id") != group {
+		if r.URL.Path != edgeControlBundlePath || !isProjectedReader(readerKey, node, group, r) || r.URL.Query().Get("edge_id") != node || r.URL.Query().Get("edge_group_id") != group {
 			t.Error("unexpected route source identity")
 			w.WriteHeader(403)
 			return
@@ -135,9 +135,8 @@ func TestEventHostHandoff(t *testing.T) {
 		EdgeReleaseEpoch: strings.Repeat("a", 40), HTTPTimeout: time.Second, CachePath: filepath.Join(root, "routes.json"),
 		SyncInterval: time.Minute, HeartbeatInterval: time.Minute, MaxStale: time.Hour, RequestBodyBufferPath: filepath.Join(root, "uploads")}
 	src := RouteBundleSourceConfig{URL: routes + edgeControlBundlePath, BootstrapIP: "127.0.0.1", BootstrapCAFile: routeRoot,
-		TokenFile: filepath.Join(root, "reader"), VerifierKeyringFile: filepath.Join(root, "verifier")}
+		VerifierKeyringFile: filepath.Join(root, "verifier")}
 	writeEdgeVerifierKeyring(t, src.VerifierKeyringFile, group, keyID, []byte(signing))
-	mustNoErr(t, os.WriteFile(src.TokenFile, []byte(reader), 0600))
 	payload := bytes.Repeat([]byte("x"), 1456108)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originCalls.Add(1)
@@ -162,6 +161,7 @@ func TestEventHostHandoff(t *testing.T) {
 	cli := gatewayConfig{Node: node, Peer: srv.Node, Group: group, Address: gateway, PeerSAN: "receiver.example.test", Role: "sender"}
 	sink := NewService(config.EdgeConfig{EdgeID: srv.Node, EdgeGroupID: group}, log.New(io.Discard, "", 0))
 	sink.RouteBundleSource = src
+	sink.InventoryProducer.IdentityKeyringFile = readerFile
 	sink.recordSyncSuccess(sign(1), "", now, false)
 	sink.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 	tr := newDefaultEdgeProxyTransport().(*http.Transport)
@@ -191,6 +191,16 @@ func TestEventHostHandoff(t *testing.T) {
 	cfg.CaddyHTTPListenAddr = available().String()
 	clearClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	check, err := CheckHost(t.Context(), cfg, src, log.Default(), "serve-worker", root, endpoint.String())
+	if err != nil || check.Active != 1 || check.Hosts != 1 || check.Certificates != 1 || check.ServiceTargets != 1 || check.ControlTargets != 0 {
+		t.Fatalf("cold Service evidence = %+v, err = %v", check, err)
+	}
+	if issued.Load() != 1 || requests.Load() != 1 || originCalls.Load() != 0 || len(heartbeat) != 0 {
+		t.Fatal("cold check dispatched a request, contacted a public listener or reported serving")
+	}
+	if _, err := os.Stat(cfg.CachePath); !os.IsNotExist(err) {
+		t.Fatalf("cold check touched serving state: %v", err)
+	}
 	for i, engine := range []string{"serve-worker", "serve-haproxy", "serve-worker", "serve-haproxy"} {
 		unavailable.Store(i == 2)
 		if i == 3 {
@@ -263,7 +273,7 @@ func TestEventHostHandoff(t *testing.T) {
 		}
 		t.Logf("step=%d engine=%s two uploads finished in %s, drain=%s routeUnavailable=%t", i, engine, elapsed, time.Since(started)-elapsed, unavailable.Load())
 	}
-	if issued.Load() != 1 || requests.Load() != 4 || originCalls.Load() != 8 {
+	if issued.Load() != 2 || requests.Load() != 5 || originCalls.Load() != 8 {
 		t.Fatalf("certificates=%d publications=%d upstreams=%d", issued.Load(), requests.Load(), originCalls.Load())
 	}
 	var cache cacheFile

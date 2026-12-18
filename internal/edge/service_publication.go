@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"fugue/internal/bundleauth"
@@ -37,7 +36,7 @@ func (s *Service) gatewayProjection(root string, c gatewayConfig, id tls.Certifi
 	switch c.Role {
 	case "receiver":
 		leaf, err := x509.ParseCertificate(id.Certificate[0])
-		if err != nil || !relayCertificateName(leaf, c.RouteHost) || s.Config.Draining || s.gateway != nil {
+		if err != nil || !relayCertificateName(leaf, c.RouteHost) || s.Config.Draining || s.gateway != nil || s.InventoryProducer.IdentityKeyringFile == "" {
 			return nil, errors.New("incorrect route receiver certificate or role")
 		}
 		src, err := url.Parse(s.RouteBundleSource.URL)
@@ -100,11 +99,13 @@ func (p *routeProjection) verify(b model.EdgeRouteBundle, recipient string, now 
 	return nil
 }
 
-// Retain the original node-scoped reader credential and exact reader
-// selection. Never reissue the gateway's own cache to another consumer.
+// Only the pinned client certificate selects the reader. The gateway
+// holds the scoped group signing identity. Use the same short-lived reader
+// grant as an enrolled dynamic Worker. Never forward caller credentials or
+// issue a projection from the receiver's own cache.
 func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{"edge_id": {g.peer}, "edge_group_id": {g.service.Config.EdgeGroupID}}
-	if r.Method != http.MethodGet || r.URL.EscapedPath() != edgeControlBundlePath || r.URL.RawQuery != q.Encode() || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || len(r.Header.Values(gatewayProof)) > 0 || len(g.projection.signer) != ed25519.PrivateKeySize {
+	if r.Method != http.MethodGet || r.URL.EscapedPath() != edgeControlBundlePath || r.URL.RawQuery != q.Encode() || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values(gatewayProof)) > 0 || len(g.projection.signer) != ed25519.PrivateKeySize {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -119,7 +120,14 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	req.Header.Set("Authorization", r.Header.Get("Authorization"))
+	reader := s.Config
+	reader.EdgeID = g.peer
+	token, err := issueBoundEdgeComponentIdentity(s.InventoryProducer.IdentityKeyringFile, reader, time.Now().UTC(), "edge-route-reader")
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	// Dispatch uses the exact predecessor ETag to hold a reader during a
 	// rollout. A 304 below never replaces or extends a signed checkpoint.
 	etag := r.Header.Get("If-None-Match")

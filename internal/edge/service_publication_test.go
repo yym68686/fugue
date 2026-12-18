@@ -20,8 +20,17 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
 )
+
+func isProjectedReader(key, node, group string, r *http.Request) bool {
+	authority := platformcontrol.DerivePlatformComponentIdentityKeyring(key, "inventory-platform-current", "", "", nil)
+	claims, err := platformcontrol.ParsePlatformComponentIdentity(authority, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now().UTC())
+	return err == nil && claims.CredentialID == "edge-route-reader" && claims.NodeID == node &&
+		claims.ScopeKey == group && claims.Component == model.PlatformConsumerComponentEdgeWorker &&
+		len(claims.ArtifactKinds) == 1 && claims.ArtifactKinds[0] == model.PlatformArtifactKindEdgeRouteBundle
+}
 
 func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 	const node, group, peer, auth = "reader-a", "group-a", "peer-a", "gateway.example.test:9001"
@@ -34,7 +43,9 @@ func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 		Routes: []model.EdgeRouteBinding{{Hostname: "tenant.example.test", TenantID: "t", AppID: "app-a"}},
 	}
 	signed := bundleauth.SignEdgeRouteBundleWithKeyring(base, bundleauth.NewKeyring(key, "key-a", "", "", nil), time.Minute)
+	readerFile, readerKey := writeInventoryProducerKeyringFixture(t, group)
 	var reads atomic.Int32
+	var response atomic.Value
 	control := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
 		if r.RequestURI != expected || r.Method != "GET" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Cookie") != "" {
@@ -46,17 +57,20 @@ func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 		w.Header().Set(edgeControlRecoveryEpochHeader, "1")
 		w.Header().Set("ETag", strconv.Quote("release"))
 		b := signed
-		switch r.Header.Get("Authorization") {
-		case "Bearer reader":
-		case "Bearer held":
+		if !isProjectedReader(readerKey, node, group, r) {
+			t.Error("wrong scoped route reader credential")
+		}
+		switch response.Load().(string) {
+		case "reader":
+		case "held":
 			if r.Header.Get("If-None-Match") != strconv.Quote("release") {
 				t.Error("lost held reader ETag")
 			}
 			w.WriteHeader(http.StatusNotModified)
 			return
-		case "Bearer changed":
+		case "changed":
 			b.Routes = nil
-		case "Bearer rollback":
+		case "rollback":
 			w.Header().Set(edgeControlPublicationHeader, "1")
 		default:
 			w.WriteHeader(http.StatusUnauthorized)
@@ -70,6 +84,7 @@ func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 	verifier := filepath.Join(t.TempDir(), "group")
 	writeEdgeVerifierKeyring(t, verifier, group, "key-a", []byte(key))
 	svc.RouteBundleSource = RouteBundleSourceConfig{URL: control.URL + edgeControlBundlePath, VerifierKeyringFile: verifier}
+	svc.InventoryProducer.IdentityKeyringFile = readerFile
 	svc.RouteBundleHTTPClient = control.Client()
 	g := &serviceGateway{service: svc, peer: node, projection: &routeProjection{authority: auth, signer: private}}
 	request := func(path, token string, expectedStatus int) *httptest.ResponseRecorder {
@@ -79,7 +94,10 @@ func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 		// The TLS transport independently verifies the client certificate.
 		ca := control.Certificate()
 		req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{ca}}, PeerCertificates: []*x509.Certificate{ca}}
-		req.Header.Set("Authorization", "Bearer "+token)
+		if token == "injected" {
+			req.Header.Set("Authorization", "Bearer injected")
+		}
+		response.Store(token)
 		req.Header.Set("X-Forwarded-For", "192.0.2.1")
 		req.Header.Set("Cookie", "must not reach group control")
 		if token == "held" {
@@ -98,6 +116,10 @@ func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
 	for _, path := range []string{strings.Replace(expected, node, "other", 1), strings.Replace(expected, group, "other", 1), expected + "&edge_id=extra", strings.Replace(expected, "/routes", "/candidate-routes", 1)} {
 		request(path, "reader", 403)
 	}
+	request(expected, "injected", 403)
+	svc.InventoryProducer.IdentityKeyringFile = ""
+	request(expected, "reader", 503)
+	svc.InventoryProducer.IdentityKeyringFile = readerFile
 	if reads.Load() != 0 {
 		t.Fatal("a different target reached the route store")
 	}

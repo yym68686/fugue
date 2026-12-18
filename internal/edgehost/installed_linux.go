@@ -244,7 +244,7 @@ func ExecuteCommand(c Command) (any, error) {
 			return nil, errors.New("role mismatch")
 		}
 		if action == "stage" {
-			if err = r.Verify(key, o.machine, o.boot, time.Now()); err != nil {
+			if err = r.verifyStage(key, o.machine, o.boot, time.Now()); err != nil {
 				return nil, err
 			}
 			if err = o.stage(r); err != nil {

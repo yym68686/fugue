@@ -63,6 +63,19 @@ func TestSignedRoleChangeAndReadBack(t *testing.T) {
 	before := Observation{Machine: "machine", Boot: "boot", Role: "edge", Current: Selection{Generation: 3, Engine: "worker"}, Invocation: "old", Started: 53, Executable: digest([]byte("worker")), Sockets: digest([]byte("listeners"))}
 	r := Release{Schema: ReleaseSchema, Machine: before.Machine, Boot: before.Boot, Role: "edge", Generation: 4, Engine: "haproxy", Revision: strings.Repeat("a", 40), Manifest: digest([]byte("manifest")), Configuration: digest([]byte("configuration")), Predecessor: before.Digest(), Withdrawal: digest([]byte("withdrawn")), Issued: now, Expires: now.Add(5 * time.Minute)}
 	sign := func(v Release) Release { v.Signature = hex.EncodeToString(ed25519.Sign(priv, v.message())); return v }
+	stage := r
+	stage.Withdrawal = ""
+	stage = sign(stage)
+	if err := stage.verifyStage(pub, before.Machine, before.Boot, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareRelease(stage, pub, before, "", now); err == nil {
+		t.Fatal("activated a disk-only staging authorization")
+	}
+	dormant := Journal{Before: before, After: stage.target(), Phase: Committed, Transaction: digest(stage.message())}
+	if err := dormant.permits(stage, pub, before.Machine); err == nil {
+		t.Fatal("restarted a disk-only staging authorization")
+	}
 	r = sign(r)
 	j, err := PrepareRelease(r, pub, before, r.Withdrawal, now)
 	if err != nil {

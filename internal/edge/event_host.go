@@ -99,39 +99,38 @@ func (s *Service) hostPools(root string, now time.Time) (*eventPlane, []byte, er
 	return p, ca, err
 }
 
-func (s *Service) hostCertificates(ctx context.Context, root string, now time.Time) (map[string][]byte, error) {
-	idx := s.currentRouteIndex()
-	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate {
-		return nil, errors.New("expired or unselected host publication")
-	}
-	certs := map[string][]byte{}
-	for host, items := range idx.byHost {
-		for _, item := range items {
-			r := item.route
-			if r.Status != model.EdgeRouteStatusActive || !s.routeAllowedForThisEdge(r) || s.routeExcluded(r) {
-				continue
-			}
-			if len(validation.IsDNS1123Subdomain(host)) != 0 || !s.routeCanIssueTLS(r, idx.tlsAllowlist) {
-				return nil, errors.New("invalid TLS selection")
-			}
-			pem, err := s.authorizedHostPEM(ctx, root, host, now)
-			if err != nil {
-				return nil, fmt.Errorf("obtain authorized certificate for %s: %w", host, err)
-			}
-			certs[host] = pem
-			break
-		}
-	}
-	if len(certs) == 0 {
-		return nil, errors.New("empty TLS selection")
-	}
-	return certs, nil
-}
-
 // RunHost uses the installed identity projection for both listener engines. It cannot take over an
 // existing cluster Worker or update its activation record. A signed source
 // and a finite, shared cgroup are mandatory even on a cold start.
 func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceConfig, logger *log.Logger, engine, root, address string) error {
+	return runHost(ctx, cfg, src, logger, engine, root, address, nil)
+}
+
+// HostCheck reports only public digests and counts. It never publishes a
+// heartbeat, takes a listener, writes the active cache or contacts a tenant.
+type HostCheck struct {
+	Publication    string    `json:"publication"`
+	Expires        time.Time `json:"expires"`
+	Active         int       `json:"active"`
+	Hosts          int       `json:"hosts"`
+	Certificates   int       `json:"certificates"`
+	ServiceTargets int       `json:"service_targets"`
+	ControlTargets int       `json:"control_targets"`
+}
+
+func CheckHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceConfig, logger *log.Logger, engine, root, address string) (HostCheck, error) {
+	var result HostCheck
+	dir, err := os.MkdirTemp("", "edge-check-")
+	if err != nil {
+		return result, err
+	}
+	defer os.RemoveAll(dir)
+	cfg.CachePath = filepath.Join(dir, "current.json")
+	err = runHost(ctx, cfg, src, logger, engine, root, address, &result)
+	return result, err
+}
+
+func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceConfig, logger *log.Logger, engine, root, address string, check *HostCheck) error {
 	listen, err := netip.ParseAddrPort(address)
 	if err != nil || listen.Port() == 0 || listen.Addr().Zone() != "" || listen.Addr().Is4In6() || !filepath.IsAbs(root) || filepath.Clean(root) != root || cfg.EdgeID == "" || cfg.EdgeGroupID == "" || cfg.Draining || cfg.CachePath == "" ||
 		src.CandidateURL != "" || src.ReporterImageRef != nil || src.PrewarmPredecessor != nil || src.VerifierKeyringFile == "" || !strings.HasPrefix(src.URL, "https://") || src.BootstrapIP == "" || src.BootstrapCAFile == "" {
@@ -162,9 +161,6 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if err := s.installRouteBundleBootstrap(); err != nil {
 		return err
 	}
-	if err := s.validateConfig(); err != nil {
-		return err
-	}
 	if gateway := os.Getenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR"); gateway != "" {
 		closeGateway, err := s.startServiceGateway(ctx, gateway)
 		if err != nil {
@@ -175,6 +171,9 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 			return errors.New("standalone Edge needs a sender")
 		}
 	}
+	if err := s.validateConfig(); err != nil {
+		return err
+	}
 	defer s.closeEdgeProxyTransports()
 	if err := s.reserveHostedRoutesOnRestart(); err != nil {
 		return err
@@ -182,8 +181,13 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if err := s.LoadCache(); err != nil {
 		return err
 	}
-	if err := s.SyncOnce(ctx); err != nil && ctx.Err() != nil {
-		return ctx.Err()
+	if err := s.SyncOnce(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if check != nil {
+			return fmt.Errorf("cold publication: %w", err)
+		}
 	}
 	if engine == "serve-haproxy" {
 		s.flows.streamBytes = eventBufferBytes
@@ -203,6 +207,14 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 				return errors.New("standalone Service routes need an authenticated cluster gateway")
 			}
 		}
+	}
+	if check != nil {
+		if engine == "serve-haproxy" {
+			if _, _, err := s.hostPools(root, now); err != nil {
+				return err
+			}
+		}
+		return s.checkHostTargets(check, certs, time.Now())
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -334,6 +346,68 @@ func (p *eventPlane) stageHost(dir string, listener netip.AddrPort, ca []byte, c
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Validate each eligible release against the very same identity and origin
+// rules the sender will enforce on a real request. A valid decision is not
+// proof that an origin has received a request.
+func (s *Service) checkHostTargets(out *HostCheck, certs map[string][]byte, now time.Time) error {
+	idx := s.currentRouteIndex()
+	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate || idx.bundleVersion == "" {
+		return errors.New("no current publication for host check")
+	}
+	out.Publication = eventHash([]byte(idx.bundleVersion))
+	out.Expires = idx.validUntil
+	out.Certificates = len(certs)
+	for host, items := range idx.byHost {
+		active := false
+		for _, item := range items {
+			route := item.route
+			if route.Status != model.EdgeRouteStatusActive || s.routeExcluded(route) {
+				continue
+			}
+			active = true
+			out.Active++
+			if certs[host] == nil {
+				return errors.New("active host lacks a certificate")
+			}
+			if route.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService {
+				return errors.New("no private Service proof for this origin kind")
+			}
+			if s.gateway == nil {
+				return errors.New("missing Service gateway")
+			}
+			var releases []string
+			if len(route.Upstreams) == 0 {
+				releases = []string{""}
+			}
+			for _, up := range route.Upstreams {
+				if up.Weight > 0 && (up.Status == "" || up.Status == model.EdgeRouteStatusActive) {
+					releases = append(releases, up.ReleaseID)
+				}
+			}
+			if len(releases) == 0 {
+				return errors.New("no eligible Service release")
+			}
+			for _, id := range releases {
+				target, err := s.gateway.target(host, item.pathPrefix, id, now)
+				if err != nil || target.route.RouteGeneration != route.RouteGeneration || target.route.AppID != route.AppID || target.route.TenantID != route.TenantID {
+					return errors.New("signed route does not resolve to its own Service")
+				}
+				out.ServiceTargets++
+				if target.route.UpstreamScope == model.EdgeRouteUpstreamScopeCluster {
+					out.ControlTargets++
+				}
+			}
+		}
+		if active {
+			out.Hosts++
+		}
+	}
+	if out.Active == 0 {
+		return errors.New("no active route in cold publication")
 	}
 	return nil
 }

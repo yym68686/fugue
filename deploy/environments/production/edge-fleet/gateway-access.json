@@ -1,0 +1,5 @@
+{
+  "schema": "fugue.edge-gateway-access/v1",
+  "generation": 0,
+  "action": "disabled"
+}

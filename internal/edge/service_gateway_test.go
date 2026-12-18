@@ -3,10 +3,12 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -26,6 +28,21 @@ import (
 	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 )
+
+func TestServiceGatewayPrivatePodListener(t *testing.T) {
+	ep := netip.MustParseAddrPort("100.64.0.13:18499")
+	t.Setenv("FUGUE_EDGE_GATEWAY_POD_IP", "10.17.2.9")
+	got, err := gatewayListen(ep)
+	if err != nil || got.String() != "10.17.2.9:18499" {
+		t.Fatalf("wrong local endpoint %s %v", got, err)
+	}
+	for _, ip := range []string{"", "0.0.0.0", "127.0.0.1", "203.0.113.4", "10.17.2.9:18499", "::ffff:10.17.2.9", "fd00::20"} {
+		t.Setenv("FUGUE_EDGE_GATEWAY_POD_IP", ip)
+		if bound, err := gatewayListen(ep); err == nil {
+			t.Errorf("bound undeclared address %s for %q", bound, ip)
+		}
+	}
+}
 
 func TestServiceGateway(t *testing.T) {
 	const host = "tenant.example.test"
@@ -103,7 +120,15 @@ func TestServiceGateway(t *testing.T) {
 	_ = probe.Close()
 	server := gatewayConfig{Node: "worker-a", Peer: "worker-b", Group: "group-a", Address: endpoint, PeerSAN: "sender.example.test", Role: "receiver"}
 	client := gatewayConfig{Node: "worker-b", Peer: "worker-a", Group: "group-a", Address: endpoint, PeerSAN: "receiver.example.test", Role: "sender"}
-	closeServer := testkit.Must(receiver.startServiceGateway(t.Context(), writeGatewayFixture(t, root, server, cert(client.PeerSAN, 2))))(t)
+	dir := writeGatewayFixture(t, root, server, cert(client.PeerSAN, 2))
+	t.Setenv("FUGUE_EDGE_GATEWAY_SHA256", strings.Repeat("0", 64))
+	if _, err := receiver.startServiceGateway(t.Context(), dir); err == nil {
+		t.Fatal("receiver started with different peer configuration")
+	}
+	raw := testkit.Must(os.ReadFile(filepath.Join(dir, "gateway.json")))(t)
+	t.Setenv("FUGUE_EDGE_GATEWAY_SHA256", fmt.Sprintf("%x", sha256.Sum256(raw)))
+	closeServer := testkit.Must(receiver.startServiceGateway(t.Context(), dir))(t)
+	t.Setenv("FUGUE_EDGE_GATEWAY_SHA256", "")
 	defer closeServer()
 	closeClient := testkit.Must(sender.startServiceGateway(t.Context(), writeGatewayFixture(t, root, client, cert(server.PeerSAN, 3))))(t)
 	defer closeClient()
@@ -153,6 +178,34 @@ func TestServiceGateway(t *testing.T) {
 	if res := call("/empty", nil); res.Code != 403 || calls.Load() != 5 {
 		t.Fatal("receiver ignored edge exclusion")
 	}
+	control := route
+	control.AppID, control.TenantID, control.Upstreams = "", "", nil
+	control.UpstreamScope, control.ServicePort = model.EdgeRouteUpstreamScopeCluster, 0
+	for _, kind := range []string{model.EdgeRouteKindControlPlaneAPI, "control-plane-mesh"} {
+		control.RouteKind = kind
+		publish(receiver, control)
+		publish(sender, control)
+		got, err := sender.gateway.target(host, "/empty", "", now)
+		if err != nil || got.route.ServicePort != 8080 {
+			t.Fatalf("%s must use the explicit signed URL port: %v %d", kind, err, got.route.ServicePort)
+		}
+	}
+	for _, bad := range []struct {
+		scope string
+		port  int
+		url   string
+	}{
+		{model.EdgeRouteUpstreamScopeLocalService, 0, serviceURL},
+		{model.EdgeRouteUpstreamScopeCluster, 8081, serviceURL},
+		{model.EdgeRouteUpstreamScopeCluster, 0, "http://app.ns.svc.cluster.local"},
+		{model.EdgeRouteUpstreamScopeCluster, 0, "http://unbound.example.test:8080"},
+	} {
+		control.UpstreamScope, control.ServicePort, control.UpstreamURL = bad.scope, bad.port, bad.url
+		publish(sender, control)
+		if _, err := sender.gateway.target(host, "/empty", "", now); err == nil {
+			t.Fatalf("accepted inconsistent Service binding %#v", bad)
+		}
+	}
 	publish(receiver, route)
 	publish(sender, route)
 	unauthorized := edge("worker-b")
@@ -171,7 +224,7 @@ func writeGatewayFixture(t *testing.T, root *x509.Certificate, c gatewayConfig, 
 	identity := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
 	identity = append(identity, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})...)
 	for k, v := range map[string][]byte{"gateway.json": testkit.Must(json.Marshal(c))(t), "identity.pem": identity, "ca.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})} {
-		if err := os.WriteFile(filepath.Join(path, k), v, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(path, k), v, 0400); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"fugue/internal/lkgcache"
+	"fugue/internal/model"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Check the actual TCP listener before moving from startup to reporting.
@@ -140,4 +142,75 @@ func (s *Service) fetchHostPair(ctx context.Context, host string, now time.Time,
 		return nil, err
 	}
 	return data, nil
+}
+
+// Platform listeners also serve the local stopped and unavailable pages.
+// TLS permission never grants dispatch. A disabled custom name needs the
+// exact verified owner in the current signed allowlist.
+func (s *Service) hostTLSAllowed(r model.EdgeRouteBinding, idx *edgeRouteIndex) bool {
+	if !s.routeAllowedForThisEdge(r) || s.routeExcluded(r) {
+		return false
+	}
+	if r.TLSPolicy == model.EdgeRouteTLSPolicyPlatform {
+		return r.Status == model.EdgeRouteStatusActive || r.Status == model.EdgeRouteStatusDisabled || r.Status == model.EdgeRouteStatusUnavailable
+	}
+	return s.routeCanIssueTLS(r, idx.tlsAllowlist)
+}
+
+// This is the platform identity already assigned to this machine. Its
+// immutable projection belongs to the signed generation. Read it once,
+// then select it only for authorized names covered by its actual SANs.
+func platformIdentity(root string, now time.Time) (*tls.Certificate, []byte, error) {
+	path := filepath.Join(root, "platform.pem")
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	data, err := readBoundedPrivateFile(path, 1<<20)
+	if err != nil {
+		return nil, nil, err
+	}
+	pair, err := tls.X509KeyPair(data, data)
+	if err != nil || pair.Leaf == nil || now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return nil, nil, errors.New("invalid platform identity or lifetime")
+	}
+	return &pair, data, nil
+}
+
+func (s *Service) hostCertificates(ctx context.Context, root string, now time.Time) (map[string][]byte, error) {
+	idx := s.currentRouteIndex()
+	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate {
+		return nil, errors.New("expired or unselected host publication")
+	}
+	platform, shared, err := platformIdentity(root, now)
+	if err != nil {
+		return nil, err
+	}
+	certs := make(map[string][]byte, len(idx.byHost))
+	for host, items := range idx.byHost {
+		for _, item := range items {
+			r := item.route
+			if !s.hostTLSAllowed(r, idx) {
+				continue
+			}
+			if len(validation.IsDNS1123Subdomain(host)) != 0 {
+				return nil, errors.New("invalid TLS selection")
+			}
+			if r.TLSPolicy == model.EdgeRouteTLSPolicyPlatform && platform != nil && platform.Leaf.VerifyHostname(host) == nil {
+				certs[host] = shared
+				break
+			}
+			// Some platform routes point to an individually verified
+			// hostname outside the shared SANs. They need their own leaf.
+			data, err := s.authorizedHostPEM(ctx, root, host, now)
+			if err != nil {
+				return nil, fmt.Errorf("obtain authorized certificate for %s: %w", host, err)
+			}
+			certs[host] = data
+			break
+		}
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("empty TLS selection")
+	}
+	return certs, nil
 }

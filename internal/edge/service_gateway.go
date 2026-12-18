@@ -15,8 +15,10 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +63,11 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 	raw, err := readBoundedPrivateFile(filepath.Join(root, "gateway.json"), 4096)
 	if err != nil {
 		return nil, nil, err
+	}
+	pin := os.Getenv("FUGUE_EDGE_GATEWAY_SHA256")
+	_, inPod := os.LookupEnv("FUGUE_EDGE_GATEWAY_POD_IP")
+	if (inPod || pin != "") && pin != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+		return nil, nil, errors.New("gateway configuration differs from assigned digest")
 	}
 	var c gatewayConfig
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -116,7 +123,11 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 		return nil, nil, nil
 	case "receiver":
 		cfg.ClientCAs, cfg.ClientAuth = roots, tls.RequireAndVerifyClientCert
-		listener, err := net.Listen("tcp", g.address)
+		bind, err := gatewayListen(c.Address)
+		if err != nil {
+			return nil, nil, err
+		}
+		listener, err := net.Listen("tcp", bind.String())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -125,6 +136,21 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 	default:
 		return nil, nil, errors.New("invalid service gateway role")
 	}
+}
+
+// A Kubernetes external IP belongs to the node. The selected Worker
+// listens on the downward-API Pod address behind a Local Service. Never
+// substitute a wildcard, public interface or a port selected by an HTTP peer.
+func gatewayListen(endpoint netip.AddrPort) (netip.AddrPort, error) {
+	raw, set := os.LookupEnv("FUGUE_EDGE_GATEWAY_POD_IP")
+	if !set {
+		return endpoint, nil
+	}
+	ip, err := netip.ParseAddr(raw)
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsPrivate() || ip.BitLen() != endpoint.Addr().BitLen() {
+		return netip.AddrPort{}, errors.New("private Pod identity required for gateway receiver")
+	}
+	return netip.AddrPortFrom(ip, endpoint.Port()), nil
 }
 
 type gatewayTarget struct {
@@ -184,6 +210,19 @@ func (g *serviceGateway) target(host, path, release string, now time.Time) (gate
 	case model.EdgeRouteUpstreamScopeCluster:
 		if route.RouteKind != model.EdgeRouteKindControlPlaneAPI && route.RouteKind != "control-plane-mesh" {
 			return gatewayTarget{}, originbinding.ErrInvalid
+		}
+		// Control publications name the Service and port in the signed
+		// URL. They do not necessarily duplicate the port in ServicePort.
+		// An explicit, conflicting port still fails the common validation.
+		if route.ServicePort == 0 {
+			u, err := url.Parse(route.UpstreamURL)
+			if err != nil {
+				return gatewayTarget{}, originbinding.ErrInvalid
+			}
+			route.ServicePort, err = strconv.Atoi(u.Port())
+			if err != nil {
+				return gatewayTarget{}, originbinding.ErrInvalid
+			}
 		}
 	default:
 		return gatewayTarget{}, originbinding.ErrInvalid

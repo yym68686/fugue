@@ -217,9 +217,11 @@ the same private, mutually authenticated gateway. Configure `route_host`
 as a reserved DNS identity on both peers. The listener requires a separate
 `route-signing.seed`. Only its Ed25519 public key belongs on the host.
 Pin the gateway IP, CA and server name in the route source. The sender
-supplies only its own scoped reader credential. Only the configured
-reader and group can fetch committed publications on the private name.
-No control credentials reach an application. The receiver verifies the
+authenticates with its paired leaf alone. Do not install a cluster token
+on the host. The receiver rejects incoming bearer tokens and derives the
+exact managed reader for that peer from its local inventory authority.
+Only the configured reader and group can fetch committed publications on
+the private name. No control credentials reach an application. The receiver verifies the
 original group signature, scope, generation and validity before signing
 a projection for the exact recipient. It preserves the reader's ETag for
 held rollouts. No response can extend the original lease. Network or
@@ -256,3 +258,29 @@ planned port, restart a Worker, detach K3s or change traffic selection.
 Those changes require their own release and live checks. Rotate before
 expiry using a fresh pair, preserving the previous authorized generations
 for the full rollback window.
+
+## Using a paired Service receiver
+
+The two peers retain distinct signing identities. Only the receiver needs
+an existing cluster reader. The sender presents the exact client leaf and
+needs no copy of its peer's bearer credential. A receiver mount exposes
+only that pair's directory to the Edge process. A changed gateway digest,
+a non-private Pod address or a different node fails admission.
+
+1. Check the current group, node UID, address, pair digest and configuration
+   against both completed binding receipts. Include the receiver in
+   `rollout.gateways` in the next Fleet policy and select the verified
+   image. Keep serving versions compatible on all other nodes. Fleet prepares
+   the idle slot and uses the normal Guardian handoff. Verify the active
+   Worker, its binary, process, boot, activation, proof of service and drain.
+2. Advance `gateway-access.json` alone on main. Pin the observed Worker
+   and the bound pair. Fleet dry-runs an ingress grant limited to the
+   sender and a Local TCP Service limited to the private receiver address.
+   It archives the plan and checks the live release again before creating
+   anything. The grant and Service belong to that exact controller.
+3. Compare the created UIDs and selected EndpointSlice with the observation.
+   If delivery is interrupted, read back both resources and their owners.
+   A private Service is insufficient to authorize a cluster exit. Check
+   independent TLS, signed publication, route parity, actual dispatch and
+   metering from the paired sender before withdrawing traffic. Preserve the
+   current receiver while any sender depends on it.

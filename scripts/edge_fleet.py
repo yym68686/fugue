@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from scripts import edge_node_participation as participation
+from scripts import edge_fleet_gateway as gateway
 from scripts import observe_front_candidate as front
 from scripts import run_node_worker_handoff as handoff
 from scripts.check_http3_ingress import one, require, service_endpoint
@@ -34,7 +35,8 @@ def validate(policy):
             and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
     if "rollout" in policy:
         rollout = policy["rollout"]
-        optional = ("frontDrainSeconds", "resumeExpired", "resumeUnsubmitted")
+        optional = ("frontDrainSeconds", "resumeExpired", "resumeUnsubmitted", "gateways")
+        gateway.validate(rollout.get("gateways", []))
         handoff.fields(rollout, "routes guardian" + "".join(" " + k for k in optional if k in rollout))
         if "resumeUnsubmitted" in rollout:
             ref = rollout["resumeUnsubmitted"]
@@ -286,6 +288,7 @@ def capabilities(policy, view, services, endpoints):
     worker_env = environment(view["worker"], "edge")
     worker_ok = accepts(policy, "worker", versions["worker"], group=view["group"]) and worker_discovery(
         worker_env, view["workload"], policy["namespace"])
+    worker_ok = worker_ok and gateway.matches(gateway.assignment(policy,view), view["worker"]["spec"])
     listener = view["listener"]
     http3_ok = follows = False
     if listener:

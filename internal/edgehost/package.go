@@ -134,6 +134,16 @@ func (r Release) equal(other Release) bool {
 }
 
 func (r Release) Verify(pub ed25519.PublicKey, machine, boot string, now time.Time) error {
+	if r.Withdrawal == "" {
+		return errors.New("activation requires withdrawal evidence")
+	}
+	return r.verifyStage(pub, machine, boot, now)
+}
+
+// A release can be prepositioned while the old runtime is still serving.
+// No withdrawal exists yet. Activation and relaunch require a new signature
+// over the actual report, even when the package and target are unchanged.
+func (r Release) verifyStage(pub ed25519.PublicKey, machine, boot string, now time.Time) error {
 	if err := r.verifyIdentity(pub, machine); err != nil {
 		return err
 	}
@@ -150,7 +160,7 @@ func (r Release) verifyIdentity(pub ed25519.PublicKey, machine string) error {
 	}
 	if r.Schema != ReleaseSchema || r.Machine != machine || r.Boot == "" || machine == "" || r.Generation == 0 ||
 		!revisionPattern.MatchString(r.Revision) || !digestPattern.MatchString(r.Manifest) || !digestPattern.MatchString(r.Configuration) ||
-		!digestPattern.MatchString(r.Predecessor) || !digestPattern.MatchString(r.Withdrawal) {
+		!digestPattern.MatchString(r.Predecessor) || (r.Withdrawal != "" && !digestPattern.MatchString(r.Withdrawal)) {
 		return errors.New("incomplete or mismatched host identity or release evidence")
 	}
 	if r.Issued.IsZero() || !r.Expires.After(r.Issued) || r.Expires.Sub(r.Issued) > 30*time.Minute {

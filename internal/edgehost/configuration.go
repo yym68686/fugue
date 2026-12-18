@@ -123,9 +123,24 @@ func checkEnvironment(dir, role, engine string) error {
 	if engine != "worker" && engine != "haproxy" || env["FUGUE_HOST_ENGINE"] != "serve-"+engine {
 		return errors.New("unexpected Edge engine")
 	}
-	for _, name := range []string{"CORE_BOOTSTRAP_IP", "CORE_BOOTSTRAP_CA_FILE", "ROUTE_BUNDLE_URL", "ROUTE_BUNDLE_BOOTSTRAP_IP", "ROUTE_BUNDLE_BOOTSTRAP_CA_FILE", "ROUTE_BUNDLE_TOKEN_FILE", "ROUTE_BUNDLE_VERIFIER_KEYRING_FILE"} {
+	for _, name := range []string{"CORE_BOOTSTRAP_IP", "CORE_BOOTSTRAP_CA_FILE", "ROUTE_BUNDLE_URL", "ROUTE_BUNDLE_BOOTSTRAP_IP", "ROUTE_BUNDLE_BOOTSTRAP_CA_FILE", "ROUTE_BUNDLE_VERIFIER_KEYRING_FILE"} {
 		if env["FUGUE_EDGE_"+name] == "" {
 			return errors.New("missing Edge control bootstrap")
+		}
+	}
+	gateway := env["FUGUE_EDGE_SERVICE_GATEWAY_DIR"]
+	if gateway == "" {
+		if env["FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE"] == "" {
+			return errors.New("missing Edge route reader")
+		}
+	} else {
+		if gateway != "/var/lib/fugue-host/edge/selected/authority/gateway" || env["FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE"] != "" {
+			return errors.New("gateway reader needs only the selected mutual TLS identity")
+		}
+		for _, file := range []string{"identity.pem", "ca.pem", "gateway.json"} {
+			if _, err := fileHash(filepath.Join(dir, "authority", "gateway", file), 1<<20); err != nil {
+				return errors.New("missing paired gateway inputs")
+			}
 		}
 	}
 	for _, name := range []string{"edge_id", "edge_group_id", "slot", "instance_uid", "release_epoch"} {
