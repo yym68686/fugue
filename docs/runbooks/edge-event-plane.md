@@ -166,11 +166,15 @@ replace a manager or change a machine identity.
 1. Publish the API and verify its installer advertises the expected SPKI.
    Raise the selected node's updater floor (v59 or later). Check the
    actual registration, boot and heartbeat. Enrollment is off by default.
+   Advance `deploy/edge-host/package.json` one generation on the source
+   push to publish its isolated Linux build. Only this job can create a
+   non-latest prerelease at current main. It cannot access the production
+   signing key. Wait for the whole source run to succeed.
 2. Advance `deploy/environments/production/edge-fleet/enrollment.json` one
    generation to `inspect` with the machine ID, Node UID, SHA-256 of the
    boot ID, successful main run and attempt, source revision and the two
-   SHA-256 digests of its manifest and Linux archive. CI publishes a
-   non-latest prerelease under that revision and verifies the asset.
+   SHA-256 digests of its manifest and Linux archive. The signer has
+   read-only repository access and verifies both public assets.
    The registered updater verifies the signed, expiring command and the
    archive and checks local ownership. It makes no persistent changes.
 3. Check the successful run and the matching updater result. Advance one
@@ -198,3 +202,20 @@ isolated system user. It does not grant cluster exit. Read back the exact
 unit, service identity, memory ceiling, port owners and unchanged K3s
 invocation. A mismatched existing unit or credential requires recovery
 before proceeding.
+
+## Private Service route publication
+
+An existing cluster Worker may project its signed group reader over
+the same private, mutually authenticated gateway. Configure `route_host`
+as a reserved DNS identity on both peers. The listener requires a separate
+`route-signing.seed`. Only its Ed25519 public key belongs on the host.
+Pin the gateway IP, CA and server name in the route source. The sender
+supplies only its own scoped reader credential. Only the configured
+reader and group can fetch committed publications on the private name.
+No control credentials reach an application. The receiver verifies the
+original group signature, scope, generation and validity before signing
+a projection for the exact recipient. It preserves the reader's ETag for
+held rollouts. No response can extend the original lease. Network or
+authorization failures never cause a fallback to a different reader.
+This path does not select a Worker, publish a network Service or grant
+a direct endpoint lease.

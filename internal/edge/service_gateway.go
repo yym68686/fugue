@@ -31,19 +31,21 @@ import (
 const gatewayProof = "X-Fugue-Service-Proof"
 
 type serviceGateway struct {
-	service   *Service
-	peer      string
-	address   string
-	transport *http.Transport
+	service    *Service
+	peer       string
+	address    string
+	transport  *http.Transport
+	projection *routeProjection
 }
 
 type gatewayConfig struct {
-	Role    string         `json:"role"`
-	Address netip.AddrPort `json:"address"`
-	Peer    string         `json:"peer"`
-	PeerSAN string         `json:"peer_san"`
-	Node    string         `json:"node"`
-	Group   string         `json:"group"`
+	Role      string         `json:"role"`
+	RouteHost string         `json:"route_host,omitempty"`
+	Address   netip.AddrPort `json:"address"`
+	Peer      string         `json:"peer"`
+	PeerSAN   string         `json:"peer_san"`
+	Node      string         `json:"node"`
+	Group     string         `json:"group"`
 }
 
 // A pinned overlay peer may use shared address space (RFC 6598).
@@ -91,6 +93,13 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 			return nil
 		}}
 	g := &serviceGateway{service: s, peer: c.Peer, address: c.Address.String()}
+	if c.RouteHost != "" {
+		projection, err := s.gatewayProjection(root, c, identity)
+		if err != nil {
+			return nil, nil, err
+		}
+		g.projection = projection
+	}
 	switch c.Role {
 	case "sender":
 		cfg.RootCAs, cfg.ServerName = roots, c.PeerSAN
@@ -215,9 +224,16 @@ func (g *serviceGateway) RoundTrip(req *http.Request) (*http.Response, error) {
 func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 ||
-		!now.Before(r.TLS.PeerCertificates[0].NotAfter) || r.Method == http.MethodConnect ||
-		r.URL.IsAbs() || r.URL.Host != "" || !strings.HasPrefix(r.URL.Path, "/") ||
-		len(r.Header.Values(gatewayProof)) != 1 || len(r.Header.Values("X-Fugue-Release-Id")) > 1 {
+		!now.Before(r.TLS.PeerCertificates[0].NotAfter) || now.Before(r.TLS.PeerCertificates[0].NotBefore) || r.Method == http.MethodConnect ||
+		r.URL.IsAbs() || r.URL.Host != "" || !strings.HasPrefix(r.URL.Path, "/") {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if g.projection != nil && r.Host == g.projection.authority {
+		g.serveGroupPublication(w, r)
+		return
+	}
+	if len(r.Header.Values(gatewayProof)) != 1 || len(r.Header.Values("X-Fugue-Release-Id")) > 1 {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

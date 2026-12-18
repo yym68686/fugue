@@ -267,11 +267,19 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 			Permissions map[string]string `yaml:"permissions"`
 			If          string            `yaml:"if"`
 		}
+		publication := yamlMappingValue(t, jobs, "edge_host_publication")
+		mustNoErr(t, publication.Decode(&job))
+		testkit.Require(t, reflect.DeepEqual(job.Needs, []string{"release_plan", "repository_checks", "prepush"}), "publication needs qualified binaries")
+		testkit.Require(t, reflect.DeepEqual(job.Permissions, map[string]string{"contents": "write", "actions": "read"}) && job.Environment == "", "unexpected publisher permissions")
+		testkit.ContainsAll(t, job.If, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.host_publication == 'true'", "needs.release_plan.outputs.edge_event == 'shared'")
+		publish := string(testkit.Must(yaml.Marshal(publication))(t))
+		testkit.ContainsAll(t, publish, "edge-event-qualification-", "scripts.edge_host_enrollment publish", "persist-credentials: false")
+		testkit.Require(t, !strings.Contains(publish, "secrets."), "package publication must have no production signing authority")
 		enrollment := yamlMappingValue(t, jobs, "edge_host_enrollment")
 		mustNoErr(t, enrollment.Decode(&job))
 		testkit.Require(t, job.Environment == "production", "enrollment must use the production signing authority")
 		testkit.Require(t, reflect.DeepEqual(job.Needs, []string{"release_plan", "prepush", "edge_fleet", "deploy_api", "node_resource_policy_tasks"}), "enrollment lost a prerequisite")
-		testkit.Require(t, reflect.DeepEqual(job.Permissions, map[string]string{"contents": "write", "actions": "read"}), "unexpected host publication rights")
+		testkit.Require(t, reflect.DeepEqual(job.Permissions, map[string]string{"contents": "read", "actions": "read"}), "signing must not grant repository writes")
 		testkit.ContainsAll(t, job.If, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.host_enrollment == 'true'", "needs.prepush.result == 'success'", "needs.edge_fleet.result == 'success'", "needs.node_resource_policy_tasks.result == 'success'", "needs.deploy_api.result != 'failure'")
 		steps := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, enrollment, "steps")))(t))
 		testkit.ContainsAll(t, steps, "edge-fleet-result-", "FUGUE_EDGE_HOST_SIGNING_KEY_V1", "scripts.edge_host_enrollment", "host-inventory.json", "registration.json", "persist-credentials: false")
@@ -407,7 +415,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"dns_authority_stage_plan", "dns_configuration_plan", "dns_observation_policy", "dns_port_retirement",
 		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
 		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
-		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_extra", "edge_fleet_finish", "edge_host_enrollment", "edge_member_recovery",
+		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_extra", "edge_fleet_finish", "edge_host_enrollment", "edge_host_publication", "edge_member_recovery",
 		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust", "edge_placement",
 		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
 		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",

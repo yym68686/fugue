@@ -123,6 +123,15 @@ func VerifyEdgeRouteBundle(bundle model.EdgeRouteBundle, key, keyID string, now 
 }
 
 func VerifyEdgeRouteBundleWithKeyring(bundle model.EdgeRouteBundle, keyring Keyring, now time.Time) error {
+	if err := ValidateRouteEvidence(bundle, now); err != nil {
+		return err
+	}
+	return verifyBundleSignature(bundle, keyring, now, bundle.ValidUntil, bundle.KeyID, bundle.Signature, bundle.Signatures)
+}
+
+// ValidateRouteEvidence is shared by the cluster MAC and host public-key
+// verifiers. Callers must additionally authenticate the complete publication.
+func ValidateRouteEvidence(bundle model.EdgeRouteBundle, now time.Time) error {
 	if err := trafficbinding.ValidateGroup(bundle.TrafficRelease, bundle.EdgeGroupID, true); err != nil {
 		return err
 	}
@@ -133,7 +142,7 @@ func VerifyEdgeRouteBundleWithKeyring(bundle model.EdgeRouteBundle, keyring Keyr
 		(!now.IsZero() && trafficbinding.EvidenceExpired(bundle.TrafficRelease, now)) {
 		return ErrExpiredBundle
 	}
-	return verifyBundleSignature(bundle, keyring, now, bundle.ValidUntil, bundle.KeyID, bundle.Signature, bundle.Signatures)
+	return nil
 }
 
 func VerifyEdgeSSHRouteBundleWithKeyring(bundle model.EdgeSSHRouteBundle, keyring Keyring, now time.Time) error {

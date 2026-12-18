@@ -91,24 +91,47 @@ def qualified(d, work, repo):
     invoke("git", "merge-base", "--is-ancestor", d["revision"], "HEAD")
     invoke("gh", "run", "download", str(d["run"]), "-n", f"edge-event-qualification-{d['run']}-{d['attempt']}",
            "-D", str(work))
-    m = read(work/"manifest.json")
-    require(digest((work/"manifest.json").read_bytes()) == d["manifest"] and m["revision"] == d["revision"]
-            and m["schema"] == "fugue.edge-host-package/v1" and m["arch"] in ("amd64", "arm64") and
-            (work/"verified-manifest.sha256").read_text().strip() == d["manifest"], "manifest mismatch")
-    archive = work/("edge-host-linux-" + m["arch"] + ".tar.gz")
-    require(archive.stat().st_size <= 256 << 20 and digest(archive.read_bytes()) == d["archive"], "package mismatch")
+    m, archive, hashes = package(work, d["revision"])
+    require(all(d[k] == value for k, value in hashes.items()), "package differs from declared digests")
     return m, archive
 
 
-def distribute(d, archive, repo):
+def package(work, head):
+    m = read(work/"manifest.json")
+    signed = digest((work/"manifest.json").read_bytes())
+    require(m["revision"] == head and m["schema"] == "fugue.edge-host-package/v1"
+            and m["arch"] in ("amd64", "arm64") and (work/"revision").read_text().strip() == head
+            and (work/"verified-manifest.sha256").read_text().strip() == signed, "manifest mismatch")
+    archive = work/("edge-host-linux-" + m["arch"] + ".tar.gz")
+    require(0 < archive.stat().st_size <= 256 << 20, "invalid package length")
+    sha = digest(archive.read_bytes())
+    require((work/"package.sha256").read_text().splitlines() ==
+            [signed + "  manifest.json", sha + "  " + archive.name], "package checksum mismatch")
+    return m, archive, dict(manifest=signed, archive=sha)
+
+
+def publish(work):
+    repo, head, base = (os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_SHA","FLEET_BASE_SHA"))
+    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
+            re.fullmatch("[0-9a-f]{40}", base) and invoke("git","rev-parse","HEAD").decode().strip() == head,
+            "publication requires the exact main push")
+    path = Path("deploy/edge-host/package.json")
+    prior = 0
+    if invoke("git","ls-tree",base,"--",str(path)):
+        prior = json.loads(invoke("git","show",base+":"+str(path)))["generation"]
+    m, archive, hashes = package(work, head)
+    spec = read(path)
+    require(type(spec["generation"]) is int and spec == dict(schema="fugue.edge-host-publication/v1",
+            generation=prior+1, arch=m["arch"]), "publication must advance one generation for the qualified architecture")
+    distribute(dict(revision=head, **hashes), archive, repo, publish=True)
+
+
+def distribute(d, archive, repo, *, publish=False):
     tag = "edge-host-" + d["revision"]
     # Never overwrite an asset or change the default release for CLI users.
-    refs = gh(f"repos/{repo}/git/matching-refs/tags/{tag}")
-    if not refs:
-        # An Actions token cannot tag historical workflow changes. The
-        # artifact must be rebuilt with this workflow, not retagged at HEAD.
-        require(not invoke("git", "diff", "--name-only", d["revision"], "HEAD", "--", ".github/workflows/"),
-                "qualify this package with the current main workflow before creating the tag")
+    if publish and not gh(f"repos/{repo}/git/matching-refs/tags/{tag}"):
+        require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == d["revision"],
+                "superseded before package publication")
         folder = archive.parent
         source = invoke("git", "show", d["revision"]+":tests/edge-event/qualify.sh").decode()
         url = re.search(r"https://www\.haproxy\.org/download/[0-9.]+/src/haproxy-[0-9.]+\.tar\.gz", source)
@@ -125,9 +148,10 @@ def distribute(d, archive, repo):
     ref = gh(f"repos/{repo}/git/ref/tags/{tag}")
     require(ref["object"]["type"] == "commit" and ref["object"]["sha"] == d["revision"] and
             not release["draft"] and release["prerelease"], "wrong release tag")
-    assets = [a for a in release["assets"] if a["name"] == archive.name]
-    require(len(assets) == 1 and assets[0]["digest"] == "sha256:"+d["archive"] and
-            assets[0]["size"] == archive.stat().st_size, "unexpected published package")
+    for name, sha in ((archive.name, d["archive"]), ("manifest.json", d["manifest"])):
+        assets = [a for a in release["assets"] if a["name"] == name]
+        require(len(assets) == 1 and assets[0]["digest"] == "sha256:"+sha and
+                assets[0]["size"] == (archive.parent/name).stat().st_size, "unexpected published package")
 
 
 def command(d, row, m, updater, head, repo):
@@ -246,4 +270,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1] == "publish":
+        publish(Path(sys.argv[2]))
+    else:
+        main()

@@ -78,11 +78,31 @@ class HostEnrollment(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 enrollment.target({**d,**changes},self.snapshot,self.head)
 
-    def test_different_workflow_requires_a_fresh_build_before_publication(self):
-        with mock.patch.object(enrollment,"gh",return_value=[]), mock.patch.object(enrollment,"invoke",return_value=b".github/workflows/ci.yml") as invoke:
-            with self.assertRaisesRegex(ValueError,"current main workflow"):
-                enrollment.distribute(self.policy,Path("unused"),"example/platform")
-            invoke.assert_called_once_with("git","diff","--name-only",self.policy["revision"],"HEAD","--",".github/workflows/")
+    def test_only_the_current_push_can_publish(self):
+        with mock.patch.object(enrollment,"gh") as gh, mock.patch.object(enrollment,"invoke") as invoke:
+            gh.side_effect = [[], {"object":{"sha":self.head}}]
+            with self.assertRaisesRegex(ValueError,"superseded"):
+                enrollment.distribute(self.policy, Path("unused"), "example/platform", publish=True)
+            invoke.assert_not_called()
+
+    def test_offline_qualification_cross_checks_both_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            data = {"revision":self.head,"arch":"amd64","schema":"fugue.edge-host-package/v1"}
+            archive = work/"edge-host-linux-amd64.tar.gz"
+            archive.write_bytes(b"qualified")
+            (work/"manifest.json").write_text(json.dumps(data))
+            (work/"revision").write_text(self.head)
+            m = enrollment.digest((work/"manifest.json").read_bytes())
+            sha = enrollment.digest(archive.read_bytes())
+            (work/"verified-manifest.sha256").write_text(m)
+            (work/"package.sha256").write_text(f"{m}  manifest.json\n{sha}  {archive.name}\n")
+            self.assertEqual(enrollment.package(work,self.head),(data,archive,{"manifest":m,"archive":sha}))
+            with self.assertRaisesRegex(ValueError,"manifest mismatch"):
+                enrollment.package(work,"e"*40)
+            archive.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError,"checksum"):
+                enrollment.package(work,self.head)
 
     def test_publication_never_overwrites_a_tag_or_changes_cli_latest(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(enrollment,"gh") as gh, \
@@ -91,10 +111,13 @@ class HostEnrollment(unittest.TestCase):
             archive.write_bytes(b"build")
             release = {"draft":False, "prerelease":True, "assets":[{"name":archive.name, "size":5,
                        "digest":"sha256:"+self.policy["archive"]}]}
-            gh.side_effect = [[{}],release,{"object":{"type":"commit","sha":self.policy["revision"]}}]
+            (archive.parent/"manifest.json").write_bytes(b"version")
+            release["assets"].append(dict(name="manifest.json", size=7, digest="sha256:"+self.policy["manifest"]))
+            gh.side_effect = [release,{"object":{"type":"commit","sha":self.policy["revision"]}}]
             enrollment.distribute(self.policy,archive,"example/platform")
             invoke.assert_not_called()
-            gh.side_effect = [[{}],release,{"object":{"type":"commit","sha":"d"*40}}]
+            self.assertEqual(len(gh.call_args_list),2)
+            gh.side_effect = [release,{"object":{"type":"commit","sha":"d"*40}}]
             with self.assertRaises(ValueError):
                 enrollment.distribute(self.policy,archive,"example/platform")
             invoke.assert_not_called()

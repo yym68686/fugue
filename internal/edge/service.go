@@ -4440,6 +4440,12 @@ func (s *Service) verifyBundle(bundle model.EdgeRouteBundle, now time.Time) erro
 		s.Config.BundleRevokedKeyIDs,
 	)
 	if s.edgeControlRouteSourceEnabled() {
+		if strings.TrimSpace(bundle.EdgeGroupID) != strings.TrimSpace(s.Config.EdgeGroupID) || bundle.Issuer != "fugue-edge-control" {
+			return fmt.Errorf("edge-control route bundle group or issuer is invalid")
+		}
+		if s.gateway != nil && s.gateway.projection != nil {
+			return s.gateway.projection.verify(bundle, s.Config.EdgeID, now)
+		}
 		var err error
 		keyring, err = loadEdgeRouteVerifierKeyring(s.RouteBundleSource.VerifierKeyringFile, s.Config.EdgeGroupID)
 		if err != nil {
@@ -4449,9 +4455,6 @@ func (s *Service) verifyBundle(bundle model.EdgeRouteBundle, now time.Time) erro
 			zeroString(&keyring.PrimaryKey)
 			zeroString(&keyring.PreviousKey)
 		}()
-		if strings.TrimSpace(bundle.EdgeGroupID) != strings.TrimSpace(s.Config.EdgeGroupID) || bundle.Issuer != "fugue-edge-control" {
-			return fmt.Errorf("edge-control route bundle group or issuer is invalid")
-		}
 	}
 	if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(bundle, keyring, now); err != nil {
 		return err

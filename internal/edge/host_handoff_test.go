@@ -3,6 +3,8 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -170,9 +172,21 @@ func TestEventHostHandoff(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", origin.Listener.Addr().String())
 	}
 	sink.proxyBase = tr
-	closeGateway := testkit.Must(sink.startServiceGateway(t.Context(), writeGatewayFixture(t, ca, srv, cert(cli.PeerSAN, 2))))(t)
+	// Only the selected cluster receiver can read the original verifier.
+	// There is no route to the original authority in the host environment.
+	srv.RouteHost, cli.RouteHost = cli.PeerSAN, cli.PeerSAN
+	sinkDir := writeGatewayFixture(t, ca, srv, cert(cli.PeerSAN, 2))
+	hostDir := writeGatewayFixture(t, ca, cli, cert(srv.PeerSAN, 3))
+	pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
+	mustNoErr(t, os.WriteFile(filepath.Join(sinkDir, "route-signing.seed"), key.Seed(), 0600))
+	mustNoErr(t, sink.installRouteBundleBootstrap())
+	closeGateway := testkit.Must(sink.startServiceGateway(t.Context(), sinkDir))(t)
 	defer closeGateway()
-	t.Setenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR", writeGatewayFixture(t, ca, cli, cert(srv.PeerSAN, 3)))
+	t.Setenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR", hostDir)
+	src.URL = "https://" + net.JoinHostPort(cli.RouteHost, strconv.Itoa(int(gateway.Port()))) + edgeControlBundlePath
+	src.BootstrapCAFile = filepath.Join(hostDir, "ca.pem")
+	src.VerifierKeyringFile = filepath.Join(hostDir, "route.pub")
+	mustNoErr(t, os.WriteFile(src.VerifierKeyringFile, pub, 0600))
 	endpoint := available()
 	cfg.CaddyHTTPListenAddr = available().String()
 	clearClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second,

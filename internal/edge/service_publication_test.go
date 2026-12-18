@@ -1,0 +1,132 @@
+package edge
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+)
+
+func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {
+	const node, group, peer, auth = "reader-a", "group-a", "peer-a", "gateway.example.test:9001"
+	const key = "0123456789abcdef0123456789abcdef"
+	const expected = "/v1/edge/routes?edge_group_id=group-a&edge_id=reader-a"
+	now := time.Now().UTC().Truncate(time.Second)
+	base := model.EdgeRouteBundle{
+		SchemaVersion: model.BundleSchemaVersionV1, Issuer: "fugue-edge-control", EdgeGroupID: group,
+		GeneratedAt: now, Generation: "g-1", Version: groupPublicationVersion("g-1", 3, 1),
+		Routes: []model.EdgeRouteBinding{{Hostname: "tenant.example.test", TenantID: "t", AppID: "app-a"}},
+	}
+	signed := bundleauth.SignEdgeRouteBundleWithKeyring(base, bundleauth.NewKeyring(key, "key-a", "", "", nil), time.Minute)
+	var reads atomic.Int32
+	control := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.RequestURI != expected || r.Method != "GET" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("unexpected forwarded request")
+		}
+		w.Header().Set(edgeControlGroupHeader, group)
+		w.Header().Set(edgeControlGenerationHeader, signed.Generation)
+		w.Header().Set(edgeControlPublicationHeader, "3")
+		w.Header().Set(edgeControlRecoveryEpochHeader, "1")
+		w.Header().Set("ETag", strconv.Quote("release"))
+		b := signed
+		switch r.Header.Get("Authorization") {
+		case "Bearer reader":
+		case "Bearer held":
+			if r.Header.Get("If-None-Match") != strconv.Quote("release") {
+				t.Error("lost held reader ETag")
+			}
+			w.WriteHeader(http.StatusNotModified)
+			return
+		case "Bearer changed":
+			b.Routes = nil
+		case "Bearer rollback":
+			w.Header().Set(edgeControlPublicationHeader, "1")
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(b)
+	}))
+	defer control.Close()
+	public, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
+	svc := NewService(config.EdgeConfig{EdgeID: peer, EdgeGroupID: group}, log.New(io.Discard, "", 0))
+	verifier := filepath.Join(t.TempDir(), "group")
+	writeEdgeVerifierKeyring(t, verifier, group, "key-a", []byte(key))
+	svc.RouteBundleSource = RouteBundleSourceConfig{URL: control.URL + edgeControlBundlePath, VerifierKeyringFile: verifier}
+	svc.RouteBundleHTTPClient = control.Client()
+	g := &serviceGateway{service: svc, peer: node, projection: &routeProjection{authority: auth, signer: private}}
+	request := func(path, token string, expectedStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = auth
+		// The TLS transport independently verifies the client certificate.
+		ca := control.Certificate()
+		req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{ca}}, PeerCertificates: []*x509.Certificate{ca}}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", "192.0.2.1")
+		req.Header.Set("Cookie", "must not reach group control")
+		if token == "held" {
+			req.Header.Set("If-None-Match", strconv.Quote("release"))
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != expectedStatus {
+			t.Fatalf("%q got status %d, expected %d", token, w.Code, expectedStatus)
+		}
+		if expectedStatus != 200 && w.Body.Len() != 0 {
+			t.Fatal("disclosed unverified upstream content")
+		}
+		return w
+	}
+	for _, path := range []string{strings.Replace(expected, node, "other", 1), strings.Replace(expected, group, "other", 1), expected + "&edge_id=extra", strings.Replace(expected, "/routes", "/candidate-routes", 1)} {
+		request(path, "reader", 403)
+	}
+	if reads.Load() != 0 {
+		t.Fatal("a different target reached the route store")
+	}
+	request(expected, "revoked", 401)
+	request(expected, "rollback", 503)
+	request(expected, "changed", 503)
+	request(expected, "held", 304)
+	w := request(expected, "reader", 200)
+	var got model.EdgeRouteBundle
+	testkit.NoErr(t, json.Unmarshal(w.Body.Bytes(), &got))
+	if got.Signature == signed.Signature || len(got.Signatures) != 0 || got.ValidUntil != signed.ValidUntil || got.Version != signed.Version {
+		t.Fatal("projection changed lifetime, generation or leaked group MAC")
+	}
+	pub := &routeProjection{verifier: public}
+	testkit.NoErr(t, pub.verify(got, node, now))
+	if pub.verify(got, peer, now) == nil || pub.verify(got, node, got.ValidUntil) == nil || pub.verify(signed, node, now) == nil {
+		t.Fatal("accepted another recipient, expired route or cluster signature")
+	}
+	other, _ := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
+	if (&routeProjection{verifier: other}).verify(got, node, now) == nil {
+		t.Fatal("accepted a retired signing key")
+	}
+	got.Routes[0].TenantID = "another"
+	if pub.verify(got, node, now) == nil {
+		t.Fatal("accepted tenant change")
+	}
+	svc.Config.Draining = true
+	request(expected, "reader", 503)
+	if reads.Load() != 5 {
+		t.Fatal("a draining gateway fetched a new publication")
+	}
+}

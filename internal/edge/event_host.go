@@ -165,6 +165,17 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if err := s.validateConfig(); err != nil {
 		return err
 	}
+	if gateway := os.Getenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR"); gateway != "" {
+		closeGateway, err := s.startServiceGateway(ctx, gateway)
+		if err != nil {
+			return err
+		}
+		defer closeGateway()
+		if s.gateway == nil {
+			return errors.New("standalone Edge needs a sender")
+		}
+	}
+	defer s.closeEdgeProxyTransports()
 	if err := s.reserveHostedRoutesOnRestart(); err != nil {
 		return err
 	}
@@ -181,17 +192,6 @@ func RunHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if r := hostResources(); r.containerLimit <= 0 || r.containerUsed < 0 {
 		return errors.New("host requires a shared finite memory limit")
 	}
-	if gateway := os.Getenv("FUGUE_EDGE_SERVICE_GATEWAY_DIR"); gateway != "" {
-		closeGateway, err := s.startServiceGateway(ctx, gateway)
-		if err != nil {
-			return err
-		}
-		defer closeGateway()
-		if s.gateway == nil {
-			return errors.New("standalone Edge needs a sender")
-		}
-	}
-	defer s.closeEdgeProxyTransports()
 	now := time.Now()
 	certs, err := s.hostCertificates(ctx, root, now)
 	if err != nil {
