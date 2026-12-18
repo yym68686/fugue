@@ -13,13 +13,22 @@ printf '%s  %s\n' "$digest" "$dir/source.tgz" | sha256sum -c -
 tar -C "$dir" -xzf "$dir/source.tgz"
 src="$dir/haproxy-3.2.29"
 cp "$(dirname "$0")/fugue_body.c" "$src/src/"
-make -C "$src" -j"${JOBS:-4}" TARGET=linux-musl LDFLAGS=-static USE_LIBCRYPT= USE_GETADDRINFO=1 \
+# This is a standalone PIE. The musl startup relocator cannot initialize
+# a dynamic thread offset for the main executable on every architecture.
+# Resolve thread-local data at link time and keep ASLR enabled.
+make -C "$src" -j"${JOBS:-4}" TARGET=linux-musl CFLAGS=-ftls-model=local-exec \
+    LDFLAGS=-static-pie EXPORT_SYMBOL=--no-export-dynamic USE_LIBCRYPT= USE_GETADDRINFO=1 \
     USE_OPENSSL=1 USE_QUIC=1 USE_LUA=1 LUA_LIB=/usr/lib/lua5.4 LUA_INC=/usr/include/lua5.4 \
     LUA_LIB_NAME=lua USE_PCRE2=1 USE_TFO=1 EXTRA_OBJS=src/fugue_body.o haproxy
 strip "$src/haproxy"
-if readelf -l "$src/haproxy" | grep -q INTERP; then
-    echo "expected a self-contained host binary" >&2
+readelf -h "$src/haproxy" | grep -Eq 'Type:[[:space:]]+DYN'
+if readelf -l "$src/haproxy" | grep -q INTERP ||
+   readelf -rW "$src/haproxy" | grep -Eq '(TPOFF|TPREL|TLSDESC|DTPMOD)'; then
+    echo "host binary requires a runtime loader or thread-local relocation" >&2
     exit 1
 fi
-"$src/haproxy" -vv | grep -F fugue-body
+# Check the process exit status as well as the feature list. A pipeline
+# ending in grep would silently accept a crash during deinitialization.
+"$src/haproxy" -vv >"$dir/version"
+grep -F fugue-body "$dir/version"
 install -m 755 "$src/haproxy" "$2"
