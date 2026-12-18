@@ -15,6 +15,13 @@ from scripts.publish_node_resource_policy import API
 
 CONFIG = Path("deploy/environments/production/edge-fleet/enrollment.json")
 TASK = "reconcile-edge-host"
+PREPARE = "prepare-edge-host"
+OUTCOME = {"inspect":"verified","enroll":"enrolled","check-role":"role-verified","prepare-role":"role-prepared"}
+PREREQUISITE = {"enroll":"inspect", "prepare-role":"check-role"}
+
+
+def capability(action):
+    return PREPARE if action in ("check-role","prepare-role") else TASK
 
 
 def require(ok, reason):
@@ -39,8 +46,13 @@ def gh(*args):
 
 
 def target(d, snapshot, head):
-    require(set(d) == set("schema generation action machine nodeUID bootHash run attempt revision manifest archive".split()) and
-            d["schema"] == "fugue.edge-host-enrollment/v1" and d["action"] in ("enroll", "inspect") and
+    keys = set("schema generation action machine nodeUID bootHash run attempt revision manifest archive".split())
+    if capability(d["action"]) == PREPARE:
+        keys.update(("role","budget","predecessor"))
+        require(d["role"] in ("edge","dns") and type(d["budget"]) is int and 0 < d["budget"] < 2**63 and
+                re.fullmatch("[0-9a-f]{64}", d["predecessor"]), "invalid role scope")
+    require(set(d) == keys and
+            d["schema"] == "fugue.edge-host-enrollment/v1" and d["action"] in OUTCOME and
             all(type(d[k]) is int and d[k] > 0 for k in ("generation", "run", "attempt")) and
             all(re.fullmatch("[0-9a-f]{64}", d[k]) for k in ("manifest", "archive", "bootHash")) and
             re.fullmatch("[0-9a-f]{40}", d["revision"]), "incomplete enrollment")
@@ -52,10 +64,12 @@ def target(d, snapshot, head):
             and row["state"] in ("candidate", "blocked") and not row["clusterRoles"] and
             set(row["dependencies"]) <= {"dns_handoff", "ssh_handoff"} and any(row["roles"].values()),
             "machine changed or carries other workloads")
+    if "role" in d:
+        require(row["roles"].get(d["role"]) is True,"role is not assigned to this node")
     return row
 
 
-def registration(api, row):
+def registration(api, row, action):
     items = api("GET", "/v1/node-updaters")["node_updaters"]
     matches = [v for v in items if v.get("machine_id") == row["machine"] and v.get("status") == "active" and
                v.get("cluster_node_name") == row["node"]]
@@ -63,7 +77,7 @@ def registration(api, row):
     item = matches[0]
     when = datetime.fromisoformat((item.get("last_heartbeat_at") or item["last_seen_at"]).replace("Z", "+00:00"))
     age = (datetime.now(timezone.utc)-when).total_seconds()
-    require(-5 <= age < 900 and TASK in item["capabilities"] and "standalone-host" not in item["capabilities"],
+    require(-5 <= age < 900 and capability(action) in item["capabilities"] and "standalone-host" not in item["capabilities"],
             "host cannot accept a fresh enrollment")
     return item["id"]
 
@@ -91,6 +105,10 @@ def distribute(d, archive, repo):
     # Never overwrite an asset or change the default release for CLI users.
     refs = gh(f"repos/{repo}/git/matching-refs/tags/{tag}")
     if not refs:
+        # An Actions token cannot tag historical workflow changes. The
+        # artifact must be rebuilt with this workflow, not retagged at HEAD.
+        require(not invoke("git", "diff", "--name-only", d["revision"], "HEAD", "--", ".github/workflows/"),
+                "qualify this package with the current main workflow before creating the tag")
         folder = archive.parent
         source = invoke("git", "show", d["revision"]+":tests/edge-event/qualify.sh").decode()
         url = re.search(r"https://www\.haproxy\.org/download/[0-9.]+/src/haproxy-[0-9.]+\.tar\.gz", source)
@@ -114,10 +132,13 @@ def distribute(d, archive, repo):
 
 def command(d, row, m, updater, head, repo):
     now = int(time.time())
-    return dict(schema="fugue.edge-host-command/v1", action=d["action"], machine=row["machine"],
+    fields = dict(schema="fugue.edge-host-command/v1", action=d["action"], machine=row["machine"],
                   node=row["node"], boot=row["bootID"], updater=updater, issued=now, expires=now+900,
                   head=head, repository=repo, revision=d["revision"], archive=d["archive"], manifest=d["manifest"],
                   arch=m["arch"], manager=m["files"]["bin/fugue-edge-host"], predecessor="absent")
+    if capability(d["action"]) == PREPARE:
+        fields.update(role=d["role"], budget=d["budget"], predecessor=d["predecessor"])
+    return fields
 
 
 def issue(d, row, m, updater, head, repo, private):
@@ -133,7 +154,7 @@ def issue(d, row, m, updater, head, repo, private):
 def receipt(payload, fields):
     expected = {k: fields[k] for k in ("machine", "boot", "head", "manager", "manifest")}
     expected["statement"] = digest(base64.b64decode(payload["statement"]))
-    expected["state"] = "verified" if fields["action"] == "inspect" else "enrolled"
+    expected["state"] = OUTCOME[fields["action"]]
     return expected
 
 
@@ -151,7 +172,7 @@ def verify_inspection(api, prior, expected):
     observed = json.loads(base64.b64decode(payload["statement"], validate=True))
     # The API verified the signature at creation and claim. Compare the full
     # command except the per-issuance validity interval and the changed action.
-    inspected = {**expected, "action":"inspect", "issued":observed["issued"], "expires":observed["expires"]}
+    inspected = {**expected, "issued":observed["issued"], "expires":observed["expires"]}
     require(observed == inspected and readback(task, inspected) == receipt(payload, inspected) and
             prior == {**receipt(payload, inspected), "task":task["id"]}, "previous inspection differs")
 
@@ -168,7 +189,7 @@ def previous_receipt(repo, base):
 
 
 def deliver(api, payload, fields):
-    task = api("POST", "/v1/node-update-tasks", {"node_updater_id": fields["updater"], "type": TASK, "payload": payload})["task"]
+    task = api("POST", "/v1/node-update-tasks", {"node_updater_id": fields["updater"], "type": capability(fields["action"]), "payload": payload})["task"]
     expected = receipt(payload, fields)
     for delay in (10, 20, 35, 60, 90, 120, 150, 180, 180, 90):
         if task["status"] == "completed":
@@ -182,7 +203,7 @@ def deliver(api, payload, fields):
 
 
 def readback(task, fields):
-    require(task["type"] == TASK and task["node_updater_id"] == fields["updater"] and
+    require(task["type"] == capability(fields["action"]) and task["node_updater_id"] == fields["updater"] and
             task["machine_id"] == fields["machine"] and task["cluster_node_name"] == fields["node"],
             "receipt targets another machine")
     return json.loads(task["result_message"])
@@ -198,8 +219,8 @@ def main():
     d = read(CONFIG)
     prev = json.loads(invoke("git","show",base+":"+str(CONFIG)))
     require(d["generation"] == prev["generation"]+1, "expected exactly one enrollment change")
-    if d["action"] == "enroll":
-        require(prev["action"] == "inspect" and {**prev,"action":"enroll","generation":d["generation"]} == d,
+    if d["action"] in PREREQUISITE:
+        require(prev["action"] == PREREQUISITE[d["action"]] and {**prev,"action":d["action"],"generation":d["generation"]} == d,
                 "inspection did not target this host release")
     row = target(d,read(sys.argv[1]),head)
     cfg = read(CONFIG.parent.parent/"node-resource-policy"/"targets.json")
@@ -210,9 +231,9 @@ def main():
             "API issuer differs from production signer")
     with tempfile.TemporaryDirectory() as tmp:
         m,archive=qualified(d,Path(tmp),repo)
-        updater=registration(api,row)
+        updater=registration(api,row,d["action"])
         require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded enrollment")
-        if d["action"] == "enroll":
+        if d["action"] in PREREQUISITE:
             inspected_head = invoke("git", "log", "-1", "--format=%H", base, "--", str(CONFIG)).decode().strip()
             verify_inspection(api, previous_receipt(repo, inspected_head),
                               command(prev, row, m, updater, inspected_head, repo))

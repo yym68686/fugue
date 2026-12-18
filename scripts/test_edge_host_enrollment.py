@@ -66,6 +66,24 @@ class HostEnrollment(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"receipt mismatch"):
             enrollment.deliver(api,payload,fields)
 
+    def test_preparation_requires_existing_role_budget_and_exact_manager(self):
+        d = {**self.policy, "action":"check-role", "role":"edge", "budget":512<<20, "predecessor":"a"*64}
+        row = enrollment.target(d,self.snapshot,self.head)
+        manifest = {"arch":"amd64", "files":{"bin/fugue-edge-host":"f"*64}}
+        fields = enrollment.command(d,row,manifest,"updater-a",self.head,"example/platform")
+        for key in ("budget","predecessor","role"):
+            self.assertEqual(fields[key],d[key])
+        self.assertEqual(enrollment.capability(d["action"]),enrollment.PREPARE)
+        for changes in ({"role":"dns"},{"budget":0},{"budget":True},{"action":"enroll"},{"predecessor":"absent"}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                enrollment.target({**d,**changes},self.snapshot,self.head)
+
+    def test_different_workflow_requires_a_fresh_build_before_publication(self):
+        with mock.patch.object(enrollment,"gh",return_value=[]), mock.patch.object(enrollment,"invoke",return_value=b".github/workflows/ci.yml") as invoke:
+            with self.assertRaisesRegex(ValueError,"current main workflow"):
+                enrollment.distribute(self.policy,Path("unused"),"example/platform")
+            invoke.assert_called_once_with("git","diff","--name-only",self.policy["revision"],"HEAD","--",".github/workflows/")
+
     def test_publication_never_overwrites_a_tag_or_changes_cli_latest(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(enrollment,"gh") as gh, \
                 mock.patch.object(enrollment,"invoke") as invoke:

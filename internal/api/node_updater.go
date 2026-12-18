@@ -475,7 +475,7 @@ func nodeUpdateTaskIsRepair(taskType string) bool {
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare:
 		return true
 	default:
 		return false
@@ -483,8 +483,8 @@ func nodeUpdateTaskIsRepair(taskType string) bool {
 }
 
 func refuseUnsafeNodeRepairTaskClaim(task model.NodeUpdateTask) string {
-	if task.Type == hostenrollment.Task {
-		if err := hostenrollment.Validate(task.Payload, task.NodeUpdaterID, task.MachineID, task.ClusterNodeName, time.Now()); err != nil {
+	if hostenrollment.IsTask(task.Type) {
+		if err := hostenrollment.Validate(task.Type, task.Payload, task.NodeUpdaterID, task.MachineID, task.ClusterNodeName, time.Now()); err != nil {
 			return err.Error()
 		}
 		return ""
@@ -820,6 +820,8 @@ func (s *Server) appendNodeUpdateTaskMaintenanceAudit(principal model.Principal,
 		}
 	case hostenrollment.Task:
 		action = "edge_host_enrollment_" + task.Status
+	case hostenrollment.Prepare:
+		action = "edge_host_prepare_" + task.Status
 	case noderesourcepolicy.AgentMemoryTask:
 		action = "k3s_agent_memory_" + task.Status
 	case noderesourcepolicy.TaskType:

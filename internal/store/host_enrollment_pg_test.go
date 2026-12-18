@@ -20,7 +20,7 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `
     INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,machine_id,cluster_node_name,capabilities_json,created_at,updated_at)
-    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host"]',now(),now())`)))
+    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host","prepare-edge-host","report-lvm-localpv-inventory"]',now(),now())`)))
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	testkit.NoErr(t, err)
 	t.Setenv(hostenrollment.IssuerEnv, base64.StdEncoding.EncodeToString(testkit.Must(x509.MarshalPKIXPublicKey(pub))(t)))
@@ -45,4 +45,23 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 		t.Fatal("delivery changed the signed enrollment")
 	}
 	testkit.Must(s.ClaimNodeUpdateTask(task.ID, "updater-a"))(t)
+
+	// A new routine inventory must not consume the next five-minute poll
+	// ahead of signed work with a short execution window.
+	testkit.Must(s.CreateNodeUpdateTask(admin, "updater-a", "", "", model.NodeUpdateTaskTypeReportLocalPV, nil))(t)
+	command.Action = "check-role"
+	command.Predecessor = hash
+	command.Role = "edge"
+	command.Budget = 512 << 20
+	data = testkit.Must(json.Marshal(command))(t)
+	payload = map[string]string{"statement": base64.StdEncoding.EncodeToString(data), "signature": hex.EncodeToString(ed25519.Sign(priv, data))}
+	if _, err := create(admin); err == nil {
+		t.Fatal("wrong capability accepted")
+	}
+	preparation := testkit.Must(s.CreateNodeUpdateTask(admin, "updater-a", "", "", hostenrollment.Prepare, payload))(t)
+	listed = testkit.Must(s.ListPendingNodeUpdateTasks("updater-a", 1))(t)
+	if len(listed) != 1 || listed[0].ID != preparation.ID {
+		t.Fatal("short-lived role preparation delayed behind ordinary inventory")
+	}
+	testkit.Must(s.ClaimNodeUpdateTask(preparation.ID, "updater-a"))(t)
 }

@@ -17,11 +17,11 @@ storage and mounts, internal consumers and pending tasks even if both Edge
 and DNS are lightweight. A clean Kubernetes inventory can only nominate a
 candidate. It cannot prove host readiness or authorize a stop.
 
-Before enrollment there must be an independently reachable management path,
-a verified root-owned manager, an enrolled machine ID and release verification
-key under `/etc/fugue-host`, Fleet SSH host keys, and a trusted release
-issuer on the self-hosted runner. Never learn any of those from an incoming
-package. The manager reads the current Linux boot ID at operation time.
+The registered updater installs the first manager and trust through the
+two checks below. Production role changes require an independent
+management path and an issuer for fresh, machine-bound release evidence.
+Never take the trust root from a package. The manager reads the current
+Linux boot ID at operation time.
 Each role needs a dedicated OS account, a root-owned group-readable
 `/var/lib/fugue-host/ROLE`, a matching unit installed in
 `/etc/systemd/system` and its single `budget.conf` drop-in containing a
@@ -184,3 +184,17 @@ The inventory may still report a DNS or SSH handoff dependency during
 enrollment. Registration neither resolves it nor enables traffic, assigns
 ports, modifies DNS or stops a cluster process. Host selection and the
 event-plane rollout retain their own release and live predecessor gates.
+
+## Disabled units
+
+After registration, pin the same machine and installed manager digest.
+Raise its updater floor to v60 or later. Use `check-role` then
+`prepare-role` on separate main revisions. Supply `role` (edge or dns),
+`budget` (a finite MemoryMax in bytes) and `predecessor` (SHA-256 of the
+installed manager). The first operation refuses an unmanaged account,
+conflicting unit, changed boot or selected role. The second consumes the
+verified package and sets up only an inactive, disabled role with an
+isolated system user. It does not grant cluster exit. Read back the exact
+unit, service identity, memory ceiling, port owners and unchanged K3s
+invocation. A mismatched existing unit or credential requires recovery
+before proceeding.

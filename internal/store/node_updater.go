@@ -271,7 +271,7 @@ func (s *Store) CreateNodeUpdateTask(principal model.Principal, updaterID, clust
 		return model.NodeUpdateTask{}, fmt.Errorf("%w: scheduled LocalPV inventory requires a scoped command", ErrInvalidInput)
 	}
 	taskType = normalizeNodeUpdateTaskType(taskType)
-	if taskType == hostenrollment.Task {
+	if hostenrollment.IsTask(taskType) {
 		if !principal.IsPlatformAdmin() || updaterID == "" || clusterNodeName != "" || runtimeID != "" {
 			return model.NodeUpdateTask{}, fmt.Errorf("%w: host enrollment requires platform admin and only a pinned updater ID", ErrInvalidInput)
 		}
@@ -408,7 +408,7 @@ AND EXISTS (SELECT 1 FROM fugue_node_updaters WHERE id=$1 AND `+acceptsClusterTa
 ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
-	WHEN task_type = 'reconcile-k3s-agent-memory' THEN 1
+	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host') THEN 1
 	WHEN task_type = 'expand-lvm-localpv' THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
@@ -670,6 +670,8 @@ func normalizeNodeUpdateTaskType(raw string) string {
 		return noderesourcepolicy.TaskType
 	case hostenrollment.Task:
 		return hostenrollment.Task
+	case hostenrollment.Prepare:
+		return hostenrollment.Prepare
 	case noderesourcepolicy.AgentMemoryTask:
 		return noderesourcepolicy.AgentMemoryTask
 	case model.NodeUpdateTaskTypeReconcileHostJournaldPolicy:
@@ -770,8 +772,8 @@ func (s *Store) pgCreateNodeUpdateTask(principal model.Principal, updaterID, clu
 		if !principal.IsPlatformAdmin() && strings.TrimSpace(updater.TenantID) != strings.TrimSpace(principal.TenantID) {
 			return model.NodeUpdateTask{}, ErrNotFound
 		}
-		if taskType == hostenrollment.Task {
-			if err := hostenrollment.Validate(payload, updater.ID, updater.MachineID, updater.ClusterNodeName, time.Now()); err != nil {
+		if hostenrollment.IsTask(taskType) {
+			if err := hostenrollment.Validate(taskType, payload, updater.ID, updater.MachineID, updater.ClusterNodeName, time.Now()); err != nil {
 				return model.NodeUpdateTask{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 			}
 		}
@@ -917,7 +919,7 @@ func duplicatePendingNodeUpdateTaskQuery(ctx context.Context, q sqlQueryer, upda
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare:
 	default:
 		return model.NodeUpdateTask{}, false, nil
 	}

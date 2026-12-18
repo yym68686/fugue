@@ -32768,6 +32768,15 @@ components:
         manager and its exact predecessor. Inspect does not install.
         Enroll only stages an authenticated package and manager trust.
         Neither operation changes service ownership or traffic selection.
+        prepare-edge-host uses the same signing and targeting rules and
+        requires a cluster-mode registered updater. Its statement selects
+        check-role or prepare-role, one role (edge or dns), budget (a positive
+        integer MemoryMax in bytes) and the SHA-256 of the already installed
+        manager as predecessor. It verifies the signed, architecture-specific
+        package, unit and identity. Preparation provisions only a locked
+        per-role account, a disabled unit with its memory ceiling and local
+        staging inputs. No restart, implicit role selection, resource
+        reservation, billing change or cluster exit is authorized.
         A host command never authorizes cluster tasks after retirement.
         reconcile-k3s-agent-memory requires platform-admin, a task claimed
         within 15 minutes, and an updater advertising this capability. Supply

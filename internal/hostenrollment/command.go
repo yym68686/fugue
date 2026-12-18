@@ -16,6 +16,10 @@ import (
 )
 
 const Task = "reconcile-edge-host"
+const Prepare = "prepare-edge-host"
+
+func IsTask(kind string) bool { return kind == Task || kind == Prepare }
+
 const IssuerEnv = "FUGUE_EDGE_HOST_ISSUER_SPKI"
 
 var (
@@ -55,6 +59,7 @@ type Statement struct {
 	Arch        string `json:"arch"`
 	Archive     string `json:"archive"`
 	Boot        string `json:"boot"`
+	Budget      int64  `json:"budget,omitempty"`
 	Expires     int64  `json:"expires"`
 	Head        string `json:"head"`
 	Issued      int64  `json:"issued"`
@@ -65,11 +70,12 @@ type Statement struct {
 	Predecessor string `json:"predecessor"`
 	Repository  string `json:"repository"`
 	Revision    string `json:"revision"`
+	Role        string `json:"role,omitempty"`
 	Schema      string `json:"schema"`
 	Updater     string `json:"updater"`
 }
 
-func Validate(payload map[string]string, updater, machine, node string, now time.Time) error {
+func Validate(kind string, payload map[string]string, updater, machine, node string, now time.Time) error {
 	if len(payload) != 2 || len(payload["statement"]) > 4096 || len(payload["signature"]) != 2*ed25519.SignatureSize {
 		return errors.New("expected exactly a host statement and signature")
 	}
@@ -90,8 +96,20 @@ func Validate(payload map[string]string, updater, machine, node string, now time
 		return errors.New("invalid host statement")
 	}
 	canonical, err := json.Marshal(p)
-	if err != nil || !bytes.Equal(canonical, data) || p.Schema != "fugue.edge-host-command/v1" || (p.Action != "inspect" && p.Action != "enroll") || p.Predecessor != "absent" {
+	if err != nil || !bytes.Equal(canonical, data) || p.Schema != "fugue.edge-host-command/v1" {
 		return errors.New("unknown host operation or predecessor")
+	}
+	switch kind {
+	case Task:
+		if (p.Action != "inspect" && p.Action != "enroll") || p.Predecessor != "absent" || p.Budget != 0 || p.Role != "" {
+			return errors.New("incorrect host enrollment or predecessor")
+		}
+	case Prepare:
+		if (p.Action != "check-role" && p.Action != "prepare-role") || !digest.MatchString(p.Predecessor) || p.Budget <= 0 || (p.Role != "edge" && p.Role != "dns") {
+			return errors.New("incorrect host preparation, budget or predecessor")
+		}
+	default:
+		return errors.New("unsupported host task")
 	}
 	if p.Updater != updater || p.Machine != machine || p.Node != node || !id.MatchString(updater) || !id.MatchString(machine) || !id.MatchString(node) || !boot.MatchString(p.Boot) {
 		return errors.New("host command targets another registration")

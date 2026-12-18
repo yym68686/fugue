@@ -83,8 +83,8 @@ STATE=Path("state")
 BOOT=Path("boot")
 MANAGER=Path("libexec/manager")
 with tempfile.TemporaryDirectory(dir=".") as d:
-    p=verify("node-a", Path("registration"), sys.argv[1], sys.argv[2], Path(d))
-    print(apply(p, manager_bytes(p, Path("test.tgz"))))
+    p=verify("node-a", Path("registration"), "reconcile-edge-host", sys.argv[1], sys.argv[2], Path(d))
+    print(apply(p, package_input(p, Path("test.tgz"))))
 `))
 	run := func(cmd hostenrollment.Statement, want string) {
 		t.Helper()

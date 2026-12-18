@@ -32,11 +32,39 @@ func TestHostRegistrationAndAuthority(t *testing.T) {
 		}
 		return map[string]string{"statement": base64.StdEncoding.EncodeToString(b), "signature": hex.EncodeToString(ed25519.Sign(priv, b))}
 	}
-	check := func(m map[string]string) error { return Validate(m, p.Updater, p.Machine, p.Node, now) }
+	check := func(m map[string]string) error { return Validate(Task, m, p.Updater, p.Machine, p.Node, now) }
 	for _, action := range []string{"inspect", "enroll"} {
 		p.Action = action
 		if err := check(sign(p)); err != nil {
 			t.Fatal(err)
+		}
+	}
+	role := p
+	role.Action = "check-role"
+	role.Role = "edge"
+	role.Predecessor = hash
+	role.Budget = 256 << 20
+	checkRole := func(m map[string]string) error {
+		return Validate(Prepare, m, role.Updater, role.Machine, role.Node, now)
+	}
+	if err := checkRole(sign(role)); err != nil {
+		t.Fatal(err)
+	}
+	if checkRole(sign(p)) == nil || check(sign(role)) == nil {
+		t.Fatal("interchanged enrollment and preparation")
+	}
+	role.Action = "prepare-role"
+	role.Role = "dns"
+	if err := checkRole(sign(role)); err != nil {
+		t.Fatal(err)
+	}
+	for _, modify := range []func(*Statement){
+		func(s *Statement) { s.Budget = 0 }, func(s *Statement) { s.Role = "runtime" }, func(s *Statement) { s.Predecessor = "absent" }, func(s *Statement) { s.Action = "start" },
+	} {
+		bad := role
+		modify(&bad)
+		if checkRole(sign(bad)) == nil {
+			t.Fatal("accepted unsafe host preparation")
 		}
 	}
 	for name, change := range map[string]func(*Statement){

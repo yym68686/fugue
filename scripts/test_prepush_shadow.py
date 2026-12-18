@@ -26,7 +26,7 @@ class SelectionTest(unittest.TestCase):
                      "internal/edge/event_runtime_test.go", "tests/edge-event/fugue_body.c",
                      "tests/edge-event/build.sh", "internal/edge/flow_phases.go",
                      "internal/edge/service_gateway.go", "cmd/fugue-edge/main.go",
-                     "scripts/edge_fleet_host.py", "scripts/reconcile_edge_fleet.py",
+                     "scripts/edge_fleet_host.py", "scripts/reconcile_edge_fleet.py", "scripts/edge_host_enrollment.py",
                      "internal/edge/dedicated_capacity_test.go"):
             with self.subTest(path=path):
                 self.assertEqual(shadow.edge_event_scope([path]), "shared")
