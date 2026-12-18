@@ -1,5 +1,26 @@
 {
   "schema": "fugue.edge-host-pairing/v1",
-  "generation": 0,
-  "action": "disabled"
+  "generation": 1,
+  "action": "create-identity",
+  "pair": {
+    "sender": "86eabf26-42a9-4f9d-998a-754115f8b829",
+    "receiver": "vps-591f4447",
+    "sender_ip": "100.64.0.17",
+    "receiver_ip": "100.64.0.10",
+    "port": 16445,
+    "group": "edge-group-country-us",
+    "generation": 1
+  },
+  "members": {
+    "sender": {
+      "machine": "machine_1791687416_50fd3159d028",
+      "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+      "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924"
+    },
+    "receiver": {
+      "machine": "machine_1778408670_cb8c5b559408",
+      "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+      "bootHash": "6b2b16c0489b45ee0d94e961cdc43e31f6c006e8a051dd9677c750b300c1bd23"
+    }
+  }
 }

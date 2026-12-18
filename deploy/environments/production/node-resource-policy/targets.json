@@ -1,10 +1,10 @@
 {
   "enabled": true,
-  "generation": 16,
+  "generation": 17,
   "minimum_updater_version": "v49",
   "minimum_updater_version_by_node": {
-    "86eabf26-42a9-4f9d-998a-754115f8b829": "v60",
-    "vps-591f4447": "v57",
+    "86eabf26-42a9-4f9d-998a-754115f8b829": "v61",
+    "vps-591f4447": "v61",
     "vps-84c8f0a9": "v57"
   },
   "origin": "https://api.fugue.pro",
