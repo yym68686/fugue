@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	sc "fugue/internal/storagecapacity"
 )
 
 const maxIdempotencyKeyLength = 200
@@ -129,7 +130,7 @@ func hashImportGitHubRequest(tenantID string, req importGitHubRequest, runtimeID
 		ConfigContent:              strings.TrimSpace(req.ConfigContent),
 		Files:                      req.Files,
 		StartupCommand:             strings.Join(normalizeStartupCommand(req.StartupCommand), "\x00"),
-		PersistentStorage:          req.PersistentStorage,
+		PersistentStorage:          normalizedStorageRequest(req.PersistentStorage),
 		PersistentStorageSeedFiles: normalizedImportGitHubPersistentStorageSeedFiles(req.PersistentStorageSeedFiles),
 		Postgres:                   req.Postgres,
 		UpdateExisting:             req.UpdateExisting,
@@ -209,6 +210,17 @@ func normalizedImportServiceEnv(serviceEnv map[string]map[string]string) map[str
 	return normalized
 }
 
+func normalizedStorageRequest(ps *model.AppPersistentStorageSpec) *model.AppPersistentStorageSpec {
+	if ps == nil || ps.StorageReservation == "" {
+		return ps
+	}
+	result := *ps
+	if n, err := sc.Bytes(ps.StorageSize); err == nil {
+		result.StorageSize = string(sc.Canonical(n))
+	}
+	return &result
+}
+
 func normalizedImportServicePersistentStorage(overrides map[string]model.ServicePersistentStorageOverride) map[string]model.ServicePersistentStorageOverride {
 	if len(overrides) == 0 {
 		return nil
@@ -221,7 +233,13 @@ func normalizedImportServicePersistentStorage(overrides map[string]model.Service
 			continue
 		}
 		override := model.ServicePersistentStorageOverride{
-			StorageSize: strings.TrimSpace(rawOverride.StorageSize),
+			StorageReservation: rawOverride.StorageReservation,
+			StorageSize:        strings.TrimSpace(rawOverride.StorageSize),
+		}
+		if override.StorageReservation != "" {
+			if n, err := sc.Bytes(override.StorageSize); err == nil {
+				override.StorageSize = string(sc.Canonical(n))
+			}
 		}
 		normalized[serviceName] = override
 	}

@@ -112,5 +112,8 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigratePostgresResizePreflight(ctx, databaseURL); err != nil {
 		return err
 	}
+	if err := MigrateStorageCapacity(ctx, databaseURL); err != nil {
+		return err
+	}
 	return MigrateOperationWait(ctx, databaseURL)
 }

@@ -55,6 +55,18 @@ func TestPlanPersistentVolumeUsagePoliciesIgnoresReleasedVolume(t *testing.T) {
 	}
 }
 
+func TestElasticProjectSuppressesFilesystemStatsAndDirectoryWalks(t *testing.T) {
+	key := claimKey("tenant", "workspace")
+	observed := map[string]observedPersistentVolumeClaim{key: {nodes: map[string]struct{}{"node-a": {}}}}
+	volume := persistentVolumeForClaim("tenant", "workspace", "openebs.io/local")
+	volume.Spec.StorageClassName = "fugue-elastic-ext4-v1"
+	policies, targets := planPersistentVolumeUsagePolicies(observed, []Volume{volume})
+	policy, ok := policies[key]
+	if !ok || policy.useKubelet || policy.usedBytes != nil || len(targets) != 0 {
+		t.Fatalf("untrusted directory measurement exposed: %+v, %+v", policies, targets)
+	}
+}
+
 func TestPlanPersistentVolumeUsagePoliciesSuppressesSharedNFSFilesystemStats(t *testing.T) {
 	t.Parallel()
 	claimKey := claimKey("tenant", "shared-workspace")

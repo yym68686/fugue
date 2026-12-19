@@ -129,16 +129,24 @@ func validateMovableRWOPVCOwner(pvc kubePersistentVolumeClaim, app model.App) er
 }
 
 func ensureMovableRWOSourceQuiescent(ctx context.Context, client *kubeClient, namespace, claimName string) error {
-	pods, err := client.listPodsBySelector(ctx, namespace, "")
+	return verifyClaimsQuiescent(ctx, client, namespace, claimName, "", "", "")
+}
+
+func verifyClaimsQuiescent(ctx context.Context, client *kubeClient, namespace, claimName, target, helper, operation string) error {
+	// Only a live API snapshot is authoritative at a writer handoff.
+	snapshot, err := client.listPodSnapshotBySelector(ctx, namespace, "")
 	if err != nil {
 		return fmt.Errorf("verify source pvc %s/%s is quiescent: %w", namespace, claimName, err)
 	}
-	for _, pod := range pods {
+	for _, pod := range snapshot.Items {
+		if operation != "" && helper != "" && pod.Metadata.Name == helper && pod.Metadata.Labels["fugue.pro/capacity-operation"] == operation {
+			continue
+		}
 		if pod.Status.Phase == "Succeeded" || pod.Status.Phase == "Failed" {
 			continue
 		}
 		for _, volume := range pod.Spec.Volumes {
-			if volume.PersistentVolumeClaim != nil && strings.TrimSpace(volume.PersistentVolumeClaim.ClaimName) == claimName {
+			if ref := volume.PersistentVolumeClaim; ref != nil && (strings.TrimSpace(ref.ClaimName) == claimName || target != "" && ref.ClaimName == target) {
 				return fmt.Errorf("refusing movable RWO migration: source pvc %s/%s is still mounted by pod %s (phase %s)", namespace, claimName, pod.Metadata.Name, pod.Status.Phase)
 			}
 		}

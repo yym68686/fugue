@@ -472,6 +472,10 @@ func rejectProjectTransferTx(ctx context.Context, tx *sql.Tx, projectID string) 
 
 func appMutationHeldTx(ctx context.Context, tx *sql.Tx, appID string) (bool, error) {
 	var active bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_app_recoveries WHERE app_id=$1 AND active) OR EXISTS(SELECT 1 FROM fugue_operations WHERE `+transferCoversAppSQL+` AND status IN ('pending','running','waiting-agent'))`, appID).Scan(&active)
+	// A first deploy has an uncommitted binding before storage appears
+	// in the app spec. All writers honor it through this same app gate.
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_app_recoveries WHERE app_id=$1 AND active)
+ OR EXISTS(SELECT 1 FROM fugue_operations WHERE (`+transferCoversAppSQL+` OR (app_id=$1 AND type='`+model.OperationTypeAppStorageCapacity+`')) AND status IN ('pending','running','waiting-agent'))
+ OR EXISTS(SELECT 1 FROM fugue_storage_bindings WHERE app_id=$1 AND state='preparing')`, appID).Scan(&active)
 	return active, err
 }

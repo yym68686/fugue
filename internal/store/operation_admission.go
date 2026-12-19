@@ -12,6 +12,7 @@ import (
 	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/storagecapacity"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/operationread"
@@ -49,10 +50,10 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 			return existing, operationCreateOutcome{ReusedExistingOperation: existing.ID != "", AppDatabaseRecoveryPlan: recoveryPlan}, err
 		}
 	}
-	if held, err := appMutationHeldTx(ctx, tx, app.ID); err != nil {
+	// A receipt can be replayed while its own operation holds the app.
+	held, err := appMutationHeldTx(ctx, tx, app.ID)
+	if err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
-	} else if held {
-		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: app has an active incident recovery or project transfer hold", ErrConflict)
 	}
 	if policy.IdempotencyKey != "" {
 		record, err := s.pgGetIdempotencyRecordTx(ctx, tx, policy.IdempotencyScope, op.TenantID, policy.IdempotencyKey, false)
@@ -66,6 +67,9 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 		if !errors.Is(err, sql.ErrNoRows) {
 			return model.Operation{}, operationCreateOutcome{}, err
 		}
+	}
+	if held {
+		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: app has an active recovery, transfer or storage capacity hold", ErrConflict)
 	}
 	if err := s.pgHydrateAppBackingServicesWithQueryer(ctx, tx, &app); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
@@ -111,6 +115,8 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 		}
 		op.SourceRuntimeID = app.Spec.RuntimeID
 		op.TargetRuntimeID = app.Spec.RuntimeID
+	case model.OperationTypeAppStorageCapacity:
+		err = s.prepareStorageCapacityTx(ctx, tx, app, &op, policy.StorageCapacity)
 	case model.OperationTypeAppStorageUnmount:
 		op.TargetRuntimeID = app.Spec.RuntimeID
 
@@ -203,12 +209,22 @@ func (s *Store) prepareOperationSpecTx(ctx context.Context, tx *sql.Tx, app mode
 	}
 	if policy.ExpectedAppSpecHash != "" {
 		if model.AppSpecSHA256(app.Spec) != policy.ExpectedAppSpecHash {
+			if policy.StorageCapacity != nil {
+				return storagecapacity.RevisionChanged()
+			}
 			return ErrConflict
 		}
 
 		if err := requireIdleAppTx(ctx, tx, app.ID); err != nil {
 			return err
 		}
+	}
+	if op.DesiredSpec != nil && op.DesiredSpec.PersistentStorage != nil && app.Spec.PersistentStorage == nil && app.Spec.Workspace == nil && (op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeImport) {
+		if err := s.prepareFirstStorageTx(ctx, tx, app, op); err != nil {
+			return err
+		}
+	} else if err := preserveStorageContract(app, op); err != nil {
+		return err
 	}
 	if err := validateStorageUnmountOperation(*op, app, policy.ExpectedAppSpecHash); err != nil {
 		return err
@@ -248,7 +264,7 @@ func (s *Store) prepareOperationSpecTx(ctx context.Context, tx *sql.Tx, app mode
 // In-place changes and storage removal must retain the existing configuration.
 func appliesGeneratedConfiguration(operationType string) bool {
 	switch operationType {
-	case model.OperationTypeAppStorageUnmount, model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType, model.OperationTypeDatabaseResize:
+	case model.OperationTypeAppStorageCapacity, model.OperationTypeAppStorageUnmount, model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType, model.OperationTypeDatabaseResize:
 		return false
 	default:
 		return !model.IsAppInPlaceResize(operationType)
@@ -433,7 +449,9 @@ func (s *Store) validateOperationBillingTx(ctx context.Context, tx *sql.Tx, app 
 }
 
 func (s *Store) insertQueuedOperationTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation, policy operationCreatePolicy, now time.Time) (model.Operation, error) {
-	op.ID = model.NewID("op")
+	if op.Type != model.OperationTypeAppStorageCapacity && !firstStorageDeploy(op) {
+		op.ID = model.NewID("op")
+	}
 	op.OperationWait = model.OperationWait{}
 	op.FailureCode = ""
 	op.SchedulingFailure = nil

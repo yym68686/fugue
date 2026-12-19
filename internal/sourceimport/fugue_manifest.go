@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/storagecapacity"
 
 	"gopkg.in/yaml.v3"
 )
@@ -219,14 +220,15 @@ type fugueManifestEntrypointRoute struct {
 }
 
 type fugueManifestPersistentStorage struct {
-	WriterPolicy     string                                `yaml:"writer_policy"`
-	Mode             string                                `yaml:"mode"`
-	StoragePath      string                                `yaml:"storage_path"`
-	StorageSize      string                                `yaml:"storage_size"`
-	StorageClassName string                                `yaml:"storage_class_name"`
-	SharedSubPath    string                                `yaml:"shared_sub_path"`
-	ResetToken       string                                `yaml:"reset_token"`
-	Mounts           []fugueManifestPersistentStorageMount `yaml:"mounts"`
+	StorageReservation yaml.Node                             `yaml:"storage_reservation"`
+	WriterPolicy       string                                `yaml:"writer_policy"`
+	Mode               string                                `yaml:"mode"`
+	StoragePath        string                                `yaml:"storage_path"`
+	StorageSize        string                                `yaml:"storage_size"`
+	StorageClassName   string                                `yaml:"storage_class_name"`
+	SharedSubPath      string                                `yaml:"shared_sub_path"`
+	ResetToken         string                                `yaml:"reset_token"`
+	Mounts             []fugueManifestPersistentStorageMount `yaml:"mounts"`
 }
 
 type fugueManifestPersistentStorageMount struct {
@@ -771,14 +773,27 @@ func resolveFugueManifestPersistentStorage(raw *fugueManifestPersistentStorage) 
 		return nil, nil, err
 	}
 
+	var reservation storagecapacity.Quantity
+	if raw.StorageReservation.Kind != 0 {
+		r := raw.StorageReservation
+		if r.Kind != yaml.ScalarNode || r.ShortTag() != "!!str" {
+			return nil, nil, storagecapacity.Invalid("storage_reservation must be a quantity string")
+		}
+		n, err := storagecapacity.Bytes(r.Value)
+		if err != nil {
+			return nil, nil, err
+		}
+		reservation = storagecapacity.Canonical(n)
+	}
 	spec := &model.AppPersistentStorageSpec{
-		WriterPolicy:     strings.TrimSpace(raw.WriterPolicy),
-		Mode:             mode,
-		StoragePath:      storagePath,
-		StorageSize:      strings.TrimSpace(raw.StorageSize),
-		StorageClassName: strings.TrimSpace(raw.StorageClassName),
-		SharedSubPath:    sharedSubPath,
-		ResetToken:       strings.TrimSpace(raw.ResetToken),
+		StorageReservation: reservation,
+		WriterPolicy:       strings.TrimSpace(raw.WriterPolicy),
+		Mode:               mode,
+		StoragePath:        storagePath,
+		StorageSize:        strings.TrimSpace(raw.StorageSize),
+		StorageClassName:   strings.TrimSpace(raw.StorageClassName),
+		SharedSubPath:      sharedSubPath,
+		ResetToken:         strings.TrimSpace(raw.ResetToken),
 	}
 	seedFiles := make([]PersistentStorageSeedFile, 0, len(raw.Mounts))
 	for index, mount := range raw.Mounts {
@@ -801,6 +816,9 @@ func resolveFugueManifestPersistentStorage(raw *fugueManifestPersistentStorage) 
 		if seedFile := persistentStorageSeedFileForMount(normalized); seedFile != nil {
 			seedFiles = append(seedFiles, *seedFile)
 		}
+	}
+	if len(spec.Mounts) == 0 && spec.StorageReservation != "" {
+		return nil, nil, fmt.Errorf("persistent_storage.storage_reservation requires at least one mount")
 	}
 	if len(spec.Mounts) == 0 && spec.StoragePath == "" && spec.StorageSize == "" && spec.StorageClassName == "" && spec.ResetToken == "" {
 		return nil, nil, nil
@@ -875,6 +893,9 @@ func mergePersistentStorageSpecs(base, override *model.AppPersistentStorageSpec)
 	}
 	if strings.TrimSpace(override.StorageSize) != "" {
 		merged.StorageSize = strings.TrimSpace(override.StorageSize)
+	}
+	if override.StorageReservation != "" {
+		merged.StorageReservation = override.StorageReservation
 	}
 	if strings.TrimSpace(override.StorageClassName) != "" {
 		merged.StorageClassName = strings.TrimSpace(override.StorageClassName)

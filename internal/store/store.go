@@ -1388,7 +1388,7 @@ func requeueManagedOperationState(op *model.Operation, message string, reason mo
 
 func inFlightOperationPhase(op model.Operation) (string, error) {
 	switch op.Type {
-	case model.OperationTypeAppStorageUnmount:
+	case model.OperationTypeAppStorageCapacity, model.OperationTypeAppStorageUnmount:
 		return "deploying", nil
 	case model.OperationTypeImport:
 		return "importing", nil
@@ -1453,6 +1453,8 @@ func operationActionLabel(op model.Operation) string {
 	switch op.Type {
 	case model.OperationTypeProjectTransfer:
 		return "project transfer"
+	case model.OperationTypeAppStorageCapacity:
+		return "storage capacity"
 	case model.OperationTypeAppStorageUnmount:
 		return "storage unmount"
 	case model.OperationTypeImport:

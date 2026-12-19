@@ -31,7 +31,7 @@ var ErrUnsettled = errors.New("mutation awaits verification")
 func Journaled(kind string) bool {
 	switch kind {
 	case model.OperationTypeDatabaseResize, pgimage.OperationType, model.OperationTypeDatabaseSourceRetire,
-		model.OperationTypeDatabaseReplicaRetire, model.OperationTypeAppStorageUnmount:
+		model.OperationTypeDatabaseReplicaRetire, model.OperationTypeAppStorageCapacity, model.OperationTypeAppStorageUnmount:
 		return true
 	default:
 		return model.IsAppInPlaceResize(kind)

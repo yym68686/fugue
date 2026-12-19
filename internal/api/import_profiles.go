@@ -173,7 +173,7 @@ func (s *Server) applyManagedPostgresDefaultsForDeploy(app model.App, spec model
 
 func (s *Server) applyPersistentStorageDefaultsForDeploy(current, spec model.AppSpec) model.AppSpec {
 	storage := spec.PersistentStorage
-	if storage == nil || strings.TrimSpace(storage.StorageClassName) != "" ||
+	if storage == nil || storage.StorageReservation != "" || strings.TrimSpace(storage.StorageClassName) != "" ||
 		model.AppPersistentStorageSpecUsesSharedProjectRWX(storage) || strings.TrimSpace(storage.ClaimName) != "" {
 		return spec
 	}
@@ -185,6 +185,7 @@ func (s *Server) applyPersistentStorageDefaultsForDeploy(current, spec model.App
 		out.PersistentStorage.StorageClassName = current.Workspace.StorageClassName
 	default:
 		out.PersistentStorage.StorageClassName = s.effectiveDefaultMovableRWOStorageClassName()
+		out.PersistentStorage.DefaultedClass = true
 	}
 	return out
 }
@@ -203,9 +204,14 @@ func (s *Server) normalizeImportedPersistentStorage(storage *model.AppPersistent
 	if err != nil || normalized == nil {
 		return normalized, err
 	}
-	if storage != nil && strings.TrimSpace(storage.Mode) == "" {
+	if strings.TrimSpace(storage.Mode) == "" {
+		if storage.StorageReservation != "" {
+			normalized.Mode = model.AppPersistentStorageModeMovableRWO
+			return normalized, nil
+		}
 		if strings.TrimSpace(normalized.StorageClassName) == "" {
 			normalized.StorageClassName = s.effectiveDefaultMovableRWOStorageClassName()
+			normalized.DefaultedClass = true
 		}
 		if strings.TrimSpace(normalized.StorageClassName) != "" {
 			normalized.Mode = model.AppPersistentStorageModeMovableRWO
@@ -372,6 +378,9 @@ func normalizeImportedPersistentStorage(storage *model.AppPersistentStorageSpec,
 		return nil, err
 	}
 	if len(normalized.Mounts) == 0 {
+		if normalized.StorageReservation != "" {
+			return nil, fmt.Errorf("storage_reservation requires at least one mount")
+		}
 		return nil, nil
 	}
 	return &normalized, nil

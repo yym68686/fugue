@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -86,7 +87,7 @@ func (s *Service) applyManagedAppDesiredStateResult(ctx context.Context, app mod
 		return model.App{}, guardErr
 	}
 	app = preparedApp
-	if err := s.validateAppStoragePlacement(ctx, client, app, scheduling, s.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)); err != nil {
+	if err := s.preflightStoragePlacement(ctx, client, app, scheduling, s.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)); err != nil {
 		return model.App{}, err
 	}
 	// A deploy may have been claimed before an administrator held the tenant.
@@ -3238,6 +3239,20 @@ func (s *Service) deleteManagedAppResources(ctx context.Context, client *kubeCli
 		}
 	}
 
+	// Capacity-controlled volumes have no workload owner reference. Only
+	// verified, separately authorized retention cleanup may remove them.
+	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+		pool, err := s.Store.StoragePool(ctx, app.TenantID)
+		if err != nil {
+			return err
+		}
+		for _, binding := range pool.Bindings {
+			if binding.AppID != app.ID {
+				continue
+			}
+			resourceNames["PersistentVolumeClaim"] = slices.DeleteFunc(resourceNames["PersistentVolumeClaim"], func(name string) bool { return name == binding.Claim })
+		}
+	}
 	for _, name := range resourceNames["PersistentVolumeClaim"] {
 		if err := client.deletePersistentVolumeClaim(ctx, namespace, name); err != nil {
 			return err

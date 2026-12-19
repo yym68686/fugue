@@ -1,0 +1,22 @@
+# Opt-in overlay for pre-provisioned, attested single-tenant storage nodes.
+# Never grants a tenant budget or changes an existing StorageClass.
+capacityPilot:
+  enabled: true
+  volumeGroup: fugue-vg
+openebs:
+  engines:
+    local:
+      hostpath:
+        enabled: true
+  localpv-provisioner:
+    enabled: true
+    hostpathClass:
+      enabled: true
+      name: fugue-elastic-ext4-v1
+      isDefaultClass: false
+      reclaimPolicy: Retain
+      basePath: /var/lib/fugue/pools/elastic/volumes
+      ext4Quota:
+        enabled: true
+        softLimitGrace: "0%"
+        hardLimitGrace: "0%"

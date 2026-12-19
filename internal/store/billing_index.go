@@ -93,6 +93,7 @@ func tenantManagedCommittedResourcesWithIndex(state *storeProjection, index bill
 	if state == nil {
 		return total
 	}
+	total.StorageGibibytes = state.StorageCommitments[tenantID]
 	countedServices := make(map[string]struct{})
 	for _, app := range state.Apps {
 		if app.TenantID != tenantID || isDeletedApp(app) {
@@ -128,7 +129,13 @@ func tenantManagedCommittedResourcesForBillingWithIndex(state *storeProjection, 
 func appManagedBundleCommitmentWithIndex(index billingStateIndex, app model.App, runtimeID string, replicas int) model.BillingResourceSpec {
 	total := model.BillingResourceSpec{}
 	if replicas > 0 && isBillableManagedRuntimeType(index.runtimeType(runtimeID)) {
-		total = multiplyResourceSpec(appEffectiveResources(app.Spec), int64(replicas))
+		resources := appEffectiveResources(app.Spec)
+		// Enrolled storage (including retained, pending and stopped volumes) is
+		// charged exactly once by tenant, independently of compute replica count.
+		if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+			resources.StorageGibibytes = 0
+		}
+		total = multiplyResourceSpec(resources, int64(replicas))
 	}
 	for _, service := range index.managedServicesForApp(app.ID) {
 		if !isBillableManagedRuntimeType(index.runtimeType(backingServiceRuntimeID(service, runtimeID))) {

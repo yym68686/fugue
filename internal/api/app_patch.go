@@ -9,6 +9,8 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	sc "fugue/internal/storagecapacity"
+	"fugue/internal/store"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -71,6 +73,10 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		requestedStorage := req.PersistentStorage
+		if current := baseline.PersistentStorage; current != nil && requestedStorage.StorageReservation != "" && requestedStorage.StorageReservation != current.StorageReservation {
+			writeCapacityError(w, sc.NeedsAction())
+			return
+		}
 		if requestedStorage.WriterPolicy != "" && reflect.DeepEqual(*requestedStorage, model.AppPersistentStorageSpec{WriterPolicy: requestedStorage.WriterPolicy}) && baseline.PersistentStorage != nil {
 			merged := *baseline.PersistentStorage
 			merged.WriterPolicy = requestedStorage.WriterPolicy
@@ -84,6 +90,16 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 		if err := validatePersistentStorageUpdate(baseline.PersistentStorage, normalizedPersistentStorage); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if ps := baseline.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+			if normalizedPersistentStorage == nil {
+				writeCapacityError(w, sc.NeedsAction())
+				return
+			}
+			if err := store.PreserveEnrolledStorage(ps, normalizedPersistentStorage); err != nil {
+				s.writeStoreError(w, err)
+				return
+			}
 		}
 		next := baseline
 		next.PersistentStorage = normalizedPersistentStorage
@@ -269,6 +285,9 @@ func validatePersistentStorageUpdate(current, desired *model.AppPersistentStorag
 	if current != nil {
 		if strings.TrimSpace(desired.StorageSize) == "" {
 			desired.StorageSize = current.StorageSize
+		}
+		if desired.StorageReservation == "" {
+			desired.StorageReservation = current.StorageReservation
 		}
 		if desired.WriterPolicy == "" {
 			desired.WriterPolicy = current.WriterPolicy

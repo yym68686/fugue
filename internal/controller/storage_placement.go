@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/storagecapacity"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -476,12 +477,41 @@ func (s *Service) appStoragePlacement(ctx context.Context, client *kubeClient, a
 	if len(requests) == 0 {
 		return nil, nil
 	}
+	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+		for i := range requests {
+			if requests[i].Name == runtime.PersistentStoragePVCName(app, *ps) {
+				requests[i].Class = ps.StorageClassName
+				requests[i].RequestedBytes, err = storagecapacity.Bytes(ps.StorageSize)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	return loadStoragePlacement(ctx, client, runtime.NamespaceForTenant(app.TenantID), requests)
 }
 
 // Validate at the write boundary as well: online rollout, recovery, and
 // rollback must not bypass the storage-aware placement decision.
-func (s *Service) validateAppStoragePlacement(ctx context.Context, client *kubeClient, app model.App, scheduling runtime.SchedulingConstraints, objects []map[string]any) (err error) {
+func (s *Service) validateAppStoragePlacement(ctx context.Context, client *kubeClient, app model.App, scheduling runtime.SchedulingConstraints, objects []map[string]any) error {
+	if err := s.preflightStoragePlacement(ctx, client, app, scheduling, objects); err != nil {
+		return err
+	}
+	if app.Spec.Replicas <= 0 || app.Spec.PersistentStorage == nil {
+		return nil
+	}
+	ps := app.Spec.PersistentStorage
+	if ps.StorageReservation == "" {
+		if storagecapacity.ManagedClass(ps.StorageClassName) {
+			return storagecapacity.NeedsAction()
+		}
+		return nil
+	}
+	_, err := s.ensureCapacityClaim(ctx, client, app, scheduling, "")
+	return err
+}
+
+func (s *Service) preflightStoragePlacement(ctx context.Context, client *kubeClient, app model.App, scheduling runtime.SchedulingConstraints, objects []map[string]any) (err error) {
 	if app.Spec.Replicas <= 0 || (app.Spec.PersistentStorage == nil && app.Spec.Workspace == nil) {
 		return nil
 	}

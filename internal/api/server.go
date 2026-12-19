@@ -2156,6 +2156,9 @@ func (s *Server) resolveTenantID(principal model.Principal, requested string) (s
 }
 
 func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
+	if writeCapacityError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		httpx.WriteError(w, http.StatusNotFound, "resource not found")

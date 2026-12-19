@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
+	"fugue/internal/storagecapacity"
 	"fugue/internal/storagerecovery"
 	"sort"
 	"strings"
@@ -663,6 +664,9 @@ func randomHexString(numBytes int) (string, error) {
 func validateManagedPostgresSpecForAppName(appName string, spec *model.AppPostgresSpec) error {
 	if spec == nil {
 		return nil
+	}
+	if storagecapacity.ManagedClass(strings.TrimSpace(spec.StorageClassName)) {
+		return storagecapacity.Unsupported("database replicas require a dedicated database storage class")
 	}
 	if err := model.ValidateManagedPostgresUser(appName, *spec); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidInput, err)

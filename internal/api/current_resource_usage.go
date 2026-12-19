@@ -10,6 +10,7 @@ import (
 	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/model"
 	"fugue/internal/resourcesizing"
+	"fugue/internal/storagecapacity"
 )
 
 const (
@@ -71,6 +72,24 @@ func (s *Server) overlayCurrentResourceUsageOnApps(ctx context.Context, apps []m
 	}
 
 	overlay := s.currentResourceUsageOverlay(ctx, apps, collectAppBackingServices(apps))
+	observed, err := s.store.StorageCapacityUsage(ctx, apps)
+	if err != nil && s.log != nil {
+		s.log.Printf("storage quota observations unavailable: %v", err)
+	}
+	for _, app := range apps {
+		ps := app.Spec.PersistentStorage
+		if ps == nil || ps.StorageReservation == "" {
+			continue
+		}
+		sample := observed[app.ID]
+		u := overlay.apps[app.ID]
+		u.PersistentStorageUsedBytes = sample.Used
+		u.PersistentStorageCapacityBytes = sample.Limit
+		if sample.Basis == storagecapacity.Thick {
+			u.PersistentStorageCapacityBytes = sample.Filesystem
+		}
+		overlay.apps[app.ID] = u
+	}
 	if len(overlay.apps) == 0 && len(overlay.services) == 0 {
 		return apps
 	}

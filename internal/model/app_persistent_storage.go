@@ -15,6 +15,9 @@ const (
 	AppStorageClassFugueWorkspaceRWO = "fugue-workspace-rwo"
 	AppStorageClassFugueLonghornRWO  = "fugue-longhorn-rwo"
 
+	AppStorageClassReservedLVM         = "fugue-reserved-lvm-v1"
+	AppStorageClassElasticExt4         = "fugue-elastic-ext4-v1"
+	OperationTypeAppStorageCapacity    = "app_storage_capacity"
 	AppStorageWriterPolicyExclusive    = "exclusive"
 	AppStorageWriterPolicyAllowOverlap = "allow_overlap"
 )
@@ -45,7 +48,7 @@ func AppPersistentStorageIsolatedForChildCreation(spec *AppPersistentStorageSpec
 		return true
 	}
 	_, err := NormalizeAppPersistentStorageMode(spec.Mode)
-	return err == nil && strings.TrimSpace(spec.ClaimName) == "" &&
+	return err == nil && (spec.StorageReservation == "" || spec.StorageReservation == "0") && strings.TrimSpace(spec.StorageClassName) != AppStorageClassReservedLVM && strings.TrimSpace(spec.ClaimName) == "" &&
 		strings.TrimSpace(spec.SharedSubPath) == "" && strings.TrimSpace(spec.StoragePath) == ""
 }
 
@@ -150,6 +153,13 @@ func AppAutomaticResizeRequiresInPlace(spec AppSpec) bool {
 // PreserveAppStorageWriterPolicy keeps committed intent when reconstructing
 // an application spec from a historical or observed snapshot.
 func PreserveAppStorageWriterPolicy(snapshot *AppSpec, stored AppSpec) {
+	// Recovered release snapshots have no authority to replace an enrolled
+	// generation, resurrect a retired claim or undo the verified capacity.
+	if stored.PersistentStorage != nil && stored.PersistentStorage.StorageReservation != "" {
+		snapshot.PersistentStorage = stored.DeepCopy().PersistentStorage
+		snapshot.Workspace = nil
+		return
+	}
 	if snapshot.PersistentStorage != nil && stored.PersistentStorage != nil {
 		snapshot.PersistentStorage.WriterPolicy = stored.PersistentStorage.WriterPolicy
 	}

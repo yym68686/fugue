@@ -9,6 +9,7 @@ import (
 // storeProjection holds rows loaded from PostgreSQL for shared validation and
 // calculations. It is not a persisted store or a public wire representation.
 type storeProjection struct {
+	StorageCommitments        map[string]int64
 	AppRecoveries             []model.AppRecoveryRecord
 	MailPlatformConfig        *model.MailPlatformConfig
 	AppMailBindings           []model.AppMailBinding

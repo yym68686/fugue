@@ -156,6 +156,8 @@ Common workflows:
 
 `fugue app overview` and `fugue operation ls/show/watch` now redact env values, passwords, repo tokens, and secret-backed file content by default in JSON output. Pass `--show-secrets` only when you explicitly need the raw values during a debugging session.
 
+Use `fugue app storage capacity plan APP` to inspect persistent storage limits, reservations and verified usage. The [capacity pilot runbook](docs/storage/capacity.md) covers opt-in enrollment, reviewed offline replacements, and retention. Existing volumes keep their current allocation.
+
 `fugue app fs` now supports both persisted storage roots and the live runtime filesystem. Use `--source persistent` to stay inside workspace/persistent storage mounts, or `--source live` to inspect the running container filesystem such as `/`, `/app`, `/tmp`, or `/etc`.
 
 `fugue app db query` lets you run read-only SQL against an app's effective PostgreSQL connection without first dropping into `cluster exec`. It is intended for direct business-table inspection such as `users`, `gateway_request_logs`, or request audit tables, and caps rows by default so routine diagnostics stay safe.

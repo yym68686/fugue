@@ -19,6 +19,7 @@ type operationFinalizationGuard struct {
 	App       *model.App
 
 	ConstraintPolicyOnly bool
+	Storage              *StorageCutover
 }
 
 func validateOperationFinalization(op model.Operation, app model.App, guard *operationFinalizationGuard) error {

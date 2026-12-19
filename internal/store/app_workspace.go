@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/storagecapacity"
 )
 
 func validateWorkspaceSpecForRuntime(spec model.AppSpec, runtimeType string) error {
@@ -43,6 +44,9 @@ func validateWorkspaceSpec(spec model.AppSpec) error {
 }
 
 func validateLegacyWorkspaceSpec(spec model.AppSpec) error {
+	if storagecapacity.ManagedClass(strings.TrimSpace(spec.Workspace.StorageClassName)) {
+		return storagecapacity.Unsupported("managed classes require an independent persistent storage contract")
+	}
 	if spec.Replicas > 1 {
 		return ErrInvalidInput
 	}

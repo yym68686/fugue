@@ -120,6 +120,8 @@ func (s *Service) resumeManagedAttempt(ctx context.Context, op model.Operation) 
 // The initial worker and recovery observer use the same journal-aware executors.
 func (s *Service) executeJournaledMutation(ctx context.Context, op model.Operation, app model.App) error {
 	switch op.Type {
+	case model.OperationTypeAppStorageCapacity:
+		return s.executeStorageCapacity(ctx, op, app)
 	case model.OperationTypeAppStorageUnmount:
 		return s.executeAppStorageUnmount(ctx, op, app)
 	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:

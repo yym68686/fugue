@@ -1,9 +1,12 @@
 package model
 
-import "time"
+import (
+	"time"
+)
 
 type ServicePersistentStorageOverride struct {
-	StorageSize string `json:"storage_size,omitempty"`
+	StorageReservation StorageQuantity `json:"storage_reservation,omitempty"`
+	StorageSize        string          `json:"storage_size,omitempty"`
 }
 
 type OperationDiagnosis struct {

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"fugue/internal/model"
+	sc "fugue/internal/storagecapacity"
 	"github.com/spf13/cobra"
 	"io"
 	"os"
@@ -25,7 +26,7 @@ func (c *CLI) newAppStorageCommand() *cobra.Command {
 	return newGroupCmd("storage",
 		"Inspect and manage an app's persistent storage", nil, c.newAppStorageShowCommand(),
 		c.newAppStorageSetCommand(),
-		c.newAppStorageUnmountCommand(),
+		c.newAppStorageUnmountCommand(), c.newAppStorageCapacityCommand(),
 		c.newAppStorageReplicationCommand(),
 		c.newAppStorageResetCommand(),
 		c.newAppStorageDisableCommand())
@@ -156,6 +157,13 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 			app, err = client.GetApp(app.ID)
 			if err != nil {
 				return err
+			}
+			if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+				v, err := doOpenAPI[sc.View](client, opGetAppStorageCapacity, nil, app.ID)
+				if err != nil {
+					return err
+				}
+				return c.renderAppStorageState(app, nil, false, v)
 			}
 			return c.renderAppStorageState(app, nil, false)
 		}),
@@ -395,11 +403,14 @@ func appStorageViewFromSpec(app model.App) appStorageView {
 	return appStorageView{AppID: app.ID, Enabled: mode != "disabled", StorageMode: mode, PersistentStorage: storage, Mounts: mounts}
 }
 
-func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, resetRequested bool) error {
+func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, resetRequested bool, capacity ...sc.View) error {
 	outputApp := redactAppForOutput(app)
 	view := appStorageViewFromSpec(outputApp)
 	if c.wantsJSON() {
 		payload := map[string]any{"app": outputApp, "storage": view}
+		if len(capacity) > 0 {
+			payload["capacity"] = capacity[0]
+		}
 		if operation != nil {
 			payload["operation"] = redactOperationPtrForOutput(operation)
 		}
@@ -409,6 +420,20 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 		return c.writeJSON(payload)
 	}
 	pairs := []string{"app_id", view.AppID, "storage_enabled", fmt.Sprintf("%t", view.Enabled), "storage_mode", view.StorageMode}
+	if len(capacity) > 0 {
+		v := capacity[0]
+		pairs = append(pairs, "storage_reservation", string(v.Desired.Reservation), "capacity_state", v.Effective.State, "volume_id", v.VolumeID, "binding_revision", strconv.FormatInt(v.Revision, 10))
+		for _, metric := range []struct {
+			label string
+			n     *int64
+		}{{"used_bytes", v.Effective.Used}, {"effective_limit_bytes", v.Effective.Limit}, {"effective_reservation_bytes", v.Effective.Reserved}, {"shared_available_bytes", v.Effective.Shared}} {
+			display := "unknown"
+			if metric.n != nil {
+				display = strconv.FormatInt(*metric.n, 10)
+			}
+			pairs = append(pairs, metric.label, display)
+		}
+	}
 	if operation != nil {
 		pairs = append(pairs, "operation_id", operation.ID)
 	}

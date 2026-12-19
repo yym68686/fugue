@@ -2049,9 +2049,6 @@ FOR KEY SHARE
 	if err != nil {
 		return model.App{}, err
 	}
-	if err := validateWorkspaceSpecForRuntime(spec, runtimeType); err != nil {
-		return model.App{}, err
-	}
 	if err := validateFailoverSpec(spec); err != nil {
 		return model.App{}, err
 	}
@@ -2120,6 +2117,20 @@ FOR KEY SHARE
 		},
 		CreatedAt: now,
 		UpdatedAt: now,
+	}
+	var actor string
+	if len(parent) > 0 && parent[0] != nil {
+		actor = parent[0].ActorType
+	}
+	if app.Spec.PersistentStorage != nil {
+		app.Spec = app.Spec.DeepCopy()
+		if err := enrollStorageTx(ctx, tx, &app, billing, &billingState, actor, nil, now); err != nil {
+			return model.App{}, err
+		}
+		app.Spec.PersistentStorage.DefaultedClass = false
+	}
+	if err := validateWorkspaceSpecForRuntime(app.Spec, runtimeType); err != nil {
+		return model.App{}, err
 	}
 	model.SetAppSourceState(&app, source, source)
 	if conflict, err := s.pgAppRouteConflictsWithVerifiedAppDomainTx(ctx, tx, app.Route, app.ID); err != nil {
@@ -3405,8 +3416,11 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 			return model.Operation{}, e
 		}
 	}
-	immutableDesiredOperation := isManagedPostgresLifecycleOperationType(op.Type) ||
+	immutableDesiredOperation := op.Type == model.OperationTypeAppStorageCapacity || isManagedPostgresLifecycleOperationType(op.Type) ||
 		op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeDatabaseResize || model.IsAppInPlaceResize(op.Type)
+	if firstStorageDeploy(op) && desiredSpec != nil && !finalizationIntentEqual(op.DesiredSpec.PersistentStorage, desiredSpec.PersistentStorage) {
+		return model.Operation{}, ErrConflict
+	}
 	if desiredSpec != nil && !immutableDesiredOperation {
 		op.DesiredSpec = cloneAppSpec(desiredSpec)
 	}
@@ -3431,6 +3445,27 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
 	if err != nil {
 		return model.Operation{}, mapDBErr(err)
+	}
+	if op.Type == model.OperationTypeAppStorageCapacity {
+		if guard == nil || guard.Storage == nil || guard.App == nil || guard.ConstraintPolicyOnly {
+			return model.Operation{}, ErrConflict
+		}
+		if err := finalizeStorageCapacityTx(ctx, tx, app, op, *guard.Storage); err != nil {
+			return model.Operation{}, err
+		}
+	}
+	if op.Type == model.OperationTypeDeploy && app.Spec.PersistentStorage != nil && app.Spec.PersistentStorage.StorageReservation != "" {
+		if err := preserveStorageContract(app, &op); err != nil {
+			return model.Operation{}, err
+		}
+	}
+	if firstStorageDeploy(op) {
+		if guard == nil || app.Spec.PersistentStorage != nil {
+			return model.Operation{}, ErrConflict
+		}
+		if err := activateFirstStorageTx(ctx, tx, app, op); err != nil {
+			return model.Operation{}, err
+		}
 	}
 	if guard != nil && guard.ConstraintPolicyOnly {
 		applyRolloutConstraintPolicy(&app, op)
@@ -3487,6 +3522,11 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 		}
 	}
 	if op.Type == model.OperationTypeDelete {
+		if app.Spec.PersistentStorage != nil && app.Spec.PersistentStorage.StorageReservation != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now() WHERE tenant_id=$1 AND app_id=$2 AND state='active'`, app.TenantID, app.ID); err != nil {
+				return model.Operation{}, err
+			}
+		}
 		if err := s.pgDeleteAppDomainsByAppTx(ctx, tx, app.ID); err != nil {
 			return model.Operation{}, err
 		}
@@ -3552,6 +3592,13 @@ func (s *Store) pgUpdateOperationProgress(id, message string) (model.Operation, 
 // The caller has already checked the worker, runtime or actor against the
 // locked rows. A rejected operation must never outlive its audit trail.
 func (s *Store) persistUnsuccessfulOperationTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation) error {
+	if op.Type == model.OperationTypeAppStorageCapacity || firstStorageDeploy(op) {
+		// A controller may have created a target even if no PVC UID reached the ledger.
+		if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now()
+    WHERE tenant_id=$1 AND app_id=$2 AND state='preparing' AND operation_id=$3`, op.TenantID, op.AppID, op.ID); err != nil {
+			return err
+		}
+	}
 	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
 		return err
 	}
@@ -4942,6 +4989,11 @@ func applyOperationToAppModel(app *model.App, op *model.Operation) error {
 		}
 	}
 	switch op.Type {
+	case model.OperationTypeAppStorageCapacity:
+		if op.DesiredSpec == nil || op.DesiredSpec.PersistentStorage == nil || op.ConfigBaseSpec == nil || !finalizationIntentEqual(app.Spec, *op.ConfigBaseSpec) {
+			return ErrConflict
+		}
+		app.Spec.PersistentStorage = op.DesiredSpec.DeepCopy().PersistentStorage
 	case model.OperationTypeAppStorageUnmount:
 		if err := applyStorageUnmountOperation(app, *op); err != nil {
 			return err
@@ -5032,7 +5084,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 	if operationOnlyChangesRolloutConstraints(*app, *op) {
 		return nil
 	}
-	if preservesAppReleaseStatus(op.Type) || op.Type == model.OperationTypeAppStorageUnmount {
+	if preservesAppReleaseStatus(op.Type) || op.Type == model.OperationTypeAppStorageUnmount || op.Type == model.OperationTypeAppStorageCapacity {
 		return nil
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -5059,7 +5111,7 @@ func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
 		return
 	}
 	now := time.Now().UTC()
-	if op.Type != model.OperationTypeAppStorageUnmount && !operationOnlyChangesRolloutConstraints(*app, *op) {
+	if op.Type != model.OperationTypeAppStorageCapacity && op.Type != model.OperationTypeAppStorageUnmount && !operationOnlyChangesRolloutConstraints(*app, *op) {
 		app.Status.Phase = failedPhaseForApp(*app)
 	}
 	app.Status.LastOperationID = op.ID
@@ -5071,7 +5123,7 @@ func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
 
 func applyCanceledOperationToAppModel(app *model.App, op *model.Operation) {
 	if app == nil || preservesAppReleaseStatus(op.Type) ||
-		op.Type == model.OperationTypeAppStorageUnmount || isDeletedApp(*app) {
+		op.Type == model.OperationTypeAppStorageCapacity || op.Type == model.OperationTypeAppStorageUnmount || isDeletedApp(*app) {
 		return
 	}
 	if !operationOnlyChangesRolloutConstraints(*app, *op) {

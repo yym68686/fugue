@@ -105,7 +105,9 @@ func buildAppObjectsWithOwnerAndOptions(app model.App, scheduling SchedulingCons
 	} else if storageSpec := normalizeRuntimeAppPersistentStorageSpec(app); storageSpec != nil {
 		if model.AppPersistentStorageSpecUsesSharedProjectRWX(storageSpec) {
 			objects = append(objects, buildProjectSharedPersistentStoragePVCObject(namespace, app, *storageSpec))
-		} else {
+		} else if storageSpec.StorageReservation == "" {
+			// Capacity-controlled claims are created once by the controller. Applying
+			// a rendered PVC could silently replace lost data under the same name.
 			objects = append(objects, buildAppPersistentStoragePVCObject(namespace, app, labels, *storageSpec))
 			if AppVolumeReplicationEnabled(app) {
 				objects = append(objects, buildPersistentStorageReplicationDestinationObject(namespace, app, labels, *storageSpec))
@@ -688,6 +690,10 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 	podSpec := map[string]any{
 		"containers": []map[string]any{container},
 		"volumes":    volumes,
+	}
+	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation == "0" {
+		// Project identity must be immutable even for UID 0 inside the workload.
+		podSpec["hostUsers"] = false
 	}
 	if app.Spec.StorageUnmountOperationID != "" {
 		podSpec["readinessGates"] = []map[string]any{{"conditionType": FugueStorageUnmountReadyCondition}}
@@ -3019,14 +3025,23 @@ func buildPersistentStorageVolumeMounts(spec model.AppPersistentStorageSpec) []m
 	return mounts
 }
 
+// The runtime must actually be using a subordinate UID range. A cluster
+// that drops hostUsers cannot silently run a project volume without isolation.
+const RequireStorageUserNamespace = `awk 'NR==1 && $1==0 && $2>0 && $3>0 && $3<4294967295 {ok=1} END {exit !ok}' /proc/self/uid_map || exit 70
+`
+
 func buildAppPersistentStorageInitContainer(spec model.AppPersistentStorageSpec) map[string]any {
+	script := persistentStorageInitScript()
+	if spec.StorageReservation == "0" {
+		script = RequireStorageUserNamespace + script
+	}
 	return map[string]any{
 		"name":  "init-persistent-storage",
 		"image": defaultWaitImage,
 		"command": []string{
 			"sh",
 			"-lc",
-			persistentStorageInitScript(),
+			script,
 			"sh",
 			persistentStorageContainerRootPath(spec),
 			strings.TrimSpace(spec.ResetToken),

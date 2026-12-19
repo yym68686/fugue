@@ -1,0 +1,20 @@
+{{- if .Values.capacityPilot.enabled }}
+{{- if not (and .Values.openebs.engines.local.hostpath.enabled (index .Values.openebs "localpv-provisioner" "hostpathClass" "enabled")) }}
+{{- fail "capacityPilot requires the Hostpath provisioner and quota class, see examples/storage-capacity-pilot.yaml" }}
+{{- end }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fugue-reserved-lvm-v1
+  labels:
+    {{- include "fugue.componentLabels" (dict "root" . "component" "capacity-pilot") | nindent 4 }}
+provisioner: local.csi.openebs.io
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+allowVolumeExpansion: false
+parameters:
+  storage: "lvm"
+  volgroup: {{ required "use an enrolled VG" .Values.capacityPilot.volumeGroup | quote }}
+  thinProvision: "no"
+  fsType: "ext4"
+{{- end }}

@@ -979,6 +979,12 @@ sharedWorkspaceStorage:
         effect: NoSchedule
     resources: {}
 
+# Optional pilot. Enable only with examples/storage-capacity-pilot.yaml
+# after preparing and verifying the enrolled node.
+capacityPilot:
+  enabled: false
+  volumeGroup: ""
+
 movableRWOStorage:
   enabled: true
   storageClassName: fugue-workspace-rwo

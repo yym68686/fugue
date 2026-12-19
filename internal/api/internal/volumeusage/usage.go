@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/responsecache"
+	"fugue/internal/model"
 )
 
 const (
@@ -276,6 +277,11 @@ func planPersistentVolumeUsagePolicies(
 		if !ok {
 			// Unknown claims are intentionally absent. Strict consumers must not
 			// mistake an unclassified filesystem-wide kubelet value for PVC usage.
+			continue
+		}
+		if volume.Spec.StorageClassName == model.AppStorageClassElasticExt4 {
+			// Only the project's enforced quota is specific to this claim.
+			policies[claimKey] = persistentVolumeUsagePolicy{useKubelet: false}
 			continue
 		}
 		if volume.Spec.NFS != nil {

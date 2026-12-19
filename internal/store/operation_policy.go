@@ -6,9 +6,11 @@ import (
 
 	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
+	"fugue/internal/storagecapacity"
 )
 
 type operationCreatePolicy struct {
+	StorageCapacity                               *storagecapacity.Request
 	ImportOperationID                             string
 	SourceSessionID                               string
 	IdempotencyScope, IdempotencyKey, RequestHash string

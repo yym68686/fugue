@@ -257,6 +257,9 @@ var (
 	opPreflightKeyRotation                       = openAPIEndpoint{Method: "POST", Path: "/v1/admin/security/key-rotation", Field: "preflight"}
 	opAdminGetSSHFrontAcknowledgement            = openAPIEndpoint{Method: "GET", Path: "/v1/admin/ssh/front-acknowledgements/{edge_id}/{instance_uid}", Field: ""}
 	opGetAdminStorageOverview                    = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage", Field: ""}
+	opAdminGetStorageCapacityPool                = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/capacity-pools/{id}", Field: ""}
+	opAdminConfigureStorageCapacityPool          = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/capacity-pools/{id}", Field: ""}
+	opAdminConfirmStorageRelease                 = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/capacity-pools/{id}/release", Field: ""}
 	opGetCompilerInputArchiveBackend             = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/compiler-input-archive", Field: ""}
 	opEnableCompilerInputArchiveBackend          = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/compiler-input-archive", Field: ""}
 	opListStorageMaintenanceJobs                 = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/jobs", Field: "jobs"}
@@ -416,6 +419,8 @@ var (
 	opRollbackManagedSSH                         = openAPIEndpoint{Method: "POST", Path: "/v1/apps/{id}/ssh/managed/rollback", Field: ""}
 	opGetManagedSSHStatus                        = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/ssh/managed/status", Field: ""}
 	opRotateAppSSHPort                           = openAPIEndpoint{Method: "POST", Path: "/v1/apps/{id}/ssh/rotate-port", Field: ""}
+	opGetAppStorageCapacity                      = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/storage/capacity", Field: ""}
+	opExecuteAppStorageCapacity                  = openAPIEndpoint{Method: "POST", Path: "/v1/apps/{id}/storage/capacity", Field: ""}
 	opPlanAppStorageUnmount                      = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/storage/unmount", Field: ""}
 	opExecuteAppStorageUnmount                   = openAPIEndpoint{Method: "POST", Path: "/v1/apps/{id}/storage/unmount", Field: ""}
 	opGetAppTrafficPolicy                        = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/traffic", Field: ""}
@@ -615,6 +620,7 @@ var (
 	opNodeUpdaterReportImageReplica              = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/image-replicas/report", Field: "replica"}
 	opNodeUpdaterImageReplicationTasks           = openAPIEndpoint{Method: "GET", Path: "/v1/node-updater/image-replication-tasks", Field: "tasks"}
 	opNodeUpdaterReportLocalPVInventory          = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/localpv/inventory", Field: "inventory"}
+	opNodeUpdaterReportStorageCapacity           = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/storage-capacity", Field: ""}
 	opNodeUpdaterTasks                           = openAPIEndpoint{Method: "GET", Path: "/v1/node-updater/tasks", Field: "tasks"}
 	opNodeUpdaterClaimTask                       = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/tasks/{id}/claim", Field: "task"}
 	opNodeUpdaterCompleteTask                    = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/tasks/{id}/complete", Field: "task"}

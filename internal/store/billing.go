@@ -1095,7 +1095,7 @@ func projectedAppManagedBundleCommitment(state *storeProjection, app model.App, 
 	// Image-only migration cannot change resource, replica, placement or storage
 	// commitments. Billing projection must not execute its runtime-proof gate.
 	// Replica retirement only reduces existing capacity after verified settlement.
-	if op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType {
+	if op.Type == model.OperationTypeAppStorageCapacity || op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType {
 		return current, current, nil
 	}
 	projection := cloneBillingProjectionState(state, app)
@@ -1266,11 +1266,12 @@ func cloneTenantBillingState(state *storeProjection) storeProjection {
 		return storeProjection{}
 	}
 	projection := storeProjection{
-		AppRecoveries:   append([]model.AppRecoveryRecord(nil), state.AppRecoveries...),
-		Apps:            make([]model.App, 0, len(state.Apps)),
-		BackingServices: make([]model.BackingService, 0, len(state.BackingServices)),
-		ServiceBindings: make([]model.ServiceBinding, 0, len(state.ServiceBindings)),
-		Runtimes:        make([]model.Runtime, 0, len(state.Runtimes)),
+		StorageCommitments: state.StorageCommitments,
+		AppRecoveries:      append([]model.AppRecoveryRecord(nil), state.AppRecoveries...),
+		Apps:               make([]model.App, 0, len(state.Apps)),
+		BackingServices:    make([]model.BackingService, 0, len(state.BackingServices)),
+		ServiceBindings:    make([]model.ServiceBinding, 0, len(state.ServiceBindings)),
+		Runtimes:           make([]model.Runtime, 0, len(state.Runtimes)),
 	}
 	for _, app := range state.Apps {
 		projection.Apps = append(projection.Apps, cloneAppForBilling(app))
@@ -1303,7 +1304,7 @@ func validateTenantManagedCapacityProjection(
 
 func projectedTenantPublicRuntimeHourlyRates(state *storeProjection, app model.App, op model.Operation) (int64, int64, error) {
 	currentRate := tenantPublicRuntimeOutgoingHourlyRateMicroCentsWithIndex(state, newBillingStateIndex(state), app.TenantID)
-	if op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType {
+	if op.Type == model.OperationTypeAppStorageCapacity || op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType {
 		return currentRate, currentRate, nil
 	}
 	projection := cloneTenantBillingState(state)
@@ -1580,16 +1581,21 @@ ORDER BY created_at ASC
 		return storeProjection{}, fmt.Errorf("iterate billing runtimes: %w", err)
 	}
 
+	storage, err := storageCommitmentsTx(ctx, tx, tenantIDs)
+	if err != nil {
+		return storeProjection{}, err
+	}
 	events, err := s.pgLoadBillingEventsTx(ctx, tx, tenantIDs)
 	if err != nil {
 		return storeProjection{}, err
 	}
 	return storeProjection{
-		Apps:            apps,
-		BackingServices: services,
-		ServiceBindings: bindings,
-		Runtimes:        runtimes,
-		BillingEvents:   events,
+		StorageCommitments: storage,
+		Apps:               apps,
+		BackingServices:    services,
+		ServiceBindings:    bindings,
+		Runtimes:           runtimes,
+		BillingEvents:      events,
 	}, nil
 }
 

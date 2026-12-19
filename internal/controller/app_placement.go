@@ -38,6 +38,16 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 		observation.decision.Demand = model.SchedulingResources{}
 		return base, nil
 	}
+	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+		pool, err := s.Store.StoragePool(ctx, app.TenantID)
+		if err != nil {
+			return base, err
+		}
+		base, err = pinStorageScheduling(app, pool.Policy, base)
+		if err != nil {
+			return base, err
+		}
+	}
 	if app.Spec.PersistentStorage != nil || app.Spec.Workspace != nil {
 		client, err := s.kubeClient()
 		if err != nil {

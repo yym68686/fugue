@@ -1968,15 +1968,18 @@ type AppWorkspaceSpec struct {
 }
 
 type AppPersistentStorageSpec struct {
-	WriterPolicy     string                      `json:"writer_policy,omitempty" yaml:"writer_policy,omitempty"`
-	Mode             string                      `json:"mode,omitempty"`
-	StoragePath      string                      `json:"storage_path,omitempty"`
-	StorageSize      string                      `json:"storage_size,omitempty"`
-	StorageClassName string                      `json:"storage_class_name,omitempty"`
-	ClaimName        string                      `json:"claim_name,omitempty"`
-	SharedSubPath    string                      `json:"shared_sub_path,omitempty"`
-	ResetToken       string                      `json:"reset_token,omitempty"`
-	Mounts           []AppPersistentStorageMount `json:"mounts,omitempty"`
+	// DefaultedClass is only used between import normalization and transactional enrollment.
+	DefaultedClass     bool                        `json:"-"`
+	StorageReservation StorageQuantity             `json:"storage_reservation,omitempty"`
+	WriterPolicy       string                      `json:"writer_policy,omitempty" yaml:"writer_policy,omitempty"`
+	Mode               string                      `json:"mode,omitempty"`
+	StoragePath        string                      `json:"storage_path,omitempty"`
+	StorageSize        string                      `json:"storage_size,omitempty"`
+	StorageClassName   string                      `json:"storage_class_name,omitempty"`
+	ClaimName          string                      `json:"claim_name,omitempty"`
+	SharedSubPath      string                      `json:"shared_sub_path,omitempty"`
+	ResetToken         string                      `json:"reset_token,omitempty"`
+	Mounts             []AppPersistentStorageMount `json:"mounts,omitempty"`
 }
 
 type AppPersistentStorageMount struct {
