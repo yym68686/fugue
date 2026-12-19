@@ -97,16 +97,25 @@ func TestHostMixedFlowBudgets(t *testing.T) {
 	flows := &p.service.flows
 	flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 	normal := testkit.Must(flows.acquireRequest(t.Context(), "t", flowRequest{bytes: edgeLargeUploadBytes}))(t)
+	if flows.activeBytes != edgeLargeUploadBytes+eventBufferBytes {
+		t.Fatalf("Worker upload must also reserve the proxy buffer, got %d bytes", flows.activeBytes)
+	}
 	grant, code := p.admit(t.Context(), streamRequest)
 	if code != 200 {
 		t.Fatalf("admission: %d", code)
 	}
 	token := strings.Fields(grant)[0]
 	normal.uploadDone()
-	if !p.receipt(token+" upload 256 0") || flows.activeBytes != edgeFlowWorkingSet+eventBufferBytes {
-		t.Fatalf("mixed stream floor %d", flows.activeBytes)
+	if !p.receipt(token + " upload 256 0") {
+		t.Fatal("direct upload completion")
+	}
+	if flows.activeBytes != edgeFlowWorkingSet+2*eventBufferBytes {
+		t.Fatalf("both responses need a proxy buffer, only one needs a Worker, got %d bytes", flows.activeBytes)
 	}
 	normal.finish()
+	if flows.activeBytes != eventBufferBytes {
+		t.Fatalf("only the direct response should remain, got %d bytes", flows.activeBytes)
+	}
 	if !p.receipt(token + " abort 256 0") {
 		t.Fatal("cancel")
 	}

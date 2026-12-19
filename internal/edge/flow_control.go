@@ -23,8 +23,7 @@ import (
 // Streaming responses still count against process resources until completion.
 // Queues are keyed by the route owner, never a client-supplied header or host.
 type edgeFlowControl struct {
-	// The dedicated multiplexing proxy shares buffers between streams.
-	// A zero value retains the Go reverse proxy's per-request reservation.
+	// Per-stream proxy buffer, zero when the Worker owns the public socket.
 	streamBytes                              int64
 	transferPath, node                       string
 	originReductions                         uint64
@@ -479,10 +478,12 @@ func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q f
 	if owner == nil {
 		owner = &edgeFlowOwner{name: tenant}
 	}
-	// The same tenant may have direct mux streams and regular Worker copies.
-	// Only the former can give back the Go transport and copy-buffer budget.
+	// Direct streams already include the mux in both charges. A Worker
+	// behind the mux needs both buffers until its response finishes,
+	// even after the outbound reader releases the upload reservation.
 	if q.steady == 0 {
-		q.steady = edgeFlowWorkingSet
+		q.steady = edgeFlowWorkingSet + c.streamBytes
+		q.bytes += c.streamBytes
 	}
 	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, responseOnly: q.responseOnly, steady: q.steady}
 	// Waiting behind other long streams can fill a tenant's entire queue

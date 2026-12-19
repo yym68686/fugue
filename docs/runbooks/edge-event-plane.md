@@ -29,9 +29,9 @@ finite byte-valued MemoryMax. The budget includes the proxy and the policy
 process. Reserve separate capacity for the host, DNS if enabled, handoff
 and reconciliation. Host mode needs Linux cgroup v2.
 
-The production declaration in `deploy/environments/production/edge-fleet/hosts.json`
-is deliberately empty until these dependencies are met. This release does
-not grant a cluster exit, install root trust or move port ownership by itself.
+Declare each transition in `deploy/environments/production/edge-fleet/hosts.json`
+after verifying those dependencies. Publishing a package alone grants no
+cluster exit, root trust or port ownership.
 No manager command uninstalls K3s, modifies SSH routing, creates an origin
 replica or changes the billing contract.
 
@@ -105,6 +105,15 @@ keeps it and a retiring pool lets already dispatched streams finish.
 POST, including an empty one with an idempotency key, uses fresh sockets.
 So do WebSocket upgrades. There is no retry through a different backend.
 The receiver still resolves each final application Service request anew.
+
+The Worker path reserves the HAProxy response buffer as well as the Go
+working set until the response ends. A direct stream already accounts
+for its own proxy buffer. A standalone Worker has no proxy surcharge.
+When serving HAProxy, default the Go heap growth target to one eighth
+(12% rounded down). This bounds the target for transient allocations
+during bursts of rejected requests without assigning a fixed share of
+the cgroup to Go. An explicit GOGC takes precedence. Actual admission
+continues to use the whole service working set and node headroom.
 
 At memory pressure, admitting a bodyless event stream would otherwise
 commit the last working bytes indefinitely. Once work is active, leave

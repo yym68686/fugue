@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -42,6 +43,12 @@ func main() {
 		return
 	}
 	if len(os.Args) == 4 && (os.Args[1] == "serve-haproxy" || os.Args[1] == "serve-worker") {
+		// The policy runtime and HAProxy share a cgroup. Even refused
+		// requests allocate temporary objects. Pace growth against the live
+		// set so a rejection burst cannot double the heap between samples.
+		if os.Args[1] == "serve-haproxy" && os.Getenv("GOGC") == "" {
+			debug.SetGCPercent(100 / 8)
+		}
 		if err := edge.RunHost(ctx, cfg, edge.RouteBundleSourceFromEnv(), logger, os.Args[1], os.Args[2], os.Args[3]); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Fatal(err)
 		}
