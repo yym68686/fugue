@@ -1254,7 +1254,10 @@ jobs:
         run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
       - name: Compile tests and declared fixtures
         id: fixture_build
-        timeout-minutes: 10
+        # A restored module cache may still require rebuilding most test
+        # packages after a shared dependency changes. Keep the quicker
+        # declaration-only check bounded separately from the full build.
+        timeout-minutes: ${{ needs.release_plan.outputs.declaration_only == 'true' && 10 || 25 }}
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
           PLANNED_DECLARATION_ONLY: ${{ needs.release_plan.outputs.declaration_only }}
