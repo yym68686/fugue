@@ -1,5 +1,14 @@
 {
   "schema": "fugue.edge-gateway-access/v1",
-  "generation": 0,
-  "action": "disabled"
+  "generation": 1,
+  "action": "publish",
+  "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
+  "worker": {
+    "podUID": "becdf355-61e0-4f45-9825-f01f7f8034b7",
+    "controllerUID": "9ce187c5-e455-4e11-82e7-60501cc6e27e",
+    "process": "sha256:4787c80d279608f8cc53561a7b8085b849765ff2bbdfe65ab3c8dec775b26e94",
+    "activation": 934,
+    "revision": "85b0d48a73617d1c9a2ad7f4180060a185320df7",
+    "digest": "sha256:41326e5f46ebe91c158d614267ff9fde323981db28d0dcb9d8fa26553bb8e556"
+  }
 }
