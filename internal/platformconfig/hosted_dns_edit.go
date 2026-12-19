@@ -232,8 +232,8 @@ func ComposeHostedDNSPhase(base DNSArtifactPayload, p HostedScopeProposal, phase
 		}
 		fallbacks[f.key()] = f
 	}
-	if len(fallbacks) > 0 {
-		rules := map[string]int{}
+	rules := map[string]int{}
+	if len(fallbacks) > 0 || phase == "prepare" && !stable {
 		for i, r := range out.Rules {
 			key := dnsQueryKey(r.NodeID, r.Hostname, r.Type)
 			if _, dup := rules[key]; dup {
@@ -241,6 +241,8 @@ func ComposeHostedDNSPhase(base DNSArtifactPayload, p HostedScopeProposal, phase
 			}
 			rules[key] = i
 		}
+	}
+	if len(fallbacks) > 0 {
 		for i := range out.Views {
 			v := &out.Views[i]
 			for j := range v.Records {
@@ -295,6 +297,17 @@ func ComposeHostedDNSPhase(base DNSArtifactPayload, p HostedScopeProposal, phase
 				r.Values = slices.DeleteFunc(r.Values, func(address string) bool { return !permit[address] })
 				drop := func(c model.EdgeDNSAnswerCandidate) bool { return !permit[c.IP] }
 				r.Candidates = slices.DeleteFunc(r.Candidates, drop)
+				if r.AnswerPolicy.PolicyKind == model.DNSAnswerPolicyKindPhysicalOrder {
+					z, ok := rules[dnsQueryKey(out.Views[i].NodeID, r.Name, r.Type)]
+					if !ok || out.Rules[z].SelectionMode != model.DNSAnswerPolicyKindPhysicalOrder ||
+						model.ValidateDNSPhysicalOrder(r.AnswerPolicy.PhysicalOrder) != nil ||
+						!reflect.DeepEqual(r.AnswerPolicy.PhysicalOrder, out.Rules[z].PhysicalOrder) || r.AnswerPolicy.PhysicalSelection != nil {
+						return empty, bad
+					}
+					if err := narrowHostedOrder(r, &out.Rules[z], h); err != nil {
+						return empty, err
+					}
+				}
 				for q := range r.ScopedCandidates {
 					v := &r.ScopedCandidates[q]
 					v.Candidates = slices.DeleteFunc(v.Candidates, drop)
@@ -356,4 +369,26 @@ func ComposeHostedDNSPhase(base DNSArtifactPayload, p HostedScopeProposal, phase
 	var detached HostedDNSContent
 	e = json.Unmarshal(raw, &detached)
 	return detached, e
+}
+
+// An already ordered view can only lose held targets. Keep the signed
+// declaration and the actual answer in lockstep, including for aliases.
+func narrowHostedOrder(record *model.EdgeDNSRecord, rule *DNSAnswerRule, h HostedHoldRequirements) error {
+	held := map[string]HostedAddressHold{}
+	for _, t := range h.Before.Targets {
+		held[t.EdgeID] = HostedAddressHold{t.EdgeID, t.EdgeGroupID, t.Address}
+	}
+	var groups []string
+	for _, t := range h.After.Targets {
+		delete(held, t.EdgeID)
+		groups = append(groups, t.EdgeGroupID)
+	}
+	order, _, _, err := OfflineDNSOrder(rule.PhysicalOrder, nil, nil, held)
+	if err != nil {
+		return err
+	}
+	record.AnswerPolicy.PhysicalOrder = order
+	record.AnswerPolicy.AllowedEdgeGroups = uniqueSorted(groups)
+	rule.PhysicalOrder = model.CloneDNSPhysicalOrder(order)
+	return nil
 }

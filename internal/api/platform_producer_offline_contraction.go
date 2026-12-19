@@ -350,8 +350,8 @@ func offlineDNSQueryViewsContract(before, after []platformconfig.DNSQueryView, p
 			for _, c := range old.Candidates {
 				eligible[c.EdgeID] = true
 			}
-			fallback := offlineDNSFallback(policy, a.NodeID, old.Name, old.Type, eligible)
-			order, selection, converted, err := offlineDNSOrder(old.AnswerPolicy.PhysicalOrder, old.AnswerPolicy.PhysicalSelection, fallback, held)
+			fallback := platformconfig.OfflineDNSFallback(policy, a.NodeID, old.Name, old.Type, eligible)
+			order, selection, converted, err := platformconfig.OfflineDNSOrder(old.AnswerPolicy.PhysicalOrder, old.AnswerPolicy.PhysicalSelection, fallback, held)
 			if err != nil {
 				return false
 			}
@@ -391,75 +391,6 @@ func offlineDNSQueryViewsContract(before, after []platformconfig.DNSQueryView, p
 			return reflect.DeepEqual(old, next)
 		})
 	})
-}
-
-// A signed physical order can be narrowed, not reranked. A measurement with
-// removed participants can only be carried as an order, not as renewed quality
-// or an edited business allocation. Preserve the original age and preserve the
-// primary epoch only when that same Edge remains primary.
-func offlineDNSOrder(order *model.DNSPhysicalOrder, selection *model.DNSPhysicalSelection, fallback []string, held map[string]platformconfig.HostedAddressHold) (*model.DNSPhysicalOrder, *model.DNSPhysicalSelection, bool, error) {
-	if order == nil && selection == nil {
-		return nil, nil, false, nil
-	}
-	var originals []string
-	if order != nil {
-		originals = order.OrderedEdgeIDs
-	} else {
-		originals = selection.OrderedEdgeIDs
-	}
-	kept := slices.DeleteFunc(slices.Clone(originals), func(id string) bool { _, drop := held[id]; return drop })
-	if len(kept) == len(originals) {
-		return order, selection, false, nil
-	}
-	if selection != nil && selection.BusinessAllocation != nil {
-		return nil, nil, false, errors.New("physical DNS order cannot be narrowed without changing its signed allocation")
-	}
-	exhausted := len(kept) == 0
-	if exhausted {
-		kept = slices.Clone(fallback)
-		if len(kept) == 0 {
-			return nil, nil, false, errors.New("withdrawn DNS order has no signed eligible fallback")
-		}
-	}
-	if order != nil {
-		order = model.CloneDNSPhysicalOrder(order)
-	} else {
-		order = &model.DNSPhysicalOrder{Version: "physical-order-v1", PrimarySince: selection.PrimarySince, QualityObservedAt: selection.QualityObservedAt}
-		if order.QualityObservedAt == nil && selection.QualityState == "measured" {
-			at := selection.CapturedAt
-			order.QualityObservedAt = &at
-		}
-	}
-	order.OrderedEdgeIDs = kept
-	if exhausted {
-		order.QualityObservedAt = nil // the signed fallback is not a quality observation
-	}
-	if kept[0] != originals[0] {
-		order.PrimarySince = nil
-	}
-	return order, nil, selection != nil, nil
-}
-
-func offlineDNSFallback(policy *platformconfig.DNSQueryPolicy, node, host, family string, eligible map[string]bool) []string {
-	if policy == nil {
-		return nil
-	}
-	var order []string
-	if availability := platformconfig.DNSAvailabilityForHost(policy, host); availability != nil {
-		order = availability.OrderedEdgeIDs
-	} else if policy.OrderedProjection != nil && !slices.ContainsFunc(policy.PhysicalRoutes, func(r platformconfig.PhysicalQualityRoute) bool { return r.Hostname == host }) {
-		selected := policy.OrderedProjection.DefaultOrder
-		for _, v := range policy.OrderedProjection.Overrides {
-			if v.NodeID == node && v.Hostname == host && v.Type == family {
-				selected = v.Order
-				break
-			}
-		}
-		if model.ValidateDNSPhysicalOrder(&selected) == nil {
-			order = selected.OrderedEdgeIDs
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(order), func(id string) bool { return !eligible[id] })
 }
 
 // Recompile the exact verified predecessor inputs. A fresh business capture
@@ -513,8 +444,8 @@ func offlineContractionRequest(req platformconfig.CompileRequest, source platfor
 			return req, errors.New("verified predecessor DNS rule has no captured selection")
 		}
 		f := &prior.DNSSelections[j]
-		fallback := offlineDNSFallback(policy.DNSQueryPolicy, rule.NodeID, rule.Hostname, rule.Type, eligibleByQuery[key])
-		order, selection, converted, err := offlineDNSOrder(rule.PhysicalOrder, f.PhysicalSelection, fallback, held)
+		fallback := platformconfig.OfflineDNSFallback(policy.DNSQueryPolicy, rule.NodeID, rule.Hostname, rule.Type, eligibleByQuery[key])
+		order, selection, converted, err := platformconfig.OfflineDNSOrder(rule.PhysicalOrder, f.PhysicalSelection, fallback, held)
 		if err != nil {
 			return req, err
 		}

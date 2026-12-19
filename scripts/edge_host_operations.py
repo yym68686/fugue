@@ -16,7 +16,7 @@ from scripts.edge_host_enrollment import (HOSTS, PAIRING, completed, digest, dis
                                           registration, require, sign, sign_bytes, submit)
 
 
-def launch_inputs(intent, row, pair, manifest, repo):
+def launch_inputs(intent, row, pair, installed, repo):
     require(pair["action"] == "bind-peer" and intent["gateway"] == digest(canonical(pair["pair"])) and
             pair["pair"]["sender"] == row["node"] and pair["pair"]["group"] == row["group"] and
             pair["members"]["sender"] == {k:intent[k] for k in ("nodeUID","machine","bootHash")},
@@ -26,11 +26,11 @@ def launch_inputs(intent, row, pair, manifest, repo):
         ip = ip_address(raw)
         require(str(ip) == raw and "%" not in raw and not ip.is_unspecified and not ip.is_multicast and
                 not ip.is_loopback and not ip.is_link_local, "unusable bootstrap address")
-    require(intent["listen"] != intent["core_ip"] and intent["manager"] == manifest["files"]["bin/fugue-edge-host"],
+    require(intent["listen"] != intent["core_ip"] and intent["manager"] == installed["files"]["bin/fugue-edge-host"],
             "self bootstrap or different host manager")
     return {**{k:intent[k] for k in ("engine","generation","gateway","revision","manifest","archive","listen","core_ip")},
             **({"platform":intent["platform"]} if "platform" in intent else {}),
-            "arch":manifest["arch"], "repository":repo, "group":row["group"]}
+            "arch":installed["arch"], "repository":repo, "group":row["group"]}
 
 
 def fields(intent, row, updater, head):

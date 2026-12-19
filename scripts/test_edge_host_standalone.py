@@ -148,3 +148,35 @@ class ListenerHandoff(unittest.TestCase):
             receipt["selected"] = dict(self.status, transaction="1"*64, digest="9"*64)
             with self.assertRaises(ValueError):
                 check()
+
+
+class RuntimeUpdate(unittest.TestCase):
+    def test_update_and_reversal_keep_the_installed_owner(self):
+        old = dict(manager="a"*64, manifest="b"*64, archive="c"*64, role="edge",
+                   machine="node", revision="d"*40, run=1, attempt=1, action="detach",
+                   generation=3, gateway="e"*64, listen="192.0.2.1",
+                   platform=dict(source="prior-worker", certificate="8"*64))
+        start = dict(old, action="start-worker", fence="f"*64, detachment="1"*40)
+        target = dict(start, action="switch-engine", revision="2"*40, archive="3"*64,
+                      manifest="4"*64, run=2, generation=4,
+                      platform=dict(old["platform"], source="selected"))
+        manager = dict(arch="amd64", files={"bin/fugue-edge-host":old["manager"],
+                                           "units/fugue-host-edge.service":"5"*64})
+        updated = copy.deepcopy(manager)
+        updated["files"]["bin/fugue-edge-host"] = "6"*64
+        host.validate_release(old, start, manager, manager)
+        host.validate_release(old, target, manager, updated)
+        host.validate_release(old, dict(start, action="switch-engine", generation=5), manager, manager)
+        for change in (dict(manager="6"*64),dict(action="start-worker"),dict(listen="192.0.2.2"),
+                       dict(machine="different"),dict(gateway="7"*64),dict(platform=None),
+                       dict(platform=dict(target["platform"],certificate="9"*64)),
+                       dict(platform=dict(target["platform"],source="another-source"))):
+            with self.subTest(change), self.assertRaises(ValueError):
+                host.validate_release(old, dict(target, **change), manager, updated)
+        with self.assertRaises(ValueError):
+            host.validate_release(old, target, updated, updated)
+        with self.assertRaises(ValueError):
+            host.validate_release(old, target, manager, dict(updated, arch="arm64"))
+        updated["files"]["units/fugue-host-edge.service"] = "8"*64
+        with self.assertRaises(ValueError):
+            host.validate_release(old, target, manager, updated)

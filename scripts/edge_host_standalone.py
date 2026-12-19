@@ -16,6 +16,26 @@ from scripts.edge_host_operations import (check_cold, check_stage, confirm, fiel
                                           ordered, release, timestamp)
 
 
+def validate_release(old, intent, baseline, target):
+    """A runtime update cannot install a new manager or service unit."""
+    variable = {"action", "generation", "engine", "platform", "detachment", "fence"}
+    if intent["action"] != "start-worker":
+        variable.update(("revision", "manifest", "archive", "run", "attempt"))
+    if intent["action"] == "restore-host":
+        variable.update(("transaction", "observation"))
+    require(all(old.get(k) == intent.get(k) for k in (old.keys() | intent.keys()) - variable),
+            "different manager, binding or initial source")
+    platform = old.get("platform")
+    if intent.get("platform") != platform:
+        require(platform and intent["action"] != "start-worker" and
+                intent.get("platform") == dict(platform, source="selected"),
+                "different platform certificate or source")
+    unit = "units/fugue-host-edge.service"
+    require(baseline["files"]["bin/fugue-edge-host"] == intent["manager"] and
+            baseline["arch"] == target["arch"] and baseline["files"][unit] == target["files"][unit],
+            "installed host manager, architecture or unit differs")
+
+
 def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     """Recover authority from the successful fence and its actual updater receipt.
 
@@ -27,9 +47,11 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     old = transition(json.loads(invoke("git", "show", commit + ":" + str(HOSTS))))
     require(old["action"] == "detach" and snapshot["revision"] == head and
             snapshot["schema"] == "fugue.edge-host-inventory/v1", "unknown detachment")
-    variable = {"action", "generation", "engine", "platform", "detachment", "fence"}
-    require(all(old.get(k) == intent.get(k) for k in (old.keys() | intent.keys()) - variable),
-            "different manager, binding or source")
+    baseline = manifest
+    if old["manifest"] != intent["manifest"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline, _ = qualified(old, Path(tmp), repo)
+    validate_release(old, intent, baseline, manifest)
     anchored = previous_receipt(repo, commit)
     original, peer = bindings.peer_rows(snapshot, intent, binding)
     items = snapshot["bindings"]
@@ -41,7 +63,7 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     original = dict(original, bootID=anchored["boot"])
     updater = anchored["updater"]
     expected = fields({**old, "action": "fence-cluster"}, original, updater, commit)
-    expected.update(inputs=launch_inputs(old, original, binding, manifest, repo), exit=anchored["exit"])
+    expected.update(inputs=launch_inputs(old, original, binding, baseline, repo), exit=anchored["exit"])
     fence = confirm(observed_task(api, anchored["task"]), expected)
     require(fence == anchored["fence"] and fence["result"]["fence"] == intent["fence"] and
             fence["result"]["report"] == digest(canonical(anchored["inspection"])), "different fence task")
@@ -49,7 +71,7 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     # allows only a boot-bound request to open the short maintenance window.
     current = independent_boot(api, original, updater, intent["fence"], since=anchored["exit"]["observed"],
                                max_age=900, require_restart=intent["action"] != "return-cluster")
-    return original, current, peer, anchored
+    return original, current, peer, anchored, baseline
 
 
 def withdrawn(status, isolated, anchor, coverage, now):
@@ -242,8 +264,8 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
     with tempfile.TemporaryDirectory() as tmp:
         manifest, archive = qualified(intent, Path(tmp), repo)
         distribute(intent, archive, repo)
-        original, current, peer, anchor = detached_owner(api, repo, intent, snapshot, binding, manifest, base, head)
-        inputs = launch_inputs(intent, current, binding, manifest, repo)
+        original, current, peer, anchor, installed = detached_owner(api, repo, intent, snapshot, binding, manifest, base, head)
+        inputs = launch_inputs(intent, current, binding, installed, repo)
     window = HostWindow(api, repo, head, intent, current, anchor["updater"], private)
     before = window.begin(original, intent["fence"])
     check_previous(intent, prev, before, anchor, repo, base)

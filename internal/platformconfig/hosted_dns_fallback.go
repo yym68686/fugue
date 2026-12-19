@@ -194,3 +194,59 @@ func captureHostedFallbacks(p HostedScopeProposal, before, stage, desired DNSArt
 	}
 	return edits, nil
 }
+
+// OfflineDNSOrder preserves the signed ranking. A measurement with
+// removed participants can only be carried as an order, not as renewed quality
+// or an edited business allocation. Preserve the original age and preserve the
+// primary epoch only when that same Edge remains primary.
+func OfflineDNSOrder(order *model.DNSPhysicalOrder, selection *model.DNSPhysicalSelection, fallback []string, held map[string]HostedAddressHold) (*model.DNSPhysicalOrder, *model.DNSPhysicalSelection, bool, error) {
+	if order == nil && selection == nil {
+		return nil, nil, false, nil
+	}
+	var originals []string
+	if order != nil {
+		originals = order.OrderedEdgeIDs
+	} else {
+		originals = selection.OrderedEdgeIDs
+	}
+	kept := slices.DeleteFunc(slices.Clone(originals), func(id string) bool { _, drop := held[id]; return drop })
+	if len(kept) == len(originals) {
+		return order, selection, false, nil
+	}
+	if selection != nil && selection.BusinessAllocation != nil {
+		return nil, nil, false, errors.New("physical DNS order cannot be narrowed without changing its signed allocation")
+	}
+	exhausted := len(kept) == 0
+	if exhausted {
+		kept = slices.Clone(fallback)
+		if len(kept) == 0 {
+			return nil, nil, false, errors.New("withdrawn DNS order has no signed eligible fallback")
+		}
+	}
+	if order != nil {
+		order = model.CloneDNSPhysicalOrder(order)
+	} else {
+		order = &model.DNSPhysicalOrder{Version: "physical-order-v1", PrimarySince: selection.PrimarySince, QualityObservedAt: selection.QualityObservedAt}
+		if order.QualityObservedAt == nil && selection.QualityState == "measured" {
+			at := selection.CapturedAt
+			order.QualityObservedAt = &at
+		}
+	}
+	order.OrderedEdgeIDs = kept
+	if exhausted {
+		order.QualityObservedAt = nil // the signed fallback is not a quality observation
+	}
+	if kept[0] != originals[0] {
+		order.PrimarySince = nil
+	}
+	return order, nil, selection != nil, nil
+}
+
+// OfflineDNSFallback retains only eligible members of the declared fallback.
+func OfflineDNSFallback(policy *DNSQueryPolicy, node, host, family string, eligible map[string]bool) []string {
+	order, ok := declaredHostedOrder(policy, hostedQueryKey{node: node, name: host, family: family})
+	if !ok {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(order), func(id string) bool { return !eligible[id] })
+}
