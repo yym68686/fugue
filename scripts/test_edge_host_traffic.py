@@ -47,35 +47,121 @@ class Coverage(unittest.TestCase):
         self.query.pop("scoped_candidates")
         self.assertEqual(self.check("cert", "origin", absent=True)["affected"], 0)
 
+    def read_coverage(self, api, *, until=None, names=("a", "b")):
+        snapshot = dict(nodes=[dict(node=name, roles=dict(dns=True)) for name in names])
+        return traffic.dns_coverage(api, snapshot, self.row, self.address, self.alternate,
+                                    absent=False, until=until)
+
+    def dns_rows(self, generation, ready=("a", "b")):
+        at = datetime.fromtimestamp(traffic.time.time(), timezone.utc).isoformat()
+        rows = []
+        for key, address in (("a", "9.9.9.9"), ("b", "8.8.4.4")):
+            observation = dict(source="selected_artifact_consumer", observed_at=at,
+                               backend_pod_uid=key if key in ready else "",
+                               state="ready" if key in ready else "unknown",
+                               artifact_id=generation, artifact_release_id="release-"+generation,
+                               release_set_id="set-"+generation)
+            rows.append(dict(id=key, healthy=key in ready, edge_group_id="group", public_ipv4=address,
+                             udp_listen=True, tcp_listen=True, serving_observation=observation))
+        return dict(nodes=rows)
+
+    def dns_facts(self, key, generation):
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=90)).isoformat()
+        assignment = dict(artifact_id=generation, artifact_release_id="release-"+generation,
+                          release_set_id="set-"+generation)
+        return dict(backend=dict(pod_uid=key), ready=True, ready_probe_ids=["cert", "origin"],
+                    snapshot=dict(assignment=assignment, node_id=key, edge_group_id="group",
+                                  checkpoint_valid_until=expiry))
+
+    def child(self, generation):
+        return dict(artifact=dict(id=generation, status="validated",
+                                   artifact_kind="dns_answer_bundle", content=self.bundle))
+
     @patch.object(traffic.time, "sleep")
     def test_incomplete_reads_must_converge_in_one_snapshot(self, sleep):
-        def rows(*ready):
-            return [dict(id=key, healthy=key in ready, serving_observation=dict(
-                source="selected_artifact_consumer", state="ready" if key in ready else "unknown",
-                backend_pod_uid=key if key in ready else "")) for key in ("a","b")]
-
-        observations = iter([rows("a"), rows("b"), rows("a","b")])
+        answers = iter([(), (), ("a",), ("b",), ("a", "b"), ("a", "b")])
 
         def api(method, path):
-            self.assertEqual((method,path), ("GET", "/v1/dns/nodes"))
-            return dict(nodes=next(observations))
+            self.assertEqual(method, "GET")
+            if path == "/v1/dns/nodes":
+                return self.dns_rows("one", next(answers))
+            if path == "/v1/admin/artifacts/one":
+                return self.child("one")
+            return self.dns_facts(path.split("/")[-1], "one")
 
-        self.assertEqual(traffic.selected_authorities(api, {"a","b"}), rows("a","b"))
-        self.assertEqual(sleep.call_count, 2)
-        # A complete DNS turnover can outlast the first heartbeat and the
-        # previous one-minute acceptance budget. Partial zones never combine.
-        observations = iter([rows(), rows(), rows("a"), rows("b"), rows("a","b")])
-        self.assertEqual(traffic.selected_authorities(api, {"a","b"}), rows("a","b"))
-        observations = iter([rows("a"), rows("a","b")])
+        result, _ = self.read_coverage(api)
+        self.assertEqual(set(result["plans"]), {"a", "b"})
+        self.assertEqual(sleep.call_count, 4)
+        answers = iter([("a",), ("a", "b")])
         with patch.object(traffic.time, "time", return_value=100), self.assertRaisesRegex(ValueError, "incomplete"):
-            traffic.selected_authorities(api, {"a","b"}, until=115)
-        self.assertEqual(next(observations), rows("a","b"))
-        observations = iter([rows("a")]*6)
+            self.read_coverage(api, until=115)
+        self.assertEqual(next(answers), ("a", "b"))
+        answers = iter([("a",)] * 6)
         with self.assertRaisesRegex(ValueError, "incomplete"):
-            traffic.selected_authorities(api, {"a","b"})
-        observations = iter([rows("a","b")])
+            self.read_coverage(api)
+        answers = iter([("a", "b")])
         with self.assertRaisesRegex(ValueError, "unaccounted"):
-            traffic.selected_authorities(api, {"a"})
+            self.read_coverage(api, names=("a",))
+
+    @patch.object(traffic.time, "sleep")
+    def test_release_turnover_invalidates_the_entire_dns_read(self, sleep):
+        for cause in ("unavailable", "assignment", "final_selection", "expiry"):
+            with self.subTest(cause):
+                reads = []
+                generation = "old"
+
+                def api(method, path):
+                    nonlocal generation
+                    self.assertEqual(method, "GET")
+                    if path == "/v1/dns/nodes":
+                        return self.dns_rows(generation)
+                    if path == "/v1/admin/artifacts/" + generation:
+                        return self.child(generation)
+                    key = path.split("/")[-1]
+                    reads.append((generation, key))
+                    facts = self.dns_facts(key, generation)
+                    if key == "b" and generation == "old":
+                        if cause == "unavailable":
+                            raise traffic.ArtifactHTTPError(503)
+                        if cause == "assignment":
+                            return self.dns_facts(key, "new")
+                        if cause == "final_selection":
+                            generation = "new"
+                        if cause == "expiry":
+                            facts["snapshot"]["checkpoint_valid_until"] = datetime.now(timezone.utc).isoformat()
+                    return facts
+
+                def after_wait(_):
+                    nonlocal generation
+                    generation = "new"
+
+                sleep.side_effect = after_wait
+                result, _ = self.read_coverage(api)
+                self.assertEqual(reads, [("old", "a"), ("old", "b"), ("new", "a"), ("new", "b")])
+                expected = {key: ["group", key, "new", "set-new", "release-new"] for key in ("a", "b")}
+                self.assertEqual(result["consumers"], traffic.digest(traffic.canonical(expected)))
+                sleep.assert_called_once_with(20)
+                sleep.reset_mock(side_effect=True)
+
+    @patch.object(traffic.time, "sleep")
+    def test_dns_failure_preserves_authority_and_maintenance_deadline(self, sleep):
+        calls = []
+
+        def api(method, path):
+            self.assertEqual(method, "GET")
+            calls.append(path)
+            raise traffic.ArtifactHTTPError(code)
+
+        for code in (401, 403, 404, 500):
+            with self.subTest(code=code), self.assertRaises(traffic.ArtifactHTTPError):
+                self.read_coverage(api)
+        sleep.assert_not_called()
+        code = 503
+        with patch.object(traffic.time, "time", return_value=100), self.assertRaises(ValueError) as failed:
+            self.read_coverage(api, until=105)
+        self.assertEqual(failed.exception.__cause__.status, 503)
+        self.assertEqual(len(calls), 5)
+        sleep.assert_not_called()
 
     def test_multiple_zones_on_same_receiver_use_one_exact_backend(self):
         now = datetime.now(timezone.utc)
@@ -107,7 +193,7 @@ class Coverage(unittest.TestCase):
 
         result, addresses = inspect()
         self.assertEqual(addresses, {"9.9.9.9"})
-        self.assertEqual(len(reads), 3)
+        self.assertEqual(len(reads), 4)
         self.assertEqual(result["plans"]["node-a"]["ttl"], 60)
         records[1]["serving_observation"] = dict(observation, backend_pod_uid="other")
         with self.assertRaisesRegex(ValueError, "per-zone"):

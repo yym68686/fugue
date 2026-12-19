@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from scripts.publish_agent_edge_shadow import API as ArtifactAPI
 from scripts.publish_node_resource_policy import API
 
 CONFIG = Path("deploy/environments/production/edge-fleet/enrollment.json")
@@ -355,7 +356,10 @@ def main():
             from scripts.edge_host_handoff import handoff as operate
         else:
             from scripts.edge_host_operations import operate
-        result = operate(api, d, prev, snapshot, repo, base, head, private)
+        # The installer is plaintext. Versioned host calls need a bounded
+        # JSON reader that preserves HTTP status for DNS publication changes.
+        host_api = ArtifactAPI(api.origin, token, response_limit=64 << 20)
+        result = operate(host_api, d, prev, snapshot, repo, base, head, private)
         Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True)+"\n")
         return
     if path == PAIRING:

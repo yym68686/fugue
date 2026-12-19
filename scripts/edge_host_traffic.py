@@ -14,6 +14,7 @@ from scripts.edge_fleet_host import DIGEST
 from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import digest, require
 from scripts.edge_node_participation import serving_excludes
+from scripts.publish_agent_edge_shadow import ArtifactHTTPError
 
 
 def moment(value):
@@ -227,89 +228,106 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                 names=digest(canonical(sorted(names))))
 
 
-def selected_authorities(api, expected, *, until=None):
-    """Wait for a single complete read while assignments turn over.
-
-    New assignments invalidate old heartbeats. Each attempt starts empty.
-    The caller reserves time for its remaining signed operations.
-    """
-    require(expected, "no deployed DNS authority")
-    previous = None
-    for delay in (0, 20, 40, 45, 45, 45):
-        if until is not None and time.time() + delay >= until:
-            break
-        if delay:
-            time.sleep(delay)
-        rows = api("GET", "/v1/dns/nodes")["nodes"]
-        covered, unavailable = set(), set()
-        for dns in rows:
-            observed = dns.get("serving_observation") or {}
-            key = dns.get("physical_node_id") or dns["id"]
-            if observed.get("backend_pod_uid"):
-                require(key in expected, "unaccounted DNS authority")
-                if observed.get("state") == "not_ready":
-                    unavailable.add(key)
-                covered.add(key)
-            else:
-                require(not dns.get("healthy"), "unidentified healthy authority")
-                if key in expected:
-                    unavailable.add(key)
-                    require(observed.get("state") == "unknown" and
-                            observed.get("source") == "selected_artifact_consumer",
-                            "authority has no bound consumer")
-        missing = expected - (covered - unavailable)
-        if not missing:
-            require(until is None or time.time() < until, "DNS observation window expired")
-            return rows
-        if missing != previous:
-            print("Waiting for selected DNS backend observations", sorted(missing), flush=True)
-            previous = missing
-    raise ValueError("incomplete current DNS backend inventory")
+class DNSObservationPending(Exception):
+    """The selected publication has no complete fresh snapshot yet."""
 
 
-def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
-    """Read the selected consumers, including every deployed authority, not the last generated policy."""
-    expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
-    servers, artifacts, receipts, reports = {}, {}, {}, {}
-    for dns in selected_authorities(api, expected, until=until):
+def selected_authorities(api, expected, listen):
+    servers, receipts = {}, {}
+    unavailable = set()
+    for dns in api("GET", "/v1/dns/nodes")["nodes"]:
         observation = dns.get("serving_observation") or {}
+        key = dns.get("physical_node_id") or dns["id"]
         if not observation.get("backend_pod_uid"):
+            require(not dns.get("healthy"), "unidentified healthy authority")
+            if key in expected:
+                require(observation.get("state") == "unknown" and
+                        observation.get("source") == "selected_artifact_consumer",
+                        "authority has no bound consumer")
+                unavailable.add(key)
+            continue
+        require(key in expected, "unaccounted DNS authority")
+        if observation.get("state") == "not_ready":
+            unavailable.add(key)
             continue
         require(observation["state"] == "ready" and observation["source"] == "selected_artifact_consumer" and
                 dns["healthy"] and dns["udp_listen"] and dns["tcp_listen"] and
                 -5 <= time.time() - moment(observation["observed_at"]) < 120, "unready selected DNS backend")
-        key = dns.get("physical_node_id") or dns["id"]
         address = dns["public_ipv4"]
         require(servers.setdefault(key, address) == address and ipaddress.ip_address(address).is_global and
                 address != listen, "unconfirmed external authority")
         artifact = observation["artifact_id"]
         require(re.fullmatch("[a-zA-Z0-9_-]{1,160}", artifact), "invalid DNS child ref")
-        # A physical server has one row per zone. All of its rows
-        # must identify the very same selected backend and assignment.
+        require(re.fullmatch("[a-z0-9][a-z0-9.-]*", key), "ambiguous DNS node")
+        # Multiple zones on a physical listener must agree on the same assignment.
         observed = [dns["edge_group_id"], observation["backend_pod_uid"], artifact,
                     observation["release_set_id"], observation["artifact_release_id"]]
         require(receipts.setdefault(key, observed) == observed, "conflicting per-zone DNS receivers")
-        if key in reports:
-            continue
+    missing = (expected - servers.keys()) | unavailable
+    if missing:
+        raise DNSObservationPending("incomplete current DNS backend inventory: " + ", ".join(sorted(missing)))
+    require(len(set(servers.values())) == len(expected), "shared DNS authority address")
+    return servers, receipts
+
+
+def dns_snapshot(api, expected, row, listen, alternate, *, absent):
+    servers, receipts = selected_authorities(api, expected, listen)
+    artifacts, reports = {}, {}
+    valid_until = float("inf")
+    for key, (group, pod, artifact, release_set, release) in receipts.items():
         if artifact not in artifacts:
             child = api("GET", "/v1/admin/artifacts/" + artifact)["artifact"]
             require(child["id"] == artifact and child["status"] == "validated" and
                     child["artifact_kind"] == "dns_answer_bundle", "unverified DNS child")
             artifacts[artifact] = child["content"]
-        require(re.fullmatch("[a-z0-9][a-z0-9.-]*", key), "ambiguous DNS node")
         facts = api("GET", "/v1/admin/platform-state/dns-runtime-facts/" + key)
         current = facts["snapshot"]
         assignment = current["assignment"]
-        require(facts["ready"] and facts["backend"]["pod_uid"] == observation["backend_pod_uid"] and
-                current["node_id"] == key and current["edge_group_id"] == dns["edge_group_id"] and
-                moment(current["checkpoint_valid_until"]) > time.time() and
-                all(assignment[k] == observation[k] for k in ("artifact_id", "artifact_release_id", "release_set_id")),
-                "selected DNS assignment changed or expired")
+        require(current["node_id"] == key and current["edge_group_id"] == group,
+                "different DNS receiver identity")
+        if (assignment["artifact_id"], assignment["release_set_id"], assignment["artifact_release_id"]) != (
+                artifact, release_set, release):
+            raise DNSObservationPending("selected DNS assignment changed during observation")
+        require(facts["backend"]["pod_uid"] == pod, "selected DNS backend changed or expired")
+        if not facts["ready"]:
+            raise DNSObservationPending("selected DNS receiver not ready")
+        valid_until = min(valid_until, moment(current["checkpoint_valid_until"]))
         reports[key] = check_plan(artifacts[artifact], row, listen, alternate,
                                   set(facts["ready_probe_ids"]), absent=absent)
-    require(set(servers) == expected and len(set(servers.values())) == len(expected), "shared DNS authority address")
+    # A full can be promoted while reading the second server. Recheck both
+    # selections before returning anything, including the first server's proof.
+    if selected_authorities(api, expected, listen) != (servers, receipts) or valid_until <= time.time():
+        raise DNSObservationPending("selected DNS assignment changed or expired")
     require(len({a["names"] for a in reports.values()}) == 1, "divergent DNS authorities")
     return dict(plans=reports, consumers=digest(canonical(receipts))), set(servers.values())
+
+
+def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
+    """One bounded wait for the full read-only snapshot, never for a mutation."""
+    expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
+    require(expected, "no deployed DNS authority")
+    pending = None
+    for delay in (0, 20, 40, 45, 45, 45):
+        if until is not None and time.time() + delay >= until:
+            break
+        if delay:
+            time.sleep(delay)
+            if until is not None and time.time() >= until:
+                break
+        try:
+            result = dns_snapshot(api, expected, row, listen, alternate, absent=absent)
+        except ArtifactHTTPError as err:
+            if err.status != 503:
+                raise
+            pending = err
+        except DNSObservationPending as err:
+            pending = err
+        else:
+            require(until is None or time.time() < until, "DNS observation window expired")
+            return result
+    if pending is None:
+        raise ValueError("DNS observation window expired")
+    raise ValueError("incomplete current DNS coverage") from pending
 
 
 def exclusion(api, row, listen, *, drained=True):

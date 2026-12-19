@@ -411,6 +411,17 @@ A successful build alone grants no listener authority.
   match a completed maintenance window and at most one inspection in
   the same ordered updater history. Missing evidence, an unknown operation or a fence write blocks
   this path. Resolve the first failed prerequisite before proceeding.
+* A release can turn over between reading the DNS inventory and either
+  backend checkpoint. Fleet rechecks the selected addresses, Pods and
+  assignments after the last checkpoint. A 503 during these reads, a
+  changing assignment or a pending heartbeat discards the whole sample.
+  The shared deadline reserves time for later handoff operations. No
+  write or earlier stage is retried by the DNS reader.
+* If staging succeeded and handoff has not begun, check the task history
+  and the running invocation against the last committed selection. Submit
+  `verify-host` for that live revision and generation. After a successful
+  observation, a fresh `switch-engine` can select the staged target.
+  Existing generation contents must verify against the exact new request.
 * After a handoff loses its public confirmation, read the current
   transaction and process identity. Use `verify-host` for a matching
   selection. Use `restore-host` with the live transaction and observation
