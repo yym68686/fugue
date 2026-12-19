@@ -95,6 +95,15 @@ func TestEventHostHandoff(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/edge/nodes/" + node + "/desired-state":
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected desired state method %s", r.Method)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(edgeDesiredStateEnvelope{DesiredState: edgeDesiredState{
+				EdgeID: node, EdgeGroupID: group, WorkloadMode: "dynamic",
+			}})
 		case "/v1/edge/heartbeat":
 			w.WriteHeader(http.StatusNoContent)
 			heartbeat <- struct{}{}
@@ -132,7 +141,7 @@ func TestEventHostHandoff(t *testing.T) {
 	})
 	t.Setenv("FUGUE_EDGE_CORE_BOOTSTRAP_IP", "127.0.0.1")
 	t.Setenv("FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE", apiRoot)
-	cfg := config.EdgeConfig{EdgeID: node, EdgeGroupID: group, APIURL: api, EdgeToken: token, EdgeSlot: "a", EdgeInstanceUID: "instance-a",
+	cfg := config.EdgeConfig{EdgeID: node, EdgeGroupID: group, WorkloadMode: "dynamic", APIURL: api, EdgeToken: token, EdgeSlot: "a", EdgeInstanceUID: "instance-a",
 		EdgeReleaseEpoch: strings.Repeat("a", 40), HTTPTimeout: time.Second, CachePath: filepath.Join(root, "routes.json"),
 		SyncInterval: time.Minute, HeartbeatInterval: time.Minute, MaxStale: time.Hour, RequestBodyBufferPath: filepath.Join(root, "uploads")}
 	src := RouteBundleSourceConfig{URL: routes + edgeControlBundlePath, BootstrapIP: "127.0.0.1", BootstrapCAFile: routeRoot,
