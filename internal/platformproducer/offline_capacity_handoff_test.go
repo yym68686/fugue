@@ -35,7 +35,7 @@ func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {
 			if c.edit != nil {
 				after = c.edit(after)
 			}
-			id, err := offlineCapacityOnlyChangedEdge(before, after, time.Time{})
+			id, err := hostedOfflineChange(before, after, time.Time{})
 			testkit.Requiref(t, !((err == nil) != c.want || c.want && id != old.EdgeID), "unexpected handoff validation: %q, %v", id, err)
 		})
 	}
@@ -74,10 +74,10 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 			}
 			parent, candidate := artifact(c.prior), artifact(c.successor)
 			testkit.NoErr(t, testkit.Err(PublicationOfflineHolds(parent, before)), "invalid predecessor fixture")
-			previous, err := validateOfflineCapacityHandoffMembership(parent, nil, before, after)
+			previous, err := validateHostedOfflineMembership(parent, nil, before, after)
 			testkit.NoErr(t, err)
 			testkit.Require(t, len(previous) == len(before)-len(c.prior), "incorrect predecessor exclusion count")
-			held, err := validateOfflineCapacityHandoffMembership(parent, &candidate, before, after)
+			held, err := validateHostedOfflineMembership(parent, &candidate, before, after)
 			if (err == nil) != c.want {
 				t.Fatalf("unexpected membership result: %v", err)
 			}
@@ -108,7 +108,7 @@ func TestPassiveQuotaHandoffSeparatesResetFromTrial(t *testing.T) {
 	next.Recovery = &p
 	before, after := []OfflineEdge{old, other}, []OfflineEdge{next, other}
 	parent := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: start}}
-	held, err := validateOfflineCapacityHandoffMembership(parent, &model.PlatformArtifact{}, before, after)
+	held, err := validateHostedOfflineMembership(parent, &model.PlatformArtifact{}, before, after)
 	testkit.NoErr(t, err)
 	testkit.Require(t, len(held) == 2, "handoff must retain both exclusions")
 	o := (OfflineRecoveryObservation{}).RecordPassive(next, proof.Capacity.Code, time.Time{}, time.Time{}, reset.Add(-time.Minute))
@@ -116,7 +116,7 @@ func TestPassiveQuotaHandoffSeparatesResetFromTrial(t *testing.T) {
 	testkit.Require(t, !o.ForPublication(next, reset.Add(-time.Second)).Ready(next, reset.Add(-time.Second)) && trial.Ready(next, reset), "trial must respect reset boundary")
 	raw := testkit.Must(json.Marshal(map[string]any{"captured_at": reset, "observations": []OfflineRecoveryObservation{trial}}))(t)
 	candidate := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: reset}, Metadata: map[string]string{OfflineRecoveryMetadata: string(raw)}}
-	testkit.WantErr(t, testkit.Err(validateOfflineCapacityHandoffMembership(parent, &candidate, before, after)), "trial cannot ride along with policy change")
+	testkit.WantErr(t, testkit.Err(validateHostedOfflineMembership(parent, &candidate, before, after)), "trial cannot ride along with policy change")
 	later := testkit.Must(PublicationOfflineHolds(candidate, after))(t)
 	testkit.Require(t, len(later) == 1 && later[0].EdgeID == other.EdgeID, "independent publication should release only authorized member")
 	for _, tc := range []struct {
@@ -134,7 +134,7 @@ func TestPassiveQuotaHandoffSeparatesResetFromTrial(t *testing.T) {
 			h, policy := next, p
 			h.Recovery = &policy
 			tc.change(&h)
-			testkit.WantErr(t, testkit.Err(offlineCapacityOnlyChangedEdge(before, []OfflineEdge{h, other}, start)), "unrelated change accepted")
+			testkit.WantErr(t, testkit.Err(hostedOfflineChange(before, []OfflineEdge{h, other}, start)), "unrelated change accepted")
 		})
 	}
 }
@@ -183,5 +183,61 @@ func TestElapsedOneTimeQuotaHandoffToPassiveNetworkRecovery(t *testing.T) {
 		failed := success.Add(time.Second)
 		state = state.RecordPassive(next, code, failed, success, failed)
 		testkit.Require(t, !state.ForPublication(next, failed).Ready(next, failed), "failure did not immediately isolate a recovered node")
+	}
+}
+
+func TestHostedMaintenanceSeparatesWithdrawalAndReadmission(t *testing.T) {
+	h, proof, start := singleRecoveryFixture(t)
+	h.Reason = "network_unavailable"
+	h.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1}
+	temporary := h
+	temporary.Reason, temporary.Recovery = "maintenance", nil
+	at := start.Add(time.Hour)
+	code := proof.Capacity.Code
+	state := (OfflineRecoveryObservation{}).RecordPassive(h, code, time.Time{}, time.Time{}, start)
+	state = state.RecordPassive(h, code, time.Time{}, at, at)
+	other := OfflineEdge{EdgeID: "edge-z", EdgeGroupID: h.EdgeGroupID, PublicIPv4: "9.9.9.9", Reason: "quota_exhausted"}
+	before, held, after := []OfflineEdge{h, other}, []OfflineEdge{temporary, other}, []OfflineEdge{other}
+	raw := testkit.Must(json.Marshal(map[string]any{"captured_at": at, "observations": []OfflineRecoveryObservation{state}}))(t)
+	prior := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: at}, Metadata: map[string]string{OfflineRecoveryMetadata: string(raw)}}
+	suspended := model.PlatformArtifact{Provenance: prior.Provenance}
+	previous, required, err := OfflineHandoffHolds(prior, before, held)
+	testkit.NoErr(t, err)
+	if len(previous) != 1 || previous[0].EdgeID != other.EdgeID || len(required) != 2 || !sameOfflineEdge(required[0], temporary) {
+		t.Fatalf("expected admitted edge to become held alongside the old quota hold: %v -> %v", previous, required)
+	}
+	actual, err := validateHostedOfflineMembership(prior, &suspended, before, held)
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(actual) == 2, "replay did not require both exclusions")
+	testkit.WantErr(t, testkit.Err(validateHostedOfflineMembership(prior, &prior, before, held)), "stale positive evidence reopened maintenance")
+	restored, err := validateHostedOfflineMembership(suspended, &suspended, held, after)
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(restored) == 1 && sameOfflineEdge(restored[0], other), "release only the named maintenance hold")
+	testkit.NoErr(t, testkit.Err(validateHostedOfflineMembership(suspended, &suspended, after, held)), "subsequent maintenance must work without a recovery policy")
+	testkit.NoErr(t, testkit.Err(validateHostedOfflineMembership(suspended, &suspended, held[:1], []OfflineEdge{})), "empty and omitted exclusion lists have the same membership")
+	otherChanged := other
+	otherChanged.PublicIPv4 = "1.1.1.1"
+	moved := temporary
+	moved.PublicIPv4 = "1.0.0.1"
+	renamed := temporary
+	renamed.EdgeID = "edge-x"
+	auto := temporary
+	auto.Recovery = h.Recovery
+	for _, c := range []struct {
+		name          string
+		before, after []OfflineEdge
+	}{
+		{"address changed", before, []OfflineEdge{moved, other}},
+		{"renamed", before, []OfflineEdge{renamed, other}},
+		{"unrelated change", before, []OfflineEdge{temporary, otherChanged}},
+		{"quota removal", held, held[:1]},
+		{"quota conversion", []OfflineEdge{{EdgeID: h.EdgeID, EdgeGroupID: h.EdgeGroupID, PublicIPv4: h.PublicIPv4, Reason: "quota_exhausted"}}, held[:1]},
+		{"automatic maintenance", before, []OfflineEdge{auto, other}},
+		{"passive recovery dropped directly", before, after},
+		{"no change", held, held},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			testkit.WantErr(t, testkit.Err(hostedOfflineChange(c.before, c.after, at)), "unrelated change accepted")
+		})
 	}
 }

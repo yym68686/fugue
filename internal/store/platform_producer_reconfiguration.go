@@ -282,7 +282,7 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 			validate := platformproducer.ValidateOfflineEdgeUpdate
 			if ref != nil {
 				validate = func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
-					_, err := platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, full, nil)
+					_, err := platformproducer.ValidateHostedOfflineHandoff(previous, next, static, oldDNS, newDNS, full, nil)
 					return err
 				}
 			}

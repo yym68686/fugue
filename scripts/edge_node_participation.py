@@ -96,12 +96,16 @@ def require_isolated_service(namespace, svc, node, *, allow_serving=False):
     return None if serving else sorted(uids)
 
 
-def verified_dns_exclusion(value, svc):
-    """An intent or an old heartbeat alone is not signed serving evidence."""
-    intent = value.get("observation", {}).get("dns_admission_intent", {})
+def serving_excludes(intent):
+    """The API proves exclusion on the verified full or on both sides of a rollout."""
     return (intent.get("state") == "suspended" and
-            intent.get("serving_evidence") in ("excluded_from_verified_full", "excluded_across_full_transition") and
-            bool(value.get("public_ipv4")) and svc["spec"]["externalIPs"] == [value["public_ipv4"]])
+            intent.get("serving_evidence") in ("excluded_from_verified_full", "excluded_across_full_transition"))
+
+
+def verified_dns_exclusion(value, svc):
+    intent = value.get("observation", {}).get("dns_admission_intent", {})
+    return (serving_excludes(intent) and bool(value.get("public_ipv4")) and
+            svc["spec"]["externalIPs"] == [value["public_ipv4"]])
 
 
 def observe_handoff_participation(policy, member, node, svc, observed):

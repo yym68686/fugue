@@ -95,7 +95,7 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateHostedQualityUpdate)
 	}
 	return validateProducerDNSInputChange(inputs, b, a, keys, func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
-		held, err := platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, prior, nil)
+		held, err := platformproducer.ValidateHostedOfflineHandoff(previous, next, static, oldDNS, newDNS, prior, nil)
 		if err != nil {
 			return err
 		}
@@ -103,7 +103,7 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 			return err
 		}
 		if candidate != nil {
-			held, err = platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, prior, candidate)
+			held, err = platformproducer.ValidateHostedOfflineHandoff(previous, next, static, oldDNS, newDNS, prior, candidate)
 			if err != nil {
 				return err
 			}

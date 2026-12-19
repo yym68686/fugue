@@ -109,6 +109,22 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed or expired"):
             inspect()
 
+    def test_maintenance_exclusion_survives_only_a_proven_continuous_withdrawal(self):
+        intent = dict(reason="maintenance", state="suspended", serving_evidence="excluded_across_full_transition")
+        node = dict(id=self.row["node"], edge_group_id=self.row["group"], public_ipv4=self.address,
+                    draining=True, observation=dict(dns_admission_intent=intent))
+
+        def read(method, path):
+            self.assertEqual((method, path), ("GET", "/v1/edge/nodes/" + self.row["node"]))
+            return dict(node=node)
+
+        self.assertEqual(traffic.exclusion(read, self.row, self.address)["reason"], "maintenance")
+        for change in [dict(state="allowed"), dict(reason="network_unavailable"),
+                       dict(serving_evidence=""), dict(serving_evidence="included_in_verified_full")]:
+            node["observation"]["dns_admission_intent"] = dict(intent, **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                traffic.exclusion(read, self.row, self.address)
+
     def test_one_control_write_even_when_the_result_is_lost(self):
         now = datetime.now(timezone.utc)
         state = dict(last_heartbeat_at=now.isoformat(), edge_id="edge-a", edge_group_id="group-a",

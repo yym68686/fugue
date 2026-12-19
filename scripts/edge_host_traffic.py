@@ -13,6 +13,7 @@ from scripts.edge_fleet import ANNOUNCEMENT
 from scripts.edge_fleet_host import DIGEST
 from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import digest, require
+from scripts.edge_node_participation import serving_excludes
 
 
 def moment(value):
@@ -305,8 +306,7 @@ def exclusion(api, row, listen, *, drained=True):
     intent = state["observation"]["dns_admission_intent"]
     require(state["id"] == row["node"] and state["edge_group_id"] == row["group"] and
             state["public_ipv4"] == listen and state["draining"] is drained and not state.get("public_ipv6") and
-            intent["state"] == "suspended" and intent["reason"] == "maintenance" and
-            intent["serving_evidence"] == "excluded_from_verified_full",
+            intent["reason"] == "maintenance" and serving_excludes(intent),
             "verified maintenance exclusion required")
     return dict(reason=intent["reason"], confirmed=int(time.time()))
 

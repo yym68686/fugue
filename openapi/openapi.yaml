@@ -118,6 +118,13 @@ x-fugue-edge-offline:
     remain mandatory. Without recovery, removing a hold is an explicit publication.
     Historical parent membership follows its signed recovery evidence, never a
     later mutable checkpoint or the current clock.
+    When a verified full release carries hosted address reservations, a change
+    may also start or end one explicit maintenance hold. Starting maintenance
+    can suspend an unheld endpoint or replace passive network recovery on the
+    same physical endpoint. Ending maintenance explicitly removes that hold.
+    Neither operation may change a quota contract, a Worker enrollment, another
+    endpoint's effective membership or the inherited hosted owners and paths.
+    New membership still requires normal signed publication and readiness.
     Global release preparation also removes a held physical Worker from the
     new candidate's required execution set only when that exact signed parent
     pins the verified producer/input publications and its complete DNS plan

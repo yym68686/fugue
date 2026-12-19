@@ -159,10 +159,10 @@ func ValidateOfflineEdgeUpdate(previous, next Policy, static, oldDNS, newDNS mod
 	return validatePhysicalDNSUpdate(previous, next, static, oldDNS, newDNS, "edge_offline")
 }
 
-// ValidateOfflineCapacityHandoff is narrower than offline intent admission:
-// custody can cross a capacity-policy change, but the existing exclusions
-// must remain. Without a candidate only the predecessor can be checked.
-func ValidateOfflineCapacityHandoff(previous, next Policy, static, oldDNS, newDNS, prior model.PlatformArtifact, candidate *model.PlatformArtifact) ([]OfflineEdge, error) {
+// ValidateHostedOfflineHandoff checks a single signed endpoint change at
+// producer activation and again against the exact selected publication.
+// Passing a candidate additionally verifies its effective membership.
+func ValidateHostedOfflineHandoff(previous, next Policy, static, oldDNS, newDNS, prior model.PlatformArtifact, candidate *model.PlatformArtifact) ([]OfflineEdge, error) {
 	if err := ValidateOfflineEdgeUpdate(previous, next, static, oldDNS, newDNS); err != nil {
 		return nil, err
 	}
@@ -178,70 +178,108 @@ func ValidateOfflineCapacityHandoff(previous, next Policy, static, oldDNS, newDN
 	if err != nil {
 		return nil, err
 	}
-	return validateOfflineCapacityHandoffMembership(prior, candidate, before.OfflineEdges, after.OfflineEdges)
+	return validateHostedOfflineMembership(prior, candidate, before.OfflineEdges, after.OfflineEdges)
 }
 
-func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge, signedAt time.Time) (string, error) {
-	bad := fmt.Errorf("hosted custody transition must change only one existing quota capacity recovery contract")
-	if len(before) != len(after) {
-		return "", bad
+// The declarations are canonical sorted sets. An empty side denotes an
+// insertion or removal. Reject a rename or a second change before applying
+// the rules for the individual contract.
+func singleOfflineChange(before, after []OfflineEdge) (old, next OfflineEdge, err error) {
+	if err = ValidateOfflineEdges(before); err != nil {
+		return
 	}
-	var changed string
-	for i, old := range before {
-		next := after[i]
-		if reflect.DeepEqual(old, next) {
-			continue
-		}
-		if changed != "" || old.EdgeID != next.EdgeID || old.Reason != "quota_exhausted" ||
-			old.Recovery == nil || next.Recovery == nil {
-			return "", bad
-		}
-		recovery := *next.Recovery
-		switch {
-		case !old.Recovery.PassiveSince.IsZero():
-			if old.Recovery.Validate() != nil || recovery.Validate() != nil {
-				return "", bad
-			}
-			// Retire only an elapsed one-time authorization. Use the signed
-			// predecessor's time so capture and later replay agree. Recurring
-			// and provider controls cannot turn into network-only admission.
-			if next.Reason == "network_unavailable" && recovery.QuotaReset == nil {
-				reset := old.Recovery.QuotaReset
-				if reset == nil || reset.Mode != "scheduled_reset" || reset.ResetAt.IsZero() || !old.TrialAuthorized(signedAt) {
-					return "", bad
-				}
-				next.Reason = old.Reason
-			}
-			recovery.QuotaReset = old.Recovery.QuotaReset
-		case !recovery.PassiveSince.IsZero():
-			if old.Recovery.Validate() != nil || recovery.Validate() != nil {
-				return "", bad
-			}
-			recovery = *old.Recovery
-		default:
-			if old.Recovery.Capacity == nil || recovery.Capacity == nil || reflect.DeepEqual(old.Recovery.Capacity, recovery.Capacity) {
-				return "", bad
-			}
-			recovery.Capacity = old.Recovery.Capacity
-			recovery.SuccessThreshold, recovery.FailureThreshold = old.Recovery.SuccessThreshold, old.Recovery.FailureThreshold
-		}
-		next.Recovery = &recovery
-		if !reflect.DeepEqual(old, next) {
-			return "", bad
-		}
-		changed = old.EdgeID
+	if err = ValidateOfflineEdges(after); err != nil {
+		return
 	}
-	if changed == "" {
-		return "", bad
+	for len(before) > 0 && len(after) > 0 && reflect.DeepEqual(before[0], after[0]) {
+		before, after = before[1:], after[1:]
 	}
-	return changed, nil
+	bad := fmt.Errorf("offline transition must change exactly one endpoint")
+	switch len(after) - len(before) {
+	case 1:
+		next, after = after[0], after[1:]
+	case -1:
+		old, before = before[0], before[1:]
+	case 0:
+		if len(before) == 0 || before[0].EdgeID != after[0].EdgeID {
+			return old, next, bad
+		}
+		old, next = before[0], after[0]
+		before, after = before[1:], after[1:]
+	default:
+		return old, next, bad
+	}
+	if !slices.EqualFunc(before, after, sameOfflineEdge) {
+		return OfflineEdge{}, OfflineEdge{}, bad
+	}
+	return old, next, nil
+}
+
+func sameOfflineEdge(a, b OfflineEdge) bool { return reflect.DeepEqual(a, b) }
+
+func hostedOfflineChange(before, after []OfflineEdge, signedAt time.Time) (string, error) {
+	old, next, err := singleOfflineChange(before, after)
+	if err != nil {
+		return "", err
+	}
+	// Plain maintenance is an explicit operator action. It can replace
+	// passive network monitoring, never quota, deployment or Worker grants.
+	if old.Reason == "maintenance" && old.Recovery == nil && next.EdgeID == "" {
+		return old.EdgeID, nil
+	}
+	if next.Reason == "maintenance" && next.Recovery == nil {
+		if old.EdgeID == "" {
+			return next.EdgeID, nil
+		}
+		if old.Reason == "network_unavailable" && old.Recovery != nil && !old.Recovery.PassiveSince.IsZero() && old.Recovery.WorkerTarget == nil {
+			old.Reason, old.Recovery = next.Reason, nil
+			if sameOfflineEdge(old, next) {
+				return next.EdgeID, nil
+			}
+		}
+	}
+	if quotaHandoff(old, next, signedAt) {
+		return next.EdgeID, nil
+	}
+	return "", fmt.Errorf("hosted offline transition requires one maintenance or quota recovery change")
+}
+
+func quotaHandoff(old, next OfflineEdge, signedAt time.Time) bool {
+	if old.Reason != "quota_exhausted" || old.Recovery == nil || next.Recovery == nil {
+		return false
+	}
+	recovery := *next.Recovery
+	switch {
+	case !old.Recovery.PassiveSince.IsZero():
+		// Retire only an elapsed one-time authorization. Use the signed
+		// predecessor's time so capture and later replay agree. Recurring
+		// and provider controls cannot turn into network-only admission.
+		if next.Reason == "network_unavailable" && recovery.QuotaReset == nil {
+			reset := old.Recovery.QuotaReset
+			if reset == nil || reset.Mode != "scheduled_reset" || reset.ResetAt.IsZero() || !old.TrialAuthorized(signedAt) {
+				return false
+			}
+			next.Reason = old.Reason
+		}
+		recovery.QuotaReset = old.Recovery.QuotaReset
+	case !recovery.PassiveSince.IsZero():
+		recovery = *old.Recovery
+	default:
+		if old.Recovery.Capacity == nil || recovery.Capacity == nil || reflect.DeepEqual(old.Recovery.Capacity, recovery.Capacity) {
+			return false
+		}
+		recovery.Capacity = old.Recovery.Capacity
+		recovery.SuccessThreshold, recovery.FailureThreshold = old.Recovery.SuccessThreshold, old.Recovery.FailureThreshold
+	}
+	next.Recovery = &recovery
+	return reflect.DeepEqual(old, next)
 }
 
 // OfflineHandoffHolds is shared by capture and signed publication replay.
-// A change of recovery contract cannot simultaneously admit the changed
-// endpoint or admit another previously excluded member.
+// A changed or added hold always excludes its endpoint. Only explicit
+// maintenance removal can drop a hold. Preserve every unrelated decision.
 func OfflineHandoffHolds(prior model.PlatformArtifact, before, after []OfflineEdge) (previous, required []OfflineEdge, err error) {
-	changed, err := offlineCapacityOnlyChangedEdge(before, after, prior.Provenance.SignedAt)
+	changed, err := hostedOfflineChange(before, after, prior.Provenance.SignedAt)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,7 +295,7 @@ func OfflineHandoffHolds(prior model.PlatformArtifact, before, after []OfflineEd
 	return previous, required, nil
 }
 
-func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
+func validateHostedOfflineMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
 	old, expected, err := OfflineHandoffHolds(prior, before, after)
 	if err != nil || candidate == nil {
 		return old, err
@@ -267,35 +305,24 @@ func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, cand
 		return nil, err
 	}
 	// Both lists are subsets of the exact same signed successor declaration.
-	if !reflect.DeepEqual(expected, effective) {
-		return nil, fmt.Errorf("capacity-policy handoff must exclude the changed edge and preserve unrelated membership")
+	if !slices.EqualFunc(expected, effective, sameOfflineEdge) {
+		return nil, fmt.Errorf("hosted handoff must enforce the declared change and preserve unrelated membership")
 	}
 	return effective, nil
 }
 
 func validateOfflinePolicyDelta(previous, next ProjectionPolicyInput) error {
-	if ValidateOfflineEdges(previous.OfflineEdges) != nil || ValidateOfflineEdges(next.OfflineEdges) != nil || reflect.DeepEqual(previous.OfflineEdges, next.OfflineEdges) {
-		return fmt.Errorf("explicit changed offline intent required")
+	old, hold, err := singleOfflineChange(previous.OfflineEdges, next.OfflineEdges)
+	if err != nil {
+		return err
 	}
-	before := make(map[string]OfflineEdge, len(previous.OfflineEdges))
-	for _, hold := range previous.OfflineEdges {
-		before[hold.EdgeID] = hold
+	if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && hold.Recovery.QuotaReset.ProviderSignature != "" && !reflect.DeepEqual(old, hold.pendingProviderHold()) {
+		return fmt.Errorf("quota report requires the exact predecessor hold with a pinned provider key")
 	}
-	changes := 0
-	for _, hold := range next.OfflineEdges {
-		if old, exists := before[hold.EdgeID]; !exists || !reflect.DeepEqual(old, hold) {
-			if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && hold.Recovery.QuotaReset.ProviderSignature != "" && !reflect.DeepEqual(old, hold.pendingProviderHold()) {
-				return fmt.Errorf("quota report requires the exact predecessor hold with a pinned provider key")
-			}
-			changes++
-		}
-		delete(before, hold.EdgeID)
-	}
-	changes += len(before)
 	previous.Generation, next.Generation = "", ""
 	previous.OfflineEdges, next.OfflineEdges = nil, nil
-	if changes != 1 || !reflect.DeepEqual(previous, next) {
-		return fmt.Errorf("offline transition must change one hold and preserve all other constraints")
+	if !reflect.DeepEqual(previous, next) {
+		return fmt.Errorf("offline transition must preserve all other constraints")
 	}
 	return nil
 }
