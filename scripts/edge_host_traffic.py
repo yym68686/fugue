@@ -227,11 +227,17 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                 names=digest(canonical(sorted(names))))
 
 
-def selected_authorities(api, expected):
-    # The inventory projects a failed or expired backend read as "unknown".
-    # Never combine partial reads from different polls or use legacy health.
+def selected_authorities(api, expected, *, until=None):
+    """Wait for a single complete read while assignments turn over.
+
+    New assignments invalidate old heartbeats. Each attempt starts empty.
+    The caller reserves time for its remaining signed operations.
+    """
     require(expected, "no deployed DNS authority")
-    for delay in (0, 15, 45):
+    previous = None
+    for delay in (0, 20, 40, 45, 45, 45):
+        if until is not None and time.time() + delay >= until:
+            break
         if delay:
             time.sleep(delay)
         rows = api("GET", "/v1/dns/nodes")["nodes"]
@@ -241,6 +247,8 @@ def selected_authorities(api, expected):
             key = dns.get("physical_node_id") or dns["id"]
             if observed.get("backend_pod_uid"):
                 require(key in expected, "unaccounted DNS authority")
+                if observed.get("state") == "not_ready":
+                    unavailable.add(key)
                 covered.add(key)
             else:
                 require(not dns.get("healthy"), "unidentified healthy authority")
@@ -249,18 +257,21 @@ def selected_authorities(api, expected):
                     require(observed.get("state") == "unknown" and
                             observed.get("source") == "selected_artifact_consumer",
                             "authority has no bound consumer")
-        covered -= unavailable
-        if covered == expected:
+        missing = expected - (covered - unavailable)
+        if not missing:
+            require(until is None or time.time() < until, "DNS observation window expired")
             return rows
-        print("Missing selected backend observations", sorted(expected-covered), flush=True)
+        if missing != previous:
+            print("Waiting for selected DNS backend observations", sorted(missing), flush=True)
+            previous = missing
     raise ValueError("incomplete current DNS backend inventory")
 
 
-def dns_coverage(api, snapshot, row, listen, alternate, *, absent):
+def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
     """Read the selected consumers, including every deployed authority, not the last generated policy."""
     expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
     servers, artifacts, receipts, reports = {}, {}, {}, {}
-    for dns in selected_authorities(api, expected):
+    for dns in selected_authorities(api, expected, until=until):
         observation = dns.get("serving_observation") or {}
         if not observation.get("backend_pod_uid"):
             continue
@@ -311,10 +322,11 @@ def exclusion(api, row, listen, *, drained=True):
     return dict(reason=intent["reason"], confirmed=int(time.time()))
 
 
-def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=False):
+def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=False, until=None):
     """Bind the surviving SSH, DNS, TCP and QUIC paths to the alternate's live registration."""
     if absent:
         exclusion(api, row, listen)
+    dns, servers = dns_coverage(api, snapshot, row, listen, peer["node"], absent=absent, until=until)
     alternate = api("GET", "/v1/edge/nodes/" + peer["node"])["node"]
     address = alternate["public_ipv4"]
     require(alternate["id"] == peer["node"] and alternate["edge_group_id"] == peer["group"] and
@@ -326,7 +338,6 @@ def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=
     if not detached:
         local, original_names = ssh_coverage(api, row, ssh, withdrawn=absent)
         require(names == original_names and local["digest"] == remote["digest"], "different SSH selection")
-    dns, servers = dns_coverage(api, snapshot, row, listen, peer["node"], absent=absent)
     live = probe(policy, peer, address, announce=True)
     public = authority_report(policy, servers, names, address, servers | {address, listen},
                               absent=listen if absent else None)

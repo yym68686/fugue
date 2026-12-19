@@ -264,7 +264,8 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         if action == "start-worker":
             target = anchor["inspection"]["result"]["staged"]
     ssh = anchor["inspection"]["result"]["ssh"]
-    coverage = traffic.coverage(api, policy, snapshot, current, peer, listen, ssh, absent=True, detached=True)
+    coverage = traffic.coverage(api, policy, snapshot, current, peer, listen, ssh, absent=True, detached=True,
+                                until=window.until - (135 if action in ("start-worker", "switch-engine") else 60))
     require(coverage["address"] == anchor["coverage"]["address"], "alternate changed")
     if action == "restore-host" and before["state"] == "stopped_during_handoff":
         require(before["live"].get("vacant") is True, "unexpected live listener")

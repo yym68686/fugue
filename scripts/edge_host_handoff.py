@@ -94,17 +94,16 @@ def predecessor(repo, base, prev, intent, expected):
     earlier = transition(prev)
     # Walk only identical read-only declarations. A preflight after an
     # interrupted withdrawal must prove the live node is still admitted.
-    if intent["action"] == "preflight":
-        if earlier == dict(intent, action="withdraw"):
+    if intent["action"] == "preflight" and earlier == dict(intent, action="withdraw"):
+        base = last_edit(base, HOSTS) + "^"
+        earlier = transition(json.loads(invoke("git", "show", base+":"+str(HOSTS))))
+        expected = "preflight"
+    elif intent["action"] in ("preflight", "verify-withdrawal"):
+        for _ in range(8):
+            if earlier != intent:
+                break
             base = last_edit(base, HOSTS) + "^"
             earlier = transition(json.loads(invoke("git", "show", base+":"+str(HOSTS))))
-            expected = "preflight"
-        else:
-            for _ in range(8):
-                if earlier != intent:
-                    break
-                base = last_edit(base, HOSTS) + "^"
-                earlier = transition(json.loads(invoke("git", "show", base+":"+str(HOSTS))))
     require(earlier == {**intent, "action": expected}, "handoff predecessor or release differs")
     commit, prior = published_receipt(repo, base, HOSTS)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
@@ -231,7 +230,7 @@ def detach(api, repo, head, intent, row, peer, updater, private, inputs, snapsho
     until = window["result"]["until"]
     require(until > int(time.time()) + 90, "maintenance window unavailable")
     report = traffic.coverage(api, policy, snapshot, row, peer, intent["listen"],
-                              prior["inspection"]["result"]["ssh"], absent=True)
+                              prior["inspection"]["result"]["ssh"], absent=True, until=until-90)
     require(report["address"] == coverage["address"], "alternate changed")
     receipt = exit_receipt(api, repo, head, intent, row, updater, private, inputs, until=until)
     facts = receipt["result"]

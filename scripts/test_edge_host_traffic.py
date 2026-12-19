@@ -62,7 +62,15 @@ class Coverage(unittest.TestCase):
 
         self.assertEqual(traffic.selected_authorities(api, {"a","b"}), rows("a","b"))
         self.assertEqual(sleep.call_count, 2)
-        observations = iter([rows("a")]*3)
+        # A complete DNS turnover can outlast the first heartbeat and the
+        # previous one-minute acceptance budget. Partial zones never combine.
+        observations = iter([rows(), rows(), rows("a"), rows("b"), rows("a","b")])
+        self.assertEqual(traffic.selected_authorities(api, {"a","b"}), rows("a","b"))
+        observations = iter([rows("a"), rows("a","b")])
+        with patch.object(traffic.time, "time", return_value=100), self.assertRaisesRegex(ValueError, "incomplete"):
+            traffic.selected_authorities(api, {"a","b"}, until=115)
+        self.assertEqual(next(observations), rows("a","b"))
+        observations = iter([rows("a")]*6)
         with self.assertRaisesRegex(ValueError, "incomplete"):
             traffic.selected_authorities(api, {"a","b"})
         observations = iter([rows("a","b")])

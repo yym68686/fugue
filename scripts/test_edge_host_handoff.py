@@ -157,3 +157,20 @@ class InterruptedInspection(unittest.TestCase):
                     result = handoff.predecessor("repo", previous, intent, intent, "stage")
                     check.assert_called_once_with("repo", previous+"^", handoff.HOSTS)
                     self.assertEqual(result, receipt)
+
+    def test_repeated_withdrawal_read_still_requires_the_exact_withdraw_write(self):
+        base, commit = "b"*40, "a"*40
+        intent = dict(action="verify-withdrawal", machine="host", manifest="c"*64)
+        write = dict(intent, action="withdraw")
+        receipt = dict(write, head=commit)
+        with patch.object(handoff, "transition", side_effect=lambda d:d), \
+                patch.object(handoff, "last_edit", return_value=base), \
+                patch.object(handoff, "invoke", return_value=json.dumps(write).encode()) as load, \
+                patch.object(handoff, "published_receipt", return_value=(commit, receipt)) as read:
+            self.assertEqual(handoff.predecessor("repo",base,intent,intent,"withdraw"), receipt)
+            read.assert_called_once_with("repo", base+"^", handoff.HOSTS)
+            for change in (dict(action="isolate"),dict(manifest="d"*64),dict(machine="new")):
+                load.return_value = json.dumps(dict(write, **change)).encode()
+                with self.subTest(change), self.assertRaisesRegex(ValueError, "predecessor"):
+                    handoff.predecessor("repo",base,intent,intent,"withdraw")
+            self.assertEqual(read.call_count, 1)
