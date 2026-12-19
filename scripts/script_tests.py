@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-FLEET = ("scripts.test_edge_fleet", "scripts.test_check_http3_ingress", "scripts.test_http3_worker_access",
+FLEET = ("scripts.test_edge_fleet", "scripts.test_edge_fleet_gateway", "scripts.test_edge_host_enrollment",
+         "scripts.test_check_http3_ingress", "scripts.test_http3_worker_access",
          "scripts.test_node_worker_handoff", "scripts.test_run_node_worker_handoff")
 
 
@@ -47,9 +48,10 @@ def impact(paths, root=ROOT):
         return None
     selected = {}
     for path in sorted(paths):
-        if path in {"internal/releasequery/edge_v1.json", "deploy/environments/production/edge-fleet/policy.json",
+        if path in {"internal/releasequery/edge_v1.json",
                     ".github/actions/deploy-declarative-component/action.yml", "scripts/passive_asn_backend_policy.py"} or path.startswith((
                         "deploy/releases/edge-client-http3-", "deploy/environments/production/node-worker-handoff/",
+                        "deploy/environments/production/edge-fleet/",
                         "scripts/edge_fleet", "scripts/reconcile_edge_fleet")):
             for name in FLEET:
                 selected.setdefault(name, (path, name))

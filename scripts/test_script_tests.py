@@ -42,3 +42,11 @@ class ScriptOwnership(unittest.TestCase):
     def test_wire_policy_is_exercised_at_the_fleet_boundary(self):
         self.assertEqual(set(script_tests.affected(["internal/releasequery/edge_v1.json"])), set(script_tests.FLEET))
         self.assertTrue(set(script_tests.FLEET).issubset(script_tests.modules(script_tests.ROOT)))
+
+    def test_fleet_declarations_select_local_push_checks(self):
+        for name in ("hosts.json", "pairing.json", "gateway-access.json", "policy.json", "enrollment.json"):
+            with self.subTest(name=name):
+                selected = script_tests.affected(["deploy/environments/production/edge-fleet/" + name])
+                self.assertIn("scripts.test_edge_fleet", selected)
+                self.assertIn("scripts.test_edge_fleet_gateway", selected)
+                self.assertIn("scripts.test_edge_host_enrollment", selected)

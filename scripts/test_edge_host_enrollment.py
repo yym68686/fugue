@@ -9,6 +9,8 @@ from unittest import mock
 
 from scripts import edge_host_enrollment as enrollment
 
+TEST_ENVIRONMENT = "unit"
+
 
 class HostEnrollment(unittest.TestCase):
     def setUp(self):

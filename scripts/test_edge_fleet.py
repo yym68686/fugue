@@ -871,6 +871,28 @@ class FleetTransitions(unittest.TestCase):
             emit.assert_not_called()
             self.assertEqual(state["rotation"], [])
 
+    def test_only_a_push_with_a_predecessor_can_admit_a_gateway(self):
+        from types import SimpleNamespace
+        state = {"commit": "engine", "nodes": {}, "attempts": {}, "rotation": []}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
+              patch.object(loop, "list_items", return_value=[]), patch.object(loop, "report"),
+              patch.object(loop, "store") as store, patch.object(loop, "emit") as emit,
+              patch.dict(os.environ, GITHUB_SHA="a"*40, GITHUB_EVENT_NAME="push"),
+              patch.object(loop.private_access, "prepare", return_value={"name":"private"}) as prepare):
+            args = SimpleNamespace(work=Path(tmp), tool=None, probe=None)
+            loop.plan(policy(), state, None, args)
+            prepare.assert_not_called()
+            store.assert_called_once()
+            with self.assertRaisesRegex(ValueError,"predecessor"):
+                loop.plan(policy(), state, None, args, push_base="")
+            prepare.assert_not_called()
+            loop.plan(policy(), state, None, args, push_base="b"*40)
+            self.assertEqual(prepare.call_args.kwargs["base"], "b"*40)
+            self.assertEqual(prepare.call_args.kwargs["head"], "a"*40)
+            self.assertEqual(json.loads((args.work/"gateway-plan.json").read_text()), {"name":"private"})
+            emit.assert_called_once_with("dispatch")
+            store.assert_called_once()
+
     def test_unrelated_samples_do_not_rearm_a_failed_plan_or_starve_another_node(self):
         from types import SimpleNamespace
         nodes = [node("a"), node("b")]

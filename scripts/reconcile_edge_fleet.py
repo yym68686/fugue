@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -604,7 +605,7 @@ def preparation_failed(state, uid, row, exc):
     row.update(reason="prepare_blocked", next="wait_for_changed_inputs", detail=detail, changedAt=utc())
 
 
-def plan(policy, state, cm, args, *, previous=None, extra=None):
+def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
     ns, work = policy["namespace"], args.work
     inventory = FleetInventory(*services(ns))
     nodes = list_items("nodes", "-l", "fugue.io/role.edge=true")
@@ -654,13 +655,15 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
             return
     # An obsolete installation must have exactly one zero-write receipt.
     # Host inventory and dispatch belong to the accepted plan only.
-    if os.environ.get("GITHUB_EVENT_NAME") == "push" and not previous and not extra:
+    if push_base is not None:
+        require(not previous and not extra and re.fullmatch("[0-9a-f]{40}", push_base),
+                "host and gateway declarations require the initial push predecessor")
         report_nodes = {n["metadata"]["uid"]: n for n in nodes}
         for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
             report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
         host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
         write(work / "host-inventory.json", host_report)
-        gateway_plan = private_access.prepare(policy, state, args.tool, base=os.environ.get("FLEET_BASE_SHA", ""),
+        gateway_plan = private_access.prepare(policy, state, args.tool, base=push_base,
                                               head=os.environ["GITHUB_SHA"], current=current, list_items=list_items)
         if gateway_plan:
             report(work, state, "observations")
@@ -669,7 +672,7 @@ def plan(policy, state, cm, args, *, previous=None, extra=None):
             return
         # Signed host operations run only after this inventory has been archived.
         # Do not rotate a Worker under a host command in the same main push.
-        if hosts.changed(os.environ.get("FLEET_BASE_SHA", "")):
+        if hosts.changed(push_base):
             report(work, state, "observations")
             return
     write(work / "schedule.json", selection)
@@ -970,7 +973,10 @@ def main():
         print("Waiting for a validated main push to activate the current fleet policy and reconciler")
         return
     if args.phase == "plan":
-        plan(policy, state, cm, args)
+        # Only the initial main push has an authorization boundary for
+        # declarations. Scheduled and continuation plans observe Fleet only.
+        base = os.environ["FLEET_BASE_SHA"] if os.environ["GITHUB_EVENT_NAME"] == "push" else None
+        plan(policy, state, cm, args, push_base=base)
     elif args.phase == "extra-plan":
         target = extra_target(args.work.parent / "parent", state, cm)
         if not target:
