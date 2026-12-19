@@ -46,6 +46,13 @@ api_form() {
 }
 reconcile_k3s_config() { exit 28; }
 guarded_restart_k3s_agent_task() { exit 27; }
+# Model the successful shared lock on Linux even where flock is unavailable.
+flock() { return 0; }
+edge_host_control() {
+  [ "$1" = report-selection ] || exit 30
+  if ( : <&8 ) 2>/dev/null; then echo "lease still held" >&2; return 1; fi
+  echo "management free" >&2
+}
 run_once
 FUGUE_NODE_UPDATE_TASK_TYPE=restart-k3s-agent
 if run_task; then exit 26; fi
@@ -54,7 +61,7 @@ if fugue_enter_cluster_execution; then exit 24; fi
 `
 	c := exec.Command("bash")
 	c.Stdin = strings.NewReader(harness)
-	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "heartbeat") || !strings.Contains(string(out), "polled") {
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "heartbeat") || !strings.Contains(string(out), "polled") || !strings.Contains(string(out), "management free") {
 		t.Fatalf("unexpected cluster action or missing heartbeat: %v %s", err, out)
 	}
 }

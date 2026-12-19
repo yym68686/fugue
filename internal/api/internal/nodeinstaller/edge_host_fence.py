@@ -163,10 +163,21 @@ def listener_activity(live):
 
 
 def cluster_transition(p, observe):
+    # The manager takes the same exclusive lease for each observation.
+    # Enclose activity collection between two independent ownership reads.
+    request = json.dumps(observe).encode()
+    status = json.loads(controller("fleet", data=request))
+    proof = guarded_transition(p, status)
+    if "activity" in proof:
+        current = json.loads(controller("fleet", data=request))
+        require(current == status, "listener changed during activity read")
+    return proof
+
+
+def guarded_transition(p, status):
     fence=STATE/"cluster.fenced"
     dropin=Path("/etc/systemd/system/k3s-agent.service.d/95-fugue-host-fence.conf")
     guard=b"[Unit]\nConditionPathExists=!/var/lib/fugue-host/cluster.fenced\n"
-    status=json.loads(controller("fleet",data=json.dumps(observe).encode()))
     action=p["action"]
     if action=="fence-cluster":
         with exclusive_owner():
@@ -218,8 +229,6 @@ def cluster_transition(p, observe):
                     proof["cold"] = cold_check(record["inputs"]["generation"], Path(tmp))
             elif cold:
                 proof["activity"] = listener_activity(live)
-                current = json.loads(controller("fleet", data=json.dumps(observe).encode()))
-                require(current == status, "listener changed during activity read")
             return proof
         require(action=="return-cluster" and live["current"]["engine"]=="off" and
                 not live["invocation"] and not live["started"] and not live.get("vacant") and

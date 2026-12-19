@@ -4,6 +4,7 @@ import socket
 import struct
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import time
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,39 @@ from scripts import edge_host_enrollment as enrollment
 
 
 class ActiveOwner(unittest.TestCase):
+    def test_activity_is_bracketed_by_non_nested_manager_reads(self):
+        from internal.api.internal.nodeinstaller import edge_host_fence as fence
+        import fcntl
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ownership.lock"
+            path.touch()
+            proof = {"activity": {"requests": 0}}
+            events = []
+
+            def read(*args, **kwargs):
+                with path.open("rb") as manager:
+                    fcntl.flock(manager, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    events.append("manager")
+                    return json.dumps({"digest": next(digests)})
+
+            def activity(operation, observed):
+                with fence.exclusive_owner():
+                    events.append("activity")
+                    return proof
+
+            with patch.multiple(fence, STATE=path.parent, trusted=lambda *a: True, os=os,
+                                require=enrollment.require, json=json, controller=read,
+                                guarded_transition=activity, create=True):
+                digests = iter(("a", "a"))
+                self.assertEqual(fence.cluster_transition({}, {}), proof)
+                self.assertEqual(events, ["manager", "activity", "manager"])
+                digests = iter(("a", "b"))
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    fence.cluster_transition({}, {})
+
     def test_traffic_counts_require_the_selected_pid_account_and_invocation(self):
         from internal.api.internal.nodeinstaller import edge_host_fence as fence
 
