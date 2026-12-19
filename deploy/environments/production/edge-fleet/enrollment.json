@@ -1,14 +1,14 @@
 {
   "schema": "fugue.edge-host-enrollment/v1",
-  "action": "enroll",
-  "generation": 13,
+  "action": "inspect",
+  "generation": 14,
   "machine": "machine_1791687416_50fd3159d028",
   "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
   "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
-  "revision": "4f562a560aae4620f7495058a7310cdf53d33eb4",
-  "run": 50447733183,
+  "revision": "5316be34c085902b2e87203b4f764e202bca09c3",
+  "run": 50469503084,
   "attempt": 1,
-  "manifest": "1f6126a8fcb1eb6cff8739ba386e14c957b8eed9d4c24ec21528138e1a3fb5a1",
-  "archive": "0a5a18c250d50f87906c4564bfb42af97329e18821a6e32115b80debca27aba9",
-  "predecessor": "adda1d946841601f12752670aa44483e99eec654940d98a28a9548c71b013261"
+  "manifest": "cf6b7563468d833feb30460a9c7d53007dcdb7b8a836d9c162e807bdacd484a3",
+  "archive": "bac9319338443101865fa7dd3d79d6d259f99f8d7ca9acc678bf9f87b397301c",
+  "predecessor": "1e662c95f3aad0d182a39f66f736e78f7d292cd8605c9f7845bad8a6cdd59b2e"
 }
