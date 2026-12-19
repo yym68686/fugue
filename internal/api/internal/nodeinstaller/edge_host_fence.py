@@ -1,6 +1,10 @@
 """Cold host handoff. A fence receipt precedes the reboot, never proves it."""
 import fcntl
 import contextlib
+import hashlib
+import re
+import socket
+import struct
 
 
 def check_exit_proof(proof, now):
@@ -133,6 +137,31 @@ def cold_absence():
         require(not re.search(r"(?:KUBE-|CNI-|FLANNEL-|KUBE-ROUTER)", rules), "cluster packet rule present")
 
 
+def read_listener_activity(sock, pid, uid, invocation):
+    peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    process, owner, _ = struct.unpack("3i", peer)
+    require((process, owner) == (pid, uid), "different listener reporter")
+    with sock.makefile("rb") as stream:
+        raw = stream.readline(1025)
+    require(raw.endswith(b"\n") and len(raw) <= 1024, "incomplete activity")
+    data = json.loads(raw)
+    counters = {"tcp", "quic", "requests"}
+    require(set(data) == counters | {"invocation", "draining"} and data["invocation"] == invocation
+            and type(data["draining"]) is bool and all(type(data[k]) is int and data[k] >= 0 for k in counters),
+            "invalid listener activity")
+    return data
+
+
+def listener_activity(live):
+    unit = service_properties("fugue-host-edge.service", ("MainPID", "InvocationID", "ActiveState"))
+    require(unit["InvocationID"] == live["invocation"] and unit["ActiveState"] == "active" and
+            int(unit["MainPID"]) > 0, "changed listener invocation")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(3)
+        sock.connect("/run/fugue-host-edge/traffic.sock")
+        return read_listener_activity(sock, int(unit["MainPID"]), pwd.getpwnam("fugue-edge").pw_uid, live["invocation"])
+
+
 def cluster_transition(p, observe):
     fence=STATE/"cluster.fenced"
     dropin=Path("/etc/systemd/system/k3s-agent.service.d/95-fugue-host-fence.conf")
@@ -187,6 +216,10 @@ def cluster_transition(p, observe):
                 # attest the independent peer on this boot.
                 with tempfile.TemporaryDirectory(dir=STATE/"edge") as tmp:
                     proof["cold"] = cold_check(record["inputs"]["generation"], Path(tmp))
+            elif cold:
+                proof["activity"] = listener_activity(live)
+                current = json.loads(controller("fleet", data=json.dumps(observe).encode()))
+                require(current == status, "listener changed during activity read")
             return proof
         require(action=="return-cluster" and live["current"]["engine"]=="off" and
                 not live["invocation"] and not live["started"] and not live.get("vacant") and

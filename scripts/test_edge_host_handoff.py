@@ -1,4 +1,7 @@
 import base64
+import io
+import socket
+import struct
 from datetime import datetime, timedelta, timezone
 import json
 import time
@@ -7,6 +10,34 @@ from unittest.mock import patch
 
 from scripts import edge_host_handoff as handoff
 from scripts import edge_host_enrollment as enrollment
+
+
+class ActiveOwner(unittest.TestCase):
+    def test_traffic_counts_require_the_selected_pid_account_and_invocation(self):
+        from internal.api.internal.nodeinstaller import edge_host_fence as fence
+
+        class Peer:
+            def getsockopt(self, level, key, length):
+                return struct.pack("3i", 123, 456, 456)
+
+            def makefile(self, mode):
+                return io.BytesIO(json.dumps(data).encode()+b"\n")
+
+        def check(pid=123, uid=456, invocation="expected"):
+            return fence.read_listener_activity(Peer(), pid, uid, invocation)
+
+        data = dict(tcp=1, quic=0, requests=2, draining=True, invocation="expected")
+        with patch.object(socket, "SO_PEERCRED", 17, create=True), \
+                patch.object(fence, "require", enrollment.require, create=True), \
+                patch.object(fence, "json", json, create=True):
+            self.assertEqual(check(), data)
+            for change in (dict(pid=999), dict(uid=123), dict(invocation="different")):
+                with self.subTest(change), self.assertRaises(ValueError):
+                    check(**change)
+            for value in (-1, False, None, "0"):
+                data["quic"] = value
+                with self.subTest(value), self.assertRaises(ValueError):
+                    check()
 
 
 class BootIdentity(unittest.TestCase):

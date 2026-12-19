@@ -75,7 +75,8 @@ date() { if [ "$calls" -lt 4 ]; then echo 1900000000; else echo 1900000120; fi; 
 api_form() {
   case "$calls" in
     0|2) echo "FUGUE_NODE_UPDATE_TASK_ID=t$calls"; echo 'FUGUE_NODE_UPDATE_TASK_TYPE=operate-edge-host' ;;
-    1|3) : ;;
+    1) echo 'FUGUE_NODE_UPDATE_TASK_ID=inventory'; echo 'FUGUE_NODE_UPDATE_TASK_TYPE=report-lvm-localpv-inventory' ;;
+    3) : ;;
     4) exit 43 ;;
     5) echo 'FUGUE_NODE_UPDATE_TASK_ID=old'; echo 'FUGUE_NODE_UPDATE_TASK_TYPE=restart-k3s-agent' ;;
   esac
@@ -96,7 +97,8 @@ poll_task standalone
 poll_host_window
 [ "$calls" -eq 4 ] && [ "$finished" -eq 2 ] && [ "$claims" -eq 2 ] || exit 31
 calls=5
-if poll_task maintenance; then exit 33; fi
+if poll_task standalone; then exit 33; fi
+if poll_task maintenance; then exit 36; fi
 [ "$claims" -eq 2 ] || exit 34
 calls=0
 host_window_head=""

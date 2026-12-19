@@ -4659,7 +4659,12 @@ poll_task() {
     log "no pending task"
     return 0
   fi
-  if [ "$mode" != cluster ] && [ "${FUGUE_NODE_UPDATE_TASK_TYPE}" != operate-edge-host ]; then
+  if [ "$mode" != cluster ] && [ "$FUGUE_NODE_UPDATE_TASK_TYPE" != operate-edge-host ]; then
+    # An inventory task can be pending between signed operations. Leave it
+    # unclaimed for a normal poll without closing the bounded host window.
+    if [ "$mode" = maintenance ] && [ -n "$host_window_head" ] && [ "$(date +%s)" -lt "$host_window_until" ]; then
+      return 0
+    fi
     return 1
   fi
   log "claiming task ${FUGUE_NODE_UPDATE_TASK_ID} (${FUGUE_NODE_UPDATE_TASK_TYPE})"
