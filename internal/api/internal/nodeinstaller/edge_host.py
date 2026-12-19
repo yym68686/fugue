@@ -333,6 +333,15 @@ def prepare_role(p, service):
     return "role-prepared"
 
 
+def private_endpoint(addr):
+    ip = ipaddress.ip_address(addr)
+    require(str(ip) == addr and "%" not in addr and
+            any(ip in ipaddress.ip_network(n) for n in
+                ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10","fc00::/7")),
+            "expected explicit private endpoint")
+    return ip
+
+
 def check_pair(p):
     pair = p["pair"]
     expected = {"group", "generation", "sender", "receiver", "sender_ip", "receiver_ip", "port"}
@@ -343,11 +352,7 @@ def check_pair(p):
             "different gateway scope")
     require(pair["sender_ip"] != pair["receiver_ip"], "endpoints must be distinct")
     for addr in (pair["sender_ip"], pair["receiver_ip"]):
-        ip = ipaddress.ip_address(addr)
-        require(str(ip) == addr and "%" not in addr and
-                any(ip in ipaddress.ip_network(n) for n in
-                    ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10","fc00::/7")),
-                "expected explicit private endpoint")
+        private_endpoint(addr)
     keys = set("action boot expires head issued machine node pair schema updater".split())
     if p["action"] == "bind-peer":
         keys.update(("local","peer","projection"))

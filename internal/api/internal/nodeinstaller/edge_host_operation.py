@@ -1,4 +1,5 @@
 """Edge operation adapter, embedded alongside the updater's enrollment verifier."""
+import contextlib
 from urllib.parse import urlsplit
 
 
@@ -198,6 +199,61 @@ def owned_inputs(p, tmp):
     return digest
 
 
+@contextlib.contextmanager
+def private_check_path(generation):
+    # A local request for a Service externalIP is DNATed and masqueraded by
+    # kube-proxy even with externalTrafficPolicy=Local. Exercise the actual
+    # paired route, without admitting a CNI source or changing filter rules.
+    if not absent(STATE/"cluster.fenced"):
+        yield
+        return
+    require(absent(STATE/"edge/selected") and absent(STATE/"edge/handoff.json"),
+            "cold path requires an unassigned host")
+    directory = STATE/"edge/generations"/str(generation)
+    for d in (directory, directory/"authority", directory/"authority/gateway"):
+        trusted(d, True)
+    gateway = json.loads(local_value(directory/"authority/gateway/gateway.json",4096))
+    host, port = gateway["address"].rsplit(":", 1)
+    peer = private_endpoint(host.strip("[]"))
+    require(gateway["role"] == "sender" and str(int(port)) == port and 1024 <= int(port) <= 65535,
+            "invalid private check endpoint")
+    route = verify_boot_route(str(peer))
+    source = private_endpoint(route["prefsrc"])
+    uid = pwd.getpwnam("fugue-edge").pw_uid
+    require(uid > 0 and peer != source and source.version == peer.version,
+            "invalid cold path identity")
+    tool = "iptables" if peer.version == 4 else "ip6tables"
+    command = (tool, "--wait", "4", "-t", "nat")
+    # Do not skip unrelated host NAT policy. Only kube-proxy and local
+    # CNI port mappings may own this OUTPUT chain during the handoff.
+    current = inspect_command(*command, "-S", "OUTPUT").splitlines()
+    for line in current:
+        require(line == "-P OUTPUT ACCEPT" or line.endswith(" -j KUBE-SERVICES") or
+                line == "-A OUTPUT -m addrtype --dst-type LOCAL -j CNI-HOSTPORT-DNAT",
+                "unverified NAT owner on cold path")
+    if not any(line.endswith(" -j KUBE-SERVICES") for line in current):
+        yield
+        return
+    # The named service is off. Only its unprivileged UID can match, on
+    # this source, interface and peer. Expire in-kernel even on updater loss.
+    mark = "fugue-edge-check-" + os.urandom(12).hex()
+    end = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time()+150))
+    rule = ("-o", route["dev"], "-s", str(source), "-d", str(peer), "-p", "tcp", "--dport", port,
+            "-m", "owner", "--uid-owner", str(uid), "-m", "time", "--datestop", end,
+            "-m", "comment", "--comment", mark, "-j", "RETURN")
+    inspect_command(*command, "-I", "OUTPUT", "1", *rule)
+    try:
+        inspect_command(*command, "-C", "OUTPUT", *rule)
+        yield
+        saved = inspect_command(tool+"-save", "-c", "-t", "nat")
+        hit, = [line for line in saved.splitlines() if mark in line]
+        require(re.match(r"^\[[1-9][0-9]*:[1-9][0-9]*\] -A OUTPUT ", hit),
+                "unconfirmed private network path")
+    finally:
+        inspect_command(*command, "-D", "OUTPUT", *rule)
+        require(mark not in inspect_command(*command, "-S", "OUTPUT"), "cold path cleanup unconfirmed")
+
+
 def cold_check(generation, temp):
     # The manager just verified the immutable generation and its package.
     # Address it directly without creating or changing the selected link.
@@ -303,7 +359,8 @@ def run_operation(p):
             staged = json.loads(controller("fleet",data=raw))
             require(staged == {"staged": release["manifest"]}, "wrong staged manifest")
             fresh(p)
-            check = cold_check(release["generation"],tmp)
+            with exclusive_owner(), private_check_path(release["generation"]):
+                check = cold_check(release["generation"],tmp)
             after = json.loads(controller("fleet", data=json.dumps(observe).encode()))
             require(after["digest"] == status["digest"], "receiver changed during cold check")
             return {**staged, "configuration":cfg, "predecessor":after["digest"], "cold":check}

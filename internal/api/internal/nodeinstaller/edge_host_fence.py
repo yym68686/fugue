@@ -78,7 +78,7 @@ def verify_boot_route(address):
     require(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", dev) and dev not in (".", ".."), "ambiguous route")
     interface = Path("/sys/class/net")/dev
     if (interface/"device").exists():
-        return
+        return route
     # A tunnel is acceptable only if a persistent host service owns it.
     # A pod, anonymous helper or interface left by CNI cannot establish this.
     require((interface/"tun_flags").is_file(), "unknown bootstrap link")
@@ -98,6 +98,7 @@ def verify_boot_route(address):
         owners.add((match.group(1), proc.name))
     owner, = owners
     require_boot_unit(*owner)
+    return route
 
 
 def ensure_independent_boot(inputs):
@@ -182,6 +183,10 @@ def cluster_transition(p, observe):
                 require(bootstrap_ready(record["inputs"]) == record["exit"]["management"], "lost management path")
                 require(staged_selection(record["inputs"]) == record["staged"], "generation changed after reboot")
                 ensure_independent_boot(record["inputs"])
+                # No kube-proxy, cached routes or pre-reboot path can
+                # attest the independent peer on this boot.
+                with tempfile.TemporaryDirectory(dir=STATE/"edge") as tmp:
+                    proof["cold"] = cold_check(record["inputs"]["generation"], Path(tmp))
             return proof
         require(action=="return-cluster" and live["current"]["engine"]=="off" and
                 not live["invocation"] and not live["started"] and not live.get("vacant") and
