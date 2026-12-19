@@ -32844,7 +32844,19 @@ components:
         TCP and SSH activity. It returns digests, counts, current runtime
         identity and the first blocking condition with an observation time.
         It does not stop workloads, authorize a cluster exit or change DNS.
-        For a projected Edge, inspect-inputs, stage and inspect-exit
+        The Edge-only actions fence-cluster, inspect-fence and return-cluster
+        omit command. Fence-cluster additionally requires exit, a signed
+        object with the exact agent, workloads, mounts, configuration, management,
+        predecessor, SSH publication (ssh), alternate coverage (coverage) and
+        withdrawal report (report) SHA-256 digests, and observed, selection_gone,
+        dns_expires, advertisement_expires Unix seconds. Observations expire
+        in two minutes. A completed fence receipt records the exclusion
+        before one cold restart. It is not proof that the old runtime exited.
+        Inspect-fence and return-cluster require the exact fence digest (fence).
+        Inspect-fence reports boot, cluster isolation and the actual selected
+        role. Return-cluster requires an inactive and vacant Edge and restores
+        only the retained agent after verifying its original identity.
+        For a projected Edge, inspect-inputs, stage, fence-cluster, inspect-exit
         bind the same inputs containing API bootstrap IP,
         private gateway pairing digest, engine, generation, group, public
         listen address and the qualified archive identity (repository,

@@ -4603,8 +4603,31 @@ if r.get("action") == "maintain":
   fi
 }
 
+# Only this invocation can request a reboot. A lost acknowledgement leaves
+# a readable fence and the old runtime running. A later poll cannot replay it.
+finish_host_operation() {
+  local decision=""
+  decision="$(python3 -c '
+import json, sys
+reply=json.load(sys.stdin)
+if reply.get("action")=="fence-cluster":
+    result=reply["result"]
+    if result["state"]!="fenced" or result["previous_boot"]!=reply["boot"]:
+        raise ValueError("inconsistent fence receipt")
+    print(reply["boot"], result["fence"])
+' <<<"$FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE")" || return 1
+  [ -n "$decision" ] || return 0
+  local record=/var/lib/fugue-host/cluster.fenced boot="" digest=""
+  [ -f "$record" ] && [ ! -L "$record" ] || return 1
+  IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
+  digest="$(sha256sum "$record")" || return 1
+  [ "$decision" = "$boot ${digest%% *}" ] || return 1
+  host_window_until=0
+  systemctl reboot --no-block
+}
+
 post_task_heartbeat() {
-  if [ "$1" = standalone ] || ! fugue_cluster_execution_allowed; then
+  if ! fugue_cluster_execution_allowed; then
     fugue_host_heartbeat
   else
     heartbeat post-task
@@ -4652,9 +4675,14 @@ poll_task() {
       post_task_heartbeat "$mode" || true
       return 1
     fi
-    post_task_heartbeat "$mode" || true
-    if [ "$mode" != maintenance ] && [ "$FUGUE_NODE_UPDATE_TASK_TYPE" = operate-edge-host ]; then
-      open_host_window || return 1
+    if [ "$FUGUE_NODE_UPDATE_TASK_TYPE" = operate-edge-host ]; then
+      post_task_heartbeat "$mode" || return 1
+      finish_host_operation || return 1
+      if [ "$mode" != maintenance ]; then
+        open_host_window || return 1
+      fi
+    else
+      post_task_heartbeat "$mode" || true
     fi
     return 0
   fi

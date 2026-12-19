@@ -8,13 +8,20 @@ def check_operation(p):
     require(p["role"] in ("edge", "dns") and p["schema"] == "fugue.edge-host-operation/v1" and
             re.fullmatch("[a-f0-9]{40}", p["head"]) and re.fullmatch("[a-f0-9]{64}", p["manager"]),
             "invalid host selection")
-    if action in ("stage", "plan", "apply", "resolve"):
+    if action == "fence-cluster":
+        keys.add("exit")
+        require(p["role"] == "edge","only an Edge can fence the cluster")
+        check_exit_proof(p["exit"], int(time.time()))
+    elif action in ("inspect-fence", "return-cluster"):
+        keys.add("fence")
+        require(p["role"] == "edge" and re.fullmatch("[0-9a-f]{64}", p["fence"]), "invalid fence")
+    elif action in ("stage", "plan", "apply", "resolve"):
         keys.add("command")
         cmd = json.loads(base64.b64decode(p["command"], validate=True))
         require(all(cmd[k] == p[k] for k in ("machine","role","action")), "different signed operation")
     else:
         require(action in ("observe", "maintain") or (action in ("inspect-inputs", "inspect-exit") and p["role"] == "edge"), "unknown host action")
-    if p["role"] == "edge" and action in ("inspect-inputs", "inspect-exit", "stage"):
+    if p["role"] == "edge" and action in ("inspect-inputs", "inspect-exit", "fence-cluster", "stage"):
         keys.add("inputs")
         cfg = p["inputs"]
         optional = set()
@@ -133,9 +140,10 @@ def owned_inputs(p, tmp):
     fields = {}
     for line in auth.splitlines():
         k, _, value = line.partition("=")
-        if k in ("FUGUE_EDGE_TOKEN","FUGUE_EDGE_ID","FUGUE_EDGE_GROUP_ID"):
+        if k in ("FUGUE_EDGE_TOKEN","FUGUE_EDGE_ID","FUGUE_EDGE_GROUP_ID","FUGUE_EDGE_WORKLOAD_MODE"):
             require(k not in fields and value, "ambiguous Edge credential")
             fields[k] = value
+    require(fields.get("FUGUE_EDGE_WORKLOAD_MODE") in ("static","dynamic"), "unknown workload mode")
     require(fields["FUGUE_EDGE_ID"]==p["node"] and fields["FUGUE_EDGE_GROUP_ID"]==cfg["group"],
             "changed Edge identity")
     local = json.loads(subprocess.check_output(["ip","-j","address","show","up"],timeout=10))
@@ -156,6 +164,7 @@ def owned_inputs(p, tmp):
     if ":" in listener:
         listener = "["+listener+"]"
     env = dict(FUGUE_API_URL=endpoint, FUGUE_EDGE_TOKEN=fields["FUGUE_EDGE_TOKEN"],
+               FUGUE_EDGE_WORKLOAD_MODE=fields["FUGUE_EDGE_WORKLOAD_MODE"],
                FUGUE_EDGE_CORE_BOOTSTRAP_IP=cfg["core_ip"],FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE=authority+"/core.pem",
                FUGUE_EDGE_ROUTE_BUNDLE_URL="https://"+g["route_host"]+":"+port+"/v1/edge/routes",
                FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP=str(ip),
@@ -241,6 +250,8 @@ def run_operation(p):
             fresh(p)
             return dict(observed=status, until=min(p["expires"], int(time.time())+300))
         return status
+    if p["action"] in ("inspect-fence", "return-cluster", "fence-cluster"):
+        return cluster_transition(p, observe)
     if p["action"]=="inspect-exit":
         status = json.loads(controller("fleet", data=json.dumps(observe).encode()))
         return exit_inventory(p, status)

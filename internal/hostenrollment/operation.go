@@ -54,11 +54,45 @@ func (in LaunchInputs) valid() bool {
 		(in.Engine == "haproxy" || in.Engine == "worker") && digest.MatchString(in.Gateway) && id.MatchString(in.Group) && in.Generation > 0
 }
 
+// ClusterExit binds independently collected withdrawal and runtime evidence.
+// Keep fields in lexical order, as in the other signed updater statements.
+type ClusterExit struct {
+	AdvertisementExpires int64  `json:"advertisement_expires"`
+	Agent                string `json:"agent"`
+	Configuration        string `json:"configuration"`
+	Coverage             string `json:"coverage"`
+	DNSExpires           int64  `json:"dns_expires"`
+	Management           string `json:"management"`
+	Mounts               string `json:"mounts"`
+	Observed             int64  `json:"observed"`
+	Predecessor          string `json:"predecessor"`
+	Report               string `json:"report"`
+	SSH                  string `json:"ssh"`
+	SelectionGone        int64  `json:"selection_gone"`
+	Workloads            string `json:"workloads"`
+}
+
+func (e ClusterExit) valid(now int64) bool {
+	if e.Observed > now || e.Observed <= now-120 || e.SelectionGone <= 0 ||
+		e.DNSExpires < e.SelectionGone || e.DNSExpires > e.Observed ||
+		e.AdvertisementExpires <= 0 || e.AdvertisementExpires > e.Observed {
+		return false
+	}
+	for _, v := range []string{e.Agent, e.Configuration, e.Coverage, e.Management, e.Mounts, e.Predecessor, e.Report, e.SSH, e.Workloads} {
+		if !digest.MatchString(v) {
+			return false
+		}
+	}
+	return true
+}
+
 type OperationStatement struct {
 	Action  string        `json:"action"`
 	Boot    string        `json:"boot"`
 	Command string        `json:"command,omitempty"`
+	Exit    *ClusterExit  `json:"exit,omitempty"`
 	Expires int64         `json:"expires"`
+	Fence   string        `json:"fence,omitempty"`
 	Head    string        `json:"head"`
 	Inputs  *LaunchInputs `json:"inputs,omitempty"`
 	Issued  int64         `json:"issued"`
@@ -84,11 +118,29 @@ func validateOperation(data []byte, updater, machine, node string, now time.Time
 	if err := validateOwner(op.Updater, op.Machine, op.Node, op.Boot, op.Issued, op.Expires, updater, machine, node, now); err != nil {
 		return err
 	}
-	project := op.Role == "edge" && (op.Action == "inspect-inputs" || op.Action == "inspect-exit" || op.Action == "stage")
+	project := op.Role == "edge" && (op.Action == "inspect-inputs" || op.Action == "inspect-exit" || op.Action == "fence-cluster" || op.Action == "stage")
 	if project != (op.Inputs != nil) || (project && !op.Inputs.valid()) {
 		return errors.New("missing or unexpected host launch inputs")
 	}
+	if (op.Action == "fence-cluster") != (op.Exit != nil) {
+		return errors.New("missing or unexpected exit evidence")
+	}
+	fenced := op.Action == "inspect-fence" || op.Action == "return-cluster"
+	if fenced {
+		if op.Role != "edge" || op.Command != "" || !digest.MatchString(op.Fence) {
+			return errors.New("invalid fence inspection or recovery")
+		}
+		return nil
+	}
+	if op.Fence != "" {
+		return errors.New("unexpected fence")
+	}
 	switch op.Action {
+	case "fence-cluster":
+		if !project || op.Command != "" || !op.Exit.valid(now.Unix()) {
+			return errors.New("incomplete or expired withdrawal")
+		}
+		return nil
 	case "observe", "maintain", "inspect-inputs", "inspect-exit":
 		if op.Command != "" || (op.Action != "observe" && op.Action != "maintain" && !project) {
 			return errors.New("unexpected command on observation")

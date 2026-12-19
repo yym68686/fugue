@@ -119,7 +119,17 @@ def publish(api, targets, policy, apply=False, wait_seconds=0, upgrade_updaters=
             updater = by_node.get(node)
             if not updater:
                 continue
-            capable = TASK in updater.get("capabilities", [])
+            capabilities = updater.get("capabilities", [])
+            if "standalone-host" in capabilities:
+                # Cluster maintenance ends at the execution fence. This is
+                # neither an old cluster agent nor a completed policy task.
+                if (set(capabilities) != {"heartbeat", "standalone-host", "operate-edge-host"}
+                        or node in submitted or node in upgrades):
+                    raise RuntimeError("conflicting execution mode for " + node)
+                results[node] = {"status": "excluded", "reason": "standalone-host"}
+                remaining.remove(node)
+                continue
+            capable = TASK in capabilities
             current = version_number(updater.get("updater_version"))
             upgrade_needed = not capable or (upgrade_updaters and current < floors[node])
             if upgrade_needed and node not in upgrades and upgrade_updaters:

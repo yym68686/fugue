@@ -110,3 +110,64 @@ if poll_task standalone; then exit 35; fi
 		t.Fatalf("maintenance window claimed an ineligible task, replayed work or failed to expire: %v %s", err, output)
 	}
 }
+
+func TestFenceRebootRequiresAcknowledgementAndMatchingLiveRecord(t *testing.T) {
+	dir := t.TempDir()
+	prefix, _, ok := strings.Cut(Render("https://control.example.test", "", ""), "case \"${1:-run-once}\" in")
+	if !ok {
+		t.Fatal("missing updater entrypoint")
+	}
+	prefix = strings.ReplaceAll(prefix, "/var/lib/fugue-host", dir)
+	prefix = strings.ReplaceAll(prefix, "/proc/sys/kernel/random/boot_id", filepath.Join(dir, "boot"))
+	cmd := exec.Command("bash")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(prefix + `
+boot=11111111-1111-1111-1111-111111111111
+echo "$boot" >boot
+echo armed >cluster.fenced
+hash="$(sha256sum cluster.fenced)"
+hash="${hash%% *}"
+reboots=0
+host_window_until=1900000000
+systemctl() {
+  [ "$*" = "reboot --no-block" ] && [ "$host_window_until" -eq 0 ] || exit 82
+  reboots=$((reboots+1))
+}
+api_form() {
+  if [ -n "$pending" ]; then
+    echo "FUGUE_NODE_UPDATE_TASK_ID=task"
+    echo 'FUGUE_NODE_UPDATE_TASK_TYPE=operate-edge-host'
+  fi
+}
+claim_task() { :; }
+clear_last_error() { :; }
+record_last_error() { :; }
+complete_task() { [ "$ack" = yes ]; }
+post_task_heartbeat() { [ "$reported" = yes ]; }
+reconcile_edge_host() {
+  FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="{\"action\":\"fence-cluster\",\"boot\":\"$boot\",\"result\":{\"state\":\"fenced\",\"previous_boot\":\"$boot\",\"fence\":\"$hash\"}}"
+}
+pending=yes
+ack=no
+reported=yes
+if poll_task maintenance; then exit 83; fi
+ack=yes
+reported=no
+if poll_task maintenance; then exit 84; fi
+reported=yes
+echo replaced >cluster.fenced
+if poll_task maintenance; then exit 85; fi
+echo armed >cluster.fenced
+echo other >boot
+if poll_task maintenance; then exit 86; fi
+echo "$boot" >boot
+[ "$reboots" -eq 0 ] || exit 87
+poll_task maintenance || exit 88
+pending=""
+poll_task standalone || exit 89
+[ "$reboots" -eq 1 ] || exit 90
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("reboot must follow one acknowledged fence and matching heartbeats: %v %s", err, out)
+	}
+}

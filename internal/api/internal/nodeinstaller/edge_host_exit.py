@@ -39,7 +39,7 @@ def inspect_command(*argv):
 
 
 def service_properties(unit, names):
-    raw = inspect_command("systemctl", "show", "--property="+",".join(names), unit)
+    raw = inspect_command("systemctl", "show", "--all", "--property="+",".join(names), unit)
     fields = dict(line.split("=", 1) for line in raw.splitlines())
     require(fields.keys() == set(names), "missing systemd evidence")
     return fields

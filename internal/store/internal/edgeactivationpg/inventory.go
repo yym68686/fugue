@@ -133,13 +133,41 @@ func VerifyReadiness(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func pgReadFullEdgeNodes(ctx context.Context, db Queryer, edgeGroupID string) ([]model.EdgeNode, error) {
-	query := `SELECT id, edge_group_id, workload_mode, canary_state, canary_weight, public_probe_status, public_probe_last_error, public_probe_last_at,
+const selectEdgeNode = `SELECT id, edge_group_id, workload_mode, canary_state, canary_weight, public_probe_status, public_probe_last_error, public_probe_last_at,
 	region, country, public_hostname, public_ipv4, public_ipv6, mesh_ip,
 	status, healthy, draining, route_bundle_version, dns_bundle_version, caddy_route_count,
 	serving_generation, lkg_generation, caddy_applied_version, caddy_last_error, cache_status,
 	tls_status, tls_last_message, tls_ready_at, last_error, token_prefix, token_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
 	FROM fugue_edge_nodes`
+
+// The flat row owns operator intent. Lock it before reading any instance so a
+// concurrent control change and its instance projection have one order.
+func LockControlNode(ctx context.Context, tx *sql.Tx, id string) (model.EdgeNode, error) {
+	return ScanControlNode(tx.QueryRowContext(ctx, selectEdgeNode+` WHERE id=$1 FOR UPDATE`, id))
+}
+
+// A delayed heartbeat can refresh observations but must not undo a completed
+// drain, undrain, or change to selection weight.
+func PreserveControl(ctx context.Context, tx *sql.Tx, node *model.EdgeNode) error {
+	current, err := LockControlNode(ctx, tx, node.ID)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	node.Draining = current.Draining
+	node.WorkloadMode = current.WorkloadMode
+	node.CanaryState = current.CanaryState
+	node.CanaryWeight = current.CanaryWeight
+	node.PublicProbeStatus = current.PublicProbeStatus
+	node.PublicProbeLastAt = current.PublicProbeLastAt
+	node.PublicProbeLastError = current.PublicProbeLastError
+	return nil
+}
+
+func pgReadFullEdgeNodes(ctx context.Context, db Queryer, edgeGroupID string) ([]model.EdgeNode, error) {
+	query := selectEdgeNode
 	args := []any{}
 	if edgeGroupID != "" {
 		query += ` WHERE edge_group_id=$1`

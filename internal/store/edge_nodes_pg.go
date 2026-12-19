@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -155,14 +154,6 @@ func (s *Store) pgUpdateEdgeHeartbeat(node model.EdgeNode) (model.EdgeNode, mode
 	if node.CreatedAt.IsZero() {
 		node.CreatedAt = now
 	}
-	if existing, _, err := s.pgGetEdgeNode(node.ID); err == nil {
-		if existing.Draining && !node.Draining {
-			node.Draining = true
-		}
-	} else if !errors.Is(err, ErrNotFound) {
-		return model.EdgeNode{}, model.EdgeGroup{}, err
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, fmt.Errorf("begin edge heartbeat transaction: %w", err)
@@ -171,6 +162,9 @@ func (s *Store) pgUpdateEdgeHeartbeat(node model.EdgeNode) (model.EdgeNode, mode
 
 	if err := pgUpsertEdgeGroup(ctx, tx, node, now); err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, err
+	}
+	if err := edgeactivationpg.PreserveControl(ctx, tx, &node); err != nil {
+		return model.EdgeNode{}, model.EdgeGroup{}, mapDBErr(err)
 	}
 	stored, err := pgUpsertEdgeNode(ctx, tx, node, false)
 	if err != nil {
@@ -194,21 +188,18 @@ func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	current, group, err := s.pgGetEdgeNode(edgeID)
-	if err != nil {
-		return model.EdgeNode{}, model.EdgeGroup{}, err
-	}
-	edgeactivation.ApplyNodeControlPatch(&current, patch)
-	current.UpdatedAt = time.Now().UTC()
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, fmt.Errorf("begin edge control-state transaction: %w", err)
 	}
 	defer tx.Rollback()
-	if err := pgUpsertEdgeGroup(ctx, tx, current, current.UpdatedAt); err != nil {
-		return model.EdgeNode{}, model.EdgeGroup{}, err
+	current, err := edgeactivationpg.LockControlNode(ctx, tx, edgeID)
+	if err != nil {
+		return model.EdgeNode{}, model.EdgeGroup{}, mapDBErr(err)
 	}
+	edgeactivation.ApplyNodeControlPatch(&current, patch)
+	current.UpdatedAt = time.Now().UTC()
+	group := model.EdgeGroup{ID: current.EdgeGroupID}
 	stored, err := pgUpsertEdgeNode(ctx, tx, current, false)
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, err

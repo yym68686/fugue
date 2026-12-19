@@ -30,6 +30,9 @@ var edgeHostPython string
 //go:embed edge_host_exit.py
 var edgeExitPython string
 
+//go:embed edge_host_fence.py
+var edgeFencePython string
+
 //go:embed edge_host_operation.py
 var edgeOperationPython string
 
@@ -52,7 +55,7 @@ func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	return strings.NewReplacer(
 		"__FUGUE_API_BASE__", apiBase,
 		"__FUGUE_RUNTIME_FENCE__", runtimeFence,
-		"__FUGUE_EDGE_HOST_PYTHON__", edgeExitPython+"\n"+edgeOperationPython+"\n"+strings.ReplaceAll(edgeHostPython, "__ISSUER_SPKI__", hostenrollment.Issuer()),
+		"__FUGUE_EDGE_HOST_PYTHON__", edgeExitPython+"\n"+edgeFencePython+"\n"+edgeOperationPython+"\n"+strings.ReplaceAll(edgeHostPython, "__ISSUER_SPKI__", hostenrollment.Issuer()),
 		"__FUGUE_AGENT_MEMORY_PYTHON__", agentMemoryPython,
 		"__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython,
 		"__FUGUE_NODE_UPDATER_SCRIPT_VERSION__", Version,

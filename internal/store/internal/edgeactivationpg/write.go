@@ -172,6 +172,9 @@ func UpdateHeartbeat(ctx context.Context, db *sql.DB, instance model.EdgeNodeIns
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, advisoryLockKey("instance-heartbeat", edgeactivation.InstanceKey(instance))); err != nil {
 		return model.EdgeNodeInstance{}, fmt.Errorf("lock edge instance heartbeat: %w", err)
 	}
+	if err := PreserveControl(ctx, tx, &instance.Node); err != nil {
+		return model.EdgeNodeInstance{}, readError(err)
+	}
 	now, err := ServerTime(ctx, tx)
 	if err != nil {
 		return model.EdgeNodeInstance{}, err

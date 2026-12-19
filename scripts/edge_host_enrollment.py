@@ -25,7 +25,7 @@ PREREQUISITE = {"enroll":"inspect", "prepare-role":"check-role"}
 
 
 def capability(action):
-    if action in ("inspect-inputs", "inspect-exit", "observe", "maintain", "stage", "plan", "apply", "resolve"):
+    if action in ("inspect-inputs", "inspect-exit", "fence-cluster", "inspect-fence", "return-cluster", "observe", "maintain", "stage", "plan", "apply", "resolve"):
         return OPERATION
     if action in ("create-identity","bind-peer"):
         return PAIR

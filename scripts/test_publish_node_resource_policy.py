@@ -27,6 +27,50 @@ class PublishNodePolicyTests(unittest.TestCase):
         self.assertEqual(writes[0]["node_updater_id"], "up-selected")
         self.assertEqual(writes[0]["payload"]["dry_run"], "false")
 
+    def test_standalone_excluded_without_suppressing_cluster_maintenance(self):
+        writes = []
+        detached = ["operate-edge-host", "heartbeat", "standalone-host"]
+
+        def api(method, path, body=None):
+            if path == "/v1/node-updaters":
+                return {"node_updaters": [
+                    {"id": name, "cluster_node_name": name, "status": "active",
+                     "last_heartbeat_at": self.now, "capabilities": caps, "updater_version": version}
+                    for name, caps, version in (("edge", detached, "v1"), ("cluster", [TASK], "v3"))]}
+            if method == "POST":
+                writes.append((body["node_updater_id"], body["type"]))
+                return {"task": {"id": "task-1"}}
+            self.assertTrue(path.startswith("/v1/node-update-tasks?"))
+            return {"tasks": [{"id": "task-1", "status": "completed"}]}
+
+        results = publish(api, ["edge", "cluster"], self.policy, apply=True, upgrade_updaters=True,
+                          minimum_updater_version="v3")
+        self.assertEqual(writes, [("cluster", TASK)])
+        self.assertEqual(results["cluster"]["status"], "completed")
+        self.assertEqual(results["edge"], {"status": "excluded", "reason": "standalone-host"})
+
+        detached.append(TASK)
+        with self.assertRaisesRegex(RuntimeError, "conflicting execution mode"):
+            publish(api, ["edge"], self.policy, apply=True, upgrade_updaters=True)
+        self.assertEqual(writes, [("cluster", TASK)])
+
+    @patch("scripts.publish_node_resource_policy.time.sleep")
+    def test_fence_while_task_pending_requires_actual_readback(self, sleep):
+        calls = []
+        def api(method, path, body=None):
+            if path == "/v1/node-updaters":
+                caps = ["heartbeat", "standalone-host", "operate-edge-host"] if calls else [TASK]
+                return {"node_updaters": [{"id": "host", "cluster_node_name": "edge", "status": "active",
+                                            "last_heartbeat_at": self.now, "capabilities": caps}]}
+            if method == "POST":
+                calls.append(body["type"])
+                return {"task": {"id": "task-1"}}
+            return {"tasks": [{"id": "task-1", "status": "pending"}]}
+
+        with self.assertRaisesRegex(RuntimeError, "conflicting execution mode"):
+            publish(api, ["edge"], self.policy, apply=True, wait_seconds=60)
+        self.assertEqual(calls, [TASK])
+
     def test_missing_capability_or_stale_node_is_not_success(self):
         for stamp, capabilities in ((self.now, []), ("2000-01-01T00:00:00Z", [TASK])):
             def api(method, path, body=None):

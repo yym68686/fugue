@@ -21,6 +21,11 @@ func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {
 	}
 	updated, _, err := s.UpdateEdgeNodeControlState(selected.EdgeID, model.EdgeNode{Draining: true, CanaryState: model.EdgeCanaryStateDrained})
 	testkit.Requiref(t, !(err != nil || !updated.Draining), "apply control: draining=%v, err=%v", updated.Draining, err)
+	// This instance prepared a healthy report before the drain.
+	delayed := testkit.Must(s.UpdateEdgeInstanceHeartbeat(selected))(t)
+	if !delayed.Node.Draining || delayed.EffectiveHealthy {
+		t.Fatalf("late instance heartbeat reversed drain: %+v", delayed)
+	}
 	instances, _, err := s.ListEdgeNodeInstances(group)
 	testkit.Requiref(t, !(err != nil || len(instances) != 2), "read both instances: count=%d err=%v", len(instances), err)
 	for _, instance := range instances {
@@ -54,6 +59,13 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 	testkit.Requiref(t, !(!heartbeat.Draining || heartbeat.CanaryState != model.EdgeCanaryStateDrained), "expected control-plane drain to survive heartbeat, got %+v", heartbeat)
 	undrained, _ := testkit.Must2(s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{Draining: false, CanaryState: model.EdgeCanaryStateCanary, CanaryWeight: 1}))(t)
 	testkit.Requiref(t, !(undrained.Draining || undrained.CanaryState != model.EdgeCanaryStateCanary || undrained.CanaryWeight != 1), "expected explicit undrain to restore canary, got %+v", undrained)
+	// A heartbeat prepared before undrain completes can arrive afterwards.
+	heartbeat.CanaryWeight = 42
+	delayed, _ := testkit.Must2(s.UpdateEdgeHeartbeat(heartbeat))(t)
+	if delayed.Draining || delayed.CanaryState != model.EdgeCanaryStateCanary || delayed.CanaryWeight != 1 {
+		t.Fatalf("late heartbeat reversed undrain: %+v", delayed)
+	}
+
 }
 
 func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
