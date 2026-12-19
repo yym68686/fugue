@@ -30,6 +30,22 @@ func probeAddress(addr netip.AddrPort) netip.AddrPort {
 	return netip.AddrPortFrom(ip, addr.Port())
 }
 
+func probeTCP(ctx context.Context, addr netip.AddrPort, host string, leaf *x509.Certificate) error {
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	d := tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: roots, NextProtos: []string{"h2"}}, NetDialer: &net.Dialer{Timeout: time.Second}}
+	c, err := d.DialContext(ctx, "tcp", probeAddress(addr).String())
+	if err != nil {
+		return err
+	}
+	state := c.(*tls.Conn).ConnectionState()
+	_ = c.Close()
+	if state.NegotiatedProtocol != "h2" || len(state.PeerCertificates) == 0 || !state.PeerCertificates[0].Equal(leaf) {
+		return errors.New("unexpected TCP certificate")
+	}
+	return nil
+}
+
 // Read the actual certificate from both listeners. A successful write to
 // the private runtime socket alone cannot confirm a replacement.
 func probePair(ctx context.Context, addr netip.AddrPort, host string, pair *tls.Certificate) error {
@@ -37,26 +53,17 @@ func probePair(ctx context.Context, addr netip.AddrPort, host string, pair *tls.
 	defer cancel()
 	roots := x509.NewCertPool()
 	roots.AddCert(pair.Leaf)
-	cfg := &tls.Config{ServerName: host, RootCAs: roots, NextProtos: []string{"h2"}}
-	target := probeAddress(addr).String()
-	d := tls.Dialer{Config: cfg}
-	c, err := d.DialContext(ctx, "tcp", target)
-	if err != nil {
+	if err := probeTCP(ctx, addr, host, pair.Leaf); err != nil {
 		return err
 	}
-	state := c.(*tls.Conn).ConnectionState()
-	_ = c.Close()
-	if state.NegotiatedProtocol != "h2" || len(state.PeerCertificates) == 0 || !state.PeerCertificates[0].Equal(pair.Leaf) {
-		return errors.New("unexpected TCP certificate")
-	}
-	qc := cfg.Clone()
-	qc.NextProtos = []string{"h3"}
+	target := probeAddress(addr).String()
+	qc := &tls.Config{ServerName: host, RootCAs: roots, NextProtos: []string{"h3"}}
 	conn, err := quic.DialAddr(ctx, target, qc, nil)
 	if err != nil {
 		return err
 	}
 	defer conn.CloseWithError(0, "")
-	state = conn.ConnectionState().TLS
+	state := conn.ConnectionState().TLS
 	if state.NegotiatedProtocol != "h3" || len(state.PeerCertificates) == 0 || !state.PeerCertificates[0].Equal(pair.Leaf) {
 		return errors.New("unexpected QUIC certificate")
 	}

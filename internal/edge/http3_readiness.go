@@ -235,6 +235,11 @@ func (s *Service) advertiseHTTP3Proof(h http.Header, now, until time.Time) {
 }
 
 func (s *Service) discoveryFor(host string, now time.Time) discoveryDecision {
+	// Stop issuing discovery leases while existing requests and QUIC
+	// connections finish. Both proofs and responses use this decision.
+	if s.draining() {
+		return discoveryDecision{reason: discoveryDisabled}
+	}
 	if s.hostDiscovery == nil {
 		return s.listenerDecision(now)
 	}

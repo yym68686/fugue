@@ -3,14 +3,18 @@ package edge
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"fugue/internal/model"
 )
 
 // The paired observer issues this statement only after an independent public
@@ -42,7 +46,8 @@ type hostDiscovery struct {
 	pub        ed25519.PublicKey
 	invocation string
 	current    atomic.Pointer[hostProbe]
-	leaves     atomic.Pointer[map[string]string]
+	address    netip.AddrPort
+	leaves     atomic.Pointer[map[string]*x509.Certificate]
 }
 
 func (d *hostDiscovery) setLeaves(certs map[string][]byte) error {
@@ -53,9 +58,9 @@ func (d *hostDiscovery) setLeaves(certs map[string][]byte) error {
 	if err != nil {
 		return err
 	}
-	leaves := make(map[string]string, len(certs))
+	leaves := make(map[string]*x509.Certificate, len(certs))
 	for domain, pair := range parsed {
-		leaves[domain] = eventHash(pair.Certificate[0])
+		leaves[domain] = pair.Leaf
 	}
 	d.leaves.Store(&leaves)
 	return nil
@@ -74,7 +79,7 @@ func (s *Service) observeHostProbe(data []byte, now time.Time) {
 	d.current.Store(&p)
 }
 
-func (s *Service) startHostDiscovery(ctx context.Context, root string, certs map[string][]byte) error {
+func (s *Service) startHostDiscovery(ctx context.Context, root string, address netip.AddrPort, certs map[string][]byte) error {
 	// A paired Worker already has a verifier pinned to this recipient.
 	// The signed observation has a distinct message context and lifetime.
 	paired := s.gateway != nil && s.gateway.projection != nil
@@ -93,7 +98,7 @@ func (s *Service) startHostDiscovery(ctx context.Context, root string, certs map
 	if err != nil || len(key) != ed25519.PublicKeySize || !eventID.MatchString(id) {
 		return errors.New("invalid public probe verification key or missing service invocation")
 	}
-	s.hostDiscovery = &hostDiscovery{pub: key, invocation: id}
+	s.hostDiscovery = &hostDiscovery{pub: key, invocation: id, address: address}
 	if err := s.hostDiscovery.setLeaves(certs); err != nil {
 		return err
 	}
@@ -132,7 +137,7 @@ func (s *Service) hostListenerDecision(host string, now time.Time) discoveryDeci
 	}
 	domain, ok := p.Domains[host]
 	idx := s.currentRouteIndex()
-	if !ok || domain.Leaf == "" || domain.Leaf != (*leaves)[host] || idx == nil || idx.publication.Candidate || !idx.validUntil.After(now) {
+	if !ok || domain.Leaf == "" || (*leaves)[host] == nil || domain.Leaf != eventHash((*leaves)[host].Raw) || idx == nil || idx.publication.Candidate || !idx.validUntil.After(now) {
 		return discoveryDecision{reason: routeUnconfirmed}
 	}
 	match, fallback, owner := idx.match(host, "/")
@@ -179,4 +184,46 @@ func (p *eventPlane) announcements(now time.Time) string {
 		}
 	}
 	return lines.String()
+}
+
+// DNS readiness is a TCP property. UDP proof and its domain-specific
+// lifetime govern Alt-Svc independently. A sample handshake checks the
+// active listener, while the snapshot must cover every eligible name.
+func (s *Service) heartbeatTLS(ctx context.Context, status Status) (string, string, *time.Time) {
+	d := s.hostDiscovery
+	if d == nil {
+		return s.edgeTLSHeartbeatStatus(status)
+	}
+	now := time.Now().UTC()
+	index, leaves := s.currentRouteIndex(), d.leaves.Load()
+	if leaves == nil || index == nil || index.publication.Candidate || !index.validUntil.After(now) {
+		return model.EdgeTLSStatusPending, "waiting for current host publication", nil
+	}
+	sample := ""
+	for name, entries := range index.byHost {
+		for _, item := range entries {
+			if !s.hostTLSAllowed(item.route, index) {
+				continue
+			}
+			leaf := (*leaves)[name]
+			if leaf == nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || leaf.VerifyHostname(name) != nil {
+				return model.EdgeTLSStatusPending, "incomplete host certificate coverage", nil
+			}
+			if sample == "" || name < sample {
+				sample = name
+			}
+			break
+		}
+	}
+	if sample == "" {
+		return model.EdgeTLSStatusPending, "no authorized host certificate", nil
+	}
+	if probeTCP(ctx, d.address, sample, (*leaves)[sample]) != nil {
+		return model.EdgeTLSStatusError, "host TLS listener check failed", nil
+	}
+	at := time.Now().UTC()
+	if index != s.currentRouteIndex() || d.leaves.Load() != leaves || !index.validUntil.After(at) {
+		return model.EdgeTLSStatusPending, "host selection changed during TLS check", nil
+	}
+	return model.EdgeTLSStatusReady, "host TLS listener and certificate coverage verified", &at
 }

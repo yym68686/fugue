@@ -1,13 +1,11 @@
 package edge
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,25 +19,15 @@ import (
 // Check the actual TCP listener before moving from startup to reporting.
 // Independent public checks are still required for selection and Alt-Svc.
 func (p *eventPlane) watchHostListener(ctx context.Context) {
-	addr := probeAddress(p.listener)
-	roots := x509.NewCertPool()
 	leaf, err := x509.ParseCertificate(p.probeLeaf)
 	if err != nil {
 		return
 	}
-	roots.AddCert(leaf)
-	d := tls.Dialer{Config: &tls.Config{ServerName: p.probeName, RootCAs: roots, NextProtos: []string{"h2"}}, NetDialer: &net.Dialer{Timeout: time.Second}}
 	wait := 25 * time.Millisecond
 	for ctx.Err() == nil {
-		c, err := d.DialContext(ctx, "tcp", addr.String())
-		if err == nil {
-			state := c.(*tls.Conn).ConnectionState()
-			ok := state.NegotiatedProtocol == "h2" && len(state.PeerCertificates) > 0 && bytes.Equal(state.PeerCertificates[0].Raw, p.probeLeaf)
-			_ = c.Close()
-			if ok {
-				p.service.startHeartbeatLoop(ctx)
-				return
-			}
+		if probeTCP(ctx, p.listener, p.probeName, leaf) == nil {
+			p.service.startHeartbeatLoop(ctx)
+			return
 		}
 		select {
 		case <-ctx.Done():

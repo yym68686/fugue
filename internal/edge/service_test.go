@@ -763,6 +763,45 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 	testkit.Requiref(t, !(!strings.Contains(logs.String(), "edge route bundle sync failed; error=apply caddy config") || !strings.Contains(logs.String(), "edge caddy cached config reapply failed; reason=route sync failed")), "expected Caddy failure with stale-cache replay, got %s", logs.String())
 }
 
+func TestHostWithdrawalFollowsOnlyTheInstalledIdentity(t *testing.T) {
+	for _, mode := range []string{model.EdgeWorkloadModeDynamic, model.EdgeWorkloadModeStatic} {
+		t.Run(mode, func(t *testing.T) {
+			s := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", WorkloadMode: mode, APIURL: "https://core.example.test", EdgeToken: "fixture"}, nil)
+			s.hostDrain = new(atomic.Bool)
+			s.hostDrain.Store(true)
+			desired := edgeDesiredState{EdgeID: "edge-a", EdgeGroupID: "group-a", WorkloadMode: mode}
+			s.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/v1/edge/nodes/edge-a/desired-state" || r.URL.Query().Get("token") != "fixture" {
+					t.Fatalf("wrong desired-state endpoint %s", r.URL.Path)
+				}
+				b, err := json.Marshal(edgeDesiredStateEnvelope{DesiredState: desired})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+			})}
+			if !s.draining() {
+				t.Fatal("announcing before Core readback")
+			}
+			for _, state := range []bool{false, true} {
+				desired.Draining = state
+				if err := s.RefreshDesiredState(t.Context()); err != nil || s.draining() != state {
+					t.Fatalf("wanted drain=%v, got %v, error %v", state, s.draining(), err)
+				}
+			}
+			desired.EdgeGroupID = "other"
+			desired.Draining = false
+			if err := s.RefreshDesiredState(t.Context()); err == nil || !s.draining() || s.Config.EdgeGroupID != "group-a" {
+				t.Fatal("foreign control response resumed service or changed the installed owner")
+			}
+			desired.EdgeGroupID = "group-a"
+			if err := s.RefreshDesiredState(t.Context()); err != nil || s.draining() {
+				t.Fatalf("failed to resume: %v", err)
+			}
+		})
+	}
+}
+
 func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
 	t.Parallel()
 	groupID := "edge-group-country-jp"

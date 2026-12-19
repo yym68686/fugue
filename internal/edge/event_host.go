@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fugue/internal/config"
@@ -142,6 +143,13 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if engine != "serve-worker" && engine != "serve-haproxy" {
 		return errors.New("unknown standalone forwarding engine")
 	}
+	if listen.Addr().IsGlobalUnicast() {
+		if listen.Addr().Is4() {
+			cfg.PublicIPv4 = listen.Addr().String()
+		} else {
+			cfg.PublicIPv6 = listen.Addr().String()
+		}
+	}
 	cfg.CaddyEnabled = false
 	cfg.PeerFallbackEnabled = false
 	cfg.CacheWarmupEnabled = false
@@ -155,6 +163,8 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	}
 	defer core.CloseIdleConnections()
 	s := NewServiceWithEdgeSources(cfg, src, InventoryProducerConfig{}, logger)
+	s.hostDrain = new(atomic.Bool)
+	s.hostDrain.Store(true)
 	s.PlatformTokenFile = os.Getenv("FUGUE_EDGE_PLATFORM_TOKEN_FILE")
 	s.HTTPClient = newEdgeRouteBundleHTTPClient(cfg.HTTPTimeout)
 	s.HTTPClient.Transport = core
@@ -221,7 +231,7 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	if err := s.startHostDiscovery(runCtx, root, certs); err != nil {
+	if err := s.startHostDiscovery(runCtx, root, listen, certs); err != nil {
 		return err
 	}
 	if cfg.CaddyHTTPListenAddr != "" {

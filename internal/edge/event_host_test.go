@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -62,6 +63,7 @@ func TestEventHostWorker(t *testing.T) {
 	addr := netip.MustParseAddrPort(l.Addr().String())
 	_ = l.Close()
 	proof := fixturePublicProbe(t, p.service, host, certs)
+	p.service.hostDiscovery.address = addr
 	if err := p.stageHost(dir, addr, nil, certs); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +84,9 @@ func TestEventHostWorker(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
+	}
+	if status, message, at := p.service.heartbeatTLS(ctx, Status{}); status != "ready" || at == nil {
+		t.Fatalf("TCP listener without a QUIC grant should be ready: %s %s", status, message)
 	}
 	cfg := &tls.Config{RootCAs: roots, ServerName: host}
 	h2 := &http.Transport{TLSClientConfig: cfg.Clone(), ForceAttemptHTTP2: true}
@@ -173,7 +178,7 @@ func fixturePublicProbe(t *testing.T, s *Service, host string, certs map[string]
 		t.Fatal("missing root proof")
 	}
 	now := time.Now().UTC()
-	proof := hostProbe{Node: s.Config.EdgeID, Group: s.Config.EdgeGroupID, Instance: s.Config.EdgeInstanceUID, Epoch: s.Config.EdgeReleaseEpoch, Invocation: d.invocation, Issued: now, Until: now.Add(90 * time.Second), Domains: map[string]domainProbe{host: {Root: match.proofDigest, Leaf: (*d.leaves.Load())[host]}}}
+	proof := hostProbe{Node: s.Config.EdgeID, Group: s.Config.EdgeGroupID, Instance: s.Config.EdgeInstanceUID, Epoch: s.Config.EdgeReleaseEpoch, Invocation: d.invocation, Issued: now, Until: now.Add(90 * time.Second), Domains: map[string]domainProbe{host: {Root: match.proofDigest, Leaf: eventHash((*d.leaves.Load())[host].Raw)}}}
 	proof.Signature = ed25519.Sign(priv, proof.message())
 	return testkit.Must(json.Marshal(proof))(t)
 }
@@ -219,4 +224,36 @@ func TestEventPublicProbeBindsHostInvocationAndLeaf(t *testing.T) {
 	if s.hostDiscovery.current.Load() != nil {
 		t.Fatal("reused previous service invocation")
 	}
+}
+
+func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	s := p.service
+	host := "app.example.test"
+	crt, key := testCaddyTLSKeyPair(t, host)
+	certs := map[string][]byte{host: []byte(crt + "\n" + key)}
+	pair := testkit.Must(validHostPair(certs[host], host, time.Now()))(t)
+	fixturePublicProbe(t, s, host, certs)
+	server := &http.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{*pair}}, Handler: http.NotFoundHandler(), ErrorLog: log.New(io.Discard, "", 0)}
+	l := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
+	s.hostDiscovery.address = netip.MustParseAddrPort(l.Addr().String())
+	go func() { _ = server.ServeTLS(l, "", "") }()
+	t.Cleanup(func() { _ = server.Close() })
+	check := func(want string) {
+		t.Helper()
+		state, why, at := s.heartbeatTLS(t.Context(), Status{})
+		if state != want || (at != nil) != (state == "ready") {
+			t.Fatalf("TLS heartbeat %q %q at %v, want %q", state, why, at, want)
+		}
+	}
+	check("ready")
+	s.hostDiscovery.leaves.Store(nil)
+	check("pending")
+	renewed, newKey := testCaddyTLSKeyPair(t, host)
+	testkit.NoErr(t, s.hostDiscovery.setLeaves(map[string][]byte{host: []byte(renewed + "\n" + newKey)}))
+	check("error")
+	testkit.NoErr(t, s.hostDiscovery.setLeaves(certs))
+	check("ready")
+	testkit.NoErr(t, server.Close())
+	check("error")
 }

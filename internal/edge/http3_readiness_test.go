@@ -265,3 +265,30 @@ func TestFleetV1WireContract(t *testing.T) {
 		t.Fatalf("runtime no longer implements the archived v1 contract %+v", wire)
 	}
 }
+
+func TestDrainRevokesDiscoveryWithoutClearingValidListenerProof(t *testing.T) {
+	cfg := recoveryConfig(t)
+	cfg.CaddyHTTP3ExternalIngress = true
+	cfg.EdgeID, cfg.EdgeGroupID = "edge-a", "group-a"
+	s, _ := recoveryService(t, cfg, "http://127.0.0.1:8888")
+	now := time.Now()
+	until := now.Add(time.Minute)
+	s.discovery.listener.Store(&discoveryDecision{reason: discoveryAllowed, validUntil: until})
+	before := s.discoveryFor("", now)
+	if before.reason != discoveryAllowed {
+		t.Fatal("expected a live listener before withdrawal")
+	}
+	s.applyDesiredState(edgeDesiredState{EdgeGroupID: cfg.EdgeGroupID, Draining: true})
+	if s.discoveryOutcome(before, now) != discoveryDisabled {
+		t.Fatal("response started before withdrawal renewed discovery")
+	}
+	w := httptest.NewRecorder()
+	s.advertiseHTTP3Proof(w.Header(), now, until)
+	if w.Header().Get("Alt-Svc") != "" || s.listenerDecision(now).reason != discoveryAllowed {
+		t.Fatal("drain must suppress discovery without invalidating the QUIC listener")
+	}
+	s.applyDesiredState(edgeDesiredState{EdgeGroupID: cfg.EdgeGroupID})
+	if s.discoveryFor("", now).reason != discoveryAllowed || s.discoveryFor("", until).reason == discoveryAllowed {
+		t.Fatal("readmission must honor the original proof expiry")
+	}
+}

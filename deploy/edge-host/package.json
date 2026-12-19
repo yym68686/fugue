@@ -1,5 +1,5 @@
 {
   "schema": "fugue.edge-host-publication/v1",
-  "generation": 3,
+  "generation": 4,
   "arch": "amd64"
 }

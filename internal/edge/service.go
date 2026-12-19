@@ -173,23 +173,26 @@ type Service struct {
 	frontNetworkInFlight     atomic.Bool
 	frontNetworkLast         atomic.Int64
 	discovery                http3Discovery
-	hostDiscovery            *hostDiscovery
-	cacheRevalidating        map[string]struct{}
-	bodyBufferActiveMu       sync.Mutex
-	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
-	activeProxyRequests      int64
-	parkedReleased           atomic.Bool
-	flows                    edgeFlowControl
-	walMu                    sync.Mutex
-	walActionLast            map[string]time.Time
-	platformConsumerMu       sync.Mutex
-	platformServingEvidence  *platformServingEvidence
-	platformServing          PlatformServingStatus
-	servingObservations      servingObservations
-	platformCandidate        PlatformCandidateStatus
-	platformTLSReadiness     *platformTLSReadinessReceipt
-	platformTLSCandidate     PlatformTLSCandidateStatus
-	peerLookupIP             func(context.Context, string, string) ([]netip.Addr, error)
+	// Host identity and workload mode come from the selected generation.
+	// Discovery starts withdrawn until Core confirms that exact owner.
+	hostDrain               *atomic.Bool
+	hostDiscovery           *hostDiscovery
+	cacheRevalidating       map[string]struct{}
+	bodyBufferActiveMu      sync.Mutex
+	activeBodyBufferReads   map[string]edgeActiveRequestBodyBuffer
+	activeProxyRequests     int64
+	parkedReleased          atomic.Bool
+	flows                   edgeFlowControl
+	walMu                   sync.Mutex
+	walActionLast           map[string]time.Time
+	platformConsumerMu      sync.Mutex
+	platformServingEvidence *platformServingEvidence
+	platformServing         PlatformServingStatus
+	servingObservations     servingObservations
+	platformCandidate       PlatformCandidateStatus
+	platformTLSReadiness    *platformTLSReadinessReceipt
+	platformTLSCandidate    PlatformTLSCandidateStatus
+	peerLookupIP            func(context.Context, string, string) ([]netip.Addr, error)
 }
 
 type Status struct {
@@ -3505,6 +3508,10 @@ func (s *Service) RefreshDesiredState(ctx context.Context) error {
 	if strings.TrimSpace(desired.EdgeGroupID) == "" {
 		return fmt.Errorf("edge desired state missing edge_group_id")
 	}
+	if s.hostDrain != nil && (desired.EdgeID != s.Config.EdgeID || desired.EdgeGroupID != s.Config.EdgeGroupID ||
+		model.NormalizeEdgeWorkloadMode(desired.WorkloadMode) != s.Config.WorkloadMode) {
+		return errors.New("standalone desired state does not match installed identity")
+	}
 	if desired.Enrollment != nil {
 		if desired.EdgeID != s.Config.EdgeID || desired.EdgeGroupID != s.Config.EdgeGroupID {
 			return errors.New("Edge enrollment desired state changed the projected identity")
@@ -3512,6 +3519,10 @@ func (s *Service) RefreshDesiredState(ctx context.Context) error {
 		if err := desired.Enrollment.Validate(s.Config.EdgeID, s.Config.EdgeGroupID, time.Now().UTC()); err != nil {
 			return err
 		}
+	}
+	if s.hostDrain != nil {
+		s.hostDrain.Store(desired.Draining)
+		return nil
 	}
 	s.applyDesiredState(desired)
 	return nil
@@ -3521,7 +3532,7 @@ var errEdgeDesiredStateDisabled = errors.New("edge desired state disabled")
 
 func (s *Service) newDesiredStateRequest(ctx context.Context) (*http.Request, error) {
 	rawURL := strings.TrimSpace(s.Config.EdgeDesiredStateURL)
-	if rawURL == "" && strings.EqualFold(strings.TrimSpace(s.Config.WorkloadMode), model.EdgeWorkloadModeDynamic) {
+	if rawURL == "" && (s.hostDrain != nil || strings.EqualFold(strings.TrimSpace(s.Config.WorkloadMode), model.EdgeWorkloadModeDynamic)) {
 		base := strings.TrimRight(strings.TrimSpace(s.Config.APIURL), "/")
 		edgeID := strings.TrimSpace(s.Config.EdgeID)
 		if base != "" && edgeID != "" {
@@ -3555,14 +3566,25 @@ func (s *Service) applyDesiredState(desired edgeDesiredState) {
 	}
 	workloadMode := model.NormalizeEdgeWorkloadMode(desired.WorkloadMode)
 	s.mu.Lock()
-	s.Config.EdgeGroupID = edgeGroupID
-	if workloadMode != "" {
+	if s.Config.EdgeGroupID != edgeGroupID {
+		s.Config.EdgeGroupID = edgeGroupID
+	}
+	if workloadMode != "" && s.Config.WorkloadMode != workloadMode {
 		s.Config.WorkloadMode = workloadMode
 	}
 	s.Config.Draining = desired.Draining
 	s.edgeEnrollment = desired.Enrollment
 	s.snapshot.EdgeGroupID = edgeGroupID
 	s.mu.Unlock()
+}
+
+func (s *Service) draining() bool {
+	if s.hostDrain != nil {
+		return s.hostDrain.Load()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Config.Draining
 }
 
 func (s *Service) startHeartbeatLoop(ctx context.Context) {
@@ -3664,7 +3686,7 @@ func (s *Service) newHeartbeatRequest(ctx context.Context) (*http.Request, telem
 	if status.StaleCache {
 		cacheStatus = "stale"
 	}
-	tlsStatus, tlsLastMessage, tlsReadyAt := s.edgeTLSHeartbeatStatus(status)
+	tlsStatus, tlsLastMessage, tlsReadyAt := s.heartbeatTLS(ctx, status)
 	body := map[string]any{
 		"edge_id":                  strings.TrimSpace(s.Config.EdgeID),
 		"edge_group_id":            strings.TrimSpace(s.Config.EdgeGroupID),
@@ -3695,7 +3717,7 @@ func (s *Service) newHeartbeatRequest(ctx context.Context) (*http.Request, telem
 		"max_stale_exceeded":       status.MaxStaleExceeded,
 		"status":                   edgeHealthStatus(status),
 		"healthy":                  status.Healthy,
-		"draining":                 s.Config.Draining,
+		"draining":                 s.draining(),
 		"last_error":               firstNonEmpty(strings.TrimSpace(status.LastError), strings.TrimSpace(status.CaddyLastError)),
 	}
 	if failureClass := strings.TrimSpace(status.FailureClass); failureClass != "" {
