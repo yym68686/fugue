@@ -18,7 +18,7 @@ from scripts import edge_fleet_plan as planner
 from scripts import edge_fleet_host as hosts
 from scripts import edge_fleet_gateway_access as private_access
 from scripts.edge_fleet_plan import ACTIONS, COMPONENT_ACTIONS, SELECTORS
-from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, POLICY, WIRE, capabilities, eligibility, front, handoff,
+from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, withdrawn_service, POLICY, WIRE, capabilities, eligibility, front, handoff,
                                 node_key, node_view, observed_features, participation, ready_for, release_of, require, selected,
                                 validate, worker_on)
 from scripts.edge_fleet_worker import retained_drain as remaining
@@ -186,8 +186,11 @@ def inspect(policy, node, svcs, endpoints, old, probe):
     wait = eligibility(node)
     if wait:
         return {**key, "reason": wait, "next": "wait_for_admission"}, None
-    if not participation.node_service(svcs, key["node"]):
+    service = participation.node_service(svcs, key["node"])
+    if not service:
         return {**key, "reason": "no_serving_front", "next": "wait_for_enrollment"}, None
+    if withdrawn_service(service, node):
+        return {**key, "reason": "dedicated_host_handoff", "next": "wait_for_admission"}, None
     v = view_of(policy, node, svcs, endpoints)
     caps = capabilities(policy, v, svcs, endpoints)
     return decide(policy, v, caps, old, probe), v
@@ -668,7 +671,7 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
         changing_host = not gateway_plan and hosts.changed(push_base)
         if changing_host:
             intent = hosts.transition(json.loads(hosts.HOSTS.read_bytes()))
-            if intent["action"] in hosts.TRAFFIC:
+            if intent["action"] in hosts.TRAFFIC | hosts.STANDALONE:
                 from scripts.edge_host_bindings import witness
                 witness(host_report, intent, json.loads(private_access.PAIRING.read_bytes()), ns, list_items)
         write(work / "host-inventory.json", host_report)

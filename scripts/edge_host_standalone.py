@@ -1,0 +1,298 @@
+"""Complete a withdrawn Edge handoff through the registered standalone updater."""
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from scripts import edge_host_bindings as bindings
+from scripts import edge_host_traffic as traffic
+from scripts.edge_fleet import POLICY
+from scripts.edge_fleet_host import DIGEST, execute, transition
+from scripts.edge_gateway_pair import canonical
+from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, invoke, observed_task,
+                                          previous_receipt, qualified, read, registered_updater, require)
+from scripts.edge_host_handoff import check_isolation, independent_boot, resolve_command, task
+from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs,
+                                          ordered, release, timestamp)
+
+
+def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
+    """Recover authority from the successful fence and its actual updater receipt.
+
+    The retained cluster Node only identifies the installation. Its Ready flag,
+    pod list and advertised boot may all be stale after the reboot.
+    """
+    commit = intent["detachment"]
+    invoke("git", "merge-base", "--is-ancestor", commit, base)
+    old = transition(json.loads(invoke("git", "show", commit + ":" + str(HOSTS))))
+    require(old["action"] == "detach" and snapshot["revision"] == head and
+            snapshot["schema"] == "fugue.edge-host-inventory/v1", "unknown detachment")
+    variable = {"action", "generation", "engine", "platform", "detachment", "fence"}
+    require(all(old.get(k) == intent.get(k) for k in (old.keys() | intent.keys()) - variable),
+            "different manager, binding or source")
+    anchored = previous_receipt(repo, commit)
+    original, peer = bindings.peer_rows(snapshot, intent, binding)
+    items = snapshot["bindings"]
+    require(anchored["action"] == "detach" and anchored["head"] == commit and
+            anchored["machine"] == original["machine"] and not original["roles"]["dns"] and
+            digest(anchored["boot"].encode()) == old["bootHash"] and
+            anchored["bindings"] == bindings.fingerprint(items) and items and
+            not any(i["attached"] for i in items.values()), "different public ownership")
+    original = dict(original, bootID=anchored["boot"])
+    updater = anchored["updater"]
+    expected = fields({**old, "action": "fence-cluster"}, original, updater, commit)
+    expected.update(inputs=launch_inputs(old, original, binding, manifest, repo), exit=anchored["exit"])
+    fence = confirm(observed_task(api, anchored["task"]), expected)
+    require(fence == anchored["fence"] and fence["result"]["fence"] == intent["fence"] and
+            fence["result"]["report"] == digest(canonical(anchored["inspection"])), "different fence task")
+    # The regular timer is slower than the proof lifetime. This first read
+    # allows only a boot-bound request to open the short maintenance window.
+    current = independent_boot(api, original, updater, intent["fence"], since=anchored["exit"]["observed"],
+                               max_age=900, require_restart=intent["action"] != "return-cluster")
+    return original, current, peer, anchored
+
+
+def withdrawn(status, isolated, anchor, coverage, now):
+    """Encode the manager contract in its exact Go struct order."""
+    live, proof = status["live"], anchor["exit"]
+    require(0 < proof["selection_gone"] <= proof["dns_expires"] <= now and
+            0 < proof["advertisement_expires"] <= now, "discovery leases outstanding")
+    facts = isolated["result"]
+    require(facts["observed"] == status and facts["state"] == "isolated" and
+            facts["report"] == proof["report"] and
+            coverage["ssh"]["digest"] == proof["ssh"] and
+            coverage["address"] == anchor["coverage"]["address"], "missing independent coverage")
+    if live["current"]["engine"] == "off":
+        # The host has no selection, the former boot is gone, and the
+        # isolated cold check has no bind capability.
+        require("cold" in facts and not live["invocation"] and live["started"] == 0 and not live.get("vacant"),
+                "independent bootstrap not confirmed")
+        clients = inflight = 0
+    else:
+        activity = facts["activity"]
+        require(activity["invocation"] == live["invocation"] and activity["draining"] is True and
+                all(type(activity[k]) is int and activity[k] == 0 for k in ("tcp", "quic", "requests")),
+                "host listener has not drained")
+        clients, inflight = activity["tcp"] + activity["quic"], activity["requests"]
+    return dict(machine=live["machine"], boot=live["boot"], role="edge", predecessor=status["digest"],
+                observed=timestamp(now), selection_gone=timestamp(proof["selection_gone"]),
+                dns_expires=timestamp(proof["dns_expires"]),
+                advertisement_expires=timestamp(proof["advertisement_expires"]),
+                inventory=digest(canonical(isolated)), external_report=digest(canonical(anchor["fence"])),
+                alternate_coverage=digest(canonical(coverage)), current_connections=clients, inflight=inflight,
+                ssh_consumers=0, cluster_consumers=0, authority_report="")
+
+
+def check_target(status, target):
+    live = status["live"]
+    require(live["current"] == target and not live.get("vacant") and
+            status["state"] in ("committed", "awaiting_external_proof", "restored"),
+            "different generation or owner")
+    traffic.listener_args(status)
+
+
+class HostWindow:
+    """Bind all calls to one selected machine, updater, boot, source and deadline."""
+
+    def __init__(self, api, repo, head, intent, current, updater, private):
+        self.api, self.repo, self.head = api, repo, head
+        self.intent, self.current, self.updater = intent, current, updater
+        self.private = private
+        self.until = None
+        self.receipts = []
+
+    def submit(self, action, *, extra=None, command=None, until=None):
+        if self.until is not None:
+            until = self.until if until is None else min(self.until, until)
+        outcome, control = task(self.api, self.repo, self.head, self.intent, self.current, self.updater,
+                                self.private, action, extra=extra, command=command, until=until)
+        self.receipts.append(outcome)
+        return outcome, control
+
+    def begin(self, original, fence):
+        receipt, control = self.submit("maintain")
+        self.until = receipt["result"]["until"]
+        require(int(time.time()) + 90 < self.until <= control["expires"], "maintenance window unavailable")
+        # Completion is acknowledged just before the post-task heartbeat.
+        time.sleep(5)
+        renewed = independent_boot(self.api, original, self.updater, fence, since=control["issued"],
+                                   require_restart=self.intent["action"] != "return-cluster")
+        require(renewed == self.current, "boot changed before dispatch")
+        return receipt["result"]["observed"]
+
+    def inspect(self, original, anchor):
+        receipt, control = self.submit("inspect-fence", extra=dict(fence=self.intent["fence"]))
+        status = check_isolation(receipt, original, self.current, anchor["fence"])
+        if status["live"]["current"]["engine"] == "off":
+            check_cold(receipt["result"]["cold"], control["issued"])
+        return receipt, status
+
+    def stage(self, inputs, predecessor):
+        inspected, control = self.submit("inspect-inputs", extra=dict(inputs=inputs))
+        data = inspection(inspected, control)
+        require(data["observed"] == predecessor, "new owner before staging")
+        now = int(time.time())
+        target = {**inputs, "configuration": data["configuration"]}
+        authorization = release(dict(control, issued=now, expires=self.until), target, predecessor["digest"],
+                                "", self.private)
+        staged, _ = self.submit("stage", extra=dict(inputs=inputs), command=dict(release=authorization))
+        check_stage(staged, self.intent, data, now)
+        return selection(inputs, data["configuration"])
+
+    def send(self, request):
+        action = request["action"]
+        require(request["role"] == "edge" and request["machine"] == self.current["machine"],
+                "unexpected manager request")
+        body = {k: v for k, v in request.items() if k not in ("action", "machine", "role")}
+        response, _ = self.submit(action, command=body or None)
+        return response["result"]
+
+    def run(self, directive, command):
+        observed = {}
+        try:
+            # Reuse the same plan, compare, execute-once and readback logic as
+            # the cluster coordinator. The independent fence replaced its Node.
+            execute(directive, command, [], self.send, observed.__setitem__)
+        finally:
+            if "after" in observed:
+                state = observed["after"]
+                print("Read back", state["state"], state["digest"], state.get("transaction"), flush=True)
+        return observed["after"]
+
+    def activate(self, before, target, report):
+        now = int(time.time())
+        control = fields(self.intent, self.current, self.updater, self.head)
+        control.update(issued=now, expires=min(now + 120, self.until))
+        version = release(control, target, before["digest"], digest(ordered(report)), self.private)
+        directive = dict(machine=self.current["machine"], role="edge", action="apply",
+                         predecessor=before["digest"], **target)
+        result = self.run(directive, dict(action="apply", release=version, withdrawal=report))
+        check_target(result, target)
+        return result
+
+    def resolve(self, status, action, report):
+        directive = dict(machine=self.current["machine"], role="edge", action=action,
+                         transaction=status["transaction"], observation=status["digest"])
+        body = resolve_command(status, action, digest(canonical(report)), int(time.time()), self.private)
+        return self.run(directive, dict(action="resolve", **body))
+
+
+def selection(intent, configuration):
+    return dict(engine=intent["engine"], generation=intent["generation"], revision=intent["revision"],
+                manifest=intent["manifest"], configuration=configuration)
+
+
+def check_previous(intent, previous, current, anchor, repo, base):
+    action = intent["action"]
+    predecessor = transition(previous)
+    if action == "start-worker":
+        require(predecessor and predecessor["action"] == "detach" and
+                intent == dict(predecessor, action=action, detachment=anchor["head"],
+                               fence=anchor["fence"]["result"]["fence"]) and
+                current["state"] == "unassigned" and current["live"]["current"]["engine"] == "off",
+                "initial activation must use the exact cold Worker")
+        return
+    if action == "return-cluster":
+        require(current["state"] in ("unassigned", "restored") and current["live"]["current"]["engine"] == "off"
+                and not current["live"].get("vacant"), "release the standalone receiver before returning to K3s")
+        return
+    live = current["live"]["current"]
+    if action == "restore-host":
+        require(current["state"] in ("awaiting_external_proof", "stopped_during_handoff") and
+                current["transaction"] == intent["transaction"] and current["digest"] == intent["observation"] and
+                live == selection(intent, live["configuration"]), "rollback observation no longer current")
+        return
+    if action == "verify-host":
+        check_target(current, selection(intent, live["configuration"]))
+        return
+    require(action == "switch-engine" and predecessor["action"] in ("start-worker", "switch-engine", "verify-host")
+            and predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"]
+            and intent["generation"] == live["generation"]+1, "switch requires a selected predecessor")
+    check_target(current, selection(predecessor, live["configuration"]))
+    commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
+    prior = previous_receipt(repo, commit)
+    require(prior["head"] == commit and prior["machine"] == intent["machine"] and
+            prior["action"] == predecessor["action"] and current["state"] in ("committed", "restored") and
+            prior["selected"] == current and prior["public"]["digest"], "unverified engine predecessor")
+    if "platform" in predecessor:
+        require(intent.get("platform") == dict(predecessor["platform"], source="selected"),
+                "switch must retain the authorized platform certificate")
+
+
+def confirm_public(window, policy, status, coverage):
+    local = traffic.probe(policy, window.current, window.intent["listen"], announce=False, owner=status)
+    require(local["body"] == coverage["peer"]["body"], "different origin response after handoff")
+    if status["state"] in ("awaiting_external_proof", "restored"):
+        result = window.resolve(status, "confirm", dict(local=local, coverage=coverage))
+        require(result["state"] in ("committed", "restored") and result["digest"] == status["digest"],
+                "different owner after confirmation")
+    else:
+        result = status
+    return result, local
+
+
+def operate(api, doc, prev, snapshot, repo, base, head, private):
+    intent = transition(doc)
+    policy, binding = read(POLICY), read(PAIRING)
+    action = intent["action"]
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest, archive = qualified(intent, Path(tmp), repo)
+        distribute(intent, archive, repo)
+        original, current, peer, anchor = detached_owner(api, repo, intent, snapshot, binding, manifest, base, head)
+        inputs = launch_inputs(intent, current, binding, manifest, repo)
+    window = HostWindow(api, repo, head, intent, current, anchor["updater"], private)
+    before = window.begin(original, intent["fence"])
+    check_previous(intent, prev, before, anchor, repo, base)
+    result = dict(head=head, machine=current["machine"], boot=current["bootID"], action=action,
+                  detachment=anchor["head"], fence=intent["fence"], receipts=window.receipts)
+    listen = intent["listen"]
+    traffic.exclusion(api, current, listen)
+    if action == "return-cluster":
+        restored, _ = window.submit("return-cluster", extra=dict(fence=intent["fence"]))
+        require(restored["result"]["state"] == "restore_requested" and
+                restored["result"]["observed"] == before and restored["result"]["fence"] == intent["fence"],
+                "return to cluster not observed")
+        return dict(result, task=restored["task"])
+    if action == "switch-engine":
+        target = window.stage(inputs, before)
+    else:
+        target = selection(intent, before["live"]["current"]["configuration"])
+        if action == "start-worker":
+            target = anchor["inspection"]["result"]["staged"]
+    ssh = anchor["inspection"]["result"]["ssh"]
+    coverage = traffic.coverage(api, policy, snapshot, current, peer, listen, ssh, absent=True, detached=True)
+    require(coverage["address"] == anchor["coverage"]["address"], "alternate changed")
+    if action == "restore-host" and before["state"] == "stopped_during_handoff":
+        require(before["live"].get("vacant") is True, "unexpected live listener")
+        # A failed launch cannot serve an activity socket. Manager.vacant
+        # and the signed observation both verify the selected ports are free.
+        status = window.resolve(before, "restore", dict(owner=before, coverage=coverage))
+    else:
+        isolated, status = window.inspect(original, anchor)
+        require(status == before, "host changed")
+    if action == "restore-host":
+        if status["state"] != "restored":
+            report = withdrawn(status, isolated, anchor, coverage, int(time.time()))
+            status = window.resolve(status, "restore", report)
+        if status["live"]["current"]["engine"] == "off":
+            return dict(result, selected=status, coverage=coverage, task=window.receipts[-1]["task"])
+        target = status["live"]["current"]
+    elif action in ("start-worker", "switch-engine"):
+        traffic.exclusion(api, current, listen)
+        report = withdrawn(status, isolated, anchor, coverage, int(time.time()))
+        require(window.until - time.time() > 105, "insufficient time for handoff and independent confirmation")
+        status = window.activate(status, target, report)
+        result["withdrawal"] = report
+    check_target(status, target)
+    selected, public = confirm_public(window, policy, status, coverage)
+    proof = registered_updater(api, current, "observe")
+    labels = proof["labels"]
+    require(proof["id"] == anchor["updater"] and labels["fugue.io/host-fence-task"] == anchor["task"] and
+            labels["fugue.io/host-boot-id"] == current["bootID"] and
+            labels["fugue.io/host-observation"] == selected["digest"], "standalone heartbeat differs")
+    task_id = labels["fugue.io/host-confirm-task"]
+    confirmations = [r["task"] for r in window.receipts if r["action"] == "resolve"]
+    if confirmations:
+        require(confirmations == [task_id], "different selection confirmation")
+    traffic.exclusion(api, current, listen)
+    return dict(result, task=task_id, selected=selected, public=public, coverage=coverage)

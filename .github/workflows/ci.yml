@@ -7545,6 +7545,8 @@ jobs:
         run: python3 -B -m scripts.edge_host_enrollment publish "$RUNNER_TEMP/qualified"
 
   edge_host_enrollment:
+    outputs:
+      isolate: ${{ steps.enroll.outputs.isolate }}
     needs: [release_plan, prepush, edge_fleet, deploy_api, node_resource_policy_tasks]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -7568,18 +7570,54 @@ jobs:
         run: |
           set -euo pipefail
           go build -trimpath -o "$RUNNER_TEMP/fugue-edge-fleet-probe" ./cmd/fugue-edge-fleet-probe
-          python3 -B -m unittest scripts.test_edge_host_enrollment scripts.test_edge_host_handoff scripts.test_edge_host_traffic
+          python3 -B -m unittest scripts.test_edge_host_enrollment scripts.test_edge_host_handoff scripts.test_edge_host_traffic scripts.test_edge_host_standalone
       - name: Verify the successful source run and register the exact host manager
+        id: enroll
         env:
           FLEET_BASE_SHA: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
           FUGUE_EDGE_HOST_SIGNING_KEY_V1: ${{ secrets.FUGUE_EDGE_HOST_SIGNING_KEY_V1 }}
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
-        run: python3 -B -m scripts.edge_host_enrollment "$RUNNER_TEMP/fleet-readback/host-inventory.json" "$RUNNER_TEMP/registration.json"
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.edge_host_enrollment "$RUNNER_TEMP/fleet-readback/host-inventory.json" "$RUNNER_TEMP/registration.json"
+          if jq -e '.action == "isolate" or .action == "reattach"' "$RUNNER_TEMP/registration.json" >/dev/null; then
+            echo "isolate=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: edge-host-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/registration.json
+          if-no-files-found: error
+          retention-days: 30
+
+  edge_host_bindings:
+    needs: edge_host_enrollment
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.edge_host_enrollment.result == 'success' && needs.edge_host_enrollment.outputs.isolate == 'true'
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read}
+    timeout-minutes: 10
+    steps:
+      - *fleet-workspace
+      - *fleet-checkout
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: edge-host-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binding-${{ github.run_id }}
+      - name: Transfer external addresses under the verified withdrawal
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest scripts.test_edge_host_traffic
+          dir="$RUNNER_TEMP/binding-$GITHUB_RUN_ID"
+          python3 -B -m scripts.edge_host_bindings "$dir/registration.json" "$dir/transfer.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: edge-host-bindings-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binding-${{ github.run_id }}/transfer.json
           if-no-files-found: error
           retention-days: 30
 

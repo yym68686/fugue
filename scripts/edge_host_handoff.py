@@ -15,18 +15,17 @@ from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, gh, invoke, member, observed_task,
                                           previous_receipt, qualified, read, registered_updater, require,
                                           sign, submit)
-from scripts.edge_host_operations import (confirm, exit_verdict, fields, launch_inputs, timestamp, signed_object,
-                                          release, ordered)
+from scripts.edge_host_operations import confirm, exit_verdict, fields, launch_inputs, timestamp, signed_object
 
 
-def independent_boot(api, original, updater, fence, *, since, require_restart=True):
+def independent_boot(api, original, updater, fence, *, since, require_restart=True, max_age=120):
     """A Kubernetes Node can survive a reboot with stale status. Use the registered host."""
     item = registered_updater(api, original, "inspect-fence")
     require(item["id"] == updater and set(item["capabilities"]) ==
             {"heartbeat", "standalone-host", "operate-edge-host"}, "independent updater not active")
     seen = datetime.fromisoformat(item["last_heartbeat_at"].replace("Z", "+00:00"))
     require(seen.tzinfo is not None and seen.timestamp() >= since and
-            (datetime.now(timezone.utc)-seen).total_seconds() < 120, "need a fresh post-fence heartbeat")
+            (datetime.now(timezone.utc)-seen).total_seconds() < max_age, "need a fresh post-fence heartbeat")
     labels = item["labels"]
     boot = labels["fugue.io/host-boot-id"]
     require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", boot) and
@@ -74,6 +73,10 @@ def task(api, repo, head, intent, row, updater, private, action, *, extra=None, 
     identifier = item["id"]
     print("Submitted", action, identifier, flush=True)
     delays = (4, 6, 10, 15, 20, 30, 30, 45, 60, 90, 120, 150, 180, 120)
+    # The five-minute maintenance clock starts when the host acknowledges
+    # the task. Avoid spending most of that window waiting to read the reply.
+    if action == "maintain":
+        delays = (10,) + (20,) * 45
     for delay in delays:
         require(item["payload"] == payload, "different signed task")
         if item["status"] == "completed":
@@ -117,14 +120,15 @@ def exit_receipt(api, repo, head, intent, row, updater, private, inputs, *, unti
     receipt, control = task(api, repo, head, intent, row, updater, private, "inspect-exit",
                             extra=dict(inputs=inputs), until=until)
     # Reuse the same runtime, workload and volume checks as an operator inspection.
-    reason = exit_verdict(receipt["result"], row, control)
+    reason = exit_verdict(receipt["result"], row, control, restoring=intent["action"] == "reattach")
     require(reason in {"ssh_coverage", "requests_active", "quic_connections", "tcp_connections",
                        "withdrawal_required"}, "exit inspection held: " + reason)
     return receipt
 
 
 def check_preparation(intent, facts, prior, items):
-    require(all(i["attached"] for i in items.values()), "cluster is no longer the sole public receiver")
+    attached = intent["action"] != "detach"
+    require(items and all(i["attached"] is attached for i in items.values()), "unexpected public receiver")
     if prior["action"] == "stage":
         ready = prior["result"]
         require(ready["staged"] == intent["manifest"] and ready["predecessor"] == facts["observed"]["digest"]
@@ -139,7 +143,10 @@ def check_preparation(intent, facts, prior, items):
 def handoff(api, doc, prev, snapshot, repo, base, head, private):
     intent = transition(doc)
     action = intent["action"]
-    expected = {"preflight": "stage", "withdraw": "preflight", "verify-withdrawal": "withdraw"}[action]
+    if action == "reattach":
+        return reattach(api, repo, base, head, intent, prev, private, snapshot)
+    expected = {"preflight": "stage", "withdraw": "preflight", "verify-withdrawal": "withdraw",
+                "isolate": "verify-withdrawal", "detach": "isolate"}[action]
     prior = predecessor(repo, base, prev, intent, expected)
     member(intent, snapshot, head)
     policy, binding = read(POLICY), read(PAIRING)
@@ -149,11 +156,13 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
     with tempfile.TemporaryDirectory() as tmp:
         manifest, _ = qualified(intent, Path(tmp), repo)
         inputs = launch_inputs(intent, row, binding, manifest, repo)
+    if action == "detach":
+        return detach(api, repo, head, intent, row, peer, updater, private, inputs, snapshot, policy, prior)
     receipt = exit_receipt(api, repo, head, intent, row, updater, private, inputs)
     facts = receipt["result"]
     check_preparation(intent, facts, prior, snapshot["bindings"])
     listen = intent["listen"]
-    absent = action == "verify-withdrawal"
+    absent = action in ("verify-withdrawal", "isolate")
     report = traffic.coverage(api, policy, snapshot, row, peer, listen, facts["ssh"], absent=absent)
     result = dict(head=head, machine=row["machine"], boot=row["bootID"], action=action, task=receipt["task"],
                   inspection=receipt, bindings=bindings.fingerprint(snapshot["bindings"]), coverage=report,
@@ -162,9 +171,17 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         traffic.exclusion(api, row, listen)
         stopped = traffic.probe(policy, row, listen, announce=False)
         require(stopped["body"] == report["peer"]["body"], "different drained response")
-        gone = int(time.time())
+        observed = int(time.time())
+        if action == "isolate":
+            gone, expires = prior["selection_gone"], prior["dns_expires"]
+            require(0 < gone <= expires <= observed and 0 < prior["discovery"]["expires"] <= observed,
+                    "previous DNS and HTTP/3 announcements have not expired")
+            require(stopped["body"] == prior["stopped"]["body"] and
+                    prior["coverage"]["address"] == report["address"], "changed public successor")
+        else:
+            gone, expires = observed, observed + prior["ttl"] + 1
         result.update(original=prior["original"], discovery=prior["discovery"], stopped=stopped,
-                      selection_gone=gone, dns_expires=gone + prior["ttl"] + 1)
+                      selection_gone=gone, dns_expires=expires, observed=observed)
     else:
         parity = traffic.parity(api, binding["pair"], listen, drained=False)
         local = traffic.probe(policy, row, listen, announce=True)
@@ -184,3 +201,96 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
             result["discovery"] = traffic.withdraw(api, policy, row, listen, original)
     print("Verified", action, row["node"], "paired public protocols, DNS and SSH", result["bindings"])
     return result
+
+
+def exit_proof(prior, receipt, report, now):
+    facts = receipt["result"]
+    require(0 < prior["selection_gone"] <= prior["dns_expires"] <= now and
+            0 < prior["discovery"]["expires"] <= now and now - 120 < facts["at"] <= now,
+            "withdrawal or live inspection expired")
+    require(prior["coverage"]["address"] == report["address"] and
+            prior["coverage"]["ssh"]["digest"] == report["ssh"]["digest"] and
+            report["ssh"]["count"] == facts["ssh"]["routes"], "different replacement receiver")
+    # The updater applies exactly the same physical conditions to a second
+    # inspection inside its ownership lock immediately before persisting.
+    from internal.api.internal.nodeinstaller.edge_host_fence import match_exit
+    proof = dict(agent=facts["agent"]["identity"], configuration=facts["staged"]["configuration"],
+                 coverage=digest(canonical(report)), management=facts["management"],
+                 mounts=facts["runtime"]["mounts"], predecessor=facts["observed"]["digest"],
+                 report=digest(canonical(receipt)), ssh=report["ssh"]["digest"],
+                 workloads=facts["runtime"]["workloads"], observed=facts["at"],
+                 selection_gone=prior["selection_gone"], dns_expires=prior["dns_expires"],
+                 advertisement_expires=prior["discovery"]["expires"])
+    match_exit(proof, facts)
+    return proof
+
+
+def detach(api, repo, head, intent, row, peer, updater, private, inputs, snapshot, policy, prior):
+    # The previous successful workflow includes the separate Service writer.
+    # Its completion alone does not prove that clients have stopped using it.
+    coverage = prior["coverage"]
+    require(prior["bindings"] == bindings.fingerprint(snapshot["bindings"]) and
+            not any(i["attached"] for i in snapshot["bindings"].values()), "public bindings still attached")
+    window, _ = task(api, repo, head, intent, row, updater, private, "maintain")
+    until = window["result"]["until"]
+    require(until > int(time.time()) + 90, "maintenance window unavailable")
+    report = traffic.coverage(api, policy, snapshot, row, peer, intent["listen"],
+                              prior["inspection"]["result"]["ssh"], absent=True)
+    require(report["address"] == coverage["address"], "alternate changed")
+    receipt = exit_receipt(api, repo, head, intent, row, updater, private, inputs, until=until)
+    facts = receipt["result"]
+    check_preparation(intent, facts, prior, snapshot["bindings"])
+    require(window["result"]["observed"] == facts["observed"], "different predecessor in maintenance")
+    traffic.exclusion(api, row, intent["listen"])
+    proof = exit_proof(prior, receipt, report, int(time.time()))
+    fence, _ = task(api, repo, head, intent, row, updater, private, "fence-cluster",
+                    extra=dict(inputs=inputs, exit=proof), until=min(until, proof["observed"]+120))
+    guard = fence["result"]
+    require(guard["state"] == "fenced" and guard["report"] == proof["report"] and
+            guard["observed"] == facts["observed"] and guard["previous_boot"] == row["bootID"] and
+            DIGEST.fullmatch(guard["fence"]), "unexpected cluster fence receipt")
+    return dict(head=head, machine=row["machine"], boot=row["bootID"], action="detach", task=fence["task"],
+                previous=prior["head"], original=prior["original"], bindings=prior["bindings"], updater=updater,
+                discovery=prior["discovery"], selection_gone=prior["selection_gone"], dns_expires=prior["dns_expires"],
+                coverage=report, inspection=receipt, fence=fence, exit=proof)
+
+
+def reattach(api, repo, base, head, intent, prev, private, snapshot):
+    """A separately requested recovery requires a live cluster, including all former Services."""
+    member(intent, snapshot, head)
+    previous = transition(prev)
+    commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
+    prior = previous_receipt(repo, commit)
+    require(previous["action"] in ("isolate", "return-cluster") and prior["head"] == commit and
+            prior["machine"] == intent["machine"] and prior["action"] == previous["action"],
+            "no confirmed return to cluster")
+    source, anchor = previous, prior
+    if previous["action"] == "return-cluster":
+        origin = previous["detachment"]
+        invoke("git", "merge-base", "--is-ancestor", origin, base)
+        source = transition(json.loads(invoke("git", "show", origin + ":" + str(HOSTS))))
+        anchor = previous_receipt(repo, origin)
+        require(anchor["action"] == source["action"] == "detach" and anchor["head"] == origin and
+                anchor["fence"]["result"]["fence"] == prior["fence"], "different cluster fence")
+    binding = read(PAIRING)
+    row, peer = bindings.peer_rows(snapshot, intent, binding)
+    items = snapshot["bindings"]
+    require(intent == dict(source, action="reattach", bootHash=digest(row["bootID"].encode())) and
+            items and not any(i["attached"] for i in items.values()) and
+            bindings.fingerprint(items) == anchor["bindings"], "different retained bindings")
+    updater = registered_updater(api, row, "inspect-exit")
+    require("standalone-host" not in updater["capabilities"] and not row["roles"]["dns"],
+            "waiting for the restored cluster updater")
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest, _ = qualified(intent, Path(tmp), repo)
+        inputs = launch_inputs(source, row, binding, manifest, repo)
+    inspection = exit_receipt(api, repo, head, intent, row, updater["id"], private, inputs)
+    facts = inspection["result"]
+    require(facts["staged"] == anchor["inspection"]["result"]["staged"] and
+            facts["ssh"] == anchor["inspection"]["result"]["ssh"], "different retained generation or SSH routes")
+    report = traffic.coverage(api, read(POLICY), snapshot, row, peer, intent["listen"], facts["ssh"], absent=True)
+    require(report["address"] == anchor["coverage"]["address"], "alternate changed")
+    return dict(head=head, action="reattach", machine=row["machine"], boot=row["bootID"], task=inspection["task"],
+                previous=prior["head"], inspection=inspection, coverage=report, bindings=anchor["bindings"],
+                selection_gone=anchor["selection_gone"], dns_expires=anchor["dns_expires"],
+                discovery=anchor["discovery"], original=anchor["original"], observed=facts["at"])

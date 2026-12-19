@@ -310,8 +310,10 @@ def main():
     require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
             "API issuer differs from production signer")
     if path == HOSTS:
-        from scripts.edge_fleet_host import TRAFFIC, transition
-        if transition(d)["action"] in TRAFFIC:
+        from scripts.edge_fleet_host import STANDALONE, TRAFFIC, transition
+        if transition(d)["action"] in STANDALONE:
+            from scripts.edge_host_standalone import operate
+        elif transition(d)["action"] in TRAFFIC:
             from scripts.edge_host_handoff import handoff as operate
         else:
             from scripts.edge_host_operations import operate

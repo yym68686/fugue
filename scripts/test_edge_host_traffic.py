@@ -1,3 +1,5 @@
+import copy
+import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import unittest
@@ -183,6 +185,107 @@ class PublicBinding(unittest.TestCase):
         self.services.pop(0)
         with self.assertRaisesRegex(ValueError, "missing public"):
             self.inspect()
+
+
+
+    def test_binding_authority_has_a_short_lifetime_and_matches_the_machine(self):
+        self.row.update(bootID="boot", roles=dict(dns=False), workloads="pods", mounts="volumes")
+        inspection = dict(runtime=dict(workloads="pods",mounts="volumes"), activity=dict(ssh=0,quic=0),
+                          flows=dict(ssh=0))
+        grant = dict(action="isolate", head="a"*40, machine="machine", boot="boot", observed=1000,
+                     selection_gone=800, dns_expires=900, discovery=dict(expires=910),
+                     stopped=dict(body="proof",announcement=""),coverage=dict(peer=dict(body="proof")),
+                     bindings=bindings.fingerprint(self.inspect()),inspection=dict(result=inspection))
+        bindings.authorize(grant, "a"*40, self.row, self.inspect(), 1002)
+        for change in (dict(boot="other"),dict(head="b"*40),dict(bindings="other"),dict(dns_expires=1001),
+                       dict(observed=700),dict(discovery=dict(expires=1100))):
+            with self.subTest(change), self.assertRaises(ValueError):
+                bindings.authorize(dict(grant,**change), "a"*40, self.row, self.inspect(), 1002)
+        inspection["activity"]["ssh"] = 1
+        with self.assertRaisesRegex(ValueError, "protected"):
+            bindings.authorize(grant, "a"*40, self.row, self.inspect(), 1002)
+
+    def test_ssh_retirement_only_after_exact_peer_selection(self):
+        from scripts import reconcile_managed_ssh_runtime as ssh
+        peer = dict(node="peer",group=self.row["group"])
+        address = "192.0.2.2"
+        edges = [dict(edge_id="peer", edge_group_id="region", public_address=address)]
+        cfg = dict(generation=2, runtime=dict(required_edges=edges))
+
+        def check():
+            meta = dict(annotations={ssh.DIGEST:ssh.digest(cfg), ssh.GENERATION:"2"})
+            obj = dict(metadata=meta, data={"runtime.json":json.dumps(cfg["runtime"]),
+                                            "declaration.json":json.dumps(cfg)})
+            bindings.check_ssh_retirement(self.row, peer, address, cfg, obj)
+
+        check()
+        edges.append(dict(edge_id="a"))
+        with self.assertRaisesRegex(ValueError, "still depends"):
+            check()
+        edges.pop()
+        edges[0]["public_address"] = self.ip
+        with self.assertRaisesRegex(ValueError, "alternate"):
+            check()
+
+    def exchange(self, *, attach=False, lose=None, fail_preview=False, replace=False):
+        attempts = []
+        self.attempts = attempts
+
+        def patch_service(*args):
+            self.assertEqual(args[:2], ("patch", "service"))
+            preview = "--dry-run=server" in args
+            attempts.append((args[2], preview))
+            if preview and fail_preview and len(attempts) == len(self.services):
+                raise ValueError("admission declined")
+            original, = [s for s in self.services if s["metadata"]["name"] == args[2]]
+            item = copy.deepcopy(original)
+            change = json.loads(args[args.index("-p")+1])
+            for key in ("resourceVersion", "uid"):
+                self.assertEqual(change["metadata"][key], original["metadata"][key])
+            meta = item["metadata"]
+            meta["resourceVersion"] = str(int(meta["resourceVersion"])+1)
+            for body, changes in ((item["spec"], change["spec"]),
+                                  (meta["annotations"], change["metadata"]["annotations"])):
+                for name, value in changes.items():
+                    if value is None:
+                        del body[name]
+                    else:
+                        body[name] = value
+            if not preview:
+                original.update(item)
+                if len(attempts) == len(self.services)+(lose or 0):
+                    if replace:
+                        meta["uid"] = "new"
+                    raise TimeoutError()
+            return item
+
+        with patch.object(bindings, "kubectl", side_effect=patch_service):
+            return bindings.transfer(lambda *_: self.services, self.row, self.ip, "ns", self.inspect(), attach=attach)
+
+    def test_dry_run_every_service_first_and_round_trip_only_owned_fields(self):
+        before = bindings.fingerprint(self.inspect())
+        after = self.exchange()
+        self.assertEqual([attempt[1] for attempt in self.attempts], [True]*4+[False]*4)
+        self.assertFalse(any(v["attached"] for v in after.values()))
+        self.assertEqual(before, bindings.fingerprint(after))
+        original = self.exchange(attach=True)
+        self.assertTrue(all(v["attached"] for v in original.values()))
+        self.assertEqual(before, bindings.fingerprint(original))
+        with self.assertRaisesRegex(ValueError, "admission"):
+            self.exchange(fail_preview=True)
+        self.assertTrue(all(preview for _, preview in self.attempts))
+
+    def test_response_lost_after_mutation_compensates_without_replaying(self):
+        with self.assertRaisesRegex(RuntimeError, "predecessor restored"):
+            self.exchange(lose=2)
+        writes = [name for name, preview in self.attempts if not preview]
+        self.assertEqual(writes, [bindings.SSH, bindings.PROBE, bindings.PROBE, bindings.SSH])
+        self.assertTrue(all(v["attached"] for v in self.inspect().values()))
+
+    def test_lost_response_and_different_uid_do_not_touch_replacement(self):
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            self.exchange(lose=2, replace=True)
+        self.assertEqual(sum(not preview for _, preview in self.attempts), 2)
 
 
 class Handoff(unittest.TestCase):

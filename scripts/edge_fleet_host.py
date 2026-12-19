@@ -142,8 +142,9 @@ def snapshot(nodes, namespace, query, now, revision):
 
 HOSTS = POLICY.with_name("hosts.json")
 DIGEST = re.compile("[a-f0-9]{64}")
-TRAFFIC = {"preflight", "withdraw", "verify-withdrawal"}
-ACTIONS = TRAFFIC | {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
+TRAFFIC = {"preflight", "withdraw", "verify-withdrawal", "isolate", "detach", "reattach"}
+STANDALONE = {"start-worker", "switch-engine", "verify-host", "restore-host", "return-cluster"}
+ACTIONS = TRAFFIC | STANDALONE | {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
 
 
 def changed(base):
@@ -165,9 +166,13 @@ def transition(doc):
     fields = {"machine", "role", "action"}
     require(intent["action"] in ACTIONS and intent["role"] in ("dns", "edge") and
             re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", intent["machine"]), "invalid host identity or operation")
-    if intent["action"] in TRAFFIC:
+    if intent["action"] in TRAFFIC or intent["action"] == "start-worker":
         require(intent.get("engine") == "worker", "cluster handoff requires the compatibility Worker")
-    if intent["action"] in TRAFFIC or intent["action"] in ("inspect-inputs", "inspect-exit", "stage"):
+    if intent["action"] in STANDALONE:
+        fields.update(("detachment", "fence"))
+        require(re.fullmatch("[0-9a-f]{40}", intent["detachment"]) and DIGEST.fullmatch(intent["fence"]),
+                "signed detachment required")
+    if intent["action"] in TRAFFIC | STANDALONE or intent["action"] in ("inspect-inputs", "inspect-exit", "stage"):
         if "platform" in intent:
             fields.add("platform")
             tls = intent["platform"]
@@ -187,7 +192,7 @@ def transition(doc):
                 0 < intent["generation"] < 2**53 and re.fullmatch("[0-9a-f]{40}", intent["revision"]) and
                 all(DIGEST.fullmatch(intent[k]) for k in ("manifest", "configuration", "predecessor")),
                 "invalid host generation")
-    if intent["action"] in ("confirm", "restore"):
+    if intent["action"] in ("confirm", "restore", "restore-host"):
         fields.update(("transaction", "observation"))
         require(all(DIGEST.fullmatch(intent[k]) for k in ("transaction", "observation")),
                 "missing independent host observation")

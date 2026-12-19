@@ -20,6 +20,7 @@ CONTRACT = json.loads((Path(__file__).resolve().parents[1] / WIRE).read_text())
 FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": CONTRACT["verifiedAltSvc"]}
 FIXED = "fugue.worker-transport-fixed/v2"
 ANNOUNCEMENT = CONTRACT["announcement"]
+HOST_WITHDRAWAL = "fugue.io/withdrawn-edge-binding"
 
 
 def validate(policy):
@@ -185,6 +186,17 @@ def managed_name(node):
     return "fleet-" + hashlib.sha256(node["metadata"]["uid"].encode()).hexdigest()[:16]
 
 
+def withdrawn_service(service, node):
+    marker = service["metadata"].get("annotations", {}).get(HOST_WITHDRAWAL)
+    if marker is None:
+        return False
+    machine = node["metadata"]["labels"].get("fugue.io/machine-id")
+    require(machine and re.fullmatch(re.escape(machine) + r"/[a-f0-9]{64}", marker)
+            and not service["spec"].get("externalIPs") and not service["spec"].get("externalTrafficPolicy"),
+            "ambiguous withdrawn binding")
+    return True
+
+
 class FleetInventory:
     """Index a single complete LIST. Preserve ambiguity and cross-node IP conflicts."""
 
@@ -209,7 +221,7 @@ class FleetInventory:
         name = node["metadata"]["name"]
         services = list(self.by_node.get(name, ()))
         serving = participation.node_service(services, name)
-        if not serving:
+        if not serving or withdrawn_service(serving, node):
             return services, []
         address = one(serving["spec"]["externalIPs"], "public address")
         public = self.by_address[address]

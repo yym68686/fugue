@@ -1190,6 +1190,21 @@ class OfflineUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "immutable cutover"):
                 loop.remaining(v)
 
+    def test_withdrawn_dedicated_binding_suspends_cluster_rotation(self):
+        selected = node()
+        selected["metadata"]["labels"]["fugue.io/machine-id"] = "machine-one"
+        markers = {"transport.fugue.dev/phase":"serving", fleet.HOST_WITHDRAWAL:"machine-one/"+"a"*64}
+        primary = {"metadata":dict(name="serving", annotations=markers),
+                   "spec":dict(selector={fleet.NODE:"one"})}
+        services, slices = fleet.FleetInventory([primary], []).for_node(selected)
+        row, detail = loop.inspect({}, selected, services, slices, {}, None)
+        self.assertEqual(row["reason"], "dedicated_host_handoff")
+        self.assertEqual(row["next"], "wait_for_admission")
+        self.assertIsNone(detail)
+        markers[fleet.HOST_WITHDRAWAL] = "other/"+"a"*64
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            fleet.FleetInventory([primary], []).for_node(selected)
+
     def test_inventory_keeps_ambiguous_public_and_health_services_and_slice_owners(self):
         def svc(name, selected, addresses=()):
             return {"metadata": {"name": name, "uid": name},

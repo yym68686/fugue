@@ -1,0 +1,129 @@
+"""The external coordinator cannot infer a handoff from a deployment or a stale Node."""
+import copy
+import time
+import unittest
+from unittest.mock import patch
+
+from scripts import edge_host_standalone as host, edge_host_handoff as handoff
+from scripts.edge_host_enrollment import digest
+from scripts.edge_gateway_pair import canonical
+
+
+class Withdrawal(unittest.TestCase):
+    def setUp(self):
+        self.at = 1900000000
+        self.coverage = dict(ssh=dict(count=3, digest="a"*64), address="192.0.2.8")
+        self.prior = dict(selection_gone=self.at-180, dns_expires=self.at-120,
+                          discovery=dict(expires=self.at-170), coverage=self.coverage)
+        self.status = dict(state="unassigned", digest="1"*64,
+                           live=dict(current=dict(engine="off",generation=0), invocation="", started=0,
+                                     machine="host-a", role="edge", boot="cold"))
+        self.sample = dict(result=dict(at=self.at, blocked="", observed=self.status, management="b"*64,
+                                       runtime=dict(mounts="c"*64, workloads="d"*64),
+                                       agent=dict(identity="e"*64), staged=dict(configuration="f"*64),
+                                       ssh=dict(routes=3,copies=2,digest="a"*64),
+                                       activity=dict(ssh=0,quic=0,tcp=0,requests=0),
+                                       flows=dict(tcp=0,ssh=0,quic_mappings=3)))
+        self.proof = handoff.exit_proof(self.prior,self.sample,self.coverage,self.at)
+        self.anchor = dict(exit=self.proof, fence=dict(task="exit"), coverage=self.coverage)
+        self.isolated = dict(result=dict(state="isolated",cold={},observed=self.status,
+                                        report=self.proof["report"]))
+
+    def test_exit_rechecks_every_live_flow_and_expiry(self):
+        self.assertEqual(self.proof["report"], digest(canonical(self.sample)))
+        for group, fields in (("activity", ("ssh","tcp","quic","requests")), ("flows", ("ssh","tcp"))):
+            for key in fields:
+                with self.subTest(group, field=key), self.assertRaises(ValueError):
+                    changed = copy.deepcopy(self.sample)
+                    changed["result"][group][key] = 1
+                    handoff.exit_proof(self.prior,changed,self.coverage,self.at)
+        with self.assertRaises(ValueError):
+            handoff.exit_proof(self.prior,self.sample,self.coverage,self.at+120)
+        with self.assertRaises(ValueError):
+            handoff.exit_proof(dict(self.prior,dns_expires=self.at+1),self.sample,self.coverage,self.at)
+
+    def test_cold_worker_and_drained_listener_use_different_observations(self):
+        def report():
+            return host.withdrawn(self.status,self.isolated,self.anchor,self.coverage,self.at)
+        self.assertEqual(report()["inventory"],digest(canonical(self.isolated)))
+        self.status["live"].update(current=dict(engine="worker", generation=1),invocation="id",started=1)
+        self.isolated["result"].pop("cold")
+        active = dict(invocation="id",draining=True,tcp=0,quic=0,requests=0)
+        self.isolated["result"]["activity"]=active
+        self.assertEqual(report()["current_connections"],0)
+        for drift in (dict(tcp=1),dict(quic=1),dict(requests=1),dict(tcp=False),dict(invocation="other"),
+                      dict(draining=False)):
+            self.isolated["result"]["activity"]=dict(active,**drift)
+            with self.subTest(drift), self.assertRaises(ValueError):
+                report()
+
+    def test_traffic_proof_cannot_be_borrowed_from_another_release(self):
+        for delta in (dict(report="b"*64),dict(state="restart_unconfirmed"),dict(observed={})):
+            with self.subTest(delta),self.assertRaises(ValueError):
+                host.withdrawn(self.status,dict(result=dict(self.isolated["result"],**delta)),
+                               self.anchor,self.coverage,self.at)
+
+
+class ListenerHandoff(unittest.TestCase):
+    def setUp(self):
+        self.target = dict(configuration="a"*64, revision="b"*40, engine="worker",
+                           generation=1, manifest="c"*64)
+        self.intent = dict(machine="host", role="edge", action="start-worker",
+                           listen="192.0.2.4", manager="d"*64, **self.target)
+        row = dict(machine="host",node="edge",bootID="boot")
+        self.window = host.HostWindow(None,"repo","0"*40,self.intent,row,"updater",None)
+        self.window.until = int(time.time())+200
+        original = dict(current=dict(engine="off"),machine="host",boot="boot",role="edge")
+        self.before = dict(digest="e"*64, live=original, state="unassigned")
+        self.status = self.before
+        self.actions = []
+        self.after = dict(digest="f"*64, transaction="1"*64, state="awaiting_external_proof",
+                          live=dict(original,current=self.target,started=1,invocation="2"*32,sockets="3"*64))
+
+    def task(self, *args, **kwargs):
+        action = args[-1]
+        self.actions.append(action)
+        command = kwargs.get("command")
+        if action == "observe":
+            result = self.status
+        elif action == "plan":
+            self.assertEqual(command["release"]["predecessor"],self.status["digest"])
+            self.assertEqual(command["release"]["withdrawal"],digest(host.ordered(command["withdrawal"])))
+            result = dict(before=self.status["live"],after=self.target,transaction=self.after["transaction"])
+        elif action == "apply":
+            self.status = self.after
+            if self.interrupted:
+                raise TimeoutError()
+            result = dict(transaction=self.status["transaction"])
+        elif action == "resolve":
+            self.assertEqual(command["evidence"]["observation"],self.status["digest"])
+            self.status = dict(self.status,state="committed")
+            result = dict(transaction=self.status["transaction"],observed=self.status)
+        else:
+            self.fail("unexpected command "+action)
+        return dict(action=action,result=result), {}
+
+    def test_timeout_after_select_only_reads_back_and_never_replays(self):
+        self.interrupted = True
+        with patch.object(host,"task",self.task),patch.object(host,"release",return_value=dict(self.target,
+                         role="edge",machine="host",predecessor=self.before["digest"],withdrawal=digest(b"{}"))):
+            with self.assertRaises(TimeoutError):
+                self.window.activate(self.before,self.target,{})
+        self.assertEqual(self.actions, ["observe","plan","apply","observe"])
+        self.assertEqual(self.window.receipts[-1]["result"],self.after)
+
+    def test_confirmation_requires_external_response_for_the_running_invocation(self):
+        self.interrupted = False
+        with patch.object(host,"task",self.task),patch("scripts.edge_host_operations.sign_bytes",return_value=""), \
+                patch.object(host.traffic,"probe") as probe:
+            after = self.window.activate(self.before,self.target,{})
+            coverage = dict(peer=dict(body="expected"))
+            probe.return_value = dict(body="wrong")
+            with self.assertRaisesRegex(ValueError,"origin"):
+                host.confirm_public(self.window,{},after,coverage)
+            self.assertNotIn("resolve",self.actions)
+            probe.return_value = dict(body="expected")
+            final, _ = host.confirm_public(self.window,{},after,coverage)
+            self.assertEqual(final["state"],"committed")
+            self.assertEqual(self.actions,["observe","plan","apply","observe","observe","resolve","observe"])
+            self.assertEqual(probe.call_args.kwargs["owner"],after)

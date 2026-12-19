@@ -72,7 +72,10 @@ def check_stage(receipt, intent, inspected, issued):
     require(result.keys() == {"staged","configuration","predecessor","cold"} and
             result["staged"] == intent["manifest"] and result["configuration"] == inspected["configuration"] and
             result["predecessor"] == inspected["observed"]["digest"], "staged package or owner mismatch")
-    proof = result["cold"]
+    check_cold(result["cold"], issued)
+
+
+def check_cold(proof, issued):
     counts = ("active","hosts","certificates","service_targets","control_targets")
     require(proof.keys() == {"publication","expires",*counts} and DIGEST.fullmatch(proof["publication"]) and
             all(type(proof[k]) is int for k in counts) and proof["certificates"] >= proof["hosts"] > 0 and
@@ -114,7 +117,7 @@ def stage_command(control, inspected, private):
     return base64.b64encode(canonical(command)).decode()
 
 
-def exit_verdict(data, row, control):
+def exit_verdict(data, row, control, *, restoring=False):
     status = data["observed"]
     live = status["live"]
     require(all(live[k] == control[k] for k in ("machine","boot","role")) and
@@ -127,8 +130,10 @@ def exit_verdict(data, row, control):
             all(DIGEST.fullmatch(v) for v in (data["staged"]["configuration"], data["management"],
                                                data["agent"]["identity"], data["agent"]["killall"])),
             "unconfirmed exit inputs")
+    idle_states = ("unassigned", "restored") if restoring else ("unassigned",)
     if (live["current"]["generation"] or live["current"]["engine"] != "off" or
-            status["state"] != "unassigned" or live.get("vacant") or live.get("invocation") or live.get("started")):
+            status["state"] not in idle_states or
+            live.get("vacant") or live.get("invocation") or live.get("started")):
         return "host_assigned"
     runtime = data["runtime"]
     if (not row.get("workloads") or row["workloads"] != runtime["workloads"] or
