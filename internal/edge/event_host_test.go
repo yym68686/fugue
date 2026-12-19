@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -46,8 +47,19 @@ func TestEventHostWorker(t *testing.T) {
 	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 	payload := bytes.Repeat([]byte("x"), 1456108)
 	var calls atomic.Int32
+	stoppedReads := make(chan string, 2)
 	p.service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
+		if req.Method == http.MethodGet {
+			reader, writer := io.Pipe()
+			go func() {
+				defer writer.Close()
+				_, _ = io.WriteString(writer, "data: live\n\n")
+				<-req.Context().Done()
+				stoppedReads <- req.URL.Path
+			}()
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader, ContentLength: -1}, nil
+		}
 		got, err := io.ReadAll(req.Body)
 		if err != nil || !bytes.Equal(got, payload) || req.Host != "origin.example.test" || req.Header.Get("X-Fugue-Release-ID") != "release-a" ||
 			req.Header.Get("X-Forwarded-For") != "127.0.0.1" {
@@ -94,6 +106,20 @@ func TestEventHostWorker(t *testing.T) {
 	defer h2.CloseIdleConnections()
 	h3 := &http3.Transport{TLSClientConfig: cfg.Clone()}
 	defer h3.Close()
+	// Hold two reads across a POST on each public protocol. Closing one
+	// stream must propagate to that origin without canceling its sibling.
+	reads := make(map[string]io.ReadCloser)
+	for path, tr := range map[string]http.RoundTripper{"/tcp": h2, "/quic": h3} {
+		request := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, "https://"+addr.String()+path, nil))(t)
+		request.Host = host
+		request.Header.Set("Accept", "text/event-stream")
+		resp := testkit.Must(tr.RoundTrip(request))(t)
+		first := make([]byte, len("data: live\n\n"))
+		if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "data: live\n\n" || resp.StatusCode != 200 {
+			t.Fatalf("open %s failed: status %d, data %q, err %v", path, resp.StatusCode, first, err)
+		}
+		reads[path] = resp.Body
+	}
 	for i, check := range []struct {
 		tr     http.RoundTripper
 		major  int
@@ -124,6 +150,17 @@ func TestEventHostWorker(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.ProtoMajor != check.major || resp.StatusCode != check.want || err != nil || resp.Header.Get("Alt-Svc") != advertisement || (check.want == 200 && string(body) != "data: hello\n\n") {
 			t.Fatalf("want %d over HTTP/%d and announcement %q, got %s %d %q %v announcement=%q", check.want, check.major, advertisement, resp.Proto, resp.StatusCode, body, err, resp.Header.Get("Alt-Svc"))
+		}
+	}
+	for _, path := range []string{"/quic", "/tcp"} {
+		testkit.NoErr(t, reads[path].Close())
+		select {
+		case got := <-stoppedReads:
+			if got != path {
+				t.Fatalf("closing %s canceled %s", path, got)
+			}
+		case <-ctx.Done():
+			t.Fatal("closed read did not cancel its origin")
 		}
 	}
 	p.service.hostDrain.Store(true)
@@ -166,7 +203,7 @@ func TestEventHostWorker(t *testing.T) {
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("drain: %v", err)
 	}
-	if calls.Load() != 4 {
+	if calls.Load() != 6 {
 		t.Fatalf("unexpected dispatches %d", calls.Load())
 	}
 }
@@ -233,10 +270,8 @@ func TestEventPublicProbeBindsHostInvocationAndLeaf(t *testing.T) {
 	}
 }
 
-func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
-	p, _, _ := fixtureEventPlane(t)
-	s := p.service
-	host := "app.example.test"
+func startHostTestListener(t *testing.T, s *Service, host string) (*http.Server, map[string][]byte) {
+	t.Helper()
 	crt, key := testCaddyTLSKeyPair(t, host)
 	certs := map[string][]byte{host: []byte(crt + "\n" + key)}
 	pair := testkit.Must(validHostPair(certs[host], host, time.Now()))(t)
@@ -246,6 +281,48 @@ func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
 	s.hostDiscovery.address = netip.MustParseAddrPort(l.Addr().String())
 	go func() { _ = server.ServeTLS(l, "", "") }()
 	t.Cleanup(func() { _ = server.Close() })
+	return server, certs
+}
+
+func TestHostHeartbeatCountsTheSameRoutedNamesAsCaddy(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	s := p.service
+	s.Config.APIURL = "https://control.example.test"
+	bundle, _ := s.Bundle()
+	host := bundle.Routes[0].Hostname
+	subpath := bundle.Routes[0]
+	subpath.PathPrefix = "/nested"
+	dnsOnly := bundle.Routes[0]
+	dnsOnly.Hostname = "dns-only.example.test"
+	dnsOnly.RoutePolicy = model.EdgeRoutePolicyRouteAOnly
+	bundle.Routes = append(bundle.Routes, subpath, dnsOnly)
+	s.recordSyncSuccess(bundle, "", time.Now(), false)
+	want := len(s.uniqueBundleHosts(bundle))
+	if want != 1 || len(s.currentRouteIndex().byHost[host]) != 2 {
+		t.Fatal("test requires two eligible paths on one host and one DNS-only name")
+	}
+
+	startHostTestListener(t, s, host)
+
+	req, metrics, err := s.newHeartbeatRequest(t.Context())
+	testkit.NoErr(t, err)
+	defer req.Body.Close()
+	var body struct {
+		TLS     string `json:"tls_status"`
+		Applied string `json:"caddy_applied_version"`
+		Count   int    `json:"caddy_route_count"`
+	}
+	testkit.NoErr(t, json.NewDecoder(req.Body).Decode(&body))
+	if body.TLS != "ready" || body.Applied != bundle.Version || body.Count != want || metrics.CaddyRouteCount != want {
+		t.Fatalf("heartbeat = %+v, telemetry count = %d, want verified %q with %d distinct name", body, metrics.CaddyRouteCount, bundle.Version, want)
+	}
+}
+
+func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	s := p.service
+	host := "app.example.test"
+	server, certs := startHostTestListener(t, s, host)
 	check := func(want string) {
 		t.Helper()
 		state, why, at := s.heartbeatTLS(t.Context(), Status{})

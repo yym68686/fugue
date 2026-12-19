@@ -2964,6 +2964,9 @@ func (s *Service) reconcileEdgeProxyTransports(bundle model.EdgeRouteBundle) {
 	if s == nil {
 		return
 	}
+	if s.gateway != nil {
+		s.gateway.reconcileReads()
+	}
 	activeKeys := edgeOriginTransportKeys(bundle)
 	s.proxyTransportMu.Lock()
 	defer s.proxyTransportMu.Unlock()
@@ -3692,10 +3695,12 @@ func (s *Service) newHeartbeatRequest(ctx context.Context) (*http.Request, telem
 	tlsStatus, tlsLastMessage, tlsReadyAt := s.heartbeatTLS(ctx, status)
 	// These historical heartbeat fields describe the effective HTTP
 	// listener. A host only reports it after the exact TLS check.
-	if s.hostDiscovery != nil && tlsStatus == model.EdgeTLSStatusReady && s.appliedListener(status, status.BundleVersion) {
-		if b, ok := s.Bundle(); ok && b.Version == status.BundleVersion {
-			status.CaddyAppliedVersion = b.Version
-			snapshot.Metrics.CaddyRouteCount = len(b.Routes)
+	if tlsStatus == model.EdgeTLSStatusReady {
+		if index := s.appliedHostIndex(status.BundleVersion); index != nil {
+			// Caddy reports distinct routable names. Multiple paths on the
+			// same name and DNS-only records must not inflate this count.
+			status.CaddyAppliedVersion = index.bundleVersion
+			snapshot.Metrics.CaddyRouteCount = len(index.byHost)
 		}
 	}
 	body := map[string]any{

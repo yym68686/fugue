@@ -245,12 +245,12 @@ func (c *edgeFlowControl) diskCongested() bool {
 	return c.last.pressure.Disk >= 10
 }
 
-// Only bypass origin-specific congestion. Preserve FIFO for an eligible
-// request at the head of the queue, even if it needs more memory.
+// A grant can become ineligible while queued due to origin pressure or
+// the upload reserve. Preserve FIFO among the remaining requests.
 func (c *edgeFlowControl) firstDispatchableLocked(o *edgeFlowOwner) *edgeFlow {
 	for entry := o.waiters.Front(); entry != nil; entry = entry.Next() {
 		f := entry.Value.(*edgeFlow)
-		if !c.originBusyLocked(f) {
+		if !c.needsHeadroomLocked(f) && !c.originBusyLocked(f) {
 			return f
 		}
 	}

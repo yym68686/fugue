@@ -168,6 +168,8 @@ func (c *edgeFlowControl) rejectLocked(f *edgeFlow, deadline bool, start time.Ti
 		switch {
 		case bytes > c.availableBytesLocked():
 			_, limit = r.memoryBudget()
+		case c.needsHeadroomLocked(f):
+			limit = flowBurstReserve
 		case c.originBusyLocked(f):
 			limit = flowOrigin
 			originWindow = f.owner.origins[f.originKey].window

@@ -224,10 +224,26 @@ frontend event
   http-response lua.origin
   http-response set-header x-fugue-edge-request-id %%[var(txn.token)] if { var(txn.token) -m found }
   http-response set-header x-fugue-trace-id %%[var(txn.token)] if { var(txn.token) -m found }
-  use_backend %%[var(txn.pool)]
 `, eventBufferBytes, requestStreams, requestStreams, bind)
 	if p.host {
-		b.WriteString("backend worker\n  http-reuse never\n  server local unix@worker.sock\n")
+		// Share only the private read hop. Uploads and protocol switches
+		// retain separate sockets. No retry or fallback after dispatch.
+		b.WriteString(`  acl worker_read_method method GET HEAD
+  acl worker_dedicated req.hdr_cnt(upgrade) gt 0
+  acl worker_dedicated req.hdr_cnt(content-length) gt 0
+  acl worker_dedicated req.hdr_cnt(transfer-encoding) gt 0
+  use_backend worker_read if { var(txn.pool) -m str worker } worker_read_method !worker_dedicated
+`)
+	}
+	b.WriteString("  use_backend %[var(txn.pool)]\n")
+	if p.host {
+		b.WriteString(`backend worker_read
+  http-reuse always
+  server local unix@worker.sock proto h2
+backend worker
+  http-reuse never
+  server local unix@worker.sock
+`)
 	}
 	names := make([]string, 0, len(p.pools))
 	for k := range p.pools {

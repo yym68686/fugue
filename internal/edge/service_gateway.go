@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/model"
@@ -37,6 +38,8 @@ type serviceGateway struct {
 	peer       string
 	address    string
 	transport  *http.Transport
+	readMu     sync.Mutex
+	reads      map[string]*gatewayReadPool
 	projection *routeProjection
 	observer   *hostObserver
 }
@@ -111,7 +114,7 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 	switch c.Role {
 	case "sender":
 		cfg.RootCAs, cfg.ServerName = roots, c.PeerSAN
-		// Fresh TLS for the compatibility hop prevents an implicit HTTP retry
+		// Fresh TLS for non-pooled requests prevents an implicit HTTP retry
 		// on a previously used connection, including POST with idempotency keys.
 		tr := newDefaultEdgeProxyTransport().(*http.Transport)
 		tr.Proxy = nil
@@ -120,6 +123,7 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 		tr.Protocols.SetHTTP1(true)
 		tr.MaxIdleConnsPerHost = -1
 		g.transport = tr
+		g.reads = make(map[string]*gatewayReadPool)
 		s.gateway = g
 		return nil, nil, nil
 	case "receiver":
@@ -247,6 +251,97 @@ func (g *serviceGateway) target(host, path, release string, now time.Time) (gate
 	return gatewayTarget{route: route, proof: proof, release: release, role: role}, nil
 }
 
+// A pool belongs to one configured mTLS pair and one exact route proof.
+// The proof includes the tenant, deployment decision and selected release.
+// This is the private hop only. The receiver still dials the Service afresh.
+type gatewayReadPool struct {
+	host, prefix, release string
+	until                 time.Time
+	transport             *http.Transport
+}
+
+func (g *serviceGateway) transportFor(req *http.Request, target gatewayTarget) *http.Transport {
+	// Even an empty POST with an idempotency key stays on a fresh socket.
+	// Upgrades require HTTP/1.1 and uploads must not share read-side credit.
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		return g.transport
+	}
+	if target.route.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService || req.Header.Get("Upgrade") != "" {
+		return g.transport
+	}
+	if req.ContentLength != 0 || len(req.TransferEncoding) != 0 || (req.Body != nil && req.Body != http.NoBody) {
+		return g.transport
+	}
+
+	g.readMu.Lock()
+	defer g.readMu.Unlock()
+	if pool := g.reads[target.proof]; pool != nil {
+		if time.Now().Before(pool.until) {
+			return pool.transport
+		}
+		pool.transport.CloseIdleConnections()
+		delete(g.reads, target.proof)
+	}
+	leaf := g.transport.TLSClientConfig.Certificates[0].Leaf
+	if leaf == nil {
+		return g.transport
+	}
+	tr := g.transport.Clone()
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP2(true)
+	tr.MaxIdleConnsPerHost = 1
+	tr.IdleConnTimeout = 30 * time.Second
+	pool := &gatewayReadPool{
+		host: target.route.Hostname, prefix: model.NormalizeAppRoutePathPrefix(target.route.PathPrefix),
+		release: target.release, until: leaf.NotAfter, transport: tr,
+	}
+	verify := tr.TLSClientConfig.VerifyConnection
+	tr.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
+		if err := verify(state); err != nil {
+			return err
+		}
+		if state.NegotiatedProtocol != "h2" {
+			return errors.New("private gateway did not negotiate HTTP/2")
+		}
+		// A reused connection has no new handshake. Stop issuing streams
+		// at the earliest certificate expiry in this pool.
+		g.readMu.Lock()
+		defer g.readMu.Unlock()
+		for _, cert := range state.VerifiedChains[0] {
+			if cert.NotAfter.Before(pool.until) {
+				pool.until = cert.NotAfter
+			}
+		}
+		return nil
+	}
+	g.reads[target.proof] = pool
+	return tr
+}
+
+func (g *serviceGateway) reconcileReads() {
+	g.readMu.Lock()
+	defer g.readMu.Unlock()
+	now := time.Now()
+	for proof, pool := range g.reads {
+		current, err := g.target(pool.host, pool.prefix, pool.release, now)
+		if err == nil && current.proof == proof && now.Before(pool.until) {
+			continue
+		}
+		delete(g.reads, proof)
+		pool.transport.CloseIdleConnections()
+	}
+}
+
+func (g *serviceGateway) closeIdleConnections() {
+	g.readMu.Lock()
+	defer g.readMu.Unlock()
+	g.transport.CloseIdleConnections()
+	for _, pool := range g.reads {
+		pool.transport.CloseIdleConnections()
+	}
+	clear(g.reads)
+}
+
 func (g *serviceGateway) RoundTrip(req *http.Request) (*http.Response, error) {
 	host, release := req.Header.Get("X-Fugue-Edge-Route"), req.Header.Get("X-Fugue-Release-Id")
 	target, err := g.target(host, req.URL.Path, release, time.Now())
@@ -267,7 +362,7 @@ func (g *serviceGateway) RoundTrip(req *http.Request) (*http.Response, error) {
 	out.GetBody = nil
 	out.URL.Scheme, out.URL.Host, out.Host = "https", g.address, host
 	out.Header.Set(gatewayProof, target.proof)
-	return g.transport.RoundTrip(out)
+	return g.transportFor(out, target).RoundTrip(out)
 }
 
 func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -344,7 +439,7 @@ func (s *Service) startServiceGateway(ctx context.Context, root string) (func(),
 		return nil, fmt.Errorf("service gateway: %w", err)
 	}
 	if srv == nil {
-		return s.gateway.transport.CloseIdleConnections, nil
+		return s.gateway.closeIdleConnections, nil
 	}
 	go func() {
 		if err := srv.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

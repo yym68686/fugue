@@ -110,7 +110,13 @@ func (p *eventPlane) run(ctx context.Context, dir string, refresh func() error) 
 		if err = os.Chmod(filepath.Join(dir, "worker.sock"), 0600); err != nil {
 			return err
 		}
-		compat := &http.Server{Handler: http.HandlerFunc(p.serveWorker), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		compat := &http.Server{
+			Protocols: &protocols, Handler: http.HandlerFunc(p.serveWorker),
+			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
+		}
 		defer compat.Close()
 		go func() {
 			if e := compat.Serve(worker); e != nil && !errors.Is(e, http.ErrServerClosed) {

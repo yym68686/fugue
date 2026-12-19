@@ -675,3 +675,71 @@ func TestProxyBuffersBoundedAndCleared(t *testing.T) {
 		t.Fatal("reused buffer leaked content or retained excess capacity")
 	}
 }
+
+func TestEdgeFlowEventStreamsLeaveUploadHeadroom(t *testing.T) {
+	for _, size := range []int64{edgeFlowWorkingSet, eventBufferBytes} {
+		c := fixedFlowControl(8, 128)
+		c.streamBytes = size
+		c.budgetBytes = int64(c.capacity)*size + int64(c.queueLimit)*edgeWaiterBytes
+		var active []*edgeFlow
+		for range c.capacity {
+			f, err := c.acquireRequest(t.Context(), "events", flowRequest{bytes: size, steady: size, responseOnly: true})
+			if err != nil {
+				var rejection *flowRejection
+				if !errors.As(err, &rejection) || rejection.Limit != flowBurstReserve {
+					t.Fatalf("size %d, rejected by %v with %d streams", size, err, len(active))
+				}
+				break
+			}
+			active = append(active, f)
+			f.headers()
+		}
+		if c.active == 0 || c.active == c.capacity || c.queued != 0 {
+			t.Fatalf("headroom not preserved, active %d queued %d", c.active, c.queued)
+		}
+		for _, tenant := range []string{"events", "another"} {
+			upload, err := c.acquireRequest(t.Context(), tenant, flowRequest{bytes: edgeLargeUploadBytes})
+			if err != nil {
+				t.Fatalf("upload blocked by event streams on %q: %v", tenant, err)
+			}
+			upload.finish()
+		}
+		for _, f := range active {
+			f.finish()
+		}
+		checkFlowDrained(t, c)
+	}
+}
+
+func TestEdgeFlowQueuedReadCannotConsumeNewUploadReserve(t *testing.T) {
+	c := fixedFlowControl(1, 128)
+	current := requireEdgeFlow(t, c, "client")
+	queued := make(chan *edgeFlow, 1)
+	go func() {
+		f, _ := c.acquireRequest(t.Context(), "client", flowRequest{bytes: edgeStreamBytes, wait: 5 * time.Second, responseOnly: true})
+		queued <- f
+	}()
+	waitForFlowQueue(t, c, 1)
+	c.mu.Lock()
+	// A fresh sample reduced the remaining working budget between
+	// queuing and the first response. The old flow remains active.
+	before := c.budgetBytes
+	c.budgetBytes -= c.availableBytesLocked() - edgeLargeUploadBytes
+	c.mu.Unlock()
+	current.headers()
+	upload, err := c.acquireRequest(t.Context(), "client", flowRequest{bytes: edgeLargeUploadBytes})
+	if err != nil {
+		t.Fatal("a queued long read consumed the space needed by an upload")
+	}
+	c.mu.Lock()
+	c.budgetBytes = before
+	c.mu.Unlock()
+	upload.finish()
+	if next := <-queued; next == nil {
+		t.Fatal("the deferred read was not admitted when headroom returned")
+	} else {
+		next.finish()
+	}
+	current.finish()
+	checkFlowDrained(t, c)
+}

@@ -150,7 +150,10 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	}
 	s := p.service
 	s.flows.observeProtocol(proto)
-	q := flowRequest{originKey: pool.name, bytes: eventBufferBytes, steady: eventBufferBytes, wait: time.Second}
+	q := flowRequest{
+		originKey: pool.name, bytes: eventBufferBytes, steady: eventBufferBytes,
+		responseOnly: length == 0, wait: time.Second,
+	}
 	// Only the mux owns a request buffer. Retain the extra reservation
 	// until its filter has observed EOM, including on an early response.
 	if length > 0 {

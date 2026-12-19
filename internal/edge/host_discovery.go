@@ -235,9 +235,19 @@ func (s *Service) appliedListener(status Status, version string) bool {
 	if s.hostDiscovery == nil {
 		return s.Config.CaddyEnabled && status.CaddyAppliedVersion == version && status.CaddyLastError == ""
 	}
+	return s.appliedHostIndex(version) != nil
+}
+
+func (s *Service) appliedHostIndex(version string) *edgeRouteIndex {
+	if s.hostDiscovery == nil || s.Config.CaddyEnabled || s.hostDiscovery.leaves.Load() == nil {
+		return nil
+	}
 	index := s.routeIndex.Load()
-	return !s.Config.CaddyEnabled && version != "" && index != nil && index.bundleVersion == version &&
-		!index.publication.Candidate && index.validUntil.After(time.Now()) && s.hostDiscovery.leaves.Load() != nil
+	if version == "" || index == nil || index.bundleVersion != version ||
+		index.publication.Candidate || !index.validUntil.After(time.Now()) {
+		return nil
+	}
+	return index
 }
 
 func (s *Service) runHostServingObservations(ctx context.Context) {

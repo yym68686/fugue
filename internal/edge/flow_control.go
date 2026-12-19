@@ -276,6 +276,7 @@ const (
 	flowProcessMemory flowLimit = "process_memory"
 	flowDescriptors   flowLimit = "file_descriptors"
 	flowOccupied      flowLimit = "active_and_queued"
+	flowBurstReserve  flowLimit = "upload_headroom"
 	flowQueue         flowLimit = "queue_full"
 	flowWait          flowLimit = "queue_deadline"
 	flowTooLarge      flowLimit = "request_reservation"
@@ -363,6 +364,16 @@ func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
 		return false
 	}
 	return o.slowUploads == 0 || o.dispatching < max(1, c.window-o.slowUploads)
+}
+
+// Bodyless event streams can stay open indefinitely. Leave a fraction
+// of the current working budget for uploads and short requests, in addition
+// to the queue and process safety margins. No request owns this reserve.
+func (c *edgeFlowControl) needsHeadroomLocked(f *edgeFlow) bool {
+	if !f.responseOnly || c.active == 0 {
+		return false
+	}
+	return c.availableBytesLocked()-f.cost < c.budgetBytes/16
 }
 
 func (c *edgeFlowControl) fitsLocked(f *edgeFlow) bool {
@@ -474,6 +485,13 @@ func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q f
 		q.steady = edgeFlowWorkingSet
 	}
 	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, responseOnly: q.responseOnly, steady: q.steady}
+	// Waiting behind other long streams can fill a tenant's entire queue
+	// without bringing admission closer. Leave that queue available.
+	if c.needsHeadroomLocked(flow) {
+		err := c.rejectLocked(flow, false, start)
+		c.mu.Unlock()
+		return nil, err
+	}
 	if c.fitsLocked(flow) && c.firstDispatchableLocked(owner) == nil {
 		c.grantLocked(flow)
 		c.admitted++

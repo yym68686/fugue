@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -48,12 +49,22 @@ func TestServiceGateway(t *testing.T) {
 	const host = "tenant.example.test"
 	const serviceURL = "http://app.ns.svc.cluster.local:8080"
 	var calls atomic.Int64
+	finishStream := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Host != "app.ns.svc.cluster.local:8080" || r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(gatewayProof) != "" {
 			t.Errorf("origin identity or private proof leaked: %s %s", r.Host, r.Header.Get(gatewayProof))
 		}
 		switch r.URL.Path {
+		case "/hold":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "first ")
+			w.(http.Flusher).Flush()
+			select {
+			case <-finishStream:
+				_, _ = io.WriteString(w, "last")
+			case <-r.Context().Done():
+			}
 		case "/stream":
 			first := make([]byte, 4)
 			if _, err := io.ReadFull(r.Body, first); err != nil || string(first) != "part" {
@@ -132,7 +143,7 @@ func TestServiceGateway(t *testing.T) {
 	defer closeServer()
 	closeClient := testkit.Must(sender.startServiceGateway(t.Context(), writeGatewayFixture(t, root, client, cert(server.PeerSAN, 3))))(t)
 	defer closeClient()
-	call := func(path string, body io.Reader) *httptest.ResponseRecorder {
+	call := func(sender *Service, path string, body io.Reader) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "https://"+host+path, body)
 		req.Header.Set("Authorization", "Bearer fixture")
 		req.Header.Set("Idempotency-Key", "fixture")
@@ -142,11 +153,11 @@ func TestServiceGateway(t *testing.T) {
 		sender.ProxyHandler().ServeHTTP(w, req)
 		return w
 	}
-	resp := call("/stream?q=a%20b", strings.NewReader("part-two"))
+	resp := call(sender, "/stream?q=a%20b", strings.NewReader("part-two"))
 	if resp.Code != 200 || !bytes.Contains(resp.Body.Bytes(), []byte("data: ready")) {
 		t.Fatalf("SSE status %d, %s", resp.Code, resp.Body)
 	}
-	if res := call("/empty", nil); res.Code != 204 || dials.Load() != 2 {
+	if res := call(sender, "/empty", nil); res.Code != 204 || dials.Load() != 2 {
 		t.Fatalf("Service must resolve per request: %d, dials %d", res.Code, dials.Load())
 	}
 	wsServer := httptest.NewServer(sender.ProxyHandler())
@@ -160,22 +171,22 @@ func TestServiceGateway(t *testing.T) {
 	if err != nil || string(msg) != "connected" {
 		t.Fatalf("websocket: %q %v", msg, err)
 	}
-	if res := call("/closed", strings.NewReader("only once")); res.Code != 502 || calls.Load() != 4 {
+	if res := call(sender, "/closed", strings.NewReader("only once")); res.Code != 502 || calls.Load() != 4 {
 		t.Fatalf("unknown POST result: %d, calls %d", res.Code, calls.Load())
 	}
 	swapped := route
 	swapped.RouteGeneration = "g2"
 	publish(receiver, swapped)
-	if res := call("/empty", nil); res.Code != 403 || calls.Load() != 4 {
+	if res := call(sender, "/empty", nil); res.Code != 403 || calls.Load() != 4 {
 		t.Fatalf("old generation reached origin: %d %d", res.Code, calls.Load())
 	}
 	publish(sender, swapped)
-	if res := call("/empty", nil); res.Code != 204 || calls.Load() != 5 {
+	if res := call(sender, "/empty", nil); res.Code != 204 || calls.Load() != 5 {
 		t.Fatalf("new generation unavailable: %d", res.Code)
 	}
 	swapped.ExcludedEdgeIDs = []string{client.Node}
 	publish(receiver, swapped)
-	if res := call("/empty", nil); res.Code != 403 || calls.Load() != 5 {
+	if res := call(sender, "/empty", nil); res.Code != 403 || calls.Load() != 5 {
 		t.Fatal("receiver ignored edge exclusion")
 	}
 	control := route
@@ -211,10 +222,83 @@ func TestServiceGateway(t *testing.T) {
 	unauthorized := edge("worker-b")
 	stop := testkit.Must(unauthorized.startServiceGateway(t.Context(), writeGatewayFixture(t, root, client, cert("other.example.test", 4))))(t)
 	defer stop()
-	sender = unauthorized
-	if res := call("/empty", nil); res.Code != 502 || calls.Load() != 5 {
+	if res := call(unauthorized, "/empty", nil); res.Code != 502 || calls.Load() != 5 {
 		t.Fatal("certificate with the wrong SAN accepted")
 	}
+
+	t.Run("reuse only authenticated reads until the exact grant changes", func(t *testing.T) {
+		gw := sender.gateway
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		// Observe actual TLS connections. Origin dials below count the
+		// separate, non-reusable Service hop on the receiver.
+		request := func(method, path string, status int) (*http.Response, httptrace.GotConnInfo) {
+			t.Helper()
+			var got httptrace.GotConnInfo
+			trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { got = info }}
+			req := testkit.Must(http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), method, serviceURL+path, nil))(t)
+			req.Header.Set("X-Fugue-Edge-Route", host)
+			req.Header.Set("X-Fugue-Release-Id", "release-a")
+			req.Header.Set("X-Fugue-Release-Role", "stable")
+			req.Header.Set("X-Fugue-Edge-App-Id", "app")
+			req.Header.Set("Idempotency-Key", "fixture")
+			resp := testkit.Must(gw.RoundTrip(req))(t)
+			t.Cleanup(func() { _ = resp.Body.Close() })
+			if resp.StatusCode != status || got.Conn == nil || resp.TLS == nil {
+				t.Fatalf("%s %s status=%d, want authenticated %d", method, path, resp.StatusCode, status)
+			}
+			return resp, got
+		}
+
+		start := dials.Load()
+		stream, read := request(http.MethodGet, "/hold", 200)
+		if stream.ProtoMajor != 2 || read.Reused {
+			t.Fatal("first read did not open a private HTTP/2 session")
+		}
+		publish(sender, route)
+		_, second := request(http.MethodGet, "/empty", 204)
+		if !second.Reused || read.Conn != second.Conn || dials.Load()-start != 2 {
+			t.Fatal("renewal must reuse the gateway and reselect the Service")
+		}
+		for i := 0; i < 2; i++ {
+			post, observed := request(http.MethodPost, "/empty", 204)
+			if post.ProtoMajor != 1 || observed.Reused || observed.Conn == read.Conn {
+				t.Fatal("empty POST with an idempotency key reused a connection")
+			}
+		}
+
+		next := route
+		next.DecisionID = "decision-b"
+		publish(receiver, next)
+		_, denied := request(http.MethodGet, "/empty", 403)
+		if denied.Conn != read.Conn || dials.Load()-start != 4 {
+			t.Fatal("existing connection bypassed the receiver's current authorization")
+		}
+		publish(sender, next)
+		if len(gw.reads) != 0 {
+			t.Fatal("retired proof retained a read pool")
+		}
+		_, current := request(http.MethodGet, "/empty", 204)
+		if current.Conn == read.Conn || current.Reused {
+			t.Fatal("authorization change must retire the old pool")
+		}
+		close(finishStream)
+		body := testkit.Must(io.ReadAll(stream.Body))(t)
+		if string(body) != "first last" {
+			t.Fatalf("pool retirement truncated an admitted stream: %q", body)
+		}
+
+		gw.readMu.Lock()
+		for _, pool := range gw.reads {
+			pool.until = time.Now().Add(-time.Minute)
+		}
+		gw.readMu.Unlock()
+		_, fresh := request(http.MethodGet, "/empty", 204)
+		if fresh.Conn == current.Conn || fresh.Reused || dials.Load()-start != 6 {
+			t.Fatal("expired trust continued to serve new reads")
+		}
+	})
 }
 
 func writeGatewayFixture(t *testing.T, root *x509.Certificate, c gatewayConfig, pair tls.Certificate) string {

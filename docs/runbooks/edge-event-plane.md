@@ -94,6 +94,34 @@ existing authorized receiver. The mTLS receiver checks peer identity and the
 current route, tenant, decision and release before opening the last hop.
 Never promote a Service IP to a verified instance pool.
 
+The host can multiplex reads on the private Worker socket and on the
+authenticated gateway hop. The local socket accepts HTTP/2 with prior
+knowledge and HTTP/1.1. Only GET and HEAD without upload framing or
+Upgrade use the local HTTP/2 backend. The gateway pools bodyless reads
+for tenant Services by signed route proof, decision and release within
+one configured trust pair. Each peer rechecks the current authorization.
+Retire the pool on a changed grant or expired certificate. Renewal alone
+keeps it and a retiring pool lets already dispatched streams finish.
+POST, including an empty one with an idempotency key, uses fresh sockets.
+So do WebSocket upgrades. There is no retry through a different backend.
+The receiver still resolves each final application Service request anew.
+
+At memory pressure, admitting a bodyless event stream would otherwise
+commit the last working bytes indefinitely. Once work is active, leave
+one sixteenth of the current admission budget available to uploads and
+short requests before admitting another such stream. This is separate
+from the queue allowance and process safety margin. A new stream that
+would spend this reserve gets a capacity rejection before dispatch.
+The limit is reported as `upload_headroom` when that is the binding
+constraint. Existing streams drain normally. The reserve never overrides
+a node, file, process, transport or origin limit.
+
+For readiness comparisons, the historical `caddy_route_count` heartbeat
+counts distinct eligible names in the applied index, including on the
+host listener. Two paths on one name count once. A DNS-only record
+contributes no listener name. Compare the actual publication and
+listener proof as well.
+
 Direct dispatch needs a signed publication and an independently signed
 instance grant with a dedicated trust root. Put `endpoint.pub` and `ca.pem`
 in the immutable authority directory. Mount replenished `endpoints.json`

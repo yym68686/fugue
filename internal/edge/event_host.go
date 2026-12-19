@@ -45,8 +45,8 @@ func (p *eventPlane) serveWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	switch proto := r.Header.Get(edgeClientProtocolHeader); proto {
 	case "HTTP/2.0", "HTTP/3.0", "HTTP/1.1":
-		// The local hop is HTTP/1.1. All downstream protocol consumers,
-		// including route proofs, must see the same public ALPN.
+		// Route proofs and telemetry describe the public protocol,
+		// independent of the local Worker connection.
 		r.Proto = proto
 		r.ProtoMajor, r.ProtoMinor, _ = http.ParseHTTPVersion(proto)
 	default:
