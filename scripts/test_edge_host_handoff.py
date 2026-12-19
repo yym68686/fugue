@@ -12,6 +12,8 @@ from unittest.mock import patch
 from scripts import edge_host_handoff as handoff
 from scripts import edge_host_enrollment as enrollment
 
+TEST_ENVIRONMENT = "unit"
+
 
 class ActiveOwner(unittest.TestCase):
     def test_activity_is_bracketed_by_non_nested_manager_reads(self):

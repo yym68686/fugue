@@ -9,6 +9,8 @@ from scripts import edge_host_bindings as bindings, edge_host_traffic as traffic
 from scripts import edge_host_handoff as handoff
 from scripts.edge_fleet import GROUP, NODE
 
+TEST_ENVIRONMENT = "unit"
+
 
 class Coverage(unittest.TestCase):
     def setUp(self):

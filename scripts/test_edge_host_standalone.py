@@ -8,6 +8,8 @@ from scripts import edge_host_standalone as host, edge_host_handoff as handoff
 from scripts.edge_host_enrollment import digest
 from scripts.edge_gateway_pair import canonical
 
+TEST_ENVIRONMENT = "unit"
+
 
 class Withdrawal(unittest.TestCase):
     def setUp(self):
