@@ -242,6 +242,33 @@ func TestNodeStorageCrossTenantAndCrossNode(t *testing.T) {
 	mustNoErr(t, err)
 }
 
+func TestNodeStorageUsageReadsOnlyPublishedEvidence(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	ctx := t.Context()
+	n := nodeFixture(t, s, "joined")
+	n.policy(t, "default", storageGiB)
+	f := nodeTenant(t, s, "reader", 10)
+	a := testkit.Must(f.create("a", "2Gi", ""))(t)
+	b := testkit.Must(f.create("b", "2Gi", ""))(t)
+	one := n.materialize(t, a, "pvc-one")
+	n.materialize(t, b, "pvc-two")
+	for _, query := range []string{
+		"UPDATE fugue_storage_volume_evidence SET sequence=sequence-1",
+		"DELETE FROM fugue_storage_volume_evidence",
+	} {
+		_, err := s.db.Exec(query+" WHERE domain_id=$1 AND pvc_uid=$2", one.Placement.Domain, one.PVC)
+		mustNoErr(t, err)
+		usage := testkit.Must(s.StorageCapacityUsage(ctx, []model.App{a, b}))(t)
+		if len(usage) != 1 || usage[b.ID].Used == nil || usage[a.ID].Used != nil {
+			t.Fatalf("unpublished observation leaked or hid its neighbor: %+v", usage)
+		}
+		budget := testkit.Must(s.TenantStorageCapacity(ctx, a.TenantID))(t)
+		if len(budget.Bindings) != 2 || budget.Budget.Unknown != 1 || budget.Budget.Used != nil || budget.Budget.Authorized != 2*(storageGiB+sc.BlockUnit) {
+			t.Fatalf("lost authorization when evidence became unavailable: %+v", budget)
+		}
+	}
+}
+
 func TestNodeStorageGrantRaceAndLostReceipt(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	ctx := t.Context()

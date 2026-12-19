@@ -11,15 +11,19 @@ import (
 	sc "fugue/internal/storagecapacity"
 )
 
+// An observation is optional and unique by the binding's (domain, PVC).
+// Resolve it by both keys in this statement. A join through the pool can
+// scan all its volumes per app when PostgreSQL lacks fresh statistics.
 const nodeBindingColumns = `b.tenant_id,b.app_id,b.volume_id,b.generation,b.state,b.limit_bytes,b.reservation_bytes,
  b.operation_id,b.claim_name,coalesce(b.pvc_uid,''),coalesce(b.pv_uid,''),coalesce(b.backend_id,''),coalesce(b.project_id,0),b.policy_revision,b.retained_at,
  b.runtime_id,coalesce(b.domain_id,''),coalesce(b.pool_id,''),coalesce(b.node_epoch,''),b.storage_class_name,b.policy_source,b.grant_revision,b.acknowledged_revision,
- coalesce(b.confirmed_bytes,0),coalesce(b.target_bytes,0),b.intent_only,b.policy_snapshot,coalesce(d.pool_id,''),e.observation`
+ coalesce(b.confirmed_bytes,0),coalesce(b.target_bytes,0),b.intent_only,b.policy_snapshot,coalesce(d.pool_id,''),
+ (SELECT e.observation FROM fugue_storage_volume_evidence e
+  WHERE e.domain_id=b.domain_id AND e.pvc_uid=b.pvc_uid AND e.sequence=d.published_seq)`
 
-const nodeBindingTables = ` FROM fugue_storage_bindings b` + nodeBindingEvidence
-const nodeBindingEvidence = `
- LEFT JOIN fugue_storage_node_pools d ON d.domain_id=b.domain_id
- LEFT JOIN fugue_storage_volume_evidence e ON e.domain_id=d.domain_id AND e.pvc_uid=b.pvc_uid AND e.sequence=d.published_seq `
+const nodeBindingTables = ` FROM fugue_storage_bindings b` + nodeBindingDomain
+const nodeBindingDomain = `
+ LEFT JOIN fugue_storage_node_pools d ON d.domain_id=b.domain_id `
 
 type bindingRecord struct {
 	tenant, pool string
@@ -211,7 +215,7 @@ func nodeStorageUsage(ctx context.Context, q sqlQueryer, apps []model.App, out m
  FROM unnest($1::text[],$2::text[]) AS a(tenant_id,app_id)
  CROSS JOIN LATERAL (SELECT * FROM fugue_storage_bindings
  WHERE tenant_id=a.tenant_id AND app_id=a.app_id AND layout_version=2 AND state='active' AND pv_uid IS NOT NULL
- LIMIT 1) b`+nodeBindingEvidence, tenants, ids)
+ LIMIT 1) b`+nodeBindingDomain, tenants, ids)
 	if err != nil {
 		return err
 	}
