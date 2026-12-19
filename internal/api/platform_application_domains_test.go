@@ -18,6 +18,24 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	for _, host := range []string{"owned.apps.example.test", "alias.customer.test", "reserved.customer.test"} {
 		testkit.NoErr(t, testkit.Err(state.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: host, Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady})))
 	}
+	// A ready status cannot substitute for a certificate belonging to
+	// the exact external binding. Register both external names so that
+	// only the pinned namespace can exclude the reserved one below.
+	before := testkit.Must(s.capturePlatformIntent(context.Background(), platformProducerPrincipal()))(t)
+	for _, route := range before.Intent.Routes {
+		if route.Hostname == "alias.customer.test" {
+			t.Fatal("unenrolled external alias reached the serving projection")
+		}
+	}
+	for _, host := range []string{"alias.customer.test", "reserved.customer.test"} {
+		cert, key, meta := generateTestTLSCertificateBundle(t, host)
+		_, err := state.PutEdgeTLSCertificate(model.EdgeTLSCertificate{
+			Hostname: host, TenantID: app.TenantID, AppID: app.ID, CertificatePEM: cert, PrivateKeyPEM: key, MetadataJSON: meta,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	old := testkit.Must(s.capturePlatformIntent(context.Background(), platformProducerPrincipal()))(t)
 	imported := testkit.Must(s.importPlatformEnvironment(map[string]string{}, "domains"))(t)
 	base := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: imported.Intent.Generation, Content: mustPlatformIntentContent(imported.Intent)}))(t)
