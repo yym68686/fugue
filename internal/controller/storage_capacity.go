@@ -61,7 +61,7 @@ func capacityBindingFor(app model.App, pool sc.Pool, opID string) (sc.Binding, e
 		return sc.Binding{}, err
 	}
 	for _, b := range pool.Bindings {
-		if b.AppID != app.ID || b.Claim != runtime.PersistentStoragePVCName(app, *ps) || a != b.Amount() || a.Class() != ps.StorageClassName {
+		if b.AppID != app.ID || b.Claim != runtime.PersistentStoragePVCName(app, *ps) || a != b.Amount() || b.Class() != ps.StorageClassName {
 			continue
 		}
 		if opID == "" && b.State == "preparing" && b.Generation == 1 && b.Operation != "" {
@@ -85,7 +85,7 @@ func capacityIdentity(app model.App, b sc.Binding) map[string]string {
 
 func checkCapacityPVC(pvc corev1.PersistentVolumeClaim, app model.App, b sc.Binding, node string) error {
 	if pvc.UID == "" || pvc.DeletionTimestamp != nil || pvc.Name != b.Claim || pvc.Namespace != runtime.NamespaceForTenant(app.TenantID) ||
-		b.PVC != "" && b.PVC != string(pvc.UID) || pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != b.Amount().Class() ||
+		b.PVC != "" && b.PVC != string(pvc.UID) || pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != b.Class() ||
 		pvc.Spec.Resources.Requests.Storage().CmpInt64(b.Limit) != 0 || len(pvc.Spec.AccessModes) != 1 || pvc.Spec.AccessModes[0] != corev1.ReadWriteOnce ||
 		len(pvc.OwnerReferences) > 0 || pvc.Spec.VolumeMode != nil && *pvc.Spec.VolumeMode != corev1.PersistentVolumeFilesystem {
 		return sc.RevisionChanged()
@@ -107,14 +107,14 @@ func checkCapacityPV(pvc corev1.PersistentVolumeClaim, pv corev1.PersistentVolum
 	affinity := pv.Spec.NodeAffinity
 	if pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName == "" || pvc.Status.Capacity.Storage().CmpInt64(b.Limit) < 0 ||
 		pv.Name != pvc.Spec.VolumeName || pv.UID == "" || b.PV != "" && string(pv.UID) != b.PV || pv.DeletionTimestamp != nil ||
-		pv.Status.Phase != corev1.VolumeBound || pv.Spec.StorageClassName != b.Amount().Class() || pv.Spec.Capacity.Storage().CmpInt64(b.Limit) < 0 ||
+		pv.Status.Phase != corev1.VolumeBound || pv.Spec.StorageClassName != b.Class() || pv.Spec.Capacity.Storage().CmpInt64(b.Limit) < 0 ||
 		pv.Spec.PersistentVolumeReclaimPolicy != corev1.PersistentVolumeReclaimRetain || ref == nil || ref.UID != pvc.UID || ref.Namespace != pvc.Namespace || ref.Name != pvc.Name ||
 		affinity == nil || affinity.Required == nil || !storageNodeSelectorMatches(node, *affinity.Required) {
 		return sc.RevisionChanged()
 	}
 	handle := "pvc-" + string(pvc.UID)
 	if b.Reserved == 0 {
-		if pv.Spec.Local == nil || pv.Spec.Local.Path != capacityBasePath+handle {
+		if pv.Spec.Local == nil || pv.Spec.Local.Path != capacityPath(b)+handle {
 			return sc.RevisionChanged()
 		}
 	} else if pv.Spec.CSI == nil || pv.Spec.CSI.Driver != "local.csi.openebs.io" || pv.Spec.CSI.VolumeHandle != handle {
@@ -124,13 +124,47 @@ func checkCapacityPV(pvc corev1.PersistentVolumeClaim, pv corev1.PersistentVolum
 }
 
 func (s *Service) ensureCapacityClaim(ctx context.Context, c *kubeClient, app model.App, scheduling runtime.SchedulingConstraints, opID string) (sc.Binding, error) {
-	pool, err := s.Store.StoragePool(ctx, app.TenantID)
+	pool, err := s.Store.AppStoragePool(ctx, app)
 	if err != nil {
 		return sc.Binding{}, err
 	}
 	b, err := capacityBindingFor(app, pool, opID)
 	if err != nil {
 		return b, err
+	}
+	if pool.Node != nil && b.Placement.Domain == "" {
+		selected := scheduling.NodeSelector[kubeHostnameLabelKey]
+		if selected == "" {
+			return b, sc.RevisionChanged()
+		}
+		choices, err := s.Store.StoragePlacementCandidates(ctx, app, b)
+		if err != nil {
+			return b, err
+		}
+		var chosen sc.Policy
+		for _, p := range choices {
+			if p.Device.Node == selected {
+				chosen = p.LegacyPolicy()
+				break
+			}
+		}
+		if chosen.Node == "" {
+			return b, sc.RevisionChanged()
+		}
+		if _, err = capacityNode(ctx, c, chosen, scheduling); err != nil {
+			return b, err
+		}
+		if err = s.Store.AssignStorage(ctx, app, b, selected, chosen.NodeUID); err != nil {
+			return b, err
+		}
+		pool, err = s.Store.AppStoragePool(ctx, app)
+		if err != nil {
+			return b, err
+		}
+		b, err = capacityBindingFor(app, pool, opID)
+		if err != nil {
+			return b, err
+		}
 	}
 	node, err := capacityNode(ctx, c, pool.Policy, scheduling)
 	if err != nil {
@@ -216,9 +250,16 @@ func (s *Service) ensureCapacityClaim(ctx context.Context, c *kubeClient, app mo
 	}
 }
 
+func capacityPath(b sc.Binding) string {
+	if b.Class() == sc.NodeElasticClass {
+		return sc.NodeRoot + "/"
+	}
+	return capacityBasePath
+}
+
 func checkCapacityClass(ctx context.Context, c *kubeClient, b sc.Binding) error {
 	var class storagev1.StorageClass
-	name := b.Amount().Class()
+	name := b.Class()
 	if _, err := c.doJSON(ctx, http.MethodGet, "/apis/storage.k8s.io/v1/storageclasses/"+url.PathEscape(name), nil, &class); err != nil {
 		return err
 	}
@@ -242,15 +283,22 @@ func checkCapacityClass(ctx context.Context, c *kubeClient, b sc.Binding) error 
 			case "StorageType":
 				valid[entry.Name] = entry.Value == "hostpath"
 			case "BasePath":
-				valid[entry.Name] = entry.Value+"/" == capacityBasePath
+				valid[entry.Name] = entry.Value+"/" == capacityPath(b)
 			case "EXT4Quota":
 				valid[entry.Name] = entry.Enabled == "true" && entry.Data["hardLimitGrace"] == "0%" && entry.Data["softLimitGrace"] == "0%"
 			}
 		}
-		if class.Provisioner != "openebs.io/local" || !valid["BasePath"] || !valid["StorageType"] || !valid["EXT4Quota"] {
+		if name == sc.NodeElasticClass {
+			if len(entries) != 2 || class.AllowVolumeExpansion != nil && *class.AllowVolumeExpansion {
+				return sc.RevisionChanged()
+			}
+		} else if !valid["EXT4Quota"] {
 			return sc.RevisionChanged()
 		}
-	} else if class.Provisioner != "local.csi.openebs.io" || class.Parameters["thinProvision"] != "no" || class.Parameters["storage"] != "lvm" {
+		if class.Provisioner != "openebs.io/local" || !valid["BasePath"] || !valid["StorageType"] {
+			return sc.RevisionChanged()
+		}
+	} else if class.Provisioner != "local.csi.openebs.io" || class.Parameters["thinProvision"] != "no" || class.Parameters["storage"] != "lvm" || name == sc.NodeFullClass && (class.Parameters["volgroup"] != sc.NodeVG || class.AllowVolumeExpansion != nil && *class.AllowVolumeExpansion) {
 		return sc.RevisionChanged()
 	}
 	return nil

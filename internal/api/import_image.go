@@ -162,6 +162,9 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if !acceptStorageReservation(w, principal, nil, spec.PersistentStorage) {
+			return
+		}
 		applyStartupCommand(&spec, req.StartupCommand)
 		applyImportedNetworkMode(&spec, networkMode)
 		applyImportedNetworkPolicy(&spec, req.NetworkPolicy)

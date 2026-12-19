@@ -172,6 +172,9 @@ func (s *Server) handleCreateAppRelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.SpecSnapshot != nil && !canManageServiceResources(principal) {
+		if !acceptStorageReservation(w, principal, app.Spec.PersistentStorage, req.SpecSnapshot.PersistentStorage) {
+			return
+		}
 		baseline := app.Spec
 		if req.SpecSnapshot.Postgres != nil {
 			current, ok := s.loadAuthorizedApp(w, r, principal)

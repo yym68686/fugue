@@ -17,12 +17,15 @@ import (
 func prepareCapacityMount(ctx context.Context, c *kubeClient, app model.App, b sc.Binding, scheduling runtime.SchedulingConstraints) error {
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	name := "prepare-" + b.Claim
-	check := "test -d /mount"
+	// An empty CSI volume must be formatted before its first mount. The
+	// verifier only receives a read-only bind, including on that first mount.
+	readOnlySource := b.Class() != sc.NodeFullClass
+	check := "test -d /mount && awk '$5==\"/mount\" && $6 ~ /^ro(,|$)/ {ok=1} END{exit !ok}' /proc/self/mountinfo"
 	spec := map[string]any{
 		"automountServiceAccountToken": false,
 		"restartPolicy":                "Never",
 		"activeDeadlineSeconds":        180,
-		"volumes":                      []map[string]any{{"name": "data", "persistentVolumeClaim": map[string]any{"claimName": b.Claim, "readOnly": true}}},
+		"volumes":                      []map[string]any{{"name": "data", "persistentVolumeClaim": map[string]any{"claimName": b.Claim, "readOnly": readOnlySource}}},
 	}
 	if b.Reserved == 0 {
 		spec["hostUsers"] = false
@@ -145,7 +148,7 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err != nil {
 		return err
 	}
-	pool, err := s.Store.StoragePool(ctx, app.TenantID)
+	pool, err := s.Store.AppStoragePool(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -209,7 +212,7 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if finished.IsZero() {
 		return sc.RevisionChanged()
 	}
-	if err := s.waitForCopyInventory(ctx, app.TenantID, finished); err != nil {
+	if err := s.waitForCopyInventory(ctx, app, finished); err != nil {
 		return err
 	}
 	for _, claim := range []string{source.Claim, target.Claim} {
@@ -238,11 +241,11 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	return nil
 }
 
-func (s *Service) waitForCopyInventory(ctx context.Context, tenant string, finished time.Time) error {
+func (s *Service) waitForCopyInventory(ctx context.Context, app model.App, finished time.Time) error {
 	wait, cancel := context.WithTimeout(ctx, 2*sc.FreshFor)
 	defer cancel()
 	for {
-		p, err := s.Store.StoragePool(wait, tenant)
+		p, err := s.Store.AppStoragePool(wait, app)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,287 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	sc "fugue/internal/storagecapacity"
+)
+
+// Keep V2 admission scoped to its own claims. Hashing the generation with
+// the volume also avoids losing the generation to Kubernetes name truncation.
+func nodeClaimName(id string, generation int64, a sc.Amount) string {
+	kind := "e2"
+	if a.Reserved != 0 {
+		kind = "r2"
+	}
+	return "capacity-vol-" + kind + "-" + sc.Digest([]any{id, generation})[:32]
+}
+
+// Called only for a new independent claim and under the tenant billing lock.
+// The decision is persisted in the spec before any import can lose the
+// distinction between a pinned and a server-defaulted class.
+func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill model.TenantBilling, state *storeProjection, actor string, op *model.Operation, now time.Time) (bool, error) {
+	ps := app.Spec.PersistentStorage
+	p, err := readRuntimeStoragePolicy(ctx, tx, app.Spec.RuntimeID)
+	if err != nil {
+		return false, err
+	}
+	decision, err := p.ResolveNew(app.TenantID, app.Spec, actor)
+	if decision.Shadow {
+		observeStorageDecision(ctx, tx, p, decision, app.TenantID, remainingStorage(*state, bill), now, err)
+		if sc.NodeClass(ps.StorageClassName) {
+			return true, sc.Unsupported("node storage is observation only")
+		}
+		return false, nil
+	}
+	if err != nil || decision.Source == "" {
+		return decision.Skip, err
+	}
+	mode, a := decision.Mode, decision.Amount
+	ps.Mode = mode
+	ps.StorageClassName = a.NodeClass()
+	ps.StorageReservation = a.Spec().Reservation
+	ps.StorageSize = a.Spec().Size
+	ps.DefaultedClass = false
+	if op != nil && op.Type == model.OperationTypeImport {
+		return true, nil
+	}
+	logical, _, err := nodeTenantTotals(ctx, tx, app.TenantID)
+	if err != nil {
+		return true, err
+	}
+	if a.Limit > p.Logical-logical {
+		return true, sc.Shortage("storage_budget_exceeded", a.Limit, p.Logical-logical)
+	}
+	var grant int64
+	intentOnly := app.Spec.Replicas == 0 || strings.TrimSpace(app.Spec.Image) == ""
+	if !intentOnly {
+		grant, err = p.Initial(a, remainingStorage(*state, bill), 0)
+		if err != nil {
+			return true, err
+		}
+		if _, err = eligibleNodePools(ctx, tx, p, a, now); err != nil {
+			return true, err
+		}
+	}
+	id := model.NewID("vol")
+	ps.ClaimName = nodeClaimName(id, 1, a)
+	b := sc.Binding{AppID: app.ID, ID: id, Generation: 1, PolicyRevision: p.Revision, Limit: a.Limit, Reserved: a.Reserved, State: "active", Claim: runtime.PersistentStoragePVCName(*app, *ps)}
+	if op != nil {
+		op.ID = model.NewID("op")
+		b.Operation = op.ID
+		b.State = "preparing"
+	}
+	if err = insertNodeBinding(ctx, tx, app.TenantID, b, p, decision.Source, grant, intentOnly); err != nil {
+		return true, err
+	}
+	return true, state.loadStorageLedger(ctx, tx, []string{app.TenantID})
+}
+
+// The shadow branch never persists a spec, hold, or task. Its aggregate
+// diagnostic uses bounded identifiers and no tenant, app or device names.
+func observeStorageDecision(ctx context.Context, tx *sql.Tx, p sc.RuntimePolicy, d sc.Selection, tenant string, free int64, now time.Time, decisionErr error) {
+	reason := "eligible"
+	var grant int64
+	var candidates []sc.NodePool
+	if d.Skip {
+		reason = "incompatible"
+	} else if decisionErr == nil {
+		var logical int64
+		logical, _, decisionErr = nodeTenantTotals(ctx, tx, tenant)
+		if decisionErr == nil && d.Amount.Limit > p.Logical-logical {
+			reason = "storage_budget_exceeded"
+		} else if decisionErr == nil {
+			grant, decisionErr = p.Initial(d.Amount, free, 0)
+			if decisionErr == nil {
+				candidates, decisionErr = eligibleNodePools(ctx, tx, p, d.Amount, now)
+			}
+		}
+	}
+	if decisionErr != nil {
+		reason = "unavailable"
+		var blocker *sc.Blocker
+		if errors.As(decisionErr, &blocker) {
+			reason = blocker.Code
+		}
+	}
+	slog.InfoContext(ctx, "node storage shadow decision", "runtime", p.Runtime, "revision", p.Revision, "source", d.Source, "result", reason, "candidates", len(candidates), "initial_bytes", grant)
+}
+
+func eligibleNodePools(ctx context.Context, q sqlQueryer, p sc.RuntimePolicy, a sc.Amount, now time.Time) ([]sc.NodePool, error) {
+	pools, err := nodePools(ctx, q, PoolFilter{Runtime: p.Runtime, State: "ready"})
+	if err != nil {
+		return nil, err
+	}
+	var blocked error = sc.Unsupported("no compatible ready pool in the runtime")
+	out := make([]sc.NodePool, 0, len(pools))
+	for _, pool := range pools {
+		if _, err := pool.Admit(p, a, min(a.Limit, p.Startup), now); err != nil {
+			blocked = err
+			continue
+		}
+		out = append(out, pool)
+	}
+	if len(out) == 0 {
+		return nil, blocked
+	}
+	return out, nil
+}
+
+func insertNodeBinding(ctx context.Context, tx *sql.Tx, tenant string, b sc.Binding, p sc.RuntimePolicy, source string, grant int64, intentOnly bool) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	var target, confirmed any
+	var revision int64
+	if b.Reserved == 0 {
+		target = grant
+		confirmed = int64(0)
+		if grant != 0 {
+			revision = 1
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO fugue_storage_bindings
+ (tenant_id,app_id,volume_id,generation,state,limit_bytes,reservation_bytes,operation_id,claim_name,policy_revision,
+ layout_version,runtime_id,storage_class_name,policy_source,policy_snapshot,confirmed_bytes,target_bytes,grant_revision,intent_only)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,2,$11,$12,$13,$14,$15,$16,$17,$18)`,
+		tenant, b.AppID, b.ID, b.Generation, b.State, b.Limit, b.Reserved, b.Operation, b.Claim, p.Revision, p.Runtime, b.Amount().NodeClass(), source, raw, confirmed, target, revision, intentOnly)
+	return mapDBErr(err)
+}
+
+// Candidate enumeration is read-only. A losing scheduler must recompute from
+// the remaining candidates, not change an existing device or reserve twice.
+func (s *Store) StoragePlacementCandidates(ctx context.Context, app model.App, b sc.Binding) ([]sc.NodePool, error) {
+	r, err := bindingByGeneration(ctx, s.db, app.TenantID, b.ID, b.Generation, false)
+	if err != nil {
+		return nil, err
+	}
+	if r.b.AppID != app.ID || r.b.Claim != b.Claim || r.b.Amount() != b.Amount() || r.b.Placement.Runtime != app.Spec.RuntimeID {
+		return nil, sc.RevisionChanged()
+	}
+	if r.pool != "" {
+		p, err := readNodePool(ctx, s.db, r.pool)
+		if err != nil {
+			return nil, err
+		}
+		if err = p.Fresh(time.Now().UTC()); err != nil {
+			return nil, err
+		}
+		return []sc.NodePool{p}, nil
+	}
+	return eligibleNodePools(ctx, s.db, r.policy, b.Amount(), time.Now().UTC())
+}
+
+func (s *Store) AssignStorage(ctx context.Context, app model.App, b sc.Binding, node, uid string) error {
+	if !sc.NodeClass(b.Class()) || node == "" || uid == "" {
+		return ErrInvalidInput
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	owner, err := s.pgGetAppTx(ctx, tx, app.ID, true)
+	if err != nil {
+		return err
+	}
+	if owner.TenantID != app.TenantID || isDeletedApp(owner) {
+		return sc.RevisionChanged()
+	}
+	bill, err := s.pgGetTenantBillingRecordTx(ctx, tx, app.TenantID, true)
+	if err != nil {
+		return err
+	}
+	var id string
+	if err = tx.QueryRowContext(ctx, `SELECT pool_id FROM fugue_storage_node_pools WHERE runtime_id=$1 AND node_uid=$2`, app.Spec.RuntimeID, uid).Scan(&id); err != nil {
+		return mapDBErr(err)
+	}
+	p, err := lockNodePool(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if p.Device.Node != node || p.Device.NodeUID != uid {
+		return sc.RevisionChanged()
+	}
+	r, err := bindingByGeneration(ctx, tx, app.TenantID, b.ID, b.Generation, true)
+	if err != nil {
+		return err
+	}
+	if r.b.AppID != app.ID || r.b.Claim != b.Claim || r.b.Amount() != b.Amount() || r.b.Placement.Runtime != app.Spec.RuntimeID ||
+		r.b.State != b.State || r.b.State != "active" && r.b.State != "preparing" || r.b.Operation != b.Operation {
+		return sc.RevisionChanged()
+	}
+	if r.pool != "" {
+		if r.pool != p.ID {
+			return sc.RevisionChanged()
+		}
+		return p.Fresh(time.Now().UTC())
+	}
+	if r.b.Placement.IntentOnly {
+		// A dormant intent has no prior admission or budget. Stopping new
+		// defaults preserves its contract. Freezing new allocation still wins.
+		current, err := readRuntimeStoragePolicy(ctx, tx, r.b.Placement.Runtime)
+		if err != nil {
+			return err
+		}
+		if current.Freeze {
+			return sc.Reject("storage_pool_draining", "new storage assignments are paused", "wait for an administrator to resume assignments")
+		}
+		state, err := s.pgLoadTenantBillingStateTx(ctx, tx, app.TenantID)
+		if err != nil {
+			return err
+		}
+		grant, err := r.policy.Initial(b.Amount(), remainingStorage(state, bill), 0)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET intent_only=false,
+ target_bytes=CASE WHEN reservation_bytes=0 THEN $3::bigint END,grant_revision=CASE WHEN reservation_bytes=0 THEN 1 ELSE 0 END
+ WHERE volume_id=$1 AND generation=$2`, b.ID, b.Generation, grant); err != nil {
+			return err
+		}
+	}
+	if err = assignNodeBinding(ctx, tx, p, r.policy, b, time.Now().UTC()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Domain and tenant locks are already held. Projects are monotonically
+// allocated per filesystem and never recycled, even across release.
+func assignNodeBinding(ctx context.Context, tx *sql.Tx, p sc.NodePool, policy sc.RuntimePolicy, b sc.Binding, now time.Time) error {
+	physical, err := p.Admit(policy, b.Amount(), min(b.Limit, policy.Startup), now)
+	if err != nil {
+		return err
+	}
+	var project, allocation int64
+	err = tx.QueryRowContext(ctx, `UPDATE fugue_storage_node_pools SET allocation_revision=allocation_revision+1,
+ next_project=next_project+CASE WHEN $2 THEN 1 ELSE 0 END WHERE domain_id=$1 RETURNING next_project-1,allocation_revision`, p.Domain, b.Reserved == 0).Scan(&project, &allocation)
+	if err != nil {
+		return err
+	}
+	var fs, id any
+	if b.Reserved == 0 {
+		fs = p.ID
+		id = project
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET domain_id=$3,pool_id=$4,node_epoch=$5,project_id=$6
+ WHERE volume_id=$1 AND generation=$2 AND layout_version=2 AND domain_id IS NULL AND NOT intent_only`, b.ID, b.Generation, p.Domain, fs, p.Device.Epoch, id)
+	if err != nil {
+		return mapDBErr(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return sc.RevisionChanged()
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO fugue_storage_holds(volume_id,generation,operation_id,physical_bytes,domain_id,allocation_revision,inventory_epoch)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, b.ID, b.Generation, b.Operation, physical, p.Domain, allocation, p.Device.Epoch)
+	return mapDBErr(err)
+}

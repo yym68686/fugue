@@ -1,0 +1,13 @@
+# Use only with an approved, pre-mounted V2 VG and the node boot guard.
+# Does not change application defaults, approve hardware, or create an LV.
+nodeStorage:
+  enabled: true
+openebs:
+  engines:
+    local:
+      hostpath:
+        enabled: true
+  localpv-provisioner:
+    enabled: true
+    hostpathClass:
+      enabled: false

@@ -11177,6 +11177,10 @@ paths:
         - BearerAuth: []
       parameters:
         - $ref: "#/components/parameters/IdPathParam"
+        - name: view
+          in: query
+          description: Include allocation policy and verified headroom. Tenant budgets require an unrestricted tenant identity with storage.read, or platform administration.
+          schema: { type: string, enum: [allocation] }
         - name: storage_size
           in: query
           schema: { type: string, minLength: 1, maxLength: 64 }
@@ -11199,6 +11203,7 @@ paths:
     post:
       operationId: executeAppStorageCapacity
       summary: Apply a reviewed capacity plan for an application-owned volume
+      description: Requires app.deploy. A new or increased full reservation also requires runtime.reserve or platform administration. Workload identities cannot execute this action.
       tags: [Apps]
       x-fugue-handler: handleExecuteAppStorageCapacity
       security:
@@ -14066,6 +14071,11 @@ paths:
         - NodeUpdaterBearerAuth: []
       parameters:
         - in: query
+          name: capability
+          required: false
+          schema: { type: string, enum: [storage_grant_v2] }
+          description: Select the dedicated storage command queue. Omit to read ordinary tasks only.
+        - in: query
           name: limit
           required: false
           schema:
@@ -15474,6 +15484,214 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/node-pools:
+    get:
+      operationId: adminListStorageNodePools
+      summary: List device candidates and approved pools without volume data
+      tags: [Admin]
+      x-fugue-handler: handleAdminListStorageNodePools
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: runtime_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: node_uid
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: state
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoragePoolPage"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/node-pools/{id}:
+    get:
+      operationId: adminGetStorageNodePool
+      summary: Inspect a node pool and its last complete physical snapshot
+      tags: [Admin]
+      x-fugue-handler: handleAdminGetStorageNodePool
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageNodePool"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: adminUpdateStorageNodePool
+      summary: Approve or drain a discovered device by fingerprint and revision without modifying the device
+      tags: [Admin]
+      x-fugue-handler: handleAdminUpdateStorageNodePool
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoragePoolUpdate"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageNodePool"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/policies/{runtime_id}:
+    get:
+      operationId: adminGetStoragePolicy
+      summary: Inspect the runtime storage policy and current rollout
+      tags: [Admin]
+      x-fugue-handler: handleAdminGetStoragePolicy
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: runtime_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoragePolicyReview"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: adminUpdateStoragePolicy
+      summary: Preview or apply a reviewed runtime policy by revision and review digest
+      tags: [Admin]
+      x-fugue-handler: handleAdminUpdateStoragePolicy
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: runtime_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoragePolicyUpdate"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoragePolicyReview"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/tenants/{tenant_id}/capacity:
+    get:
+      operationId: adminGetTenantStorageCapacity
+      summary: Read the tenant ledger including retained and pending generations
+      tags: [Admin]
+      x-fugue-handler: handleAdminGetTenantStorageCapacity
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageTenantCapacity"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/volumes/{volume_id}/generations/{generation}/release:
+    post:
+      operationId: adminReleaseNodeStorageVolume
+      summary: Settle one retained generation from independent clearance and complete later evidence without deleting data
+      tags: [Admin]
+      x-fugue-handler: handleAdminReleaseNodeStorageVolume
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: volume_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: generation
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageReleaseNodeVolume"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageNodeBinding"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/node-updater/storage-inventories:
+    post:
+      operationId: nodeUpdaterStorageInventory
+      summary: Publish a bounded shard of a complete device inventory from its enrolled platform updater
+      tags: [Node Updater]
+      x-fugue-handler: handleNodeUpdaterStorageInventory
+      security:
+        - NodeUpdaterBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageInventoryPart"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageInventoryReceipt"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/admin/storage/capacity-pools/{id}/release:
@@ -25770,7 +25988,9 @@ components:
         selects shared capacity. An equal limit and reservation selects full backing.
         Partial guarantees require a capable backend. Omission preserves existing
         intent, including legacy unverified volumes. Explicit changes to existing
-        reservations require the storage capacity action.
+        reservations require the storage capacity action. Creating or increasing a full
+        reservation requires runtime.reserve or platform administration. Child workloads
+        cannot reserve dedicated capacity.
     StorageCapacitySpec:
       type: object
       additionalProperties: false
@@ -25791,6 +26011,202 @@ components:
         observed_at: { type: string, format: date-time }
         needed_bytes: { type: integer, format: int64, minimum: 0 }
         available_bytes: { type: integer, format: int64, minimum: 0 }
+    StorageAllocationPolicy:
+      type: object
+      additionalProperties: false
+      required: [source, mode]
+      properties:
+        source: { type: string }
+        mode: { type: string }
+    StorageBudget:
+      type: object
+      additionalProperties: false
+      required: [limit_bytes, authorized_bytes, available_to_authorize_bytes, unknown_volumes]
+      properties:
+        limit_bytes: { type: integer, format: int64, minimum: 0 }
+        used_or_reserved_bytes: { type: integer, format: int64, minimum: 0 }
+        authorized_bytes: { type: integer, format: int64, minimum: 0 }
+        available_to_authorize_bytes: { type: integer, format: int64, minimum: 0 }
+        unknown_volumes: { type: integer, format: int64, minimum: 0 }
+    StorageBudgetProjection:
+      type: object
+      additionalProperties: false
+      required: [before_bytes, peak_bytes, after_release_bytes, shortfall_bytes, retained_generations]
+      properties:
+        before_bytes: { type: integer, format: int64, minimum: 0 }
+        peak_bytes: { type: integer, format: int64, minimum: 0 }
+        after_release_bytes: { type: integer, format: int64, minimum: 0 }
+        shortfall_bytes: { type: integer, format: int64, minimum: 0 }
+        retained_generations: { type: integer, format: int64, minimum: 0 }
+    StorageRuntimePolicy:
+      type: object
+      additionalProperties: false
+      required: [runtime_id, revision, stage, rollout_percent, contract_eligibility, default_mode, allow_full_reservation, allow_replacement, freeze_new_allocations, startup_bytes, window_bytes, trigger_bytes, logical_bytes]
+      properties:
+        runtime_id: { type: string }
+        revision: { type: integer, format: int64, minimum: 0 }
+        stage: { type: string, enum: [disabled, observe, explicit, default] }
+        rollout_percent: { type: integer, format: int64, minimum: 0 }
+        contract_eligibility: { type: string, enum: [legacy, shared_ceiling] }
+        default_mode: { type: string, enum: [elastic] }
+        allow_full_reservation: { type: boolean }
+        allow_replacement: { type: boolean }
+        freeze_new_allocations: { type: boolean }
+        startup_bytes: { type: integer, format: int64, minimum: 0 }
+        window_bytes: { type: integer, format: int64, minimum: 0 }
+        trigger_bytes: { type: integer, format: int64, minimum: 0 }
+        logical_bytes: { type: integer, format: int64, minimum: 0 }
+        excluded_tenants: { type: array, items: { type: string } }
+        required_node_capabilities: { type: array, items: { type: string } }
+    StoragePolicyUpdate:
+      type: object
+      additionalProperties: false
+      required: [policy, preview]
+      properties:
+        policy: { $ref: "#/components/schemas/StorageRuntimePolicy" }
+        preview: { type: boolean }
+        review_digest: { type: string }
+    StoragePolicyReview:
+      type: object
+      additionalProperties: false
+      required: [current, eligible_tenants, changed_tenants, ready_pools]
+      properties:
+        current: { $ref: "#/components/schemas/StorageRuntimePolicy" }
+        proposed: { $ref: "#/components/schemas/StorageRuntimePolicy" }
+        review_digest: { type: string }
+        eligible_tenants: { type: integer, format: int64, minimum: 0 }
+        changed_tenants: { type: integer, format: int64, minimum: 0 }
+        ready_pools: { type: integer, format: int64, minimum: 0 }
+    StorageDevice:
+      type: object
+      additionalProperties: false
+      required: [runtime_id, cluster_id, node_name, node_uid, node_epoch, pv_uuids, vg_uuid, lv_uuid, filesystem_uuid, device_number, driver_version, capabilities]
+      properties:
+        runtime_id: { type: string }
+        cluster_id: { type: string }
+        node_name: { type: string }
+        node_uid: { type: string }
+        node_epoch: { type: string }
+        pv_uuids: { type: array, items: { type: string } }
+        vg_uuid: { type: string }
+        lv_uuid: { type: string }
+        filesystem_uuid: { type: string }
+        device_number: { type: string }
+        driver_version: { type: string }
+        capabilities: { type: array, items: { type: string } }
+    StoragePoolLimits:
+      type: object
+      additionalProperties: false
+      required: [logical_bytes, max_volumes, inode_limit, elastic_device_bytes]
+      properties:
+        logical_bytes: { type: integer, format: int64, minimum: 0 }
+        max_volumes: { type: integer, format: int64, minimum: 0 }
+        inode_limit: { type: integer, format: int64, minimum: 0 }
+        elastic_device_bytes: { type: integer, format: int64, minimum: 0 }
+    StoragePoolUpdate:
+      type: object
+      additionalProperties: false
+      required: [expected_revision, state, device_digest, limits, evidence_reference]
+      properties:
+        expected_revision: { type: integer, format: int64, minimum: 0 }
+        state: { type: string, enum: [verifying, ready, draining, quarantined, retired] }
+        device_digest: { type: string }
+        limits: { $ref: "#/components/schemas/StoragePoolLimits" }
+        evidence_reference: { type: string }
+    StorageNodePool:
+      type: object
+      additionalProperties: false
+      required: [pool_id, domain_id, updater_id, device, device_digest, state, revision, allocation_revision, limits, sequence, shared_pressure, logical_used_bytes, volume_count, physical_holds_bytes, reserved_bytes]
+      properties:
+        pool_id: { type: string }
+        domain_id: { type: string }
+        updater_id: { type: string }
+        device: { $ref: "#/components/schemas/StorageDevice" }
+        device_digest: { type: string }
+        state: { type: string }
+        revision: { type: integer, format: int64, minimum: 0 }
+        allocation_revision: { type: integer, format: int64, minimum: 0 }
+        limits: { $ref: "#/components/schemas/StoragePoolLimits" }
+        snapshot: { $ref: "#/components/schemas/StoragePoolObservation" }
+        sequence: { type: integer, format: int64, minimum: 0 }
+        shared_pressure: { type: string }
+        logical_used_bytes: { type: integer, format: int64, minimum: 0 }
+        volume_count: { type: integer, format: int64, minimum: 0 }
+        physical_holds_bytes: { type: integer, format: int64, minimum: 0 }
+        reserved_bytes: { type: integer, format: int64, minimum: 0 }
+        blockers: { type: array, items: { $ref: "#/components/schemas/StorageCapacityBlocker" } }
+    StoragePoolPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/StorageNodePool" } }
+        next_cursor: { type: string }
+    StorageNodeBinding:
+      type: object
+      additionalProperties: false
+      required: [binding, runtime_id, storage_class_name, policy_source, grant_revision, acknowledged_revision]
+      properties:
+        binding: { $ref: "#/components/schemas/StorageBindingSummary" }
+        runtime_id: { type: string }
+        domain_id: { type: string }
+        pool_id: { type: string }
+        node_epoch: { type: string }
+        storage_class_name: { type: string }
+        policy_source: { type: string }
+        grant_revision: { type: integer, format: int64, minimum: 0 }
+        confirmed_bytes: { type: integer, format: int64, minimum: 0 }
+        target_bytes: { type: integer, format: int64, minimum: 0 }
+        acknowledged_revision: { type: integer, format: int64, minimum: 0 }
+        used_bytes: { type: integer, format: int64, minimum: 0 }
+    StorageTenantCapacity:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, budget, legacy_bytes, recovery_bytes, bindings]
+      properties:
+        tenant_id: { type: string }
+        budget: { $ref: "#/components/schemas/StorageBudget" }
+        legacy_bytes: { type: integer, format: int64, minimum: 0 }
+        recovery_bytes: { type: integer, format: int64, minimum: 0 }
+        bindings: { type: array, items: { $ref: "#/components/schemas/StorageNodeBinding" } }
+    StorageReleaseNodeVolume:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, domain_id, node_epoch, cleanup_at, confirmation]
+      properties:
+        tenant_id: { type: string }
+        domain_id: { type: string }
+        node_epoch: { type: string }
+        cleanup_at: { type: string, format: date-time }
+        confirmation: { $ref: "#/components/schemas/StorageReleaseConfirmation" }
+    StorageInventoryPart:
+      type: object
+      additionalProperties: false
+      required: [schema_version, device, sequence, allocation_revision, part_index, part_count, record_count, digest, snapshot, grant_revisions, cleared_project_ids]
+      properties:
+        schema_version: { type: integer, format: int64, minimum: 0 }
+        device: { $ref: "#/components/schemas/StorageDevice" }
+        domain_id: { type: string }
+        sequence: { type: integer, format: int64, minimum: 0 }
+        allocation_revision: { type: integer, format: int64, minimum: 0 }
+        part_index: { type: integer, format: int64, minimum: 0 }
+        part_count: { type: integer, format: int64, minimum: 0 }
+        record_count: { type: integer, format: int64, minimum: 0 }
+        digest: { type: string }
+        snapshot: { $ref: "#/components/schemas/StoragePoolObservation" }
+        grant_revisions: { type: object, additionalProperties: { type: integer, format: int64, minimum: 0 } }
+        cleared_project_ids: { type: array, items: { type: integer, format: int64, minimum: 0 } }
+    StorageInventoryReceipt:
+      type: object
+      additionalProperties: false
+      required: [domain_id, pool_id, allocation_revision, published_sequence, missing_parts, state]
+      properties:
+        domain_id: { type: string }
+        pool_id: { type: string }
+        allocation_revision: { type: integer, format: int64, minimum: 0 }
+        published_sequence: { type: integer, format: int64, minimum: 0 }
+        missing_parts: { type: array, items: { type: integer, format: int64, minimum: 0 } }
+        state: { type: string }
     StorageCapacityEffective:
       type: object
       additionalProperties: false
@@ -25802,6 +26218,9 @@ components:
         effective_reservation_bytes: { type: integer, format: int64, minimum: 0 }
         used_bytes: { type: integer, format: int64, minimum: 0 }
         filesystem_capacity_bytes: { type: integer, format: int64, minimum: 0 }
+        write_headroom_bytes: { type: integer, format: int64, minimum: 0, description: Confirmed project headroom only. Shared space can run out sooner. }
+        pending_write_limit_bytes: { type: integer, format: int64, minimum: 1, description: A requested project hard limit awaiting verified kernel evidence. Never treat it as already available. }
+        shared_pressure: { type: string, enum: [normal, warning, blocked, unknown] }
         shared_available_bytes: { type: integer, format: int64, minimum: 0 }
         allocation_unit_bytes: { type: integer, format: int64, minimum: 1 }
         allocated_bytes: { type: integer, format: int64, minimum: 0 }
@@ -25829,6 +26248,7 @@ components:
         additional_tenant_budget_bytes: { type: integer, format: int64, minimum: 0 }
         logical_delta_bytes: { type: integer, format: int64, minimum: 0 }
         retained_bytes: { type: integer, format: int64, minimum: 0 }
+        budget_projection: { $ref: "#/components/schemas/StorageBudgetProjection" }
         peak_tenant_bytes: { type: integer, format: int64, minimum: 0 }
         fee_change: { type: boolean }
         retention_policy: { type: string }
@@ -25847,6 +26267,8 @@ components:
         storage_class_name: { type: string }
         mode: { type: string }
         binding_revision: { type: integer, format: int64, minimum: 0 }
+        policy: { $ref: "#/components/schemas/StorageAllocationPolicy" }
+        budget: { $ref: "#/components/schemas/StorageBudget" }
         desired: { $ref: "#/components/schemas/StorageCapacitySpec" }
         pending: { $ref: "#/components/schemas/StorageCapacitySpec" }
         effective: { $ref: "#/components/schemas/StorageCapacityEffective" }

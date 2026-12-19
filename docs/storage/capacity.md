@@ -1,8 +1,11 @@
 # Persistent volume limits and reservations
 
-The control-plane rollout adds an empty ledger and a read API. It creates no
-pools, moves no existing data and changes no prices. Keep the Helm overlay
-off and the tenant unenrolled for a read-only rollout.
+This page describes the tenant pilot (V1). See [node storage pools](node-pools.md)
+for V2, including its separate devices, runtime rollout and write limits.
+Both layouts can coexist. Keep both Helm overlays off, leave the runtime
+policy disabled and grant no new enrollment for a read-only rollout.
+Existing claims keep their layout. Installation does not migrate data or
+change prices.
 
 ## Application contract
 

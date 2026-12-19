@@ -18,6 +18,22 @@ const Version = noderesourcepolicy.UpdaterVersion
 //go:embed runtime_fence.sh
 var runtimeFence string
 
+//go:embed storage_capacity_observer.py
+var storageObserver string
+
+//go:embed node_storage.py
+var storageExecutor string
+
+// Share the device, mount, and quotactl readers. The pilot quota writer
+// must never execute on a shared node.
+func nodeStoragePython() string {
+	linux, _, ok := strings.Cut(storageObserver, "def inventory_projects(")
+	if !ok {
+		panic("missing storage reader boundary")
+	}
+	return linux + "\n" + storageExecutor
+}
+
 //go:embed updater.sh
 var updaterShell string
 
@@ -54,6 +70,7 @@ func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	dnsProbe, _ := json.Marshal(nodeDNSProbePython)
 	return strings.NewReplacer(
 		"__FUGUE_API_BASE__", apiBase,
+		"__FUGUE_NODE_STORAGE_PYTHON__", nodeStoragePython(),
 		"__FUGUE_RUNTIME_FENCE__", runtimeFence,
 		"__FUGUE_EDGE_HOST_PYTHON__", edgeExitPython+"\n"+edgeFencePython+"\n"+edgeOperationPython+"\n"+strings.ReplaceAll(edgeHostPython, "__ISSUER_SPKI__", hostenrollment.Issuer()),
 		"__FUGUE_AGENT_MEMORY_PYTHON__", agentMemoryPython,

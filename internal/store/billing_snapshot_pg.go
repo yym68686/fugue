@@ -11,7 +11,7 @@ import (
 
 const billingSnapshotInputsSQL = `
 SELECT jsonb_build_object(
-  'storage_commitments', COALESCE((SELECT jsonb_object_agg(tenant_id,committed_gib) FROM (` + storageCommitmentsSQL + `) capacity),'{}'::jsonb),
+  'storage_commitments', COALESCE((SELECT jsonb_object_agg(tenant_id,to_jsonb(capacity)) FROM (` + storageCommitmentsSQL + `) capacity),'{}'::jsonb),
   'tenants', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id)) FROM fugue_tenants WHERE id = ANY($1::text[])), '[]'::jsonb),
   'apps', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM (
     SELECT id, tenant_id, project_id, name, description,
@@ -69,7 +69,7 @@ func (s *Store) pgLoadBillingSummaryInputsTx(ctx context.Context, tx *sql.Tx, id
 		return storeProjection{}, fmt.Errorf("read billing snapshot inputs: %w", err)
 	}
 	var inputs struct {
-		StorageCommitments map[string]int64           `json:"storage_commitments"`
+		StorageCommitments map[string]storageLedger   `json:"storage_commitments"`
 		Tenants            []model.Tenant             `json:"tenants"`
 		Apps               []model.App                `json:"apps"`
 		BackingServices    []model.BackingService     `json:"backing_services"`
@@ -81,10 +81,10 @@ func (s *Store) pgLoadBillingSummaryInputsTx(ctx context.Context, tx *sql.Tx, id
 		return storeProjection{}, fmt.Errorf("decode billing snapshot inputs: %w", err)
 	}
 	state := storeProjection{
-		StorageCommitments: inputs.StorageCommitments,
-		Tenants:            inputs.Tenants, Apps: inputs.Apps, BackingServices: inputs.BackingServices,
+		Tenants: inputs.Tenants, Apps: inputs.Apps, BackingServices: inputs.BackingServices,
 		ServiceBindings: inputs.ServiceBindings, Runtimes: inputs.Runtimes, BillingEvents: inputs.BillingEvents,
 	}
+	state.applyStorageLedger(inputs.StorageCommitments)
 	for i := range state.Apps {
 		model.ApplyAppSpecDefaults(&state.Apps[i].Spec)
 	}

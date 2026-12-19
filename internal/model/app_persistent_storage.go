@@ -15,6 +15,8 @@ const (
 	AppStorageClassFugueWorkspaceRWO = "fugue-workspace-rwo"
 	AppStorageClassFugueLonghornRWO  = "fugue-longhorn-rwo"
 
+	AppStorageClassNodeElastic         = "fugue-elastic-ext4-v2"
+	AppStorageClassNodeFull            = "fugue-reserved-lvm-v2"
 	AppStorageClassReservedLVM         = "fugue-reserved-lvm-v1"
 	AppStorageClassElasticExt4         = "fugue-elastic-ext4-v1"
 	OperationTypeAppStorageCapacity    = "app_storage_capacity"
@@ -48,7 +50,7 @@ func AppPersistentStorageIsolatedForChildCreation(spec *AppPersistentStorageSpec
 		return true
 	}
 	_, err := NormalizeAppPersistentStorageMode(spec.Mode)
-	return err == nil && (spec.StorageReservation == "" || spec.StorageReservation == "0") && strings.TrimSpace(spec.StorageClassName) != AppStorageClassReservedLVM && strings.TrimSpace(spec.ClaimName) == "" &&
+	return err == nil && (spec.StorageReservation == "" || spec.StorageReservation == "0") && strings.TrimSpace(spec.StorageClassName) != AppStorageClassReservedLVM && strings.TrimSpace(spec.StorageClassName) != AppStorageClassNodeFull && strings.TrimSpace(spec.ClaimName) == "" &&
 		strings.TrimSpace(spec.SharedSubPath) == "" && strings.TrimSpace(spec.StoragePath) == ""
 }
 

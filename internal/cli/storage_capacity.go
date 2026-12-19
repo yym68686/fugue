@@ -102,6 +102,7 @@ func (c *CLI) storageCapacityAction(apply bool) *cobra.Command {
 			return err
 		}
 		if !apply {
+			q.Set("view", "allocation")
 			view, err := doOpenAPIQuery[sc.View](client, opGetAppStorageCapacity, q, nil, app.ID)
 			if err != nil {
 				return err

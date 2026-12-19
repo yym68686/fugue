@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
+	"fugue/internal/storagecapacity"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store/internal/appstatuspg"
 	"fugue/internal/store/internal/machines"
@@ -2128,6 +2129,9 @@ FOR KEY SHARE
 			return model.App{}, err
 		}
 		app.Spec.PersistentStorage.DefaultedClass = false
+		if app.Spec.Replicas == 0 && !storagecapacity.NodeClass(app.Spec.PersistentStorage.StorageClassName) {
+			return model.App{}, ErrInvalidInput
+		}
 	}
 	if err := validateWorkspaceSpecForRuntime(app.Spec, runtimeType); err != nil {
 		return model.App{}, err
@@ -3445,6 +3449,12 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
 	if err != nil {
 		return model.Operation{}, mapDBErr(err)
+	}
+	if (op.Type == model.OperationTypeAppStorageCapacity || firstStorageDeploy(op)) && op.DesiredSpec != nil && op.DesiredSpec.PersistentStorage != nil &&
+		storagecapacity.NodeClass(op.DesiredSpec.PersistentStorage.StorageClassName) {
+		if _, _, _, err = s.pgAccrueTenantBillingTx(ctx, tx, app.TenantID, now); err != nil {
+			return model.Operation{}, err
+		}
 	}
 	if op.Type == model.OperationTypeAppStorageCapacity {
 		if guard == nil || guard.Storage == nil || guard.App == nil || guard.ConstraintPolicyOnly {

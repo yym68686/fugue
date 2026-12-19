@@ -40,7 +40,7 @@ func (s *Store) StorageCapacityUsage(ctx context.Context, apps []model.App) (map
 	groups := map[string]map[string]sc.Intent{}
 	for _, app := range apps {
 		ps := app.Spec.PersistentStorage
-		if ps == nil || ps.StorageReservation == "" {
+		if ps == nil || ps.StorageReservation == "" || sc.NodeClass(ps.StorageClassName) {
 			continue
 		}
 		if groups[app.TenantID] == nil {
@@ -48,10 +48,10 @@ func (s *Store) StorageCapacityUsage(ctx context.Context, apps []model.App) (map
 		}
 		groups[app.TenantID][app.ID] = storageIntent(app)
 	}
-	if len(groups) == 0 {
-		return nil, nil
-	}
 	result := map[string]sc.Effective{}
+	if err := nodeStorageUsage(ctx, s.db, apps, result); err != nil {
+		return nil, err
+	}
 	for tenant, intents := range groups {
 		pool, err := s.StoragePool(ctx, tenant)
 		if err != nil {
@@ -77,11 +77,11 @@ func (s *Store) StorageCapacity(ctx context.Context, app model.App, r sc.Request
 		return sc.View{}, err
 	}
 	defer tx.Rollback()
-	p, err := readStoragePoolTx(ctx, tx, app.TenantID, false)
+	p, err := readAppPool(ctx, tx, app, false)
 	if err != nil {
 		return sc.View{}, err
 	}
-	if r.Size != "" || r.Reservation != "" {
+	if r.Size != "" || r.Reservation != "" || p.Node != nil {
 		bill, err := s.pgGetTenantBillingRecordTx(ctx, tx, app.TenantID, false)
 		if err != nil {
 			return sc.View{}, err
@@ -90,7 +90,17 @@ func (s *Store) StorageCapacity(ctx context.Context, app model.App, r sc.Request
 		if err != nil {
 			return sc.View{}, err
 		}
-		i.BudgetFree = remainingStorage(state, bill, p.Policy.Elastic+p.Reserved)
+		i.BudgetFree = remainingStorage(state, bill)
+		if p.Node != nil {
+			if err := fillNodeBudget(ctx, tx, p.Node, bill, state); err != nil {
+				return sc.View{}, err
+			}
+			cap, err := tenantNodeCapacity(ctx, tx, bill, state)
+			if err != nil {
+				return sc.View{}, err
+			}
+			p.Node.Budget = &cap.Budget
+		}
 	}
 	return sc.Preview(i, p, r, time.Now().UTC())
 }
@@ -116,6 +126,9 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 			return sc.Unsupported("only independent platform-owned volumes can use managed capacity")
 		}
 		return nil
+	}
+	if selected, err := enrollNodeStorage(ctx, tx, app, bill, state, actor, op, now); selected || err != nil {
+		return err
 	}
 	if !explicit && managed {
 		// An explicitly chosen managed class carries its approved default.
@@ -177,7 +190,7 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 	if err != nil {
 		return err
 	}
-	free := remainingStorage(*state, bill, p.Policy.Elastic+p.Reserved)
+	free := remainingStorage(*state, bill)
 	if a.Reserved > free {
 		return sc.Shortage("storage_budget_exceeded", a.Reserved, free)
 	}
@@ -199,8 +212,7 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 		return err
 	}
 	// Include this admission in the same CPU + memory + storage cap check.
-	state.StorageCommitments, err = storageCommitmentsTx(ctx, tx, []string{app.TenantID})
-	return err
+	return state.loadStorageLedger(ctx, tx, []string{app.TenantID})
 }
 
 func firstStorageDeploy(op model.Operation) bool {
@@ -238,7 +250,9 @@ func (s *Store) prepareFirstStorageTx(ctx context.Context, tx *sql.Tx, app model
 }
 
 func activateFirstStorageTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation) error {
-	p, err := readStoragePoolTx(ctx, tx, app.TenantID, true)
+	desired := app
+	desired.Spec = *op.DesiredSpec
+	p, err := readAppPool(ctx, tx, desired, true)
 	if err != nil {
 		return err
 	}
@@ -248,7 +262,7 @@ func activateFirstStorageTx(ctx context.Context, tx *sql.Tx, app model.App, op m
 			continue
 		}
 		a, err := parseNewStorage(*op.DesiredSpec)
-		if err != nil || a != b.Amount() || ps.StorageClassName != a.Class() || op.DesiredSpec.RuntimeID != p.Policy.Runtime {
+		if err != nil || a != b.Amount() || ps.StorageClassName != b.Class() || op.DesiredSpec.RuntimeID != p.Policy.Runtime {
 			return sc.RevisionChanged()
 		}
 		if op.DesiredSpec.Replicas > 0 {
@@ -256,7 +270,7 @@ func activateFirstStorageTx(ctx context.Context, tx *sql.Tx, app model.App, op m
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active' WHERE volume_id=$1 AND generation=$2`, b.ID, b.Generation)
+		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active',delivered_at=CASE WHEN layout_version=2 AND pv_uid IS NOT NULL THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2`, b.ID, b.Generation)
 		return err
 	}
 	return sc.RevisionChanged()
@@ -294,11 +308,16 @@ func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app mo
 	if err != nil {
 		return err
 	}
-	p, err := readStoragePoolTx(ctx, tx, app.TenantID, true)
+	p, err := readAppPool(ctx, tx, app, true)
 	if err != nil {
 		return err
 	}
-	i.BudgetFree = remainingStorage(state, bill, p.Policy.Elastic+p.Reserved)
+	if p.Node != nil {
+		if err := fillNodeBudget(ctx, tx, p.Node, bill, state); err != nil {
+			return err
+		}
+	}
+	i.BudgetFree = remainingStorage(state, bill)
 	view, err := sc.Preview(i, p, *req, now)
 	if err != nil {
 		return err
@@ -327,8 +346,20 @@ func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app mo
 	if err := tx.QueryRowContext(ctx, `SELECT max(generation)+1 FROM fugue_storage_bindings WHERE volume_id=$1`, b.ID).Scan(&generation); err != nil {
 		return err
 	}
-	ps.ClaimName = runtime.NormalizePersistentStorageClaimName(fmt.Sprintf("capacity-%s-%d", b.ID, generation))
+	if p.Node != nil {
+		ps.StorageClassName = a.NodeClass()
+		ps.ClaimName = nodeClaimName(b.ID, generation, a)
+	} else {
+		ps.ClaimName = runtime.NormalizePersistentStorageClaimName(fmt.Sprintf("capacity-%s-%d", b.ID, generation))
+	}
 	next := sc.Binding{AppID: app.ID, ID: b.ID, State: "preparing", Generation: generation, PolicyRevision: p.Policy.Revision, Operation: op.ID, Claim: ps.ClaimName, Limit: a.Limit, Reserved: a.Reserved}
+	if p.Node != nil {
+		next.PolicyRevision = p.Node.Policy.Revision
+		if err := insertNodeBinding(ctx, tx, app.TenantID, next, p.Node.Policy, "replacement", view.Plan.Tenant, false); err != nil {
+			return err
+		}
+		return assignNodeBinding(ctx, tx, p.Node.Pool, p.Node.Policy, next, now)
+	}
 	return insertStorageBindingTx(ctx, tx, app.TenantID, next, view.Plan.Parent)
 }
 

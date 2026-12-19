@@ -16,6 +16,9 @@ import (
 // and the matching PV UID plus a fresh device readback completes materialization.
 // Never hold a SQL transaction across a Kubernetes request.
 func (s *Store) RecordStorageClaim(ctx context.Context, tenant string, expected sc.Binding, pvc, pv string) (sc.Binding, error) {
+	if sc.NodeClass(expected.Class()) {
+		return s.recordNodeClaim(ctx, tenant, expected, pvc, pv)
+	}
 	var zero sc.Binding
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -127,7 +130,7 @@ func finalizeStorageCapacityTx(ctx context.Context, tx *sql.Tx, app model.App, o
 	if op.DesiredSpec == nil || op.ConfigBaseSpec == nil || !finalizationIntentEqual(*op.ConfigBaseSpec, app.Spec) || op.DesiredSpec.PersistentStorage == nil {
 		return ErrConflict
 	}
-	pool, err := readStoragePoolTx(ctx, tx, app.TenantID, true)
+	pool, err := readAppPool(ctx, tx, app, true)
 	if err != nil {
 		return err
 	}
@@ -157,7 +160,7 @@ func finalizeStorageCapacityTx(ctx context.Context, tx *sql.Tx, app model.App, o
 	}
 	ps := op.DesiredSpec.PersistentStorage
 	amount, err := parseNewStorage(*op.DesiredSpec)
-	if !found || err != nil || amount != target.Amount() || ps.StorageClassName != amount.Class() || runtime.PersistentStoragePVCName(app, *ps) != target.Claim {
+	if !found || err != nil || amount != target.Amount() || ps.StorageClassName != target.Class() || runtime.PersistentStoragePVCName(app, *ps) != target.Claim {
 		return ErrConflict
 	}
 	if _, err = pool.VerifyBinding(target, now); err != nil {
@@ -168,7 +171,7 @@ func finalizeStorageCapacityTx(ctx context.Context, tx *sql.Tx, app model.App, o
 	if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now() WHERE volume_id=$1 AND generation=$2 AND state='active'`, b.ID, b.Generation); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active' WHERE volume_id=$1 AND generation=$2 AND state='preparing'`, target.ID, target.Generation)
+	_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active',delivered_at=CASE WHEN layout_version=2 THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2 AND state='preparing'`, target.ID, target.Generation)
 	return err
 }
 
@@ -207,7 +210,7 @@ func (s *Store) ConfirmStorageRelease(ctx context.Context, tenant string, r Stor
 	var project int64
 	var since sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT state,claim_name,coalesce(pvc_uid,''),coalesce(pv_uid,''),coalesce(backend_id,''),coalesce(project_id,0),retained_at
- FROM fugue_storage_bindings WHERE tenant_id=$1 AND volume_id=$2 AND generation=$3 FOR UPDATE`, tenant, r.ID, r.Generation).Scan(&state, &claim, &pvc, &pv, &backend, &project, &since)
+ FROM fugue_storage_bindings WHERE layout_version=1 AND tenant_id=$1 AND volume_id=$2 AND generation=$3 FOR UPDATE`, tenant, r.ID, r.Generation).Scan(&state, &claim, &pvc, &pv, &backend, &project, &since)
 	if err != nil {
 		return zero, mapDBErr(err)
 	}

@@ -13,36 +13,75 @@ import (
 	cap "fugue/internal/storagecapacity"
 )
 
-// A child consumes logical quota. Its parent allocation E is committed once.
-// Full, pending and retained volumes survive scale-to-zero and app deletion.
-const storageCommitmentsByTenant = `SELECT p.tenant_id,ceil((p.elastic_bytes + COALESCE(
- (SELECT sum(b.reservation_bytes) FROM fugue_storage_bindings b
- WHERE b.tenant_id=p.tenant_id AND b.state<>'released'),0))::numeric / 1073741824)::bigint AS committed_gib
- FROM fugue_storage_pools p WHERE p.tenant_id`
+// One indexed aggregation per requested tenant, independent of pilot pool
+// membership. Only the compatibility projection rounds up to whole GiB.
+const storageCommitmentsSQL = storageCommitmentSelect + `(SELECT DISTINCT unnest($1::text[]) tenant_id) t` + storageCommitmentJoins
+const storageCommitmentSelect = `SELECT t.tenant_id,
+ coalesce(p.elastic_bytes,0)+coalesce(b.amount,0) AS authorized,
+ coalesce(p.elastic_bytes,0)+coalesce(b.delivered,0) AS delivered
+ FROM `
+const storageCommitmentJoins = `
+ LEFT JOIN fugue_storage_pools p USING(tenant_id)
+ LEFT JOIN LATERAL (
+ SELECT sum(amount)::bigint amount, sum(amount) FILTER(WHERE delivered)::bigint delivered
+ FROM (SELECT CASE WHEN layout_version=2 AND reservation_bytes=0
+ THEN greatest(confirmed_bytes,target_bytes) ELSE reservation_bytes END amount,
+ (layout_version=1 OR delivered_at IS NOT NULL) delivered
+ FROM fugue_storage_bindings WHERE tenant_id=t.tenant_id AND state<>'released' AND NOT intent_only) generation
+ ) b ON true`
 
-const storageCommitmentsSQL = storageCommitmentsByTenant + `=ANY($1::text[])`
+type storageLedger struct {
+	Authorized int64 `json:"authorized"`
+	Delivered  int64 `json:"delivered"`
+}
 
-func storageCommitmentsTx(ctx context.Context, tx *sql.Tx, tenants []string) (map[string]int64, error) {
+func (s *storeProjection) applyStorageLedger(data map[string]storageLedger) {
+	s.StorageLedger = data
+	s.StorageCommitments = make(map[string]int64, len(data))
+	for id, l := range data {
+		if l.Authorized > 0 {
+			s.StorageCommitments[id] = 1 + (l.Authorized-1)/(1<<30)
+		}
+	}
+}
+
+func (s *storeProjection) loadStorageLedger(ctx context.Context, tx *sql.Tx, tenants []string) error {
 	query := storageCommitmentsSQL
 	var arg any = tenants
 	if len(tenants) == 1 {
-		query, arg = storageCommitmentsByTenant+"=$1", tenants[0]
+		query = storageCommitmentSelect + `(SELECT $1::text tenant_id) t` + storageCommitmentJoins
+		arg = tenants[0]
 	}
 	rows, err := tx.QueryContext(ctx, query, arg)
 	if err != nil {
-		return nil, fmt.Errorf("read tenant storage commitments: %w", err)
+		return fmt.Errorf("read tenant storage commitments: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]int64{}
+	ledger := map[string]storageLedger{}
 	for rows.Next() {
 		var tenant string
-		var n int64
-		if err := rows.Scan(&tenant, &n); err != nil {
-			return nil, err
+		var l storageLedger
+		if err := rows.Scan(&tenant, &l.Authorized, &l.Delivered); err != nil {
+			return err
 		}
-		out[tenant] = n
+		ledger[tenant] = l
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	s.applyStorageLedger(ledger)
+	return nil
+}
+
+// Pending grants prevent over-admission. Only an actually delivered resource
+// activates the existing rate. Pending GiB still appear in cap projections.
+func deliveredResources(state *storeProjection, tenant string, committed model.BillingResourceSpec) model.BillingResourceSpec {
+	if state != nil {
+		if l, ok := state.StorageLedger[tenant]; ok && l.Delivered == 0 {
+			committed.StorageGibibytes = max(0, committed.StorageGibibytes-state.StorageCommitments[tenant])
+		}
+	}
+	return committed
 }
 
 func readStoragePoolTx(ctx context.Context, tx *sql.Tx, tenant string, lock bool) (cap.Pool, error) {
@@ -68,7 +107,7 @@ func readStoragePoolTx(ctx context.Context, tx *sql.Tx, tenant string, lock bool
  b.operation_id,b.claim_name,coalesce(b.pvc_uid,''),coalesce(b.pv_uid,''),coalesce(b.backend_id,''),coalesce(b.project_id,0),b.policy_revision,b.retained_at,
  CASE WHEN h.reflected_at IS NULL THEN h.physical_bytes ELSE 0 END
  FROM fugue_storage_bindings b JOIN fugue_storage_holds h USING(volume_id,generation)
- WHERE b.tenant_id=$1 AND b.state<>'released' ORDER BY b.app_id,b.generation`, tenant)
+ WHERE b.tenant_id=$1 AND b.layout_version=1 AND b.state<>'released' ORDER BY b.app_id,b.generation`, tenant)
 	if err != nil {
 		return p, err
 	}
@@ -143,7 +182,17 @@ func (s *Store) ConfigureStoragePool(ctx context.Context, p cap.Policy) (cap.Poo
 			return zero, cap.Reject("storage_plan_changed", "pool enrollment is immutable", "only rollout flags can change for an enrolled pool")
 		}
 	} else {
-		free := remainingStorage(state, bill, 0)
+		if err := lockStorageRegistry(ctx, tx); err != nil {
+			return zero, err
+		}
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_storage_node_pools WHERE node_uid=$1 OR updater_id=$2 OR vg_uuid=$3 OR filesystem_uuid=$4)`, p.NodeUID, p.Updater, p.VG, p.FS).Scan(&taken); err != nil {
+			return zero, err
+		}
+		if taken {
+			return zero, ErrConflict
+		}
+		free := remainingStorage(state, bill)
 		if p.Elastic > free {
 			return zero, cap.Shortage("storage_budget_exceeded", p.Elastic, free)
 		}
@@ -170,7 +219,8 @@ func (s *Store) ConfigureStoragePool(ctx context.Context, p cap.Policy) (cap.Poo
 	return result, tx.Commit()
 }
 
-func remainingStorage(state storeProjection, bill model.TenantBilling, enrolled int64) int64 {
+func remainingStorage(state storeProjection, bill model.TenantBilling) int64 {
+	enrolled := state.StorageLedger[bill.TenantID].Authorized
 	total := tenantManagedCommittedResourcesForBilling(&state, bill)
 	total = addResourceSpec(total, tenantRecoveryReservedResources(&state, bill.TenantID))
 	remaining := bill.ManagedCap.StorageGibibytes - (total.StorageGibibytes - state.StorageCommitments[bill.TenantID])

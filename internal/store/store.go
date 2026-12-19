@@ -708,7 +708,7 @@ func (s *Store) createApp(tenantID, projectID, name, description string, spec mo
 	name = strings.TrimSpace(name)
 	route = normalizeAppRouteForStore(route)
 	allowPendingImport := source != nil && isQueuedImportSourceType(source.Type) && strings.TrimSpace(spec.Image) == ""
-	if tenantID == "" || projectID == "" || name == "" || (!allowPendingImport && spec.Image == "") || spec.Replicas < 1 {
+	if tenantID == "" || projectID == "" || name == "" || (!allowPendingImport && spec.Image == "") || spec.Replicas < 0 || spec.Replicas == 0 && spec.PersistentStorage == nil {
 		return model.App{}, ErrInvalidInput
 	}
 	if spec.Postgres != nil && spec.Postgres.Suspended {

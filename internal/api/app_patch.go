@@ -72,6 +72,9 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 			s.writeStoreError(w, err)
 			return
 		}
+		if !acceptStorageReservation(w, principal, baseline.PersistentStorage, req.PersistentStorage) {
+			return
+		}
 		requestedStorage := req.PersistentStorage
 		if current := baseline.PersistentStorage; current != nil && requestedStorage.StorageReservation != "" && requestedStorage.StorageReservation != current.StorageReservation {
 			writeCapacityError(w, sc.NeedsAction())

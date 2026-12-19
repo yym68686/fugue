@@ -39,11 +39,13 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 		return base, nil
 	}
 	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
-		pool, err := s.Store.StoragePool(ctx, app.TenantID)
+		pool, err := s.Store.AppStoragePool(ctx, app)
 		if err != nil {
 			return base, err
 		}
-		base, err = pinStorageScheduling(app, pool.Policy, base)
+		if pool.Node == nil || pool.Policy.Node != "" {
+			base, err = pinStorageScheduling(app, pool.Policy, base)
+		}
 		if err != nil {
 			return base, err
 		}
@@ -296,6 +298,9 @@ func (s *Service) selectManagedAppNode(ctx context.Context, app model.App, const
 		}
 		if left.remainingCPUMilli != right.remainingCPUMilli {
 			return left.remainingCPUMilli > right.remainingCPUMilli
+		}
+		if storage != nil && len(storage.nodePools) > 0 {
+			return storage.preferPool(left.nodeName, right.nodeName)
 		}
 		return left.nodeName < right.nodeName
 	})

@@ -3241,17 +3241,12 @@ func (s *Service) deleteManagedAppResources(ctx context.Context, client *kubeCli
 
 	// Capacity-controlled volumes have no workload owner reference. Only
 	// verified, separately authorized retention cleanup may remove them.
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
-		pool, err := s.Store.StoragePool(ctx, app.TenantID)
+	if len(resourceNames["PersistentVolumeClaim"]) > 0 && s.Store != nil {
+		claims, err := s.Store.ProtectedStorageClaims(ctx, app.TenantID, app.ID)
 		if err != nil {
 			return err
 		}
-		for _, binding := range pool.Bindings {
-			if binding.AppID != app.ID {
-				continue
-			}
-			resourceNames["PersistentVolumeClaim"] = slices.DeleteFunc(resourceNames["PersistentVolumeClaim"], func(name string) bool { return name == binding.Claim })
-		}
+		resourceNames["PersistentVolumeClaim"] = slices.DeleteFunc(resourceNames["PersistentVolumeClaim"], func(name string) bool { _, ok := claims[name]; return ok })
 	}
 	for _, name := range resourceNames["PersistentVolumeClaim"] {
 		if err := client.deletePersistentVolumeClaim(ctx, namespace, name); err != nil {

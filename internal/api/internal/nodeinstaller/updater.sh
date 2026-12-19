@@ -5,6 +5,9 @@ FUGUE_API_BASE="${FUGUE_API_BASE:-__FUGUE_API_BASE__}"
 FUGUE_NODE_UPDATER_SCRIPT_VERSION="__FUGUE_NODE_UPDATER_SCRIPT_VERSION__"
 FUGUE_NODE_UPDATER_VERSION="${FUGUE_NODE_UPDATER_SCRIPT_VERSION}"
 FUGUE_NODE_UPDATER_CAPABILITIES="heartbeat,tasks,refresh-join-config,rejoin-k3s-node,safe-k3s-node-rejoin,restart-k3s-agent,reconcile-k3s-agent-memory,reconcile-edge-host,prepare-edge-host,pair-edge-gateway,operate-edge-host,upgrade-k3s-agent,upgrade-node-updater,diagnose-node,install-nfs-client-tools,prepull-system-images,prepull-app-images,replicate-app-image,verify-image-cache,prune-image-cache,report-image-cache-inventory,report-lvm-localpv-inventory,expand-lvm-localpv,decommission-lvm-localpv,verify-systemd-escape-hatch,repair-managed-iptables,refresh-desired-state,reload-lkg-bundle,restart-stateless-node-service,run-deep-health,reconcile-host-zram,reconcile-host-journald-policy,reconcile-host-inotify-policy,time-sync"
+if [ -f /etc/fugue/node-storage-v2.json ]; then
+  FUGUE_NODE_UPDATER_CAPABILITIES="${FUGUE_NODE_UPDATER_CAPABILITIES},storage_grant_v2"
+fi
 export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES
 FUGUE_NODE_UPDATER_WORK_DIR="${FUGUE_NODE_UPDATER_WORK_DIR:-/var/lib/fugue-node-updater}"
 FUGUE_NODE_UPDATER_LAST_ERROR_FILE="${FUGUE_NODE_UPDATER_LAST_ERROR_FILE:-${FUGUE_NODE_UPDATER_WORK_DIR}/last-error}"
@@ -4707,6 +4710,14 @@ poll_task() {
 }
 
 case "${1:-run-once}" in
+  storage-guard|storage-register|storage-cycle|storage-watch)
+    fugue_enter_cluster_execution || exit 1
+    require_cmd python3
+    export FUGUE_API_BASE
+    exec python3 -I - "$1" <<'PY_NODE_STORAGE_V2'
+__FUGUE_NODE_STORAGE_PYTHON__
+PY_NODE_STORAGE_V2
+    ;;
   run-once)
     require_cmd curl
     require_cmd systemctl
@@ -4730,7 +4741,7 @@ case "${1:-run-once}" in
     printf '%s\n' "${FUGUE_NODE_UPDATER_CAPABILITIES}"
     ;;
   *)
-    echo "usage: fugue-node-updater [run-once|heartbeat|version|capabilities]" >&2
+    echo "usage: fugue-node-updater [run-once|heartbeat|version|capabilities|storage-guard|storage-register|storage-cycle|storage-watch]" >&2
     exit 2
     ;;
 esac

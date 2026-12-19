@@ -6,6 +6,7 @@ import (
 	sc "fugue/internal/storagecapacity"
 	"github.com/spf13/cobra"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -159,7 +160,7 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 				return err
 			}
 			if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
-				v, err := doOpenAPI[sc.View](client, opGetAppStorageCapacity, nil, app.ID)
+				v, err := doOpenAPIQuery[sc.View](client, opGetAppStorageCapacity, url.Values{"view": {"allocation"}}, nil, app.ID)
 				if err != nil {
 					return err
 				}
@@ -423,10 +424,19 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 	if len(capacity) > 0 {
 		v := capacity[0]
 		pairs = append(pairs, "storage_reservation", string(v.Desired.Reservation), "capacity_state", v.Effective.State, "volume_id", v.VolumeID, "binding_revision", strconv.FormatInt(v.Revision, 10))
+		if v.Policy != nil {
+			pairs = append(pairs, "policy_source", v.Policy.Source, "allocation_mode", v.Policy.Mode)
+			if v.Effective.SharedPressure != "" {
+				pairs = append(pairs, "shared_pressure", v.Effective.SharedPressure)
+			}
+		}
+		if v.Budget != nil {
+			pairs = append(pairs, "tenant_authorized_bytes", strconv.FormatInt(v.Budget.Authorized, 10), "tenant_available_to_authorize_bytes", strconv.FormatInt(v.Budget.Available, 10))
+		}
 		for _, metric := range []struct {
 			label string
 			n     *int64
-		}{{"used_bytes", v.Effective.Used}, {"effective_limit_bytes", v.Effective.Limit}, {"effective_reservation_bytes", v.Effective.Reserved}, {"shared_available_bytes", v.Effective.Shared}} {
+		}{{"used_bytes", v.Effective.Used}, {"effective_limit_bytes", v.Effective.Limit}, {"effective_reservation_bytes", v.Effective.Reserved}, {"write_headroom_bytes", v.Effective.WriteHeadroom}, {"shared_available_bytes", v.Effective.Shared}} {
 			display := "unknown"
 			if metric.n != nil {
 				display = strconv.FormatInt(*metric.n, 10)

@@ -979,6 +979,10 @@ sharedWorkspaceStorage:
         effect: NoSchedule
     resources: {}
 
+# Dedicated, explicitly attested platform devices only. Independent of V1.
+nodeStorage:
+  enabled: false
+
 # Optional pilot. Enable only with examples/storage-capacity-pilot.yaml
 # after preparing and verifying the enrolled node.
 capacityPilot:

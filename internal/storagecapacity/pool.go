@@ -146,6 +146,7 @@ func (o Observation) checkQuota(v Volume, a Amount) error {
 }
 
 type Binding struct {
+	Placement      Placement  `json:"-"`
 	AppID          string     `json:"app_id"`
 	ID             string     `json:"volume_id"`
 	Generation     int64      `json:"generation"`
@@ -165,6 +166,7 @@ type Binding struct {
 func (b Binding) Amount() Amount { return Amount{b.Limit, b.Reserved} }
 
 type Pool struct {
+	Node        *NodeContext `json:"-"`
 	Policy      Policy       `json:"policy"`
 	Evidence    *Observation `json:"observation,omitempty"`
 	LogicalUsed int64        `json:"logical_used_bytes"`
@@ -186,6 +188,9 @@ func (p Pool) Active(app string) (Binding, bool) {
 func (p Pool) VerifyBinding(b Binding, now time.Time) (Volume, error) {
 	if p.Evidence == nil || b.PVC == "" || b.PV == "" || b.Backend == "" {
 		return Volume{}, Stale(time.Time{})
+	}
+	if p.Node != nil {
+		return p.Node.verify(b, now)
 	}
 	v, err := p.Evidence.Verify(p.Policy, b.PVC, b.Amount(), now)
 	if err != nil {
@@ -305,7 +310,7 @@ func (p Pool) checkPhysicalCapacity(a Amount, held bool) (int64, error) {
 	}
 	free := max(0, o.VGFree-localpvsafety.RequiredFreeBytes(o.VGTotal)-other)
 	if n > free {
-		return 0, Shortage("storage_pool_insufficient", n, free)
+		return 0, Reject("storage_pool_insufficient", "insufficient backing for a guaranteed volume", "reduce the requested capacity or ask the operator for more space")
 	}
 	return n, nil
 }

@@ -336,6 +336,9 @@ func (s *Server) importUploadDecoded(w http.ResponseWriter, r *http.Request, req
 				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			if !acceptStorageReservation(w, principal, app.Spec.PersistentStorage, normalizedPersistentStorage) {
+				return
+			}
 			spec.PersistentStorage = normalizedPersistentStorage
 		}
 		applyStartupCommand(&spec, req.StartupCommand)
@@ -540,6 +543,9 @@ func (s *Server) importUploadDecoded(w http.ResponseWriter, r *http.Request, req
 		spec, err := s.buildImportedAppSpec(source.BuildStrategy, candidateName, "", runtimeID, replicas, effectiveImportServicePort(req.ServicePort, 0), req.ConfigContent, req.Files, req.PersistentStorage, req.Postgres, req.Env)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !acceptStorageReservation(w, principal, nil, spec.PersistentStorage) {
 			return
 		}
 		applyStartupCommand(&spec, req.StartupCommand)

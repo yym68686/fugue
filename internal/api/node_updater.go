@@ -292,6 +292,19 @@ func (s *Server) handleListNodeUpdateTasks(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleNodeUpdaterTasks(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
 	limit := parsePositiveInt(r.URL.Query().Get("limit"), 10)
+	if capability := r.URL.Query().Get("capability"); capability != "" {
+		if capability != "storage_grant_v2" || principal.ActorType != model.ActorTypeNodeUpdater || r.URL.Query().Get("format") == "env" {
+			httpx.WriteError(w, 400, "unsupported updater capability or format")
+			return
+		}
+		tasks, err := s.store.PendingStorageGrants(r.Context(), principal.ActorID, limit)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"tasks": tasks})
+		return
+	}
 	if _, err := s.store.FailStaleRunningNodeUpdateTasks(principal.ActorID, staleNodeUpdateTaskTimeout); err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -310,6 +323,19 @@ func (s *Server) handleNodeUpdaterTasks(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleNodeUpdaterClaimTask(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if store.IsStorageGrantTask(r.PathValue("id")) {
+		if principal.ActorType != model.ActorTypeNodeUpdater {
+			httpx.WriteError(w, http.StatusForbidden, "node updater credentials required")
+			return
+		}
+		task, err := s.store.UpdateStorageGrantTask(r.Context(), principal.ActorID, r.PathValue("id"), model.NodeUpdateTaskStatusRunning)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"task": task})
+		return
+	}
 	current, err := s.store.GetNodeUpdateTaskForUpdater(r.PathValue("id"), principal.ActorID)
 	if err != nil {
 		s.writeStoreError(w, err)
@@ -674,6 +700,20 @@ func (s *Server) handleNodeUpdaterCompleteTask(w http.ResponseWriter, r *http.Re
 	req, err := decodeNodeUpdaterCompleteRequest(r)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if store.IsStorageGrantTask(r.PathValue("id")) {
+		if principal.ActorType != model.ActorTypeNodeUpdater {
+			httpx.WriteError(w, http.StatusForbidden, "node updater credentials required")
+			return
+		}
+		task, err := s.store.UpdateStorageGrantTask(r.Context(), principal.ActorID, r.PathValue("id"), req.Status)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		s.appendAudit(principal, "storage.grant.complete", "node_update_task", task.ID, "", map[string]string{"status": task.Status, "grant_revision": task.Payload["grant_revision"]})
+		httpx.WriteJSON(w, 200, map[string]any{"task": task})
 		return
 	}
 	current, err := s.store.GetNodeUpdateTaskForUpdater(r.PathValue("id"), principal.ActorID)

@@ -771,7 +771,7 @@ func accrueTenantBillingLedgerWithIndex(state *storeProjection, index billingSta
 
 	lastAccruedAt := record.LastAccruedAt
 	committed := tenantManagedCommittedResourcesForBillingWithIndex(state, index, *record)
-	accrueTenantBillingWithCommittedResources(record, committed, now)
+	accrueTenantBillingWithCommittedResources(record, deliveredResources(state, tenantID, committed), now)
 	if !now.After(lastAccruedAt) {
 		return record
 	}
@@ -919,7 +919,7 @@ func buildTenantBillingSummaryWithIndex(state *storeProjection, index billingSta
 	reserved := tenantRecoveryReservedResources(state, record.TenantID)
 	capacity := addResourceSpec(committed, reserved)
 	available := clampResourceSpecSub(record.ManagedCap, capacity)
-	managedHourlyRate := activatedManagedHourlyRateMicroCents(record, committed)
+	managedHourlyRate := activatedManagedHourlyRateMicroCents(record, deliveredResources(state, record.TenantID, committed))
 	publicHourlyRate := tenantPublicRuntimeOutgoingHourlyRateMicroCentsWithIndex(state, index, record.TenantID)
 	outgoingHourlyRate := managedHourlyRate + publicHourlyRate
 	overCap := resourceSpecExceeds(capacity, record.ManagedCap)
@@ -1267,6 +1267,7 @@ func cloneTenantBillingState(state *storeProjection) storeProjection {
 	}
 	projection := storeProjection{
 		StorageCommitments: state.StorageCommitments,
+		StorageLedger:      state.StorageLedger,
 		AppRecoveries:      append([]model.AppRecoveryRecord(nil), state.AppRecoveries...),
 		Apps:               make([]model.App, 0, len(state.Apps)),
 		BackingServices:    make([]model.BackingService, 0, len(state.BackingServices)),
@@ -1581,8 +1582,8 @@ ORDER BY created_at ASC
 		return storeProjection{}, fmt.Errorf("iterate billing runtimes: %w", err)
 	}
 
-	storage, err := storageCommitmentsTx(ctx, tx, tenantIDs)
-	if err != nil {
+	var storage storeProjection
+	if err := storage.loadStorageLedger(ctx, tx, tenantIDs); err != nil {
 		return storeProjection{}, err
 	}
 	events, err := s.pgLoadBillingEventsTx(ctx, tx, tenantIDs)
@@ -1590,7 +1591,8 @@ ORDER BY created_at ASC
 		return storeProjection{}, err
 	}
 	return storeProjection{
-		StorageCommitments: storage,
+		StorageCommitments: storage.StorageCommitments,
+		StorageLedger:      storage.StorageLedger,
 		Apps:               apps,
 		BackingServices:    services,
 		ServiceBindings:    bindings,
@@ -1655,7 +1657,7 @@ func (s *Store) pgAccrueTenantBillingTx(ctx context.Context, tx *sql.Tx, tenantI
 
 	lastAccruedAt := record.LastAccruedAt
 	committed := tenantManagedCommittedResourcesForBillingWithIndex(&state, index, record)
-	accrueTenantBillingWithCommittedResources(&record, committed, now)
+	accrueTenantBillingWithCommittedResources(&record, deliveredResources(&state, record.TenantID, committed), now)
 	if err := s.pgUpdateTenantBillingRecordTx(ctx, tx, record); err != nil {
 		return model.TenantBilling{}, storeProjection{}, billingStateIndex{}, err
 	}

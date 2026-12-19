@@ -25,7 +25,23 @@ func TestStorageCapacityWireNamesMatchOpenAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	types := map[string]any{
-		"AppStorageCapacity": sc.View{}, "StorageCapacitySpec": sc.Spec{},
+		"StorageAllocationPolicy":  sc.AllocationPolicy{},
+		"StorageBudget":            sc.Budget{},
+		"StorageBudgetProjection":  sc.BudgetProjection{},
+		"StorageRuntimePolicy":     sc.RuntimePolicy{},
+		"StoragePolicyUpdate":      sc.PolicyUpdate{},
+		"StoragePolicyReview":      sc.PolicyReview{},
+		"StorageDevice":            sc.Device{},
+		"StoragePoolLimits":        sc.PoolLimits{},
+		"StoragePoolUpdate":        sc.PoolUpdate{},
+		"StorageNodePool":          sc.NodePool{},
+		"StoragePoolPage":          sc.PoolPage{},
+		"StorageNodeBinding":       sc.NodeBinding{},
+		"StorageTenantCapacity":    sc.TenantCapacity{},
+		"StorageInventoryPart":     sc.InventoryPart{},
+		"StorageInventoryReceipt":  sc.InventoryReceipt{},
+		"StorageReleaseNodeVolume": store.ReleaseNodeVolume{},
+		"AppStorageCapacity":       sc.View{}, "StorageCapacitySpec": sc.Spec{},
 		"StorageCapacityEffective": sc.Effective{}, "StorageCapacityPlan": sc.Plan{},
 		"StorageCapacityCapabilities": sc.Capabilities{}, "StorageCapacityBlocker": sc.Blocker{},
 		"StorageCapacityRequest": sc.Request{}, "StoragePoolStatus": sc.Pool{},
@@ -38,6 +54,9 @@ func TestStorageCapacityWireNamesMatchOpenAPI(t *testing.T) {
 		fields := reflect.TypeOf(example)
 		for i := 0; i < fields.NumField(); i++ {
 			field := strings.Split(fields.Field(i).Tag.Get("json"), ",")[0]
+			if field == "-" {
+				continue
+			}
 			if _, ok := properties[field]; !ok {
 				t.Errorf("%s.%s has no matching OpenAPI property", name, field)
 			}

@@ -24,6 +24,8 @@ const longhornCSIDriver = "driver.longhorn.io"
 // These are observations scoped to one preflight, never a new source of
 // serving intent. A fresh preflight is required at the child-object boundary.
 type storagePlacement struct {
+	nodePools     map[string]storagecapacity.NodePool
+	volumeID      string
 	claims        []storagePlacementClaim
 	csiNodes      map[string]map[string]bool
 	longhornNodes map[string]bool
@@ -356,9 +358,30 @@ type storagePlacementRejection struct {
 
 func (r *storagePlacementRejection) Error() string { return r.detail }
 
+func (p *storagePlacement) preferPool(a, b string) bool {
+	x, y := p.nodePools[a], p.nodePools[b]
+	if x.Snapshot != nil && y.Snapshot != nil {
+		if x.Pressure != y.Pressure {
+			return x.Pressure == "normal"
+		}
+		if x.Snapshot.FreeInodes != y.Snapshot.FreeInodes {
+			return x.Snapshot.FreeInodes > y.Snapshot.FreeInodes
+		}
+		if x.Count != y.Count {
+			return x.Count < y.Count
+		}
+	}
+	return storagecapacity.Digest([]string{p.volumeID, x.Device.NodeUID}) < storagecapacity.Digest([]string{p.volumeID, y.Device.NodeUID})
+}
 func (p *storagePlacement) rejectionDetail(node kubeNode) *storagePlacementRejection {
 	if p == nil {
 		return nil
+	}
+	if p.nodePools != nil {
+		candidate, ok := p.nodePools[node.Metadata.Name]
+		if !ok || candidate.Device.NodeUID != node.Metadata.UID || kubeNodeConditionTrue(node.Status.Conditions, "DiskPressure") {
+			return &storagePlacementRejection{code: "storage_pool_unavailable", message: "no eligible node storage pool", detail: "node storage identity, pressure or capacity does not match the claim"}
+		}
 	}
 	for _, c := range p.claims {
 		prefix := "claim " + c.name + ": "
@@ -488,7 +511,30 @@ func (s *Service) appStoragePlacement(ctx context.Context, client *kubeClient, a
 			}
 		}
 	}
-	return loadStoragePlacement(ctx, client, runtime.NamespaceForTenant(app.TenantID), requests)
+	placement, err := loadStoragePlacement(ctx, client, runtime.NamespaceForTenant(app.TenantID), requests)
+	if err != nil {
+		return nil, err
+	}
+	if ps := app.Spec.PersistentStorage; ps != nil && storagecapacity.NodeClass(ps.StorageClassName) {
+		pool, err := s.Store.AppStoragePool(ctx, app)
+		if err != nil {
+			return nil, err
+		}
+		b, err := capacityBindingFor(app, pool, "")
+		if err != nil {
+			return nil, err
+		}
+		pools, err := s.Store.StoragePlacementCandidates(ctx, app, b)
+		if err != nil {
+			return nil, err
+		}
+		placement.nodePools = map[string]storagecapacity.NodePool{}
+		placement.volumeID = b.ID
+		for _, p := range pools {
+			placement.nodePools[p.Device.Node] = p
+		}
+	}
+	return placement, nil
 }
 
 // Validate at the write boundary as well: online rollout, recovery, and

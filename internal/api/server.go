@@ -1134,6 +1134,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Spec.ComposeRuntime = nil
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
+	if !acceptStorageReservation(w, principal, nil, req.Spec.PersistentStorage) {
+		return
+	}
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
 	if !ok {
@@ -1254,6 +1257,9 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		spec.Workspace = &workspace
 	}
 	spec = s.applyManagedPostgresDefaultsForDeploy(app, spec)
+	if !acceptStorageReservation(w, principal, app.Spec.PersistentStorage, spec.PersistentStorage) {
+		return
+	}
 	spec = s.applyPersistentStorageDefaultsForDeploy(recoveredSpec, spec)
 	if err := validatePersistentStorageUpdate(recoveredSpec.PersistentStorage, spec.PersistentStorage); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())

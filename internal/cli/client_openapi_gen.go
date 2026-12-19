@@ -265,8 +265,15 @@ var (
 	opListStorageMaintenanceJobs                 = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/jobs", Field: "jobs"}
 	opCreateStorageMaintenanceJob                = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/jobs", Field: ""}
 	opGetStorageMaintenanceJob                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/jobs/{job_id}", Field: ""}
+	opAdminListStorageNodePools                  = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/node-pools", Field: ""}
+	opAdminGetStorageNodePool                    = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/node-pools/{id}", Field: ""}
+	opAdminUpdateStorageNodePool                 = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/node-pools/{id}", Field: ""}
 	opAdoptAdminOrphanManifest                   = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/orphan-manifests/adopt", Field: "adoption"}
 	opCleanupAdminOrphanManifest                 = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/orphan-manifests/cleanup", Field: "cleanup"}
+	opAdminGetStoragePolicy                      = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/policies/{runtime_id}", Field: ""}
+	opAdminUpdateStoragePolicy                   = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/policies/{runtime_id}", Field: ""}
+	opAdminGetTenantStorageCapacity              = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/tenants/{tenant_id}/capacity", Field: ""}
+	opAdminReleaseNodeStorageVolume              = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/volumes/{volume_id}/generations/{generation}/release", Field: ""}
 	opGetTLSIssuancePolicy                       = openAPIEndpoint{Method: "GET", Path: "/v1/admin/tls-issuance/policy", Field: ""}
 	opPutTLSIssuancePolicy                       = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/tls-issuance/policy", Field: ""}
 	opAdminGetTrafficOverrideSigningKey          = openAPIEndpoint{Method: "GET", Path: "/v1/admin/traffic-override-signing-key", Field: "signing_key"}
@@ -621,6 +628,7 @@ var (
 	opNodeUpdaterImageReplicationTasks           = openAPIEndpoint{Method: "GET", Path: "/v1/node-updater/image-replication-tasks", Field: "tasks"}
 	opNodeUpdaterReportLocalPVInventory          = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/localpv/inventory", Field: "inventory"}
 	opNodeUpdaterReportStorageCapacity           = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/storage-capacity", Field: ""}
+	opNodeUpdaterStorageInventory                = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/storage-inventories", Field: ""}
 	opNodeUpdaterTasks                           = openAPIEndpoint{Method: "GET", Path: "/v1/node-updater/tasks", Field: "tasks"}
 	opNodeUpdaterClaimTask                       = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/tasks/{id}/claim", Field: "task"}
 	opNodeUpdaterCompleteTask                    = openAPIEndpoint{Method: "POST", Path: "/v1/node-updater/tasks/{id}/complete", Field: "task"}

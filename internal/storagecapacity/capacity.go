@@ -20,7 +20,9 @@ const (
 	Action       = model.OperationTypeAppStorageCapacity
 )
 
-func ManagedClass(class string) bool { return class == ElasticClass || class == FullClass }
+func ManagedClass(class string) bool {
+	return class == ElasticClass || class == FullClass || NodeClass(class)
+}
 
 type Quantity = model.StorageQuantity
 

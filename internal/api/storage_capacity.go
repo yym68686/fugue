@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"fugue/internal/httpx"
@@ -24,12 +25,60 @@ func writeCapacityError(w http.ResponseWriter, err error) bool {
 		status = http.StatusForbidden
 	case "storage_class_incompatible", "storage_reservation_unsupported":
 		status = http.StatusUnprocessableEntity
-	case "storage_evidence_stale", "storage_backend_unverified":
+	case "storage_evidence_stale", "storage_backend_unverified", "storage_pool_quarantined":
 		status = http.StatusServiceUnavailable
 	case "storage_revision_mismatch":
 		status = http.StatusPreconditionFailed
 	}
-	httpx.WriteJSON(w, status, map[string]any{"error": b.Reason, "category": "storage", "code": b.Code, "retryable": b.Retryable, "details": b})
+	// Error responses also reach app-only keys through create, deploy and
+	// import. Tenant totals belong only in the authorized allocation view.
+	details := *b
+	details.Available = nil
+	httpx.WriteJSON(w, status, map[string]any{"error": b.Reason, "category": "storage", "code": b.Code, "retryable": b.Retryable, "details": details})
+	return true
+}
+
+// A full-spec update may echo an existing reservation. Only an actual
+// increase in guaranteed backing requires the resource reservation scope.
+func authorizeStorageReservation(p model.Principal, current, next *model.AppPersistentStorageSpec) error {
+	if next == nil {
+		return nil
+	}
+	reservation := next.StorageReservation
+	class := strings.TrimSpace(next.StorageClassName)
+	if reservation == "" && (class == sc.FullClass || class == sc.NodeFullClass) {
+		size := next.StorageSize
+		if size == "" {
+			size = model.DefaultManagedWorkspaceStorageSize
+		}
+		reservation = sc.Quantity(size)
+	}
+	if reservation == "" || reservation == "0" {
+		return nil
+	}
+	requested, err := sc.Bytes(string(reservation))
+	if err != nil {
+		return err
+	}
+	var prior int64
+	if current != nil && current.StorageReservation != "" {
+		prior, err = sc.Bytes(string(current.StorageReservation))
+		if err != nil {
+			return err
+		}
+	}
+	if requested <= prior || p.ActorType != model.ActorTypeWorkload && p.HasScope("runtime.reserve") {
+		return nil
+	}
+	return sc.Reject("storage_reservation_forbidden", "new guaranteed capacity requires runtime.reserve", "ask a tenant resource administrator to review the reservation")
+}
+
+func acceptStorageReservation(w http.ResponseWriter, p model.Principal, current, next *model.AppPersistentStorageSpec) bool {
+	err := authorizeStorageReservation(p, current, next)
+	if err != nil {
+		writeCapacityError(w, err)
+		return false
+	}
 	return true
 }
 
@@ -44,7 +93,12 @@ func (s *Server) handleGetAppStorageCapacity(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var change sc.Request
+	allocation := false
 	for key, values := range r.URL.Query() {
+		if key == "view" && len(values) == 1 && values[0] == "allocation" {
+			allocation = true
+			continue
+		}
 		if (key != "storage_reservation" && key != "storage_size") || len(values) != 1 {
 			writeCapacityError(w, sc.Invalid("expected one value per storage parameter"))
 			return
@@ -64,6 +118,32 @@ func (s *Server) handleGetAppStorageCapacity(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
+	}
+	if !p.HasScope("runtime.reserve") || p.ActorType == model.ActorTypeWorkload {
+		view.Capabilities.Choices = slices.DeleteFunc(view.Capabilities.Choices, func(choice string) bool { return choice == "full" })
+		if view.Plan != nil {
+			target := &model.AppPersistentStorageSpec{StorageReservation: view.Plan.Target.Reservation}
+			if err := authorizeStorageReservation(p, app.Spec.PersistentStorage, target); err != nil {
+				writeCapacityError(w, err)
+				return
+			}
+		}
+	}
+	canReadBudget := allocation && p.ActorType != model.ActorTypeWorkload && (p.IsPlatformAdmin() || p.TenantID == app.TenantID && p.AppID == "" && p.ProjectID == "" && p.HasExplicitScope("storage.read"))
+	if !canReadBudget {
+		view.Budget = nil
+		if view.Plan != nil {
+			view.Plan.Projection = nil
+			for _, blocker := range view.Plan.Blockers {
+				blocker.Available = nil
+			}
+		}
+	}
+	if !allocation {
+		view.Policy = nil
+		view.Effective.PendingWriteLimit = nil
+		view.Effective.WriteHeadroom = nil
+		view.Effective.SharedPressure = ""
 	}
 	if view.Effective.State == "legacy_unverified" {
 		// PVC and filesystem measurements can describe different capacities.
@@ -101,6 +181,10 @@ func (s *Server) handleExecuteAppStorageCapacity(w http.ResponseWriter, r *http.
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := httpx.DecodeJSON(r, &req); err != nil || req.Revision == nil || *req.Revision < 0 || req.Digest == "" || req.Reservation == "" && req.Size == "" {
 		writeCapacityError(w, sc.Invalid("supply valid capacity quantities, plan_digest and expected_binding_revision"))
+		return
+	}
+	requested := &model.AppPersistentStorageSpec{StorageReservation: req.Reservation}
+	if !acceptStorageReservation(w, p, app.Spec.PersistentStorage, requested) {
 		return
 	}
 	scope := "app-action:" + app.ID + ":" + p.ActorType + ":" + p.ActorID

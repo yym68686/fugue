@@ -514,6 +514,13 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 			}
 			matchedApp = &existingCopy
 		}
+		var current *model.AppPersistentStorageSpec
+		if matchedApp != nil {
+			current = matchedApp.Spec.PersistentStorage
+		}
+		if err := authorizeStorageReservation(principal, current, spec.PersistentStorage); err != nil {
+			return importedGitHubTopology{}, err
+		}
 		plans = append(plans, plannedTopologyService{
 			Service: service,
 			AppName: appNames[service.Name],

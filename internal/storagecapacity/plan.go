@@ -6,19 +6,22 @@ import (
 )
 
 type Effective struct {
-	State      string     `json:"state"`
-	Basis      string     `json:"accounting_basis"`
-	Limit      *int64     `json:"effective_limit_bytes,omitempty"`
-	Reserved   *int64     `json:"effective_reservation_bytes,omitempty"`
-	Used       *int64     `json:"used_bytes,omitempty"`
-	Filesystem *int64     `json:"filesystem_capacity_bytes,omitempty"`
-	Shared     *int64     `json:"shared_available_bytes,omitempty"`
-	Unit       *int64     `json:"allocation_unit_bytes,omitempty"`
-	Allocated  *int64     `json:"allocated_bytes,omitempty"`
-	InodesUsed *int64     `json:"inodes_used,omitempty"`
-	InodeLimit *int64     `json:"inode_limit,omitempty"`
-	ObservedAt *time.Time `json:"observed_at,omitempty"`
-	Source     string     `json:"source,omitempty"`
+	PendingWriteLimit *int64     `json:"pending_write_limit_bytes,omitempty"`
+	WriteHeadroom     *int64     `json:"write_headroom_bytes,omitempty"`
+	SharedPressure    string     `json:"shared_pressure,omitempty"`
+	State             string     `json:"state"`
+	Basis             string     `json:"accounting_basis"`
+	Limit             *int64     `json:"effective_limit_bytes,omitempty"`
+	Reserved          *int64     `json:"effective_reservation_bytes,omitempty"`
+	Used              *int64     `json:"used_bytes,omitempty"`
+	Filesystem        *int64     `json:"filesystem_capacity_bytes,omitempty"`
+	Shared            *int64     `json:"shared_available_bytes,omitempty"`
+	Unit              *int64     `json:"allocation_unit_bytes,omitempty"`
+	Allocated         *int64     `json:"allocated_bytes,omitempty"`
+	InodesUsed        *int64     `json:"inodes_used,omitempty"`
+	InodeLimit        *int64     `json:"inode_limit,omitempty"`
+	ObservedAt        *time.Time `json:"observed_at,omitempty"`
+	Source            string     `json:"source,omitempty"`
 }
 type Capabilities struct {
 	Choices            []string `json:"reservation"`
@@ -26,33 +29,36 @@ type Capabilities struct {
 	InPlaceGrowth      bool     `json:"in_place_limit_growth"`
 }
 type Plan struct {
-	Digest              string     `json:"digest"`
-	Action              string     `json:"action"`
-	Target              Spec       `json:"target"`
-	Parent              int64      `json:"additional_parent_bytes"`
-	Tenant              int64      `json:"additional_tenant_budget_bytes"`
-	Logical             int64      `json:"logical_delta_bytes"`
-	PeakTenant          int64      `json:"peak_tenant_bytes,omitempty"`
-	FeeChange           bool       `json:"fee_change"`
-	Retention           string     `json:"retention_policy,omitempty"`
-	CopySpaceGuaranteed bool       `json:"copy_space_guaranteed"`
-	Retained            int64      `json:"retained_bytes,omitempty"`
-	Downtime            bool       `json:"requires_downtime"`
-	Copy                bool       `json:"requires_copy"`
-	Executable          bool       `json:"executable"`
-	Blockers            []*Blocker `json:"blockers,omitempty"`
+	Projection          *BudgetProjection `json:"budget_projection,omitempty"`
+	Digest              string            `json:"digest"`
+	Action              string            `json:"action"`
+	Target              Spec              `json:"target"`
+	Parent              int64             `json:"additional_parent_bytes"`
+	Tenant              int64             `json:"additional_tenant_budget_bytes"`
+	Logical             int64             `json:"logical_delta_bytes"`
+	PeakTenant          int64             `json:"peak_tenant_bytes,omitempty"`
+	FeeChange           bool              `json:"fee_change"`
+	Retention           string            `json:"retention_policy,omitempty"`
+	CopySpaceGuaranteed bool              `json:"copy_space_guaranteed"`
+	Retained            int64             `json:"retained_bytes,omitempty"`
+	Downtime            bool              `json:"requires_downtime"`
+	Copy                bool              `json:"requires_copy"`
+	Executable          bool              `json:"executable"`
+	Blockers            []*Blocker        `json:"blockers,omitempty"`
 }
 type View struct {
-	VolumeID     string       `json:"volume_id"`
-	Revision     int64        `json:"binding_revision"`
-	SpecHash     string       `json:"spec_sha256"`
-	Class        string       `json:"storage_class_name,omitempty"`
-	Mode         string       `json:"mode,omitempty"`
-	Desired      Spec         `json:"desired"`
-	Pending      *Spec        `json:"pending,omitempty"`
-	Effective    Effective    `json:"effective"`
-	Capabilities Capabilities `json:"capabilities"`
-	Plan         *Plan        `json:"plan,omitempty"`
+	Policy       *AllocationPolicy `json:"policy,omitempty"`
+	Budget       *Budget           `json:"budget,omitempty"`
+	VolumeID     string            `json:"volume_id"`
+	Revision     int64             `json:"binding_revision"`
+	SpecHash     string            `json:"spec_sha256"`
+	Class        string            `json:"storage_class_name,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
+	Desired      Spec              `json:"desired"`
+	Pending      *Spec             `json:"pending,omitempty"`
+	Effective    Effective         `json:"effective"`
+	Capabilities Capabilities      `json:"capabilities"`
+	Plan         *Plan             `json:"plan,omitempty"`
 }
 
 type Intent struct {
@@ -70,7 +76,7 @@ type Intent struct {
 func (i Intent) matches(policy Policy, b Binding) bool {
 	amount, err := Parse(i.Desired)
 	return err == nil && amount == b.Amount() && i.Claim == b.Claim &&
-		i.Runtime == policy.Runtime && i.Class == amount.Class()
+		i.Runtime == policy.Runtime && i.Class == b.Class()
 }
 
 func (o Observation) effective(b Binding, v Volume) Effective {
@@ -108,6 +114,17 @@ func (i Intent) View(pool Pool, now time.Time) View {
 	}
 	out.VolumeID = b.ID
 	out.Revision = b.Generation
+	if pool.Node != nil {
+		mode := "elastic"
+		if b.Reserved > 0 {
+			mode = "reserved"
+		}
+		out.Policy = &AllocationPolicy{Source: b.Placement.Source, Mode: mode}
+		out.Budget = pool.Node.Budget
+		if b.Reserved == 0 && b.Placement.Revision > b.Placement.Ack {
+			out.Effective.PendingWriteLimit = &b.Placement.Target
+		}
+	}
 	if b.PV == "" {
 		out.Effective.State = "pending"
 		return out
@@ -125,8 +142,14 @@ func (i Intent) View(pool Pool, now time.Time) View {
 		return out
 	}
 	out.Effective = o.effective(b, v)
+	if pool.Node != nil {
+		out.Effective = pool.Node.effective(b, v)
+	}
 	if pool.Policy.Enabled && pool.Policy.AllowReplacement && i.Mode == "movable_rwo" {
-		out.Capabilities.Choices = []string{"zero", "full"}
+		out.Capabilities.Choices = []string{"zero"}
+		if pool.Node == nil || pool.Node.Policy.AllowFull {
+			out.Capabilities.Choices = append(out.Capabilities.Choices, "full")
+		}
 	}
 	return out
 }
@@ -161,7 +184,12 @@ func Preview(i Intent, pool Pool, r Request, now time.Time) (View, error) {
 	plan.Executable = true
 	// Transient utilization must not invalidate a reviewed plan. Admission is
 	// re-run under lock with live headroom, identity and authorized peak costs.
-	plan.Digest = Digest([]any{i.App, i.Hash, v.VolumeID, v.Revision, pool.Policy, *plan})
+	if pool.Node != nil {
+		b, _ := pool.Active(i.App)
+		plan.Digest = Digest([]any{i.App, i.Hash, b.ID, b.Generation, b.PVC, b.PV, b.Backend, b.Project, b.Claim, b.Placement.Domain, b.Placement.Epoch, pool.Policy.Revision, pool.Node.Policy, plan.Target, plan.Parent, plan.Downtime, plan.Copy, plan.Retention})
+	} else {
+		plan.Digest = Digest([]any{i.App, i.Hash, v.VolumeID, v.Revision, pool.Policy, *plan})
+	}
 	return v, nil
 }
 
@@ -189,6 +217,9 @@ func (p *Plan) resolve(i Intent, pool Pool, v View, a Amount, now time.Time) err
 	p.Copy = true
 	p.Downtime = true
 	p.Retention = "until_verified_release"
+	if pool.Node != nil {
+		return pool.Node.resolve(p, i, b, a, v, now)
+	}
 	p.Retained = b.Reserved
 	p.Tenant = a.Reserved
 	if a.Reserved > (1<<63-1)-b.Reserved {

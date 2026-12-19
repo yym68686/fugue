@@ -42,10 +42,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_pvc_identity ON fugue_storage_bi
  WHERE pvc_uid IS NOT NULL AND state<>'released';
 CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_pv_identity ON fugue_storage_bindings(pv_uid)
  WHERE pv_uid IS NOT NULL AND state<>'released';
-CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_project_identity ON fugue_storage_bindings(tenant_id,project_id)
- WHERE project_id IS NOT NULL AND state<>'released';
-CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_backend_identity ON fugue_storage_bindings(tenant_id,backend_id)
- WHERE backend_id IS NOT NULL AND state<>'released';
 CREATE INDEX IF NOT EXISTS fugue_storage_budget_by_tenant ON fugue_storage_bindings(tenant_id)
  WHERE state<>'released';
 CREATE TABLE IF NOT EXISTS fugue_storage_holds (
@@ -55,7 +51,7 @@ CREATE TABLE IF NOT EXISTS fugue_storage_holds (
  PRIMARY KEY(volume_id,generation),
  FOREIGN KEY(volume_id,generation) REFERENCES fugue_storage_bindings(volume_id,generation)
 );
-`
+` + nodeStorageSQL
 
 func MigrateStorageCapacity(ctx context.Context, databaseURL string) error {
 	dsn, err := normalizeDatabaseURL(databaseURL)
