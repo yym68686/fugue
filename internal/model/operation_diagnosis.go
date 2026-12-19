@@ -5,6 +5,7 @@ import (
 )
 
 type ServicePersistentStorageOverride struct {
+	CapacityScope      string          `json:"capacity_scope,omitempty"`
 	StorageReservation StorageQuantity `json:"storage_reservation,omitempty"`
 	StorageSize        string          `json:"storage_size,omitempty"`
 }

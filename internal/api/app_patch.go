@@ -94,7 +94,7 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if ps := baseline.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+		if ps := baseline.PersistentStorage; ps.CapacityManaged() {
 			if normalizedPersistentStorage == nil {
 				writeCapacityError(w, sc.NeedsAction())
 				return
@@ -286,6 +286,12 @@ func validatePersistentStorageUpdate(current, desired *model.AppPersistentStorag
 		return nil
 	}
 	if current != nil {
+		if desired.CapacityScope == "" {
+			desired.CapacityScope = current.CapacityScope
+		}
+		if desired.CapacityScope != current.CapacityScope {
+			return fmt.Errorf("changing storage ownership requires a reviewed migration")
+		}
 		if strings.TrimSpace(desired.StorageSize) == "" {
 			desired.StorageSize = current.StorageSize
 		}

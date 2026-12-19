@@ -62,8 +62,11 @@ to prepare the first release artifact.
 			if err != nil {
 				return err
 			}
-			persistentStorage, err := buildDeployPersistentStorage(workingDir, opts.StorageMode, opts.StorageSize, opts.StorageClass, opts.StorageMounts, opts.StorageFiles)
+			persistentStorage, err := deployStorageOptions(workingDir, opts.deployCommonOptions)
 			if err != nil {
+				return err
+			}
+			if err = chooseDeploymentStorage(client, tenantID, runtimeID, opts.deployCommonOptions, persistentStorage); err != nil {
 				return err
 			}
 			postgres, err := c.buildDeployManagedPostgres(client, args[0], opts.deployCommonOptions)
@@ -95,6 +98,10 @@ to prepare the first release artifact.
 				spec.Ports = []int{port}
 			}
 			applyCLIStartupCommand(&spec, opts.StartupCommand)
+			if persistentStorage.AccountStorage() && source.Type == model.AppSourceTypeDockerImage {
+				spec.Image = source.ImageRef
+				source = nil
+			}
 			model.ApplyAppSpecDefaults(&spec)
 			request := createAppRequest{TenantID: tenantID, Name: strings.TrimSpace(args[0]), Description: strings.TrimSpace(opts.Description), Spec: spec, Source: source}
 			if strings.TrimSpace(projectSel.ID) != "" {
@@ -137,6 +144,8 @@ func bindAppCreateFlags(cmd *cobra.Command, opts *appCreateOptions) {
 	cmd.Flags().StringVar(&opts.WorkloadClass, "workload-class", "", "Workload class: critical, service, demo, or batch")
 	cmd.Flags().StringArrayVar(&opts.FileSpecs, "file", nil, "Declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
 	cmd.Flags().StringArrayVar(&opts.SecretFileSpecs, "secret-file", nil, "Secret declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
+	cmd.Flags().StringVar(&opts.StorageScope, "storage-scope", "", "New storage contract, account or volume (default from workspace)")
+	cmd.Flags().StringVar(&opts.StorageReservation, "storage-reservation", "", "New volume reservation, either 0 or the full size")
 	cmd.Flags().StringVar(&opts.StorageSize, "storage-size", "", "Persistent storage size, for example 10Gi")
 	cmd.Flags().StringVar(&opts.StorageClass, "storage-class", "", "Persistent storage class")
 	cmd.Flags().StringArrayVar(&opts.StorageMounts, "mount", nil, "Persistent directory mount path, for example /data")

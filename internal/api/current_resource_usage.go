@@ -78,7 +78,7 @@ func (s *Server) overlayCurrentResourceUsageOnApps(ctx context.Context, apps []m
 	}
 	for _, app := range apps {
 		ps := app.Spec.PersistentStorage
-		if ps == nil || ps.StorageReservation == "" {
+		if !ps.CapacityManaged() {
 			continue
 		}
 		sample := observed[app.ID]

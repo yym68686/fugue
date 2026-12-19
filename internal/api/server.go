@@ -1082,6 +1082,11 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		page.Apps = s.overlayCurrentResourceUsageOnApps(r.Context(), page.Apps)
 		timings.Add("resource_usage", time.Since(started))
 	}
+	if principal.ActorType != model.ActorTypeWorkload {
+		if err := s.store.PopulateAccountMounts(r.Context(), page.Apps); err != nil {
+			s.log.Printf("workspace storage summary unavailable: %v", err)
+		}
+	}
 	response := map[string]any{"apps": appListViewForPrincipal(principal, page.Apps)}
 	if pagination.Enabled {
 		response["page_info"] = buildAppListPageInfo(page, pagination)
@@ -1103,6 +1108,13 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	if principal.ActorType != model.ActorTypeWorkload {
 		app = s.observedAppWithExplanation(r.Context(), app)
 		app = s.overlayCurrentResourceUsageOnApp(r.Context(), app)
+		if app.Spec.PersistentStorage.AccountStorage() {
+			list := []model.App{app}
+			if err := s.store.PopulateAccountMounts(r.Context(), list); err != nil {
+				s.log.Printf("workspace storage summary unavailable: %v", err)
+			}
+			app = list[0]
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"app": appViewForPrincipal(principal, app)})
 }

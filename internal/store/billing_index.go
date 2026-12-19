@@ -132,7 +132,7 @@ func appManagedBundleCommitmentWithIndex(index billingStateIndex, app model.App,
 		resources := appEffectiveResources(app.Spec)
 		// Enrolled storage (including retained, pending and stopped volumes) is
 		// charged exactly once by tenant, independently of compute replica count.
-		if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+		if ps := app.Spec.PersistentStorage; ps.CapacityManaged() {
 			resources.StorageGibibytes = 0
 		}
 		total = multiplyResourceSpec(resources, int64(replicas))

@@ -500,10 +500,14 @@ func (s *Service) appStoragePlacement(ctx context.Context, client *kubeClient, a
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+	if ps := app.Spec.PersistentStorage; ps.CapacityManaged() {
 		for i := range requests {
 			if requests[i].Name == runtime.PersistentStoragePVCName(app, *ps) {
 				requests[i].Class = ps.StorageClassName
+				if ps.AccountStorage() {
+					requests[i].RequestedBytes = storagecapacity.AccountRequestBytes
+					continue
+				}
 				requests[i].RequestedBytes, err = storagecapacity.Bytes(ps.StorageSize)
 				if err != nil {
 					return nil, err
@@ -547,7 +551,7 @@ func (s *Service) validateAppStoragePlacement(ctx context.Context, client *kubeC
 		return nil
 	}
 	ps := app.Spec.PersistentStorage
-	if ps.StorageReservation == "" {
+	if !ps.CapacityManaged() {
 		if storagecapacity.ManagedClass(ps.StorageClassName) {
 			return storagecapacity.NeedsAction()
 		}

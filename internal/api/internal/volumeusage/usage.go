@@ -279,7 +279,7 @@ func planPersistentVolumeUsagePolicies(
 			// mistake an unclassified filesystem-wide kubelet value for PVC usage.
 			continue
 		}
-		if volume.Spec.StorageClassName == model.AppStorageClassElasticExt4 || volume.Spec.StorageClassName == model.AppStorageClassNodeElastic {
+		if volume.Spec.StorageClassName == model.AppStorageClassElasticExt4 || volume.Spec.StorageClassName == model.AppStorageClassNodeElastic || volume.Spec.StorageClassName == model.AppStorageClassAccount {
 			// Only the project's enforced quota is specific to this claim.
 			policies[claimKey] = persistentVolumeUsagePolicy{useKubelet: false}
 			continue

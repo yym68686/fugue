@@ -2098,6 +2098,9 @@ FOR KEY SHARE
 	if err != nil {
 		return model.App{}, err
 	}
+	if source != nil && billingState.StorageLedger[tenantID].Account {
+		return model.App{}, accountImageBlocker()
+	}
 	allowPendingImport := source != nil && isQueuedImportSourceType(source.Type) && strings.TrimSpace(spec.Image) == ""
 	phase := "created"
 	if allowPendingImport {
@@ -2374,6 +2377,14 @@ func (s *Store) pgUpdateAppOriginSource(id string, source model.AppSource) (mode
 		return model.App{}, ErrNotFound
 	}
 
+	if _, err = s.pgGetTenantBillingRecordTx(ctx, tx, app.TenantID, true); err != nil {
+		return model.App{}, err
+	}
+	if a, err := readAccountQuota(ctx, tx, app.TenantID); err != nil {
+		return model.App{}, err
+	} else if a.id != "" {
+		return model.App{}, accountImageBlocker()
+	}
 	model.SetAppSourceState(&app, &source, model.AppBuildSource(app))
 	now := time.Now().UTC()
 	app.Status.SourceSync = nil
@@ -3464,7 +3475,7 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 			return model.Operation{}, err
 		}
 	}
-	if op.Type == model.OperationTypeDeploy && app.Spec.PersistentStorage != nil && app.Spec.PersistentStorage.StorageReservation != "" {
+	if op.Type == model.OperationTypeDeploy && app.Spec.PersistentStorage.CapacityManaged() {
 		if err := preserveStorageContract(app, &op); err != nil {
 			return model.Operation{}, err
 		}
@@ -3532,7 +3543,7 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 		}
 	}
 	if op.Type == model.OperationTypeDelete {
-		if app.Spec.PersistentStorage != nil && app.Spec.PersistentStorage.StorageReservation != "" {
+		if app.Spec.PersistentStorage.CapacityManaged() {
 			if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now() WHERE tenant_id=$1 AND app_id=$2 AND state='active'`, app.TenantID, app.ID); err != nil {
 				return model.Operation{}, err
 			}

@@ -718,6 +718,9 @@ var (
 	opGetStaticEdgeRegistration                  = openAPIEndpoint{Method: "GET", Path: "/v1/static-edges/{id}", Field: "registration"}
 	opRevokeStaticEdgeRegistration               = openAPIEndpoint{Method: "DELETE", Path: "/v1/static-edges/{id}", Field: "registration"}
 	opUpdateStaticEdgePossessionProof            = openAPIEndpoint{Method: "POST", Path: "/v1/static-edges/{id}/proof", Field: "registration"}
+	opGetAccountStorageCapacity                  = openAPIEndpoint{Method: "GET", Path: "/v1/storage/capacity", Field: ""}
+	opChangeAccountStorageCapacity               = openAPIEndpoint{Method: "POST", Path: "/v1/storage/capacity/changes", Field: ""}
+	opGetAccountStorageChange                    = openAPIEndpoint{Method: "GET", Path: "/v1/storage/capacity/changes/{id}", Field: ""}
 	opInspectGitHubTemplate                      = openAPIEndpoint{Method: "POST", Path: "/v1/templates/inspect-github", Field: ""}
 	opInspectUploadTemplate                      = openAPIEndpoint{Method: "POST", Path: "/v1/templates/inspect-upload", Field: ""}
 	opListTenants                                = openAPIEndpoint{Method: "GET", Path: "/v1/tenants", Field: "tenants"}

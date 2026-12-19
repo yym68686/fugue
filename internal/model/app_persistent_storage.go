@@ -15,6 +15,10 @@ const (
 	AppStorageClassFugueWorkspaceRWO = "fugue-workspace-rwo"
 	AppStorageClassFugueLonghornRWO  = "fugue-longhorn-rwo"
 
+	AppStorageClassAccount = "fugue-account-ext4-v3"
+	StorageScopeAccount    = "account"
+	// Only a provisioning request for a directory. Never a limit or a billing unit.
+	AccountMemberPVCSize               = "1Mi"
 	AppStorageClassNodeElastic         = "fugue-elastic-ext4-v2"
 	AppStorageClassNodeFull            = "fugue-reserved-lvm-v2"
 	AppStorageClassReservedLVM         = "fugue-reserved-lvm-v1"
@@ -23,6 +27,38 @@ const (
 	AppStorageWriterPolicyExclusive    = "exclusive"
 	AppStorageWriterPolicyAllowOverlap = "allow_overlap"
 )
+
+func (ps *AppPersistentStorageSpec) AccountStorage() bool {
+	return ps != nil && ps.CapacityScope == StorageScopeAccount
+}
+
+// CapacityManaged means the binding, not a deploy or an import, owns storage changes.
+func (ps *AppPersistentStorageSpec) CapacityManaged() bool {
+	return ps != nil && (ps.StorageReservation != "" || ps.AccountStorage())
+}
+func (ps *AppPersistentStorageSpec) UsesProjectQuota() bool {
+	return ps != nil && (ps.StorageReservation == "0" || ps.AccountStorage())
+}
+
+func (ps *AppPersistentStorageSpec) ValidateCapacityScope() error {
+	if ps == nil {
+		return nil
+	}
+	if ps.CapacityScope == "" {
+		if ps.StorageClassName == AppStorageClassAccount {
+			return fmt.Errorf("account class requires capacity_scope=account")
+		}
+		return nil
+	}
+	if !ps.AccountStorage() {
+		return fmt.Errorf("unknown persistent_storage.capacity_scope")
+	}
+	if ps.StorageSize != "" || ps.StorageReservation != "" || ps.StoragePath != "" || ps.SharedSubPath != "" || ps.ResetToken != "" ||
+		ps.StorageClassName != "" && ps.StorageClassName != AppStorageClassAccount || ps.WriterPolicy == AppStorageWriterPolicyAllowOverlap {
+		return fmt.Errorf("account storage requires an independent single-writer mount without size, reservation or custom storage settings")
+	}
+	return nil
+}
 
 func NormalizeAppPersistentStorageMode(raw string) (string, error) {
 	switch strings.TrimSpace(strings.ToLower(raw)) {
@@ -50,7 +86,7 @@ func AppPersistentStorageIsolatedForChildCreation(spec *AppPersistentStorageSpec
 		return true
 	}
 	_, err := NormalizeAppPersistentStorageMode(spec.Mode)
-	return err == nil && (spec.StorageReservation == "" || spec.StorageReservation == "0") && strings.TrimSpace(spec.StorageClassName) != AppStorageClassReservedLVM && strings.TrimSpace(spec.StorageClassName) != AppStorageClassNodeFull && strings.TrimSpace(spec.ClaimName) == "" &&
+	return err == nil && !spec.AccountStorage() && spec.StorageClassName != AppStorageClassAccount && (spec.StorageReservation == "" || spec.StorageReservation == "0") && strings.TrimSpace(spec.StorageClassName) != AppStorageClassReservedLVM && strings.TrimSpace(spec.StorageClassName) != AppStorageClassNodeFull && strings.TrimSpace(spec.ClaimName) == "" &&
 		strings.TrimSpace(spec.SharedSubPath) == "" && strings.TrimSpace(spec.StoragePath) == ""
 }
 
@@ -63,7 +99,7 @@ func AppPersistentStorageSpecUsesMovableRWO(spec *AppPersistentStorageSpec) bool
 }
 
 func AppPersistentStorageSpecIsMigratable(spec *AppPersistentStorageSpec) bool {
-	return AppPersistentStorageSpecUsesSharedProjectRWX(spec) || AppPersistentStorageSpecUsesMovableRWO(spec)
+	return !spec.AccountStorage() && (AppPersistentStorageSpecUsesSharedProjectRWX(spec) || AppPersistentStorageSpecUsesMovableRWO(spec))
 }
 
 func AppRWOStorageClassSupportsSameNodeOnlineMount(storageClassName string) bool {
@@ -157,7 +193,7 @@ func AppAutomaticResizeRequiresInPlace(spec AppSpec) bool {
 func PreserveAppStorageWriterPolicy(snapshot *AppSpec, stored AppSpec) {
 	// Recovered release snapshots have no authority to replace an enrolled
 	// generation, resurrect a retired claim or undo the verified capacity.
-	if stored.PersistentStorage != nil && stored.PersistentStorage.StorageReservation != "" {
+	if stored.PersistentStorage.CapacityManaged() {
 		snapshot.PersistentStorage = stored.DeepCopy().PersistentStorage
 		snapshot.Workspace = nil
 		return
@@ -169,6 +205,9 @@ func PreserveAppStorageWriterPolicy(snapshot *AppSpec, stored AppSpec) {
 
 func ValidateAppStorageWriterPolicy(spec AppSpec) error {
 	storage := spec.PersistentStorage
+	if err := storage.ValidateCapacityScope(); err != nil {
+		return err
+	}
 	if storage == nil || storage.WriterPolicy == "" || storage.WriterPolicy == AppStorageWriterPolicyAllowOverlap {
 		return nil
 	}

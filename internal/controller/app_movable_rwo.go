@@ -611,7 +611,9 @@ func buildMovableRWOTargetPVC(namespace string, app model.App, claimName string)
 	storageSize := "10Gi"
 	storageClass := ""
 	if storage != nil {
-		if strings.TrimSpace(storage.StorageSize) != "" {
+		if storage.AccountStorage() {
+			storageSize = model.AccountMemberPVCSize
+		} else if strings.TrimSpace(storage.StorageSize) != "" {
 			storageSize = strings.TrimSpace(storage.StorageSize)
 		}
 		storageClass = strings.TrimSpace(storage.StorageClassName)

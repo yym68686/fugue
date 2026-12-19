@@ -17,8 +17,8 @@ import (
 // membership. Only the compatibility projection rounds up to whole GiB.
 const storageCommitmentsSQL = storageCommitmentSelect + `(SELECT DISTINCT unnest($1::text[]) tenant_id) t` + storageCommitmentJoins
 const storageCommitmentSelect = `SELECT t.tenant_id,
- coalesce(p.elastic_bytes,0)+coalesce(b.amount,0) AS authorized,
- coalesce(p.elastic_bytes,0)+coalesce(b.delivered,0) AS delivered
+ coalesce(p.elastic_bytes,0)+coalesce(b.amount,0)+coalesce(a.authorized,0) AS authorized,
+ coalesce(p.elastic_bytes,0)+coalesce(b.delivered,0)+coalesce(a.delivered,0) AS delivered, a.enrolled AS account
  FROM `
 const storageCommitmentJoins = `
  LEFT JOIN fugue_storage_pools p USING(tenant_id)
@@ -27,10 +27,18 @@ const storageCommitmentJoins = `
  FROM (SELECT CASE WHEN layout_version=2 AND reservation_bytes=0
  THEN greatest(confirmed_bytes,target_bytes) ELSE reservation_bytes END amount,
  (layout_version=1 OR delivered_at IS NOT NULL) delivered
- FROM fugue_storage_bindings WHERE tenant_id=t.tenant_id AND state<>'released' AND NOT intent_only) generation
- ) b ON true`
+ FROM fugue_storage_bindings WHERE tenant_id=t.tenant_id AND state<>'released' AND layout_version IN (1,2) AND NOT intent_only) generation
+ ) b ON true
+ LEFT JOIN LATERAL (
+ SELECT sum(q.confirmed_bytes+coalesce(c.old_budget_hold,0))::bigint authorized,
+ sum(q.confirmed_bytes)::bigint delivered,count(*)>0 enrolled
+ FROM fugue_storage_account_quotas q LEFT JOIN fugue_storage_account_changes c
+ ON c.tenant_id=q.tenant_id AND c.quota_id=q.quota_id AND c.completed_at IS NULL
+ WHERE q.tenant_id=t.tenant_id AND q.state<>'released'
+ ) a ON true`
 
 type storageLedger struct {
+	Account    bool  `json:"account"`
 	Authorized int64 `json:"authorized"`
 	Delivered  int64 `json:"delivered"`
 }
@@ -61,7 +69,7 @@ func (s *storeProjection) loadStorageLedger(ctx context.Context, tx *sql.Tx, ten
 	for rows.Next() {
 		var tenant string
 		var l storageLedger
-		if err := rows.Scan(&tenant, &l.Authorized, &l.Delivered); err != nil {
+		if err := rows.Scan(&tenant, &l.Authorized, &l.Delivered, &l.Account); err != nil {
 			return err
 		}
 		ledger[tenant] = l

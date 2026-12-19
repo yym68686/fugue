@@ -1,12 +1,20 @@
+{{- if and .Values.nodeStorage.accountEnabled (not .Values.nodeStorage.enabled) }}
+{{- fail "account storage requires the nodeStorage admission policies" }}
+{{- end }}
 {{- if .Values.nodeStorage.enabled }}
 {{- if not (and .Values.openebs.enabled .Values.openebs.engines.local.hostpath.enabled .Values.openebs.engines.local.lvm.enabled (index .Values.openebs "localpv-provisioner" "enabled")) }}
 {{- fail "nodeStorage needs the Hostpath and LVM LocalPV provisioners" }}
 {{- end }}
 {{- $controller := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
+{{- $classes := list "fugue-elastic-ext4-v2" }}
+{{- if .Values.nodeStorage.accountEnabled }}
+{{- $classes = append $classes "fugue-account-ext4-v3" }}
+{{- end }}
+{{- range $class := $classes }}
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: fugue-elastic-ext4-v2
+  name: {{ $class }}
   annotations:
     openebs.io/cas-type: local
     cas.openebs.io/config: |
@@ -19,6 +27,7 @@ volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Retain
 allowVolumeExpansion: false
 ---
+{{- end }}
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -46,15 +55,24 @@ spec:
         operations: ["CREATE"]
         resources: ["persistentvolumeclaims"]
   matchConditions:
-    - name: v2-storage
-      expression: "has(object.spec.storageClassName) && object.spec.storageClassName in ['fugue-elastic-ext4-v2','fugue-reserved-lvm-v2']"
+    - name: managed-storage
+      expression: >-
+        (has(object.spec.storageClassName) && object.spec.storageClassName in
+        ['fugue-elastic-ext4-v2','fugue-reserved-lvm-v2','fugue-account-ext4-v3']) ||
+        object.metadata.name.startsWith('capacity-vol-a3-')
   validations:
     - expression: >-
         request.userInfo.username == '{{ $controller }}' &&
         object.metadata.name.startsWith(object.spec.storageClassName == 'fugue-elastic-ext4-v2'
-        ? 'capacity-vol-e2-' : 'capacity-vol-r2-') &&
+        ? 'capacity-vol-e2-' : object.spec.storageClassName == 'fugue-account-ext4-v3'
+        ? 'capacity-vol-a3-' : 'capacity-vol-r2-') &&
+        (object.spec.storageClassName != 'fugue-account-ext4-v3' ||
+        ({{ .Values.nodeStorage.accountEnabled | default false }} && has(dyn(object.spec.resources).requests) &&
+        'storage' in dyn(object.spec.resources).requests && quantity(dyn(object.spec.resources).requests['storage']).compareTo(quantity('1Mi')) == 0)) &&
         has(object.metadata.labels) && 'fugue.pro/capacity-volume' in object.metadata.labels &&
         'fugue.pro/capacity-generation' in object.metadata.labels &&
+        (object.spec.storageClassName != 'fugue-account-ext4-v3' ||
+        ('fugue.pro/account-claim' in object.metadata.labels && object.metadata.labels['fugue.pro/account-claim'] == object.metadata.name)) &&
         has(object.spec.accessModes) && object.spec.accessModes == ['ReadWriteOnce'] &&
         !has(object.spec.dataSource) && !has(object.spec.dataSourceRef) && !has(object.spec.volumeName)
       message: "Node storage requires a new controller-authorized claim."
@@ -76,13 +94,24 @@ spec:
       expression: >-
         has(object.spec.volumes) && object.spec.volumes.exists(v,
         has(v.persistentVolumeClaim) && (v.persistentVolumeClaim.claimName.startsWith('capacity-vol-e2-') ||
-        v.persistentVolumeClaim.claimName.startsWith('capacity-vol-r2-')))
+        v.persistentVolumeClaim.claimName.startsWith('capacity-vol-r2-') ||
+        v.persistentVolumeClaim.claimName.startsWith('capacity-vol-a3-')))
   validations:
     - expression: >-
         !object.spec.volumes.exists(v,has(v.persistentVolumeClaim) &&
-        v.persistentVolumeClaim.claimName.startsWith('capacity-vol-e2-')) ||
+        (v.persistentVolumeClaim.claimName.startsWith('capacity-vol-e2-') ||
+        v.persistentVolumeClaim.claimName.startsWith('capacity-vol-a3-'))) ||
         (has(object.spec.hostUsers) && !object.spec.hostUsers)
-      message: "Elastic storage requires a user namespace."
+      message: "Project quotas require a user namespace."
+    - expression: >-
+        object.spec.volumes.all(v,!has(v.persistentVolumeClaim) ||
+        !v.persistentVolumeClaim.claimName.startsWith('capacity-vol-a3-') ||
+        (has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        has(object.metadata.labels) && 'fugue.pro/account-claim' in object.metadata.labels &&
+        'fugue.pro/app-id' in object.metadata.labels && 'fugue.pro/tenant-id' in object.metadata.labels &&
+        object.metadata.labels['fugue.pro/account-claim'] == v.persistentVolumeClaim.claimName &&
+        object.spec.volumes.filter(x,has(x.persistentVolumeClaim)).size() == 1))
+      message: "A workspace volume requires the matching application claim."
     - expression: >-
         (request.operation != 'CREATE' || request.userInfo.username in
         ['{{ $controller }}','system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&

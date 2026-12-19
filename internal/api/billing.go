@@ -98,8 +98,9 @@ func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		TenantID   string                    `json:"tenant_id"`
-		ManagedCap model.BillingResourceSpec `json:"managed_cap"`
+		TenantID        string                    `json:"tenant_id"`
+		ManagedCap      model.BillingResourceSpec `json:"managed_cap"`
+		PreserveStorage bool                      `json:"preserve_storage"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -117,7 +118,11 @@ func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.scheduleTenantBillingImageStorageRefresh(tenantID)
-	summary, err := s.store.UpdateTenantBilling(tenantID, req.ManagedCap)
+	update := s.store.UpdateTenantBilling
+	if req.PreserveStorage {
+		update = s.store.UpdateTenantComputeCap
+	}
+	summary, err := update(tenantID, req.ManagedCap)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -126,7 +131,7 @@ func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {
 	s.appendAudit(principal, "billing.update", "tenant", tenantID, tenantID, map[string]string{
 		"cpu_millicores":    strings.TrimSpace(httpxValue(req.ManagedCap.CPUMilliCores)),
 		"memory_mebibytes":  strings.TrimSpace(httpxValue(req.ManagedCap.MemoryMebibytes)),
-		"storage_gibibytes": strings.TrimSpace(httpxValue(req.ManagedCap.StorageGibibytes)),
+		"storage_gibibytes": strings.TrimSpace(httpxValue(summary.ManagedCap.StorageGibibytes)),
 	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"billing": summary,

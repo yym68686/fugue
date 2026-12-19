@@ -367,6 +367,7 @@ Environment variables:
 		c.newRuntimeCommand(),
 		c.newServiceCommand(),
 		c.newDataCommand(),
+		c.newStorageCommand(),
 		c.newObjectStorageCommand(),
 		c.newImageCommand(),
 		c.newBackupCommand(),

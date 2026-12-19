@@ -24,6 +24,9 @@ var storageObserver string
 //go:embed node_storage.py
 var storageExecutor string
 
+//go:embed node_storage_account.py
+var accountStorageExecutor string
+
 // Share the device, mount, and quotactl readers. The pilot quota writer
 // must never execute on a shared node.
 func nodeStoragePython() string {
@@ -31,7 +34,7 @@ func nodeStoragePython() string {
 	if !ok {
 		panic("missing storage reader boundary")
 	}
-	return linux + "\n" + storageExecutor
+	return linux + "\n" + accountStorageExecutor + "\n" + storageExecutor
 }
 
 //go:embed updater.sh

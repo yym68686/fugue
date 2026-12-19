@@ -54,6 +54,9 @@ def read_policy():
             "node storage profile is not approved")
     require(re.fullmatch(r"[A-Za-z0-9_-]{16,96}", policy["node_epoch"]), "invalid registration epoch")
     require(type(policy["inode_limit"]) is int and 1 < policy["inode_limit"] < 2**32, "invalid inode limit")
+    if "account_v3" in policy:
+        require(policy["account_v3"] is True and policy.get("directory_driver_verified") is True,
+                "dedicated account directory driver is not approved")
     return policy
 
 
@@ -63,12 +66,16 @@ def media(policy):
     require(base.stat().st_dev == number and ROOT.stat().st_dev != Path("/").stat().st_dev
             and os.statvfs(ROOT).f_frsize == 4096, "incorrect dedicated volume root or allocation unit")
     data = inventory_lvm(policy, number)
+    capabilities = CAPABILITIES
+    if policy.get("account_v3"):
+        require(not data["volumes"], "account domain cannot share a VG with other volumes")
+        capabilities = sorted([*CAPABILITIES, ACCOUNT_TASK])
     identity = dict(runtime_id=policy["runtime_id"], cluster_id=policy["cluster_id"],
                     node_name=policy["node_name"], node_uid=policy["node_uid"], node_epoch=policy["node_epoch"],
                     pv_uuids=sorted(policy["approved_pv_uuids"]), vg_uuid=policy["vg_uuid"],
                     lv_uuid=policy["elastic_lv_uuid"], filesystem_uuid=policy["filesystem_uuid"],
                     device_number=f"{os.major(number)}:{os.minor(number)}", driver_version=policy["driver_version"],
-                    capabilities=CAPABILITIES)
+                    capabilities=capabilities)
     return device, identity, data
 
 
@@ -108,6 +115,7 @@ def entry_fd(uid):
 
 
 def validate_command(state, payload, policy):
+    require(not account_device(state), "individual grants prohibited on account device")
     d = state["identity"]
     for key in ("node_epoch", "node_uid", "filesystem_uuid", "vg_uuid", "lv_uuid"):
         require(payload[key] == d[key], "storage command media mismatch")
@@ -241,6 +249,9 @@ def inventory(state, policy, *, boot=False):
     observed = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     device, identity, data = media(policy)
     require(state["identity"] == identity, "node registration mismatch")
+    if account_device(state):
+        accounts, members = account_inventory(state, policy, device, boot)
+        return snapshot(data, policy, device, identity, observed), {}, [], accounts, members
     seen, unassigned, revisions, cleared = set(), set(), {}, []
     for entry in sorted((ROOT / "volumes").iterdir()):
         matched = PVC.fullmatch(entry.name)
@@ -286,27 +297,40 @@ def inventory(state, policy, *, boot=False):
             cleared.append(project)
         else:
             require(not boot, "unsettled missing project at startup")
+    return snapshot(data, policy, device, identity, observed), revisions, sorted(cleared)
+
+
+def snapshot(data, policy, device, identity, observed):
     require(mount_identity(ROOT, policy)[0] == device, "changed mount during snapshot")
     fs = os.statvfs(ROOT)
     data.update(node_uid=identity["node_uid"], filesystem_uuid=identity["filesystem_uuid"],
                 observed_at=observed.isoformat().rstrip("0").rstrip(".") + "Z" if observed.microsecond else observed.isoformat()+"Z",
                 filesystem_bytes=fs.f_blocks * fs.f_frsize, available_bytes=fs.f_bavail * fs.f_frsize,
                 total_inodes=fs.f_files, free_inodes=fs.f_favail, quota_enforced=True, inventory_complete=True)
-    return data, revisions, sorted(cleared)
+    return data
 
 
-def shards(state, observation, revisions, cleared):
+def shards(state, observation, revisions, cleared, accounts=(), members=()):
+    account = account_device(state)
     records = observation["volumes"]
-    total = max(1, (max(len(records), len(cleared)) + 255) // 256)
-    require(total <= 64 and len(records) <= 10000, "storage inventory exceeds approved profile")
+    count = len(records) + len(accounts) + len(members)
+    total = max(1, (max(count, len(cleared)) + 255) // 256)
+    require(total <= (80 if account else 64) and max(len(accounts), len(members), len(records)) <= 10000,
+            "storage inventory exceeds approved profile")
     for index in range(total):
         selection = slice(index * 256, (index + 1) * 256)
         volumes = records[selection]
-        part = dict(schema_version=2, device=state["identity"], sequence=state["sequence"],
+        part = dict(schema_version=3 if account else 2, device=state["identity"], sequence=state["sequence"],
                     allocation_revision=state["allocation_revision"], part_index=index, part_count=total,
-                    record_count=len(records), digest="", snapshot=dict(observation, volumes=volumes),
+                    record_count=count, digest="", snapshot=dict(observation, volumes=volumes),
                     grant_revisions={v["pvc_uid"]: revisions[v["pvc_uid"]] for v in volumes if v["kind"] == "project_blocks"},
                     cleared_project_ids=cleared[selection])
+        if account:
+            if accounts[selection]:
+                part["accounts"] = accounts[selection]
+            portion = members[max(0, selection.start-len(accounts)):max(0, selection.stop-len(accounts))]
+            if portion:
+                part["members"] = portion
         if state["domain_id"]:
             part["domain_id"] = state["domain_id"]
         part["digest"] = hashlib.sha256(canonical(part)).hexdigest()
@@ -343,15 +367,19 @@ def cycle(state, policy):
     persist(STATE / "node.json", state)
     if receipt["state"] not in ("ready", "draining") or receipt["published_sequence"] != state["sequence"]:
         return
-    pending = request("tasks?capability=storage_grant_v2&limit=16")["tasks"]
+    account = account_device(state)
+    capability = ACCOUNT_TASK if account else "storage_grant_v2"
+    prefix = r"storage(?:account|member)" if account else "storagegrant"
+    execute = execute_account if account else execute_grant
+    pending = request(f"tasks?capability={capability}&limit=16")["tasks"]
     for item in pending:
-        require(item["type"] == "storage_grant_v2" and re.fullmatch(r"storagegrant_[0-9]+_[0-9a-f]+", item["id"]),
+        require(item["type"] == capability and re.fullmatch(prefix + r"_[0-9]+_[0-9a-f]+", item["id"]),
                 "invalid updater task")
         path = "tasks/" + item["id"]
         task = request(path + "/claim", {})["task"]
         require(task["id"] == item["id"] and task["type"] == item["type"], "wrong task in response")
         try:
-            execute_grant(state, policy, task["payload"])
+            execute(state, policy, task["payload"])
         except (ValueError, OSError, KeyError, subprocess.SubprocessError):
             request(path + "/complete", dict(status="failed", error_message="storage readback failed"))
             raise

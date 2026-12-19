@@ -233,6 +233,7 @@ func normalizedImportServicePersistentStorage(overrides map[string]model.Service
 			continue
 		}
 		override := model.ServicePersistentStorageOverride{
+			CapacityScope:      rawOverride.CapacityScope,
 			StorageReservation: rawOverride.StorageReservation,
 			StorageSize:        strings.TrimSpace(rawOverride.StorageSize),
 		}

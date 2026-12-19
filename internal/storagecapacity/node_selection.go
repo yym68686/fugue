@@ -6,6 +6,16 @@ import (
 	"fugue/internal/model"
 )
 
+func IndependentWriter(spec model.AppSpec) bool {
+	ps := spec.PersistentStorage
+	if ps == nil {
+		return false
+	}
+	_, err := model.NormalizeAppPersistentStorageMode(ps.Mode)
+	return err == nil && len(ps.Mounts) > 0 && spec.Workspace == nil && spec.Failover == nil && !model.AppSpecVolumeReplicationEnabled(spec) &&
+		(spec.NodeLoss == nil || spec.NodeLoss.Mode == model.AppNodeLossWait) && !model.AppZeroDowntimeEnabled(spec) && spec.Replicas <= 1 && ps.WriterPolicy != model.AppStorageWriterPolicyAllowOverlap
+}
+
 // A decision applies to a new independent claim. Existing generations are
 // always read from the binding, including after a runtime policy change.
 type Selection struct {
@@ -21,6 +31,15 @@ func (p RuntimePolicy) ResolveNew(tenant string, spec model.AppSpec, actor strin
 		return choice, nil
 	}
 	class := strings.TrimSpace(ps.StorageClassName)
+	if ps.CapacityScope != "" || class == AccountClass {
+		return choice, AccountScoped()
+	}
+	if p.Contract == AccountContract {
+		if NodeClass(class) {
+			return choice, AccountUnavailable("this runtime does not issue individual node grants")
+		}
+		return choice, nil
+	}
 	pinned := class != "" && !ps.DefaultedClass
 	if pinned && !NodeClass(class) {
 		return choice, nil
@@ -33,10 +52,8 @@ func (p RuntimePolicy) ResolveNew(tenant string, spec model.AppSpec, actor strin
 		}
 		return choice, nil
 	}
-	mode, err := model.NormalizeAppPersistentStorageMode(ps.Mode)
-	if err != nil || len(ps.Mounts) == 0 || spec.Workspace != nil || spec.Failover != nil || model.AppSpecVolumeReplicationEnabled(spec) ||
-		spec.NodeLoss != nil && spec.NodeLoss.Mode != model.AppNodeLossWait || model.AppZeroDowntimeEnabled(spec) ||
-		spec.Replicas > 1 || ps.WriterPolicy == model.AppStorageWriterPolicyAllowOverlap {
+	mode, _ := model.NormalizeAppPersistentStorageMode(ps.Mode)
+	if !IndependentWriter(spec) {
 		if explicit {
 			return choice, Unsupported("node storage needs an independent mounted single-writer volume without replication")
 		}

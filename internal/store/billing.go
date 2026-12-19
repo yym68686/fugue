@@ -11,7 +11,9 @@ import (
 	"fugue/internal/pgimage"
 	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/runtimepg"
+	"log/slog"
 	"math"
+	"math/bits"
 	"regexp"
 	"sort"
 	"strconv"
@@ -59,6 +61,16 @@ func (s *Store) GetTenantBillingSummary(tenantID string) (model.TenantBillingSum
 }
 
 func (s *Store) UpdateTenantBilling(tenantID string, managedCap model.BillingResourceSpec) (model.TenantBillingSummary, error) {
+	return s.updateTenantBilling(tenantID, managedCap, false)
+}
+
+// UpdateTenantComputeCap reads the latest storage total under the billing lock.
+// A tab opened before a storage order completed cannot write the old total back.
+func (s *Store) UpdateTenantComputeCap(tenantID string, managedCap model.BillingResourceSpec) (model.TenantBillingSummary, error) {
+	return s.updateTenantBilling(tenantID, managedCap, true)
+}
+
+func (s *Store) updateTenantBilling(tenantID string, managedCap model.BillingResourceSpec, preserveStorage bool) (model.TenantBillingSummary, error) {
 	tenantID = strings.TrimSpace(tenantID)
 	if tenantID == "" {
 		return model.TenantBillingSummary{}, ErrInvalidInput
@@ -84,8 +96,20 @@ func (s *Store) UpdateTenantBilling(tenantID string, managedCap model.BillingRes
 			return model.TenantBillingSummary{}, err
 		}
 		committed := addResourceSpec(tenantManagedCommittedResourcesForBillingWithIndex(&state, index, record), tenantRecoveryReservedResources(&state, tenantID))
+		if preserveStorage {
+			normalizedCap.StorageGibibytes = record.ManagedCap.StorageGibibytes
+		}
 		if err := validateCommittedManagedCapacity(normalizedCap, committed); err != nil {
 			return model.TenantBillingSummary{}, err
+		}
+		if record.ManagedCap != normalizedCap {
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_storage_account_changes WHERE tenant_id=$1 AND completed_at IS NULL)`, tenantID).Scan(&pending); err != nil {
+				return model.TenantBillingSummary{}, err
+			}
+			if pending {
+				return model.TenantBillingSummary{}, fmt.Errorf("%w: wait for the workspace storage change before editing the resource envelope", ErrConflict)
+			}
 		}
 		record.ManagedCap = normalizedCap
 		record.UpdatedAt = now
@@ -270,6 +294,9 @@ func (s *Store) syncTenantBillingImageStorage(tenantID string, storageGibibytes 
 			return model.TenantBillingSummary{}, err
 		}
 		if record.ManagedImageStorageGibibytes != storageGibibytes {
+			if storageGibibytes > 0 && state.StorageLedger[tenantID].Account {
+				slog.Warn("unexpected managed image usage for workspace storage", "tenant_id", tenantID, "image_gibibytes", storageGibibytes, "previous_image_gibibytes", record.ManagedImageStorageGibibytes)
+			}
 			record.ManagedImageStorageGibibytes = storageGibibytes
 			record.UpdatedAt = now
 		}
@@ -736,6 +763,20 @@ func accrueTenantBilling(record *model.TenantBilling, now time.Time) {
 	accrueTenantBillingWithCommittedResources(record, record.ManagedCap, now)
 }
 
+// Compute the prorated charge with a full-width product. At typical rates
+// even one hour of nanoseconds can overflow a signed 64-bit intermediate.
+func elapsedCharge(rate, nanos int64) int64 {
+	if rate <= 0 || nanos <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(rate), uint64(nanos))
+	if hi >= uint64(time.Hour) {
+		return math.MaxInt64
+	}
+	charge, _ := bits.Div64(hi, lo, uint64(time.Hour))
+	return int64(min(uint64(math.MaxInt64), charge))
+}
+
 func accrueTenantBillingWithCommittedResources(
 	record *model.TenantBilling,
 	committed model.BillingResourceSpec,
@@ -750,7 +791,12 @@ func accrueTenantBillingWithCommittedResources(
 	}
 	hourlyRate := activatedManagedHourlyRateMicroCents(*record, committed)
 	if hourlyRate > 0 {
-		record.BalanceMicroCents -= hourlyRate * now.Sub(record.LastAccruedAt).Nanoseconds() / int64(time.Hour)
+		charge := elapsedCharge(hourlyRate, now.Sub(record.LastAccruedAt).Nanoseconds())
+		if record.BalanceMicroCents < math.MinInt64+charge {
+			record.BalanceMicroCents = math.MinInt64
+		} else {
+			record.BalanceMicroCents -= charge
+		}
 	}
 	record.LastAccruedAt = now
 	record.UpdatedAt = now
@@ -1353,7 +1399,7 @@ func persistentStorageGibibytes(spec *model.AppPersistentStorageSpec) int64 {
 	if spec == nil {
 		return 0
 	}
-	if model.AppPersistentStorageSpecUsesSharedProjectRWX(spec) {
+	if spec.AccountStorage() || model.AppPersistentStorageSpecUsesSharedProjectRWX(spec) {
 		return 0
 	}
 	size := strings.TrimSpace(spec.StorageSize)

@@ -173,7 +173,7 @@ func (s *Server) applyManagedPostgresDefaultsForDeploy(app model.App, spec model
 
 func (s *Server) applyPersistentStorageDefaultsForDeploy(current, spec model.AppSpec) model.AppSpec {
 	storage := spec.PersistentStorage
-	if storage == nil || storage.StorageReservation != "" || strings.TrimSpace(storage.StorageClassName) != "" ||
+	if storage == nil || storage.CapacityManaged() || strings.TrimSpace(storage.StorageClassName) != "" ||
 		model.AppPersistentStorageSpecUsesSharedProjectRWX(storage) || strings.TrimSpace(storage.ClaimName) != "" {
 		return spec
 	}
@@ -205,7 +205,7 @@ func (s *Server) normalizeImportedPersistentStorage(storage *model.AppPersistent
 		return normalized, err
 	}
 	if strings.TrimSpace(storage.Mode) == "" {
-		if storage.StorageReservation != "" {
+		if storage.CapacityManaged() {
 			normalized.Mode = model.AppPersistentStorageModeMovableRWO
 			return normalized, nil
 		}
@@ -378,7 +378,10 @@ func normalizeImportedPersistentStorage(storage *model.AppPersistentStorageSpec,
 		return nil, err
 	}
 	if len(normalized.Mounts) == 0 {
-		if normalized.StorageReservation != "" {
+		if normalized.AccountStorage() {
+			return nil, fmt.Errorf("workspace storage requires at least one mount")
+		}
+		if normalized.CapacityManaged() || normalized.CapacityScope != "" {
 			return nil, fmt.Errorf("storage_reservation requires at least one mount")
 		}
 		return nil, nil

@@ -16,7 +16,7 @@ import (
 
 func topologyStorageOptions(opts deployCommonOptions) (map[string]model.ServicePersistentStorageOverride, error) {
 	out, err := loadTopologyServicePersistentStorageOverrides(opts.ServiceStorageSizes)
-	if err != nil || len(opts.ServiceStorageReservations) == 0 {
+	if err != nil || len(opts.ServiceStorageReservations)+len(opts.ServiceStorageScopes) == 0 {
 		return out, err
 	}
 	if out == nil {
@@ -36,6 +36,18 @@ func topologyStorageOptions(opts deployCommonOptions) (map[string]model.ServiceP
 			return nil, fmt.Errorf("duplicate reservation for %q", service)
 		}
 		item.StorageReservation = sc.Canonical(n)
+		out[service] = item
+	}
+	for _, raw := range opts.ServiceStorageScopes {
+		service, value, err := parseServiceStorageSizeSpec(raw)
+		if err != nil || value != model.StorageScopeAccount {
+			return nil, fmt.Errorf("expected --service-storage-scope <service>=account")
+		}
+		item := out[service]
+		if item.CapacityScope != "" || item.StorageSize != "" || item.StorageReservation != "" {
+			return nil, fmt.Errorf("duplicate or conflicting storage contract for %q", service)
+		}
+		item.CapacityScope = value
 		out[service] = item
 	}
 	return out, nil

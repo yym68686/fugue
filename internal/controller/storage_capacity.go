@@ -12,15 +12,14 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	sc "fugue/internal/storagecapacity"
+	storagekube "fugue/internal/storagecapacity/kube"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
-	"sigs.k8s.io/yaml"
 )
 
 const (
 	capacityVolumeLabel     = "fugue.pro/capacity-volume"
 	capacityGenerationLabel = "fugue.pro/capacity-generation"
-	capacityBasePath        = "/var/lib/fugue/pools/elastic/volumes/"
 )
 
 func pinStorageScheduling(app model.App, p sc.Policy, base runtime.SchedulingConstraints) (runtime.SchedulingConstraints, error) {
@@ -56,9 +55,17 @@ func capacityBindingFor(app model.App, pool sc.Pool, opID string) (sc.Binding, e
 	if ps == nil || app.TenantID != pool.Policy.Tenant || app.Spec.RuntimeID != pool.Policy.Runtime || app.Spec.Replicas > 1 {
 		return sc.Binding{}, sc.RevisionChanged()
 	}
-	a, err := sc.Parse(sc.Spec{Size: ps.StorageSize, Reservation: ps.StorageReservation})
-	if err != nil {
-		return sc.Binding{}, err
+	var a sc.Amount
+	if ps.AccountStorage() {
+		if ps.ValidateCapacityScope() != nil || !sc.IndependentWriter(app.Spec) || ps.StorageClassName != sc.AccountClass || ps.WriterPolicy != model.AppStorageWriterPolicyExclusive {
+			return sc.Binding{}, sc.RevisionChanged()
+		}
+	} else {
+		var err error
+		a, err = sc.Parse(sc.Spec{Size: ps.StorageSize, Reservation: ps.StorageReservation})
+		if err != nil {
+			return sc.Binding{}, err
+		}
 	}
 	for _, b := range pool.Bindings {
 		if b.AppID != app.ID || b.Claim != runtime.PersistentStoragePVCName(app, *ps) || a != b.Amount() || b.Class() != ps.StorageClassName {
@@ -78,6 +85,9 @@ func capacityBindingFor(app model.App, pool sc.Pool, opID string) (sc.Binding, e
 
 func capacityIdentity(app model.App, b sc.Binding) map[string]string {
 	labels := movableRWOAppLabels(app)
+	if b.Class() == sc.AccountClass {
+		labels[runtime.FugueLabelAccountClaim] = b.Claim
+	}
 	labels[capacityVolumeLabel] = b.ID
 	labels[capacityGenerationLabel] = strconv.FormatInt(b.Generation, 10)
 	return labels
@@ -86,7 +96,7 @@ func capacityIdentity(app model.App, b sc.Binding) map[string]string {
 func checkCapacityPVC(pvc corev1.PersistentVolumeClaim, app model.App, b sc.Binding, node string) error {
 	if pvc.UID == "" || pvc.DeletionTimestamp != nil || pvc.Name != b.Claim || pvc.Namespace != runtime.NamespaceForTenant(app.TenantID) ||
 		b.PVC != "" && b.PVC != string(pvc.UID) || pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != b.Class() ||
-		pvc.Spec.Resources.Requests.Storage().CmpInt64(b.Limit) != 0 || len(pvc.Spec.AccessModes) != 1 || pvc.Spec.AccessModes[0] != corev1.ReadWriteOnce ||
+		pvc.Spec.Resources.Requests.Storage().CmpInt64(b.RequestedBytes()) != 0 || len(pvc.Spec.AccessModes) != 1 || pvc.Spec.AccessModes[0] != corev1.ReadWriteOnce ||
 		len(pvc.OwnerReferences) > 0 || pvc.Spec.VolumeMode != nil && *pvc.Spec.VolumeMode != corev1.PersistentVolumeFilesystem {
 		return sc.RevisionChanged()
 	}
@@ -105,16 +115,16 @@ func checkCapacityPVC(pvc corev1.PersistentVolumeClaim, app model.App, b sc.Bind
 func checkCapacityPV(pvc corev1.PersistentVolumeClaim, pv corev1.PersistentVolume, node kubeNode, b sc.Binding) error {
 	ref := pv.Spec.ClaimRef
 	affinity := pv.Spec.NodeAffinity
-	if pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName == "" || pvc.Status.Capacity.Storage().CmpInt64(b.Limit) < 0 ||
+	if pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName == "" || pvc.Status.Capacity.Storage().CmpInt64(b.RequestedBytes()) < 0 ||
 		pv.Name != pvc.Spec.VolumeName || pv.UID == "" || b.PV != "" && string(pv.UID) != b.PV || pv.DeletionTimestamp != nil ||
-		pv.Status.Phase != corev1.VolumeBound || pv.Spec.StorageClassName != b.Class() || pv.Spec.Capacity.Storage().CmpInt64(b.Limit) < 0 ||
+		pv.Status.Phase != corev1.VolumeBound || pv.Spec.StorageClassName != b.Class() || pv.Spec.Capacity.Storage().CmpInt64(b.RequestedBytes()) < 0 ||
 		pv.Spec.PersistentVolumeReclaimPolicy != corev1.PersistentVolumeReclaimRetain || ref == nil || ref.UID != pvc.UID || ref.Namespace != pvc.Namespace || ref.Name != pvc.Name ||
 		affinity == nil || affinity.Required == nil || !storageNodeSelectorMatches(node, *affinity.Required) {
 		return sc.RevisionChanged()
 	}
 	handle := "pvc-" + string(pvc.UID)
 	if b.Reserved == 0 {
-		if pv.Spec.Local == nil || pv.Spec.Local.Path != capacityPath(b)+handle {
+		if pv.Spec.Local == nil || pv.Spec.Local.Path != storagekube.CapacityPath(b)+handle {
 			return sc.RevisionChanged()
 		}
 	} else if pv.Spec.CSI == nil || pv.Spec.CSI.Driver != "local.csi.openebs.io" || pv.Spec.CSI.VolumeHandle != handle {
@@ -250,56 +260,11 @@ func (s *Service) ensureCapacityClaim(ctx context.Context, c *kubeClient, app mo
 	}
 }
 
-func capacityPath(b sc.Binding) string {
-	if b.Class() == sc.NodeElasticClass {
-		return sc.NodeRoot + "/"
-	}
-	return capacityBasePath
-}
-
 func checkCapacityClass(ctx context.Context, c *kubeClient, b sc.Binding) error {
 	var class storagev1.StorageClass
 	name := b.Class()
 	if _, err := c.doJSON(ctx, http.MethodGet, "/apis/storage.k8s.io/v1/storageclasses/"+url.PathEscape(name), nil, &class); err != nil {
 		return err
 	}
-	if class.Name != name || class.ReclaimPolicy == nil || *class.ReclaimPolicy != corev1.PersistentVolumeReclaimRetain ||
-		class.VolumeBindingMode == nil || *class.VolumeBindingMode != storagev1.VolumeBindingWaitForFirstConsumer {
-		return sc.RevisionChanged()
-	}
-	if b.Reserved == 0 {
-		var entries []struct {
-			Name    string            `json:"name"`
-			Value   string            `json:"value"`
-			Enabled string            `json:"enabled"`
-			Data    map[string]string `json:"data"`
-		}
-		if err := yaml.Unmarshal([]byte(class.Annotations["cas.openebs.io/config"]), &entries); err != nil {
-			return err
-		}
-		valid := map[string]bool{}
-		for _, entry := range entries {
-			switch entry.Name {
-			case "StorageType":
-				valid[entry.Name] = entry.Value == "hostpath"
-			case "BasePath":
-				valid[entry.Name] = entry.Value+"/" == capacityPath(b)
-			case "EXT4Quota":
-				valid[entry.Name] = entry.Enabled == "true" && entry.Data["hardLimitGrace"] == "0%" && entry.Data["softLimitGrace"] == "0%"
-			}
-		}
-		if name == sc.NodeElasticClass {
-			if len(entries) != 2 || class.AllowVolumeExpansion != nil && *class.AllowVolumeExpansion {
-				return sc.RevisionChanged()
-			}
-		} else if !valid["EXT4Quota"] {
-			return sc.RevisionChanged()
-		}
-		if class.Provisioner != "openebs.io/local" || !valid["BasePath"] || !valid["StorageType"] {
-			return sc.RevisionChanged()
-		}
-	} else if class.Provisioner != "local.csi.openebs.io" || class.Parameters["thinProvision"] != "no" || class.Parameters["storage"] != "lvm" || name == sc.NodeFullClass && (class.Parameters["volgroup"] != sc.NodeVG || class.AllowVolumeExpansion != nil && *class.AllowVolumeExpansion) {
-		return sc.RevisionChanged()
-	}
-	return nil
+	return storagekube.ValidateClass(class, b)
 }

@@ -87,7 +87,20 @@ BEGIN
  ADD CONSTRAINT fugue_storage_domain_identity FOREIGN KEY(domain_id,node_epoch,runtime_id) REFERENCES fugue_storage_node_pools(domain_id,node_epoch,runtime_id) NOT VALID,
  ADD CONSTRAINT fugue_storage_pool_identity FOREIGN KEY(domain_id,pool_id) REFERENCES fugue_storage_node_pools(domain_id,pool_id) NOT VALID,
  ADD CONSTRAINT fugue_storage_layout CHECK(
- (layout_version=1 AND runtime_id IS NULL AND domain_id IS NULL AND pool_id IS NULL AND confirmed_bytes IS NULL AND target_bytes IS NULL)
+` + originalBindingLayout + ` ) NOT VALID;
+ ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_owner;
+ ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_legacy_owner;
+ ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_domain_identity;
+ ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_pool_identity;
+ ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_layout;
+ ALTER TABLE fugue_storage_bindings DROP CONSTRAINT IF EXISTS fugue_storage_bindings_tenant_id_fkey;
+ DROP INDEX IF EXISTS fugue_storage_project_identity;
+ DROP INDEX IF EXISTS fugue_storage_backend_identity;
+ END IF;
+END $storage$;
+`
+
+const originalBindingLayout = ` (layout_version=1 AND runtime_id IS NULL AND domain_id IS NULL AND pool_id IS NULL AND confirmed_bytes IS NULL AND target_bytes IS NULL)
  OR
  (layout_version=2 AND (NOT intent_only OR domain_id IS NULL) AND runtime_id IS NOT NULL AND storage_class_name IS NOT NULL AND policy_source IS NOT NULL AND policy_snapshot IS NOT NULL
  AND limit_bytes%4096=0 AND limit_bytes<=1152921504606846976
@@ -101,15 +114,4 @@ BEGIN
  AND confirmed_bytes%4096=0 AND target_bytes%4096=0 AND acknowledged_revision BETWEEN 0 AND grant_revision
  AND (pvc_uid IS NULL OR target_bytes>0) AND (pv_uid IS NULL OR confirmed_bytes>0)
  AND (grant_revision<>acknowledged_revision OR confirmed_bytes=target_bytes))))
- ) NOT VALID;
- ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_owner;
- ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_legacy_owner;
- ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_domain_identity;
- ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_pool_identity;
- ALTER TABLE fugue_storage_bindings VALIDATE CONSTRAINT fugue_storage_layout;
- ALTER TABLE fugue_storage_bindings DROP CONSTRAINT IF EXISTS fugue_storage_bindings_tenant_id_fkey;
- DROP INDEX IF EXISTS fugue_storage_project_identity;
- DROP INDEX IF EXISTS fugue_storage_backend_identity;
- END IF;
-END $storage$;
 `

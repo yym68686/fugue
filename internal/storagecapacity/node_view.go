@@ -5,6 +5,7 @@ import "time"
 // Placement is control-plane only. It never travels on the v1 binding wire.
 // A contract can exist before placement and must retain its selected class.
 type Placement struct {
+	Quota                                       string
 	Runtime, Domain, Pool, Epoch, Class, Source string
 	Revision, Ack, Confirmed, Target            int64
 	IntentOnly                                  bool
@@ -31,7 +32,7 @@ func (b Binding) PendingDecrease() bool {
 func (b Binding) Detail() NodeBinding {
 	p := b.Placement
 	result := NodeBinding{Binding: b, Runtime: p.Runtime, Domain: p.Domain, Pool: p.Pool, Epoch: p.Epoch, Class: p.Class, Source: p.Source, Revision: p.Revision, Ack: p.Ack}
-	if b.Reserved == 0 {
+	if b.Reserved == 0 && b.Class() != AccountClass {
 		result.Target = &p.Target
 		result.Confirmed = &p.Confirmed
 	}
@@ -39,6 +40,7 @@ func (b Binding) Detail() NodeBinding {
 }
 
 type NodeContext struct {
+	Members                 map[string]AccountMember
 	Pool                    NodePool
 	Policy                  RuntimePolicy
 	Budget                  *Budget
@@ -49,6 +51,14 @@ func (n NodeContext) verify(b Binding, now time.Time) (Volume, error) {
 	p := n.Pool
 	if err := p.Fresh(now); err != nil {
 		return Volume{}, err
+	}
+	if b.Class() == AccountClass {
+		v, ok := n.Members[b.PVC]
+		if !ok || !p.Device.AccountOnly() || b.Placement.Domain != p.Domain || b.Placement.Pool != p.ID || b.Placement.Epoch != p.Device.Epoch || b.Placement.Runtime != p.Device.Runtime ||
+			v.Volume != b.ID || v.Generation != b.Generation || v.Quota != b.Placement.Quota || v.Project != b.Project || v.Backend != b.Backend || v.PVC != b.PVC {
+			return Volume{}, Stale(p.Snapshot.At)
+		}
+		return Volume{Kind: AccountDirectory, PVC: v.PVC, Backend: v.Backend, Project: v.Project}, nil
 	}
 	v, ok := p.Snapshot.Volume(b.PVC)
 	if !ok {

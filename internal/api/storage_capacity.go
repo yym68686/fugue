@@ -41,6 +41,9 @@ func writeCapacityError(w http.ResponseWriter, err error) bool {
 // A full-spec update may echo an existing reservation. Only an actual
 // increase in guaranteed backing requires the resource reservation scope.
 func authorizeStorageReservation(p model.Principal, current, next *model.AppPersistentStorageSpec) error {
+	if next.AccountStorage() && p.ActorType == model.ActorTypeWorkload && !current.AccountStorage() {
+		return sc.Reject("storage_reservation_forbidden", "workload access to workspace storage has not been delegated", "ask the workspace owner to create this volume")
+	}
 	if next == nil {
 		return nil
 	}
@@ -90,6 +93,12 @@ func (s *Server) handleGetAppStorageCapacity(w http.ResponseWriter, r *http.Requ
 	}
 	app, ok := s.loadAuthorizedApp(w, r, p)
 	if !ok {
+		return
+	}
+	if app.Spec.PersistentStorage.AccountStorage() {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Link", `</v1/storage/capacity>; rel="up"`)
+		writeCapacityError(w, sc.AccountScoped())
 		return
 	}
 	var change sc.Request
@@ -166,6 +175,12 @@ func (s *Server) handleExecuteAppStorageCapacity(w http.ResponseWriter, r *http.
 	}
 	app, ok := s.loadAuthorizedApp(w, r, p)
 	if !ok {
+		return
+	}
+	if app.Spec.PersistentStorage.AccountStorage() {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Link", `</v1/storage/capacity>; rel="up"`)
+		writeCapacityError(w, sc.AccountScoped())
 		return
 	}
 	expected, ok := appSpecPrecondition(w, r)

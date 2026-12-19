@@ -1,5 +1,7 @@
 # Managed node storage pools
 
+For a single quota shared across applications, see [workspace application storage](account-capacity.md). The per-volume grants below apply to layout 2.
+
 A shared managed runtime can select new independent volumes by policy. One
 platform worker owns one registered VG and one shared ext4 LV. Each elastic
 volume has its own PVC, project ID and grant. A fully reserved volume uses a

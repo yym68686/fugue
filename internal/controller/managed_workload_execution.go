@@ -81,7 +81,7 @@ func (s *Service) prepareManagedWorkload(ctx context.Context, op model.Operation
 			}
 		}
 	}
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" && !s.Config.KubectlApply && op.Type != model.OperationTypeDelete {
+	if ps := app.Spec.PersistentStorage; ps.CapacityManaged() && !s.Config.KubectlApply && op.Type != model.OperationTypeDelete {
 		return nil, fmt.Errorf("storage capacity requires a controller with Kubernetes apply and claim verification")
 	}
 	timer.Mark("prepare_operation")

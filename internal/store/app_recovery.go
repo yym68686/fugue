@@ -247,7 +247,7 @@ func (s *Store) mutateAppRecovery(appID string, traffic bool, fn func(*storeProj
 }
 
 func (s *Store) StartAppRecovery(app model.App, req model.AppRecoveryStartRequest) (model.AppRecoveryRecord, error) {
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+	if ps := app.Spec.PersistentStorage; ps.CapacityManaged() {
 		return model.AppRecoveryRecord{}, storagecapacity.Unsupported("recovery needs an attested destination with the same capacity contract")
 	}
 	if err := req.Validate(app.Spec); err != nil {

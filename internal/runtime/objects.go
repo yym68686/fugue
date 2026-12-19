@@ -105,7 +105,7 @@ func buildAppObjectsWithOwnerAndOptions(app model.App, scheduling SchedulingCons
 	} else if storageSpec := normalizeRuntimeAppPersistentStorageSpec(app); storageSpec != nil {
 		if model.AppPersistentStorageSpecUsesSharedProjectRWX(storageSpec) {
 			objects = append(objects, buildProjectSharedPersistentStoragePVCObject(namespace, app, *storageSpec))
-		} else if storageSpec.StorageReservation == "" {
+		} else if !storageSpec.CapacityManaged() {
 			// Capacity-controlled claims are created once by the controller. Applying
 			// a rendered PVC could silently replace lost data under the same name.
 			objects = append(objects, buildAppPersistentStoragePVCObject(namespace, app, labels, *storageSpec))
@@ -228,6 +228,9 @@ func appLabels(app model.App) map[string]string {
 	labels := map[string]string{
 		FugueLabelName:      sanitizeName(app.Name),
 		FugueLabelManagedBy: FugueLabelManagedByValue,
+	}
+	if ps := app.Spec.PersistentStorage; ps.AccountStorage() && ps.ClaimName != "" {
+		labels[FugueLabelAccountClaim] = ps.ClaimName
 	}
 	if id := strings.TrimSpace(app.ID); id != "" {
 		labels[FugueLabelAppID] = id
@@ -691,9 +694,12 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 		"containers": []map[string]any{container},
 		"volumes":    volumes,
 	}
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation == "0" {
+	if ps := app.Spec.PersistentStorage; ps.UsesProjectQuota() {
 		// Project identity must be immutable even for UID 0 inside the workload.
 		podSpec["hostUsers"] = false
+		if ps.AccountStorage() {
+			podSpec["automountServiceAccountToken"] = false
+		}
 	}
 	if app.Spec.StorageUnmountOperationID != "" {
 		podSpec["readinessGates"] = []map[string]any{{"conditionType": FugueStorageUnmountReadyCondition}}
@@ -2739,7 +2745,9 @@ func normalizeRuntimeAppPersistentStorageSpec(app model.App) *model.AppPersisten
 		storagePath = path.Join("/var/lib/fugue/tenant-data", namespace, "apps", workspaceStorageBaseName(app), "persistent-storage")
 	}
 	spec.StoragePath = storagePath
-	if strings.TrimSpace(spec.StorageSize) == "" {
+	if spec.AccountStorage() {
+		spec.StorageSize = model.AccountMemberPVCSize
+	} else if strings.TrimSpace(spec.StorageSize) == "" {
 		spec.StorageSize = defaultWorkspaceStorage
 	}
 	spec.StorageClassName = strings.TrimSpace(spec.StorageClassName)
@@ -3032,7 +3040,7 @@ const RequireStorageUserNamespace = `awk 'NR==1 && $1==0 && $2>0 && $3>0 && $3<4
 
 func buildAppPersistentStorageInitContainer(spec model.AppPersistentStorageSpec) map[string]any {
 	script := persistentStorageInitScript()
-	if spec.StorageReservation == "0" {
+	if spec.UsesProjectQuota() {
 		script = RequireStorageUserNamespace + script
 	}
 	return map[string]any{

@@ -19,6 +19,7 @@ type deployCommonOptions struct {
 	Description                string
 	EnvFile                    string
 	ServiceEnvFiles            []string
+	ServiceStorageScopes       []string
 	ServiceStorageSizes        []string
 	ServiceStorageReservations []string
 	CreateProject              bool
@@ -39,6 +40,7 @@ type deployCommonOptions struct {
 	StartupCommand             string
 	FileSpecs                  []string
 	SecretFileSpecs            []string
+	StorageScope               string
 	StorageMode                string
 	StorageSize                string
 	StorageReservation         string
@@ -287,6 +289,7 @@ func bindCommonDeployFlags(cmd *cobra.Command, opts *deployCommonOptions, includ
 	cmd.Flags().StringVar(&opts.Description, "description", "", "App description")
 	cmd.Flags().StringVar(&opts.EnvFile, "env-file", "", "Local .env file to inject as app env")
 	cmd.Flags().StringArrayVar(&opts.ServiceEnvFiles, "service-env-file", nil, "Service-specific .env override for topology imports: <service>=<path>")
+	cmd.Flags().StringArrayVar(&opts.ServiceStorageScopes, "service-storage-scope", nil, "Use workspace capacity for a topology member, <service>=account")
 	cmd.Flags().StringArrayVar(&opts.ServiceStorageReservations, "service-storage-reservation", nil, "Service storage reservation for a new volume: <service>=<quantity> (0 or full size)")
 	cmd.Flags().StringArrayVar(&opts.ServiceStorageSizes, "service-storage-size", nil, "Service-specific persistent storage size override for topology imports: <service>=<size>")
 	cmd.Flags().BoolVar(&opts.CreateProject, "create-project", false, "Create the named project if it does not exist")
@@ -311,6 +314,7 @@ func bindCommonDeployFlags(cmd *cobra.Command, opts *deployCommonOptions, includ
 	cmd.Flags().StringVar(&opts.StartupCommand, "command", "", "Startup shell command override")
 	cmd.Flags().StringArrayVar(&opts.FileSpecs, "file", nil, "Declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
 	cmd.Flags().StringArrayVar(&opts.SecretFileSpecs, "secret-file", nil, "Secret declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
+	cmd.Flags().StringVar(&opts.StorageScope, "storage-scope", "", "New storage contract, account or volume (default from workspace)")
 	cmd.Flags().StringVar(&opts.StorageMode, "storage-mode", "", "Persistent storage mode: dedicated_pvc or movable_rwo")
 	cmd.Flags().StringVar(&opts.StorageReservation, "storage-reservation", "", "New volume reservation, either 0 or its full size")
 	cmd.Flags().StringVar(&opts.StorageSize, "storage-size", "", "Persistent storage size, for example 10Gi")
@@ -467,7 +471,13 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	// the caller is a platform administrator selecting an existing app.
 	if resolvedAppID != "" {
 		tenantID = targetApp.TenantID
+		if opts.StorageScope != "" {
+			return fmt.Errorf("cannot change an existing app storage contract on redeploy")
+		}
+	} else if err = chooseDeploymentStorage(client, tenantID, runtimeID, opts.deployCommonOptions, persistentStorage); err != nil {
+		return err
 	}
+
 	archiveBaseName := strings.TrimSpace(opts.Name)
 	if archiveBaseName == "" && strings.TrimSpace(targetApp.Name) != "" {
 		archiveBaseName = targetApp.Name
@@ -635,6 +645,9 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 	if err != nil {
 		return err
 	}
+	if err = chooseDeploymentStorage(client, tenantID, runtimeID, opts.deployCommonOptions, persistentStorage); err != nil {
+		return err
+	}
 	seedFiles, err := loadPersistentStorageSeedFiles(workingDir, opts.SeedFiles)
 	if err != nil {
 		return err
@@ -748,6 +761,9 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 	if len(opts.ServiceEnvFiles) > 0 {
 		return fmt.Errorf("--service-env-file is only supported for source imports")
 	}
+	if len(opts.ServiceStorageScopes) > 0 {
+		return fmt.Errorf("--service-storage-scope is only supported for source imports")
+	}
 	if len(opts.ServiceStorageReservations) > 0 {
 		return fmt.Errorf("--service-storage-reservation is only supported for source imports")
 	}
@@ -797,6 +813,9 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 	}
 	postgres, err := c.buildDeployManagedPostgres(client, name, opts.deployCommonOptions)
 	if err != nil {
+		return err
+	}
+	if err = chooseDeploymentStorage(client, tenantID, runtimeID, opts.deployCommonOptions, persistentStorage); err != nil {
 		return err
 	}
 	request := importImageRequest{
@@ -849,6 +868,19 @@ func (c *CLI) runDeployImageExistingApp(imageRef, appRef string, opts deployImag
 	app, err = client.GetApp(app.ID)
 	if err != nil {
 		return err
+	}
+	if app.Spec.PersistentStorage.AccountStorage() && model.AppOriginSource(app) == nil {
+		spec := app.Spec.DeepCopy()
+		spec.Image = strings.TrimSpace(imageRef)
+		if c.deployment != nil {
+			c.deployment.requestStarted = true
+			c.deployment.client = client
+		}
+		response, err := client.DeployApp(app.ID, &spec)
+		if err != nil {
+			return err
+		}
+		return c.finishImportBundle(client, importBundle{PrimaryApp: app, PrimaryOp: response.Operation}, opts.Wait)
 	}
 	if model.AppOriginSource(app) == nil {
 		return fmt.Errorf("app does not have source metadata to update")
@@ -964,7 +996,7 @@ func validateDeployImageExistingAppOptions(opts deployImageOptions) error {
 		return fmt.Errorf("--command is not supported with deploy image --app")
 	case len(opts.FileSpecs) > 0 || len(opts.SecretFileSpecs) > 0:
 		return fmt.Errorf("--file and --secret-file are not supported with deploy image --app")
-	case opts.StorageReservation != "" || strings.TrimSpace(opts.StorageMode) != "" || strings.TrimSpace(opts.StorageSize) != "" || strings.TrimSpace(opts.StorageClass) != "" || len(opts.StorageMounts) > 0 || len(opts.StorageFiles) > 0:
+	case opts.StorageScope != "" || opts.StorageReservation != "" || strings.TrimSpace(opts.StorageMode) != "" || strings.TrimSpace(opts.StorageSize) != "" || strings.TrimSpace(opts.StorageClass) != "" || len(opts.StorageMounts) > 0 || len(opts.StorageFiles) > 0:
 		return fmt.Errorf("storage flags are not supported with deploy image --app")
 	case opts.ManagedPostgres || strings.TrimSpace(opts.PostgresRuntime) != "" || strings.TrimSpace(opts.PostgresRuntimeID) != "" ||
 		strings.TrimSpace(opts.PostgresDatabase) != "" || strings.TrimSpace(opts.PostgresUser) != "" || strings.TrimSpace(opts.PostgresPassword) != "" ||

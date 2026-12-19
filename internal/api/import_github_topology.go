@@ -294,7 +294,10 @@ func applyTopologyServicePersistentStorageOverrides(services []sourceimport.Comp
 			return nil, fmt.Errorf("service_persistent_storage references service %q without persistent storage", serviceName)
 		}
 		storageSize := strings.TrimSpace(rawOverride.StorageSize)
-		if storageSize == "" && rawOverride.StorageReservation == "" {
+		if rawOverride.CapacityScope != "" {
+			service.PersistentStorage.CapacityScope = rawOverride.CapacityScope
+		}
+		if storageSize == "" && rawOverride.StorageReservation == "" && rawOverride.CapacityScope == "" {
 			return nil, fmt.Errorf("service_persistent_storage.%s.storage_size is required", serviceName)
 		}
 		if storageSize != "" {
@@ -302,6 +305,9 @@ func applyTopologyServicePersistentStorageOverrides(services []sourceimport.Comp
 		}
 		if rawOverride.StorageReservation != "" {
 			service.PersistentStorage.StorageReservation = rawOverride.StorageReservation
+		}
+		if err := service.PersistentStorage.ValidateCapacityScope(); err != nil {
+			return nil, err
 		}
 	}
 

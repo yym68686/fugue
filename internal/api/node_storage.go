@@ -161,7 +161,11 @@ func (s *Server) handleNodeUpdaterStorageInventory(w http.ResponseWriter, r *htt
 		return
 	}
 	if result.Published == body.Sequence && (result.State == "ready" || result.State == "draining") {
-		if err = s.store.ReconcileStorageGrants(r.Context(), result.Domain, result.Published); err != nil && s.log != nil {
+		reconcile := s.store.ReconcileStorageGrants
+		if body.Device.AccountOnly() {
+			reconcile = s.store.ReconcileAccountStorage
+		}
+		if err = reconcile(r.Context(), result.Domain, result.Published); err != nil && s.log != nil {
 			s.log.Printf("storage grant reconciliation for %s: %v", result.Domain, err)
 		}
 	}

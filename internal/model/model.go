@@ -1968,6 +1968,7 @@ type AppWorkspaceSpec struct {
 }
 
 type AppPersistentStorageSpec struct {
+	CapacityScope string `json:"capacity_scope,omitempty" yaml:"capacity_scope,omitempty"`
 	// DefaultedClass is only used between import normalization and transactional enrollment.
 	DefaultedClass     bool                        `json:"-"`
 	StorageReservation StorageQuantity             `json:"storage_reservation,omitempty"`
@@ -2459,7 +2460,13 @@ type AppObservedStatus struct {
 	InvariantViolations                   []string  `json:"invariant_violations,omitempty"`
 }
 
+type AppStorageSummary struct {
+	CapacityScope string `json:"capacity_scope"`
+	State         string `json:"state"`
+}
+
 type App struct {
+	StorageSummary       *AppStorageSummary     `json:"storage_summary,omitempty"`
 	ReleaseExplanation   *AppReleaseExplanation `json:"release_explanation,omitempty"`
 	ID                   string                 `json:"id"`
 	TenantID             string                 `json:"tenant_id"`

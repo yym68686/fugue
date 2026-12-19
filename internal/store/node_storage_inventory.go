@@ -14,6 +14,9 @@ import (
 // A node name or user-supplied label is never authority to administer other
 // tenants. Resolve the current platform attachment again on every write.
 func authorizeStorageUpdater(ctx context.Context, q sqlQueryer, id, node, runtime string) error {
+	return authorizeStorageCapability(ctx, q, id, node, runtime, sc.GrantTask)
+}
+func authorizeStorageCapability(ctx context.Context, q sqlQueryer, id, node, runtime, capability string) error {
 	var ok bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_node_updaters u
  JOIN fugue_machines m ON m.id=u.machine_id AND m.node_key_id=u.node_key_id AND m.cluster_node_name=u.cluster_node_name
@@ -22,7 +25,7 @@ func authorizeStorageUpdater(ctx context.Context, q sqlQueryer, id, node, runtim
  AND u.status=$4 AND m.scope=$5 AND m.status=$6 AND k.scope=$7 AND k.status=$8
  AND coalesce(u.tenant_id,'')='' AND m.tenant_id IS NULL AND k.tenant_id IS NULL
  AND u.capabilities_json ? $9)`, id, node, runtime, model.NodeUpdaterStatusActive, model.MachineScopePlatformNode,
-		model.RuntimeStatusActive, model.NodeKeyScopePlatformNode, model.NodeKeyStatusActive, sc.GrantTask).Scan(&ok)
+		model.RuntimeStatusActive, model.NodeKeyScopePlatformNode, model.NodeKeyStatusActive, capability).Scan(&ok)
 	if err != nil {
 		return err
 	}
@@ -105,7 +108,11 @@ func (s *Store) ReportStorageInventory(ctx context.Context, updater string, part
 	}
 	defer tx.Rollback()
 	d := part.Device
-	if err = authorizeStorageUpdater(ctx, tx, updater, d.Node, d.Runtime); err != nil {
+	capability := sc.GrantTask
+	if d.AccountOnly() {
+		capability = sc.AccountTask
+	}
+	if err = authorizeStorageCapability(ctx, tx, updater, d.Node, d.Runtime, capability); err != nil {
 		return r, err
 	}
 	if err = s.managedStorageRuntime(ctx, tx, d.Runtime, false); err != nil {
@@ -295,7 +302,11 @@ func publishInventory(ctx context.Context, tx *sql.Tx, p sc.NodePool, all sc.Inv
 	// A newly populated domain can have no planner statistics. Verify the
 	// already assembled observations once by PVC before replacing the last
 	// complete evidence. Missing claims remain unknown, never released.
-	valid, err := matchesInventory(ctx, tx, p.Domain, all)
+	match := matchesInventory
+	if p.Device.AccountOnly() {
+		match = matchAccounts
+	}
+	valid, err := match(ctx, tx, p.Domain, all)
 	if err != nil {
 		return err
 	}
@@ -306,7 +317,12 @@ func publishInventory(ctx context.Context, tx *sql.Tx, p sc.NodePool, all sc.Inv
 	if err = tx.QueryRowContext(ctx, `SELECT recovering FROM fugue_storage_node_pools WHERE domain_id=$1`, p.Domain).Scan(&recovering); err != nil {
 		return err
 	}
-	observations, err := json.Marshal(o.Volumes)
+	var observations []byte
+	if p.Device.AccountOnly() {
+		observations, err = publishAccounts(ctx, tx, p, all)
+	} else {
+		observations, err = json.Marshal(o.Volumes)
+	}
 	if err != nil {
 		return err
 	}

@@ -92,7 +92,7 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 			cohort = append(cohort, id)
 		}
 		if current.Select(id, false) != proposed.Select(id, false) || current.Select(id, true) != proposed.Select(id, true) ||
-			(current.Eligible(id) || proposed.Eligible(id)) && (current.AllowFull != proposed.AllowFull || current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
+			(current.Eligible(id) || proposed.Eligible(id)) && (current.Contract != proposed.Contract || current.AllowFull != proposed.AllowFull || current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
 			result.Changed++
 		}
 	}
@@ -121,7 +121,7 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 		return result, sc.RevisionChanged()
 	}
 	if (proposed.Stage == "default" || proposed.Stage == "explicit") && !proposed.Freeze && result.Ready == 0 &&
-		(proposed.Stage != current.Stage || proposed.Percent > current.Percent || current.Freeze) {
+		(proposed.Contract != current.Contract || proposed.Stage != current.Stage || proposed.Percent > current.Percent || current.Freeze) {
 		return result, sc.Unsupported("verify an approved pool before expanding runtime eligibility")
 	}
 	proposed.Revision++
@@ -150,11 +150,13 @@ type PoolFilter struct {
 
 const nodePoolSelect = `SELECT d.pool_id,d.domain_id,d.updater_id,d.device,d.state,d.revision,d.allocation_revision,
  d.limits,d.snapshot,d.published_seq,d.pressure,
- coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0),coalesce(h.physical,0)
+ coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0)
  FROM fugue_storage_node_pools d
  LEFT JOIN LATERAL (SELECT count(*) volumes, sum(limit_bytes) FILTER(WHERE reservation_bytes=0) logical,
  sum(reservation_bytes) reserved FROM fugue_storage_bindings
- WHERE domain_id=d.domain_id AND layout_version=2 AND state<>'released') t ON true
+ WHERE domain_id=d.domain_id AND layout_version IN (2,3) AND state<>'released') t ON true
+ LEFT JOIN LATERAL (SELECT sum(target_bytes) reserved FROM fugue_storage_account_quotas
+ WHERE domain_id=d.domain_id AND state<>'released') a ON true
  LEFT JOIN LATERAL (SELECT sum(physical_bytes) physical FROM fugue_storage_holds
  WHERE domain_id=d.domain_id AND reflected_at IS NULL AND physical_bytes>0) h ON true `
 
@@ -276,7 +278,14 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 		if p.State != "discovered" && p.State != "quarantined" && p.State != "draining" {
 			return p, ErrConflict
 		}
-		if !p.Device.Supports(sc.Disabled(p.Device.Runtime)) || p.Snapshot == nil || p.Snapshot.Device != u.Limits.Device {
+		probe := sc.Disabled(p.Device.Runtime)
+		if p.Device.AccountOnly() {
+			probe.Contract = sc.AccountContract
+		}
+		if err := p.CheckAccountLimits(); err != nil {
+			return p, err
+		}
+		if !p.Device.Supports(probe) || p.Snapshot == nil || p.Snapshot.Device != u.Limits.Device {
 			return p, sc.Unsupported("verify the measured device size and node capabilities")
 		}
 	case "ready":
@@ -299,7 +308,7 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 		}
 	case "quarantined":
 	case "retired":
-		if p.Count != 0 || p.Holds != 0 || p.State != "draining" && p.State != "quarantined" {
+		if p.Count != 0 || p.Reserved != 0 || p.Holds != 0 || p.State != "draining" && p.State != "quarantined" {
 			return p, ErrConflict
 		}
 		var left bool
@@ -327,9 +336,17 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 	if u.State == "ready" {
 		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings
  SET grant_claimed_at=NULL,grant_completed_at=NULL,grant_error=NULL
- WHERE layout_version=2 AND domain_id=$1 AND state IN ('active','preparing')
- AND grant_error IS NOT NULL AND grant_revision>acknowledged_revision
+ WHERE layout_version IN (2,3) AND domain_id=$1 AND state IN ('active','preparing')
+ AND grant_error IS NOT NULL AND (layout_version=3 OR grant_revision>acknowledged_revision)
  AND grant_completed_at < (SELECT observed_at FROM fugue_storage_node_pools WHERE pool_id=$2)`, p.Domain, id)
+		if err != nil {
+			return p, err
+		}
+	}
+	if u.State == "ready" && p.Device.AccountOnly() {
+		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_account_changes c SET claimed_at=NULL, reported_at=NULL,execution_failed=false
+ FROM fugue_storage_account_quotas q WHERE c.quota_id=q.quota_id AND q.domain_id=$1 AND c.completed_at IS NULL
+ AND c.execution_failed AND c.reported_at<$2 AND coalesce((q.observation->>'revision')::bigint,0)<c.revision`, p.Domain, p.Snapshot.At)
 		if err != nil {
 			return p, err
 		}

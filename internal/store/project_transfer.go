@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationexecution"
+	"fugue/internal/storagecapacity"
 	"fugue/internal/store/internal/apprelease"
 	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/projectroutepg"
@@ -401,6 +402,9 @@ func (s *Store) transferOwnershipTx(ctx context.Context, tx *sql.Tx, x ProjectTr
 	billing, before, idx, err := s.pgAccrueTenantBillingTx(ctx, tx, p.TargetTenantID, now)
 	if err != nil {
 		return err
+	}
+	if before.StorageLedger[p.TargetTenantID].Account {
+		return storagecapacity.AccountUnavailable("a cross-workspace transfer needs a reviewed storage and image budget")
 	}
 	current := addResourceSpec(tenantManagedCommittedResourcesForBillingWithIndex(&before, idx, billing), tenantRecoveryReservedResources(&before, p.TargetTenantID))
 	currentRate := tenantPublicRuntimeOutgoingHourlyRateMicroCentsWithIndex(&before, idx, p.TargetTenantID)

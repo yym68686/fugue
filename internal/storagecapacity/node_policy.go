@@ -23,8 +23,10 @@ const (
 	MaxCapacity      int64 = 1 << 60
 )
 
-func NodeClass(class string) bool { return class == NodeElasticClass || class == NodeFullClass }
-func Elastic(class string) bool   { return class == ElasticClass || class == NodeElasticClass }
+func NodeClass(class string) bool {
+	return class == NodeElasticClass || class == NodeFullClass || class == AccountClass
+}
+func Elastic(class string) bool { return class == ElasticClass || class == NodeElasticClass }
 func (a Amount) NodeClass() string {
 	if a.Reserved == 0 {
 		return NodeElasticClass
@@ -60,9 +62,13 @@ func distinct(xs []string) bool {
 }
 
 func (p RuntimePolicy) Validate() error {
+	account := p.Contract == AccountContract
+	if account && (p.DefaultMode != AccountContract || p.AllowFull || p.AllowReplacement) {
+		return Invalid("account policies require account mode without per-volume reservations or replacements")
+	}
 	if !identityPattern.MatchString(p.Runtime) || p.Revision < 0 || p.Revision == math.MaxInt64 || p.Percent < 0 || p.Percent > 100 ||
-		!slices.Contains([]string{"disabled", "observe", "explicit", "default"}, p.Stage) || p.DefaultMode != "elastic" ||
-		p.Contract != "shared_ceiling" && p.Contract != "legacy" || p.Contract == "legacy" && (p.Stage == "explicit" || p.Stage == "default") {
+		!slices.Contains([]string{"disabled", "observe", "explicit", "default"}, p.Stage) || !account && p.DefaultMode != "elastic" ||
+		!account && p.Contract != "shared_ceiling" && p.Contract != "legacy" || p.Contract == "legacy" && (p.Stage == "explicit" || p.Stage == "default") {
 		return Invalid("a valid runtime, rollout percentage and compatible shared ceiling contract are required")
 	}
 	if p.Startup < BlockUnit || p.Window <= p.Trigger || p.Trigger < BlockUnit || p.Window < p.Startup || p.Window > MaxCapacity || p.Logical < p.Window || p.Logical > MaxCapacity ||
@@ -77,7 +83,7 @@ func (p RuntimePolicy) Validate() error {
 
 // A stable cohort includes future tenants without granting resource administration.
 func (p RuntimePolicy) Eligible(tenant string) bool {
-	if tenant == "" || p.Contract != "shared_ceiling" || slices.Contains(p.Exclude, tenant) {
+	if tenant == "" || p.Contract != "shared_ceiling" && p.Contract != AccountContract || slices.Contains(p.Exclude, tenant) {
 		return false
 	}
 	h := sha256.Sum256([]byte(p.Runtime + "\x00" + tenant))
@@ -172,7 +178,7 @@ func (d Device) Validate() error {
 }
 
 func (d Device) Supports(p RuntimePolicy) bool {
-	if d.Driver != NodeDriver || d.Runtime != p.Runtime {
+	if d.AccountOnly() != (p.Contract == AccountContract) || d.Driver != NodeDriver || d.Runtime != p.Runtime {
 		return false
 	}
 	for _, c := range append([]string{"boot_guard", "ext4_project", "idmap", "linear_lv", GrantTask}, p.Capabilities...) {
@@ -232,6 +238,9 @@ func (p NodePool) Fresh(now time.Time) error {
 // Admit is shared by candidate filtering, assignment under lock and preview.
 // Only new thick devices debit the VG. Grants never reserve filesystem blocks.
 func (p NodePool) Admit(r RuntimePolicy, a Amount, startup int64, now time.Time) (int64, error) {
+	if p.Device.AccountOnly() || r.Contract == AccountContract {
+		return 0, AccountUnavailable("this device does not support individual grants")
+	}
 	if err := a.ValidateNodeAmount(); err != nil {
 		return 0, err
 	}

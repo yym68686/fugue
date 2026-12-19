@@ -1,6 +1,7 @@
 package runtime
 
 const (
+	FugueLabelAccountClaim       = "fugue.pro/account-claim"
 	FugueLabelName               = "app.kubernetes.io/name"
 	FugueLabelManagedBy          = "app.kubernetes.io/managed-by"
 	FugueLabelManagedByValue     = "fugue"

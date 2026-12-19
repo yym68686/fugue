@@ -72,7 +72,23 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusForbidden, "cannot create app for another tenant")
 		return
 	}
-	if strings.TrimSpace(s.registryPushBase) == "" {
+	// A workspace runs external images directly, including stateless services, via the same
+	// deployment path as a source-free app. Mirroring would create an
+	// unbounded registry commitment after the account capacity was sold.
+	direct := req.PersistentStorage.AccountStorage()
+	if !direct && principal.ActorType != model.ActorTypeWorkload {
+		enrolled, err := s.store.HasAccountStorage(r.Context(), tenantID)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		direct = enrolled
+	}
+	if direct && s.registryRefFromRuntimeImageRef(req.ImageRef) != "" {
+		httpx.WriteError(w, http.StatusBadRequest, "workspace storage requires an external image without managed retention")
+		return
+	}
+	if !direct && strings.TrimSpace(s.registryPushBase) == "" {
 		httpx.WriteError(w, http.StatusInternalServerError, "internal registry is not configured")
 		return
 	}
@@ -178,7 +194,10 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 				ServicePort: firstServicePort(spec),
 			}
 		}
-		if principal.ActorType == model.ActorTypeWorkload {
+		if direct {
+			spec.Image = source.ImageRef
+			app, err = s.store.CreateAppWithRoute(tenantID, project.ID, candidateName, description, spec, route)
+		} else if principal.ActorType == model.ActorTypeWorkload {
 			app, err = s.store.CreateImportedWorkloadChild(principal, tenantID, project.ID, candidateName, description, spec, source, route)
 		} else {
 			app, err = s.store.CreateImportedApp(tenantID, project.ID, candidateName, description, spec, source, route)
@@ -198,17 +217,20 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	spec := cloneAppSpec(app.Spec)
-	sourceCopy := *app.Source
-	op, err := s.store.CreateOperation(model.Operation{
+	operation := model.Operation{
 		TenantID:            tenantID,
 		Type:                model.OperationTypeImport,
 		RequestedByType:     principal.ActorType,
 		RequestedByID:       principal.ActorID,
 		AppID:               app.ID,
 		DesiredSpec:         &spec,
-		DesiredSource:       &sourceCopy,
-		DesiredOriginSource: model.CloneAppSource(&sourceCopy),
-	})
+		DesiredSource:       model.CloneAppSource(app.Source),
+		DesiredOriginSource: model.CloneAppSource(app.Source),
+	}
+	if direct {
+		operation.Type = model.OperationTypeDeploy
+	}
+	op, err := s.store.CreateOperation(operation)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

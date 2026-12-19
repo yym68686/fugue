@@ -6690,6 +6690,79 @@ paths:
                 $ref: "#/components/schemas/BillingSummariesResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/storage/capacity:
+    get:
+      operationId: getAccountStorageCapacity
+      summary: Read the delivered shared application capacity for one workspace
+      description: Requires platform administration or an unrestricted tenant identity with explicit storage.read. A missing measurement is unknown. The pending amount is not available.
+      tags: [Billing]
+      x-fugue-handler: handleGetAccountStorageCapacity
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TenantIdQueryParam"
+      responses:
+        '200':
+          description: Current application capacity, independent of the billing envelope
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStorageCapacity" }
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/storage/capacity/changes:
+    post:
+      operationId: changeAccountStorageCapacity
+      summary: Preview or confirm delivery or growth of a workspace quota
+      description: Platform billing administrator only. Preview has no side effects. Confirmation requires the preview ETag, a stable Idempotency-Key, its digest, expiry, and reviewed target total. Existing data is never shrunk. Charges start on verified delivery and may activate the entire managed resource envelope.
+      tags: [Billing]
+      x-fugue-handler: handleChangeAccountStorageCapacity
+      security:
+        - BearerAuth: []
+      parameters:
+        - { name: If-Match, in: header, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountStorageChangeRequest" }
+      responses:
+        '200':
+          description: Read-only quote or admission blocker
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStorageChange" }
+        '202':
+          description: Idempotent order receipt. The target is effective only after complete node readback and settlement.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStorageChange" }
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/storage/capacity/changes/{id}:
+    get:
+      operationId: getAccountStorageChange
+      summary: Read a workspace storage order and its original quote
+      description: Platform billing administrator only. A tenant query parameter is required and must own the order.
+      tags: [Billing]
+      x-fugue-handler: handleGetAccountStorageChange
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - { name: tenant_id, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Original quote with current settlement state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountStorageChange" }
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/billing:
     get:
       operationId: getBilling
@@ -6718,6 +6791,7 @@ paths:
     patch:
       operationId: updateBilling
       summary: Update managed capacity limits (platform administrator)
+      description: Cannot decrease below delivered commitments or change the envelope during an account storage order. Changing this budget never resizes an account quota.
       tags: [Billing]
       x-fugue-handler: handleUpdateBilling
       security:
@@ -11175,6 +11249,7 @@ paths:
     get:
       operationId: getAppStorageCapacity
       summary: Read current persistent capacity or preview a change without allocating space
+      description: Account members return 409 storage_capacity_account_scoped. Read the workspace capacity separately.
       tags: [Apps]
       x-fugue-handler: handleGetAppStorageCapacity
       security:
@@ -11207,7 +11282,7 @@ paths:
     post:
       operationId: executeAppStorageCapacity
       summary: Apply a reviewed capacity plan for an application-owned volume
-      description: Requires app.deploy. A new or increased full reservation also requires runtime.reserve or platform administration. Workload identities cannot execute this action.
+      description: Account members return 409 storage_capacity_account_scoped. Requires app.deploy. A new or increased full reservation also requires runtime.reserve or platform administration. Workload identities cannot execute this action.
       tags: [Apps]
       x-fugue-handler: handleExecuteAppStorageCapacity
       security:
@@ -14077,7 +14152,7 @@ paths:
         - in: query
           name: capability
           required: false
-          schema: { type: string, enum: [storage_grant_v2] }
+          schema: { type: string, enum: [storage_grant_v2, storage_account_v3] }
           description: Select the dedicated storage command queue. Omit to read ordinary tasks only.
         - in: query
           name: limit
@@ -26015,6 +26090,132 @@ components:
         observed_at: { type: string, format: date-time }
         needed_bytes: { type: integer, format: int64, minimum: 0 }
         available_bytes: { type: integer, format: int64, minimum: 0 }
+    AccountByteCount:
+      type: string
+      pattern: '^(0|[1-9][0-9]{0,18})$'
+      description: Exact nonnegative byte count as a decimal string.
+    AccountStorageCapacity:
+      type: object
+      additionalProperties: false
+      required: [state, revision, capacity_bytes, can_join, default_for_new]
+      properties:
+        state: { type: string, enum: [unconfigured, provisioning, ready, full, files_full, stale, unavailable, verifying] }
+        revision: { type: integer, format: int64, minimum: 0 }
+        runtime_id: { type: string }
+        capacity_bytes: { $ref: "#/components/schemas/AccountByteCount" }
+        used_bytes: { $ref: "#/components/schemas/AccountByteCount" }
+        remaining_bytes: { $ref: "#/components/schemas/AccountByteCount" }
+        file_limit: { type: string, pattern: '^[0-9]+$' }
+        files_used: { type: string, pattern: '^[0-9]+$' }
+        pending_capacity_bytes: { $ref: "#/components/schemas/AccountByteCount" }
+        observed_at: { type: string, format: date-time }
+        can_join: { type: boolean }
+        default_for_new: { type: boolean }
+        change_id: { type: string }
+        blocker: { $ref: "#/components/schemas/StorageCapacityBlocker" }
+    AccountStorageChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, runtime_id, capacity_gibibytes, preview]
+      properties:
+        tenant_id: { type: string, minLength: 1, maxLength: 128 }
+        runtime_id: { type: string, minLength: 1, maxLength: 128 }
+        node_name: { type: string, maxLength: 253 }
+        capacity_gibibytes: { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
+        preview: { type: boolean }
+        allow_total_increase: { type: boolean, default: false }
+        target_total_gibibytes: { type: integer, format: int64, minimum: 1 }
+        expires_at: { type: string, format: date-time }
+        plan_digest: { type: string, maxLength: 64 }
+    AccountStorageChange:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, runtime_id, state, revision, capacity_gibibytes, previous_gibibytes, other_bytes, allow_total_increase, total_gibibytes, minimum_total_gibibytes, target_total_gibibytes, currency, hourly_delta_microcents, monthly_delta_microcents, activates_envelope, executable, plan_digest, expires_at]
+      properties:
+        id: { type: string }
+        tenant_id: { type: string }
+        runtime_id: { type: string }
+        node_name: { type: string }
+        state: { type: string, enum: [preview, pending, blocked, completed] }
+        revision: { type: integer, format: int64, minimum: 0 }
+        capacity_gibibytes: { type: integer, format: int64, minimum: 1 }
+        file_limit: { type: string, pattern: '^[0-9]+$' }
+        allow_total_increase: { type: boolean }
+        previous_gibibytes: { type: integer, format: int64, minimum: 0 }
+        other_bytes: { $ref: "#/components/schemas/AccountByteCount" }
+        total_gibibytes: { type: integer, format: int64, minimum: 0 }
+        minimum_total_gibibytes: { type: integer, format: int64, minimum: 0 }
+        target_total_gibibytes: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string }
+        hourly_delta_microcents: { type: string }
+        monthly_delta_microcents: { type: string }
+        activates_envelope: { type: boolean }
+        executable: { type: boolean }
+        plan_digest: { type: string }
+        expires_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        blocker: { $ref: "#/components/schemas/StorageCapacityBlocker" }
+    AppStorageSummary:
+      type: object
+      additionalProperties: false
+      required: [capacity_scope, state]
+      properties:
+        capacity_scope: { type: string, enum: [account] }
+        state: { type: string, enum: [pending, bound, unavailable] }
+    StorageAccountObservation:
+      type: object
+      additionalProperties: false
+      required: [quota_id, project_id, revision, limit_bytes, used_bytes, inode_limit, inodes_used]
+      properties:
+        quota_id: { type: string }
+        project_id: { type: integer, format: int64, minimum: 1 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        limit_bytes: { type: integer, format: int64, minimum: 1 }
+        used_bytes: { type: integer, format: int64, minimum: 0 }
+        inode_limit: { type: integer, format: int64, minimum: 1 }
+        inodes_used: { type: integer, format: int64, minimum: 0 }
+    StorageAccountMember:
+      type: object
+      additionalProperties: false
+      required: [quota_id, project_id, volume_id, generation, pvc_uid, backend_id]
+      properties:
+        quota_id: { type: string }
+        project_id: { type: integer, format: int64, minimum: 1 }
+        volume_id: { type: string }
+        generation: { type: integer, format: int64, minimum: 1 }
+        pvc_uid: { type: string }
+        backend_id: { type: string }
+    StorageAccountLedger:
+      type: object
+      additionalProperties: false
+      required: [capacity, quota_id, project_id, domain_id, node_epoch, node_name, held_bytes, observed_sequence, members]
+      properties:
+        capacity: { $ref: "#/components/schemas/AccountStorageCapacity" }
+        node_name: { type: string }
+        held_bytes:
+          description: Unspent storage within the existing contract held for the pending change.
+          type: string
+          pattern: "^[0-9]+$"
+        observed_sequence: { type: integer, format: int64, minimum: 0 }
+        blocker: { $ref: "#/components/schemas/StorageCapacityBlocker" }
+        quota_id: { type: string }
+        project_id: { type: integer, format: int64 }
+        domain_id: { type: string }
+        node_epoch: { type: string }
+        members: { type: array, items: { $ref: "#/components/schemas/StorageAccountBinding" } }
+    StorageAccountBinding:
+      type: object
+      additionalProperties: false
+      required: [app_id, volume_id, generation, state, claim_name]
+      properties:
+        app_id: { type: string }
+        volume_id: { type: string }
+        generation: { type: integer, format: int64 }
+        state: { type: string }
+        claim_name: { type: string }
+        pvc_uid: { type: string }
+        pv_uid: { type: string }
+        backend_id: { type: string }
     StorageAllocationPolicy:
       type: object
       additionalProperties: false
@@ -26051,8 +26252,8 @@ components:
         revision: { type: integer, format: int64, minimum: 0 }
         stage: { type: string, enum: [disabled, observe, explicit, default] }
         rollout_percent: { type: integer, format: int64, minimum: 0 }
-        contract_eligibility: { type: string, enum: [legacy, shared_ceiling] }
-        default_mode: { type: string, enum: [elastic] }
+        contract_eligibility: { type: string, enum: [legacy, shared_ceiling, account] }
+        default_mode: { type: string, enum: [elastic, account] }
         allow_full_reservation: { type: boolean }
         allow_replacement: { type: boolean }
         freeze_new_allocations: { type: boolean }
@@ -26107,6 +26308,8 @@ components:
         max_volumes: { type: integer, format: int64, minimum: 0 }
         inode_limit: { type: integer, format: int64, minimum: 0 }
         elastic_device_bytes: { type: integer, format: int64, minimum: 0 }
+        sellable_bytes: { type: integer, format: int64, minimum: 1, description: Approved account capacity after device and filesystem safety margins. }
+        sellable_inodes: { type: integer, format: int64, minimum: 1 }
     StoragePoolUpdate:
       type: object
       additionalProperties: false
@@ -26173,6 +26376,7 @@ components:
         legacy_bytes: { type: integer, format: int64, minimum: 0 }
         recovery_bytes: { type: integer, format: int64, minimum: 0 }
         bindings: { type: array, items: { $ref: "#/components/schemas/StorageNodeBinding" } }
+        account: { $ref: "#/components/schemas/StorageAccountLedger" }
     StorageReleaseNodeVolume:
       type: object
       additionalProperties: false
@@ -26200,6 +26404,8 @@ components:
         snapshot: { $ref: "#/components/schemas/StoragePoolObservation" }
         grant_revisions: { type: object, additionalProperties: { type: integer, format: int64, minimum: 0 } }
         cleared_project_ids: { type: array, items: { type: integer, format: int64, minimum: 0 } }
+        accounts: { type: array, maxItems: 256, items: { $ref: "#/components/schemas/StorageAccountObservation" } }
+        members: { type: array, maxItems: 256, items: { $ref: "#/components/schemas/StorageAccountMember" } }
     StorageInventoryReceipt:
       type: object
       additionalProperties: false
@@ -26396,6 +26602,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        capacity_scope:
+          type: string
+          enum: [account]
+          description: Join the existing workspace quota with an independent single-writer mount. Do not supply a volume size, reservation, class or claim on creation. Omission preserves an existing contract and the legacy creation protocol.
         storage_reservation:
           $ref: "#/components/schemas/StorageReservation"
         storage_size:
@@ -26408,6 +26618,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        capacity_scope:
+          type: string
+          enum: [account]
+          description: Join the existing workspace quota with an independent single-writer mount. Do not supply a volume size, reservation, class or claim on creation. Omission preserves an existing contract and the legacy creation protocol.
         writer_policy:
           type: string
           enum: [exclusive, allow_overlap]
@@ -28112,6 +28326,7 @@ components:
       additionalProperties: false
       required: [id, tenant_id, project_id, name, description, spec, status, created_at, updated_at]
       properties:
+        storage_summary: { $ref: "#/components/schemas/AppStorageSummary" }
         release_explanation:
           $ref: "#/components/schemas/AppReleaseExplanation"
         id:
@@ -32038,6 +32253,10 @@ components:
           type: string
         managed_cap:
           $ref: "#/components/schemas/BillingResourceSpec"
+        preserve_storage:
+          type: boolean
+          default: false
+          description: Keep the current paid storage total under the billing lock when updating compute only.
     SetBillingBalanceRequest:
       type: object
       additionalProperties: false

@@ -19,6 +19,7 @@ import (
 	"fugue/internal/imagecachegraph"
 	"fugue/internal/model"
 	"fugue/internal/noderesourcepolicy"
+	sc "fugue/internal/storagecapacity"
 	"fugue/internal/store"
 )
 
@@ -293,11 +294,15 @@ func (s *Server) handleNodeUpdaterTasks(w http.ResponseWriter, r *http.Request) 
 	principal := mustPrincipal(r)
 	limit := parsePositiveInt(r.URL.Query().Get("limit"), 10)
 	if capability := r.URL.Query().Get("capability"); capability != "" {
-		if capability != "storage_grant_v2" || principal.ActorType != model.ActorTypeNodeUpdater || r.URL.Query().Get("format") == "env" {
+		if capability != sc.GrantTask && capability != sc.AccountTask || principal.ActorType != model.ActorTypeNodeUpdater || r.URL.Query().Get("format") == "env" {
 			httpx.WriteError(w, 400, "unsupported updater capability or format")
 			return
 		}
-		tasks, err := s.store.PendingStorageGrants(r.Context(), principal.ActorID, limit)
+		pending := s.store.PendingStorageGrants
+		if capability == sc.AccountTask {
+			pending = s.store.PendingAccountStorage
+		}
+		tasks, err := pending(r.Context(), principal.ActorID, limit)
 		if err != nil {
 			s.writeStoreError(w, err)
 			return

@@ -38,7 +38,7 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 		observation.decision.Demand = model.SchedulingResources{}
 		return base, nil
 	}
-	if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+	if ps := app.Spec.PersistentStorage; ps.CapacityManaged() {
 		pool, err := s.Store.AppStoragePool(ctx, app)
 		if err != nil {
 			return base, err

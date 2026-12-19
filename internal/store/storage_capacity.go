@@ -18,13 +18,16 @@ func capacityClaimName(name string) bool {
 }
 
 func parseNewStorage(spec model.AppSpec) (sc.Amount, error) {
+	if ps := spec.PersistentStorage; ps.AccountStorage() {
+		return sc.Amount{}, ps.ValidateCapacityScope()
+	}
 	return sc.Parse(storageIntent(model.App{Spec: spec}).Desired)
 }
 func storageIntent(app model.App) sc.Intent {
 	v := sc.Intent{App: app.ID, Hash: model.AppSpecSHA256(app.Spec), Runtime: app.Spec.RuntimeID, Stopped: app.Spec.Replicas == 0 && app.Status.CurrentReplicas == 0}
 	if ps := app.Spec.PersistentStorage; ps != nil {
 		v.Desired = sc.Spec{Size: ps.StorageSize, Reservation: ps.StorageReservation}
-		if v.Desired.Size == "" {
+		if v.Desired.Size == "" && !ps.AccountStorage() {
 			v.Desired.Size = model.DefaultManagedWorkspaceStorageSize
 		}
 		v.Claim = ps.ClaimName
@@ -65,6 +68,9 @@ func (s *Store) StorageCapacityUsage(ctx context.Context, apps []model.App) (map
 }
 
 func (s *Store) StorageCapacity(ctx context.Context, app model.App, r sc.Request) (sc.View, error) {
+	if app.Spec.PersistentStorage.AccountStorage() {
+		return sc.View{}, sc.AccountScoped()
+	}
 	if app.Spec.PersistentStorage == nil {
 		return sc.View{}, ErrNotFound
 	}
@@ -114,6 +120,18 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 	}
 	if capacityClaimName(ps.ClaimName) {
 		return sc.Unsupported("capacity claim names belong to their enrolled volume")
+	}
+	if state.StorageLedger[app.TenantID].Account {
+		budget, _ := storageTotals(*state, bill)
+		if blocker := accountBudgetBlocker(budget, bill.ManagedImageStorageGibibytes); blocker != nil {
+			return blocker
+		}
+	}
+	if ps.AccountStorage() {
+		return enrollAccountMember(ctx, tx, app, actor, op, now)
+	}
+	if ps.ValidateCapacityScope() != nil {
+		return sc.Invalid("invalid capacity scope or class")
 	}
 	explicit := ps.StorageReservation != ""
 	class := strings.TrimSpace(ps.StorageClassName)
@@ -217,7 +235,7 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 
 func firstStorageDeploy(op model.Operation) bool {
 	return op.Type == model.OperationTypeDeploy && op.ConfigBaseSpec != nil && op.ConfigBaseSpec.PersistentStorage == nil &&
-		op.DesiredSpec != nil && op.DesiredSpec.PersistentStorage != nil && op.DesiredSpec.PersistentStorage.StorageReservation != ""
+		op.DesiredSpec != nil && op.DesiredSpec.PersistentStorage.CapacityManaged()
 }
 
 // An import builds an image. Only its subsequent deploy can grant a new volume.
@@ -226,7 +244,7 @@ func (s *Store) prepareFirstStorageTx(ctx context.Context, tx *sql.Tx, app model
 	if capacityClaimName(ps.ClaimName) {
 		return sc.NeedsAction()
 	}
-	if ps.StorageReservation == "" && ps.StorageClassName != "" && !ps.DefaultedClass && !sc.ManagedClass(ps.StorageClassName) {
+	if !ps.CapacityManaged() && ps.StorageClassName != "" && !ps.DefaultedClass && !sc.ManagedClass(ps.StorageClassName) {
 		return nil
 	}
 	now := time.Now().UTC()
@@ -239,7 +257,7 @@ func (s *Store) prepareFirstStorageTx(ctx context.Context, tx *sql.Tx, app model
 	if err := enrollStorageTx(ctx, tx, &desired, billing, &state, op.RequestedByType, op, now); err != nil {
 		return err
 	}
-	if desired.Spec.PersistentStorage.StorageReservation == "" {
+	if !desired.Spec.PersistentStorage.CapacityManaged() {
 		return nil
 	}
 	op.DesiredSpec = &desired.Spec
@@ -270,7 +288,7 @@ func activateFirstStorageTx(ctx context.Context, tx *sql.Tx, app model.App, op m
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active',delivered_at=CASE WHEN layout_version=2 AND pv_uid IS NOT NULL THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2`, b.ID, b.Generation)
+		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='active',delivered_at=CASE WHEN layout_version IN (2,3) AND pv_uid IS NOT NULL THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2`, b.ID, b.Generation)
 		return err
 	}
 	return sc.RevisionChanged()
@@ -296,6 +314,9 @@ func (s *Store) CreateStorageCapacityAction(op model.Operation, r sc.Request, ex
 }
 
 func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app model.App, op *model.Operation, req *sc.Request) error {
+	if app.Spec.PersistentStorage.AccountStorage() {
+		return sc.AccountScoped()
+	}
 	if req == nil || app.Spec.PersistentStorage == nil || op.DesiredSource != nil || op.DesiredOriginSource != nil {
 		return ErrInvalidInput
 	}
@@ -366,7 +387,7 @@ func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app mo
 // This guard is shared by import/deploy/rollback, not just the PATCH handler.
 func preserveStorageContract(app model.App, op *model.Operation) error {
 	current := app.Spec.PersistentStorage
-	if current != nil && current.StorageReservation != "" {
+	if current.CapacityManaged() {
 		if op.Type == model.OperationTypeMigrate || op.Type == model.OperationTypeFailover {
 			return sc.Unsupported("moving an enrolled volume needs a compatible destination and retained source")
 		}
@@ -378,13 +399,13 @@ func preserveStorageContract(app model.App, op *model.Operation) error {
 		return nil
 	}
 	next := op.DesiredSpec.PersistentStorage
-	if current == nil || current.StorageReservation == "" {
-		if next != nil && (next.StorageReservation != "" || sc.ManagedClass(next.StorageClassName) || capacityClaimName(next.ClaimName)) {
+	if !current.CapacityManaged() {
+		if next != nil && (next.CapacityManaged() || sc.ManagedClass(next.StorageClassName) || capacityClaimName(next.ClaimName)) {
 			return sc.NeedsAction()
 		}
 		return nil
 	}
-	if next == nil || op.DesiredSpec.Replicas > 1 || op.DesiredSpec.RuntimeID != app.Spec.RuntimeID || op.DesiredSpec.Failover != nil || model.AppSpecVolumeReplicationEnabled(*op.DesiredSpec) {
+	if next == nil || current.AccountStorage() && !sc.IndependentWriter(*op.DesiredSpec) || op.DesiredSpec.Replicas > 1 || op.DesiredSpec.RuntimeID != app.Spec.RuntimeID || op.DesiredSpec.Failover != nil || model.AppSpecVolumeReplicationEnabled(*op.DesiredSpec) {
 		return sc.NeedsAction()
 	}
 	return PreserveEnrolledStorage(current, next)
@@ -393,7 +414,7 @@ func preserveStorageContract(app model.App, op *model.Operation) error {
 // PreserveEnrolledStorage merges fields an old client omits, then compares
 // immutable capacity and binding intent before any side effect.
 func PreserveEnrolledStorage(current, next *model.AppPersistentStorageSpec) error {
-	if current == nil || next == nil || current.StorageReservation == "" {
+	if next == nil || !current.CapacityManaged() {
 		return sc.NeedsAction()
 	}
 	if next.Mode == "" {
@@ -411,6 +432,21 @@ func PreserveEnrolledStorage(current, next *model.AppPersistentStorageSpec) erro
 	}
 	if next.ClaimName == "" {
 		next.ClaimName = current.ClaimName
+	}
+	if next.CapacityScope == "" {
+		next.CapacityScope = current.CapacityScope
+	}
+	if next.CapacityScope != current.CapacityScope {
+		return sc.NeedsAction()
+	}
+	if current.AccountStorage() {
+		if next.WriterPolicy == "" {
+			next.WriterPolicy = current.WriterPolicy
+		}
+		if next.ValidateCapacityScope() != nil || next.WriterPolicy != current.WriterPolicy || next.Mode != current.Mode || next.StorageClassName != current.StorageClassName || next.ClaimName != current.ClaimName {
+			return sc.NeedsAction()
+		}
+		return nil
 	}
 	size, err := sc.Bytes(next.StorageSize)
 	if err != nil {

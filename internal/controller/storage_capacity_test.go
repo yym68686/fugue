@@ -140,7 +140,7 @@ func TestStorageCapacityProvisionRestartAndStoppedReplacement(t *testing.T) {
 					if pod.Spec.HostUsers == nil || *pod.Spec.HostUsers {
 						t.Error("project volume missing isolated user namespace")
 					}
-					pv.Spec.Local = &corev1.LocalVolumeSource{Path: capacityBasePath + pv.Name}
+					pv.Spec.Local = &corev1.LocalVolumeSource{Path: "/var/lib/fugue/pools/elastic/volumes/" + pv.Name}
 					v.Kind, v.Used, v.InodesUsed, v.Project, v.InodeLimit = sc.Project, &used, &inodes, 1001, p.Inodes
 				} else {
 					pv.Spec.CSI = &corev1.CSIPersistentVolumeSource{Driver: "local.csi.openebs.io", VolumeHandle: pv.Name}

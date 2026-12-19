@@ -29,8 +29,16 @@ func (part InventoryPart) Validate(now time.Time) error {
 		return err
 	}
 	o := part.Snapshot
-	if part.Schema != 2 || part.Sequence <= 0 || part.Sequence == math.MaxInt64 || part.Index < 0 || part.Index >= part.Parts || part.Parts > 64 ||
-		part.Count < 0 || part.Count > 10000 || part.Count > part.Parts*256 || part.Allocation < 0 || len(o.Volumes) > 256 || o.Volumes == nil ||
+	records := len(o.Volumes) + len(part.Accounts) + len(part.Members)
+	if part.Device.AccountOnly() {
+		if part.Schema != 3 || len(o.Volumes)+len(part.Cleared)+len(part.Revisions) != 0 {
+			return Invalid("expected a dedicated account inventory")
+		}
+	} else if part.Schema != 2 || part.Parts > 64 || part.Count > 10000 || len(part.Accounts)+len(part.Members) != 0 {
+		return Invalid("unexpected storage account evidence")
+	}
+	if records > 256 || part.Sequence <= 0 || part.Sequence == math.MaxInt64 || part.Index < 0 || part.Index >= part.Parts || part.Parts > 80 ||
+		part.Count < 0 || part.Count > 20000 || part.Count > part.Parts*256 || part.Allocation < 0 || len(o.Volumes) > 256 || o.Volumes == nil ||
 		part.Revisions == nil || len(part.Revisions) > len(o.Volumes) || part.Cleared == nil || len(part.Cleared) > 256 ||
 		part.Digest == "" || part.Digest != part.Checksum() {
 		return Invalid("invalid inventory version, shard bounds or digest")
@@ -46,6 +54,8 @@ func (part InventoryPart) Validate(now time.Time) error {
 
 func (part InventoryPart) header() string {
 	part.Snapshot.Volumes = nil
+	part.Accounts = nil
+	part.Members = nil
 	part.Revisions = nil
 	part.Cleared = nil
 	part.Index = 0
@@ -62,6 +72,8 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 	head := parts[0].header()
 	all := parts[0]
 	all.Snapshot.Volumes = []Volume{}
+	all.Accounts = nil
+	all.Members = nil
 	all.Revisions = map[string]int64{}
 	all.Cleared = []int64{}
 	if int64(len(parts)) != all.Parts || all.Allocation != p.Allocation || p.Fingerprint != Digest(all.Device) {
@@ -72,6 +84,8 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 		if part.header() != head || part.Index != int64(i) {
 			return all, RevisionChanged()
 		}
+		all.Accounts = append(all.Accounts, part.Accounts...)
+		all.Members = append(all.Members, part.Members...)
 		for _, id := range part.Cleared {
 			if id <= 0 || id > math.MaxUint32 || cleared[id] {
 				return all, Invalid("invalid project clearance")
@@ -96,7 +110,12 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 		}
 	}
 	o := all.Snapshot
-	if int64(len(o.Volumes)) != all.Count || !o.Quota || !o.Thick || !o.Complete {
+	if all.Schema == 3 {
+		if err := validateAccountInventory(all, p); err != nil {
+			return all, err
+		}
+	}
+	if int64(len(o.Volumes)+len(all.Accounts)+len(all.Members)) != all.Count || !o.Quota || !o.Thick || !o.Complete {
 		return all, Stale(o.At)
 	}
 	policy := p.LegacyPolicy()

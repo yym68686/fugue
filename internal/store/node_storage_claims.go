@@ -11,7 +11,7 @@ import (
 
 func sameClaim(a, b sc.Binding) bool {
 	return a.ID == b.ID && a.Generation == b.Generation && a.AppID == b.AppID && a.Operation == b.Operation && a.Claim == b.Claim && a.Amount() == b.Amount() &&
-		a.Placement.Domain == b.Placement.Domain && a.Placement.Epoch == b.Placement.Epoch && a.Class() == b.Class() && a.Project == b.Project && a.State == b.State
+		a.Placement.Quota == b.Placement.Quota && a.Placement.Domain == b.Placement.Domain && a.Placement.Epoch == b.Placement.Epoch && a.Class() == b.Class() && a.Project == b.Project && a.State == b.State
 }
 
 // Persist the PVC UID before issuing a grant. Only the already-approved
@@ -24,14 +24,19 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	if pv != "" && expected.PV == "" && expected.State == "active" {
+	account := expected.Class() == sc.AccountClass
+	if !account && pv != "" && expected.PV == "" && expected.State == "active" {
 		if _, _, _, err = s.pgAccrueTenantBillingTx(ctx, tx, tenant, now); err != nil {
 			return zero, err
 		}
 	} else if _, err = s.pgGetTenantBillingRecordTx(ctx, tx, tenant, true); err != nil {
 		return zero, err
 	}
-	pool, err := readNodeAppPool(ctx, tx, tenant, expected.AppID, true)
+	readPool := readNodeAppPool
+	if account {
+		readPool = readAccountAppPool
+	}
+	pool, err := readPool(ctx, tx, tenant, expected.AppID, true)
 	if err != nil {
 		return zero, err
 	}
@@ -54,7 +59,12 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
 		return b, err
 	}
 	v, observed := pool.Evidence.Volume(pvc)
-	if !observed {
+	if account {
+		member, ok := pool.Node.Members[pvc]
+		observed = ok
+		v.Backend = member.Backend
+	}
+	if !observed && !account {
 		if b.Reserved == 0 {
 			if err = p.CanGrow(sc.BlockUnit); err != nil {
 				return zero, err
@@ -65,7 +75,7 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
 	}
 	if pvc != "" && b.PVC == "" {
 		if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET pvc_uid=$3
- WHERE volume_id=$1 AND generation=$2 AND layout_version=2`, b.ID, b.Generation, pvc); err != nil {
+ WHERE volume_id=$1 AND generation=$2 AND layout_version IN (2,3)`, b.ID, b.Generation, pvc); err != nil {
 			return zero, mapDBErr(err)
 		}
 		b.PVC = pvc
@@ -84,7 +94,11 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
 			return zero, sc.RevisionChanged()
 		}
 		if b.Reserved == 0 && !observed && b.Placement.Ack == 0 {
-			if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET grant_task_id=$3 WHERE volume_id=$1 AND generation=$2 AND grant_task_id IS NULL AND layout_version=2`, b.ID, b.Generation, model.NewID(storageGrantPrefix)); err != nil {
+			prefix := storageGrantPrefix
+			if account {
+				prefix = "storagemember"
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET grant_task_id=$3 WHERE volume_id=$1 AND generation=$2 AND grant_task_id IS NULL AND layout_version IN (2,3)`, b.ID, b.Generation, model.NewID(prefix)); err != nil {
 				return zero, err
 			}
 		}
@@ -100,7 +114,8 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
 			return zero, err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET pv_uid=$3,backend_id=$4,
- delivered_at=CASE WHEN state='active' THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2 AND layout_version=2`, b.ID, b.Generation, pv, b.Backend); err != nil {
+ grant_completed_at=CASE WHEN layout_version=3 THEN coalesce(grant_completed_at,clock_timestamp()) ELSE grant_completed_at END,
+ delivered_at=CASE WHEN state='active' THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2 AND layout_version IN (2,3)`, b.ID, b.Generation, pv, b.Backend); err != nil {
 			return zero, mapDBErr(err)
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_holds h SET reflected_at=d.observed_at,reflected_seq=d.published_seq
@@ -202,7 +217,7 @@ func (s *Store) ReleaseStorageGeneration(ctx context.Context, req ReleaseNodeVol
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='released',released_at=clock_timestamp(),release_evidence=$3
- WHERE volume_id=$1 AND generation=$2 AND layout_version=2`, b.ID, b.Generation, sc.Digest(req)); err != nil {
+ WHERE volume_id=$1 AND generation=$2 AND layout_version IN (2,3)`, b.ID, b.Generation, sc.Digest(req)); err != nil {
 		return result, err
 	}
 	b.State = "released"

@@ -34,6 +34,9 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 		return false, err
 	}
 	decision, err := p.ResolveNew(app.TenantID, app.Spec, actor)
+	if p.Contract == sc.AccountContract && p.Stage == "observe" && p.Eligible(app.TenantID) {
+		observeAccountMember(ctx, tx, p, app, actor, now)
+	}
 	if decision.Shadow {
 		observeStorageDecision(ctx, tx, p, decision, app.TenantID, remainingStorage(*state, bill), now, err)
 		if sc.NodeClass(ps.StorageClassName) {
@@ -160,6 +163,13 @@ func insertNodeBinding(ctx context.Context, tx *sql.Tx, tenant string, b sc.Bind
 // Candidate enumeration is read-only. A losing scheduler must recompute from
 // the remaining candidates, not change an existing device or reserve twice.
 func (s *Store) StoragePlacementCandidates(ctx context.Context, app model.App, b sc.Binding) ([]sc.NodePool, error) {
+	if b.Class() == sc.AccountClass {
+		p, err := s.accountCandidate(ctx, app, b)
+		if err != nil {
+			return nil, err
+		}
+		return []sc.NodePool{p}, nil
+	}
 	r, err := bindingByGeneration(ctx, s.db, app.TenantID, b.ID, b.Generation, false)
 	if err != nil {
 		return nil, err
@@ -181,6 +191,16 @@ func (s *Store) StoragePlacementCandidates(ctx context.Context, app model.App, b
 }
 
 func (s *Store) AssignStorage(ctx context.Context, app model.App, b sc.Binding, node, uid string) error {
+	if b.Class() == sc.AccountClass {
+		p, err := s.accountCandidate(ctx, app, b)
+		if err != nil {
+			return err
+		}
+		if p.Device.Node != node || p.Device.NodeUID != uid {
+			return sc.RevisionChanged()
+		}
+		return nil
+	}
 	if !sc.NodeClass(b.Class()) || node == "" || uid == "" {
 		return ErrInvalidInput
 	}

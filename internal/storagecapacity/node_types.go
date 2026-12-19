@@ -70,10 +70,12 @@ type Device struct {
 }
 
 type PoolLimits struct {
-	Logical    int64 `json:"logical_bytes"`
-	MaxVolumes int64 `json:"max_volumes"`
-	Inodes     int64 `json:"inode_limit"`
-	Device     int64 `json:"elastic_device_bytes"`
+	Sellable       int64 `json:"sellable_bytes,omitempty"`
+	SellableInodes int64 `json:"sellable_inodes,omitempty"`
+	Logical        int64 `json:"logical_bytes"`
+	MaxVolumes     int64 `json:"max_volumes"`
+	Inodes         int64 `json:"inode_limit"`
+	Device         int64 `json:"elastic_device_bytes"`
 }
 
 type PoolUpdate struct {
@@ -125,26 +127,29 @@ type NodeBinding struct {
 }
 
 type TenantCapacity struct {
-	Tenant   string        `json:"tenant_id"`
-	Budget   Budget        `json:"budget"`
-	Legacy   int64         `json:"legacy_bytes"`
-	Recovery int64         `json:"recovery_bytes"`
-	Bindings []NodeBinding `json:"bindings"`
+	Account  *AccountLedger `json:"account,omitempty"`
+	Tenant   string         `json:"tenant_id"`
+	Budget   Budget         `json:"budget"`
+	Legacy   int64          `json:"legacy_bytes"`
+	Recovery int64          `json:"recovery_bytes"`
+	Bindings []NodeBinding  `json:"bindings"`
 }
 
 type InventoryPart struct {
-	Schema     int64            `json:"schema_version"`
-	Device     Device           `json:"device"`
-	Domain     string           `json:"domain_id,omitempty"`
-	Sequence   int64            `json:"sequence"`
-	Allocation int64            `json:"allocation_revision"`
-	Index      int64            `json:"part_index"`
-	Parts      int64            `json:"part_count"`
-	Count      int64            `json:"record_count"`
-	Digest     string           `json:"digest"`
-	Snapshot   Observation      `json:"snapshot"`
-	Revisions  map[string]int64 `json:"grant_revisions"`
-	Cleared    []int64          `json:"cleared_project_ids"`
+	Accounts   []AccountObservation `json:"accounts,omitempty"`
+	Members    []AccountMember      `json:"members,omitempty"`
+	Schema     int64                `json:"schema_version"`
+	Device     Device               `json:"device"`
+	Domain     string               `json:"domain_id,omitempty"`
+	Sequence   int64                `json:"sequence"`
+	Allocation int64                `json:"allocation_revision"`
+	Index      int64                `json:"part_index"`
+	Parts      int64                `json:"part_count"`
+	Count      int64                `json:"record_count"`
+	Digest     string               `json:"digest"`
+	Snapshot   Observation          `json:"snapshot"`
+	Revisions  map[string]int64     `json:"grant_revisions"`
+	Cleared    []int64              `json:"cleared_project_ids"`
 }
 
 type InventoryReceipt struct {

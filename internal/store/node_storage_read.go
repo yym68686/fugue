@@ -132,6 +132,9 @@ func readNodeAppPool(ctx context.Context, tx *sql.Tx, tenant, app string, lock b
 }
 
 func readAppPool(ctx context.Context, tx *sql.Tx, app model.App, lock bool) (sc.Pool, error) {
+	if app.Spec.PersistentStorage.AccountStorage() {
+		return readAccountAppPool(ctx, tx, app.TenantID, app.ID, lock)
+	}
 	if ps := app.Spec.PersistentStorage; ps != nil && sc.NodeClass(ps.StorageClassName) {
 		return readNodeAppPool(ctx, tx, app.TenantID, app.ID, lock)
 	}
@@ -282,6 +285,12 @@ func tenantNodeCapacity(ctx context.Context, q sqlQueryer, bill model.TenantBill
 			}
 		}
 		result.Bindings = append(result.Bindings, detail)
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	if err := addAccountLedger(ctx, q, &result, &used); err != nil {
+		return result, err
 	}
 	if result.Budget.Unknown == 0 {
 		result.Budget.Used = &used

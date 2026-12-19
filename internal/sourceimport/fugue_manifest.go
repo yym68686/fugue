@@ -220,6 +220,7 @@ type fugueManifestEntrypointRoute struct {
 }
 
 type fugueManifestPersistentStorage struct {
+	CapacityScope      string                                `yaml:"capacity_scope"`
 	StorageReservation yaml.Node                             `yaml:"storage_reservation"`
 	WriterPolicy       string                                `yaml:"writer_policy"`
 	Mode               string                                `yaml:"mode"`
@@ -786,6 +787,7 @@ func resolveFugueManifestPersistentStorage(raw *fugueManifestPersistentStorage) 
 		reservation = storagecapacity.Canonical(n)
 	}
 	spec := &model.AppPersistentStorageSpec{
+		CapacityScope:      raw.CapacityScope,
 		StorageReservation: reservation,
 		WriterPolicy:       strings.TrimSpace(raw.WriterPolicy),
 		Mode:               mode,
@@ -817,7 +819,10 @@ func resolveFugueManifestPersistentStorage(raw *fugueManifestPersistentStorage) 
 			seedFiles = append(seedFiles, *seedFile)
 		}
 	}
-	if len(spec.Mounts) == 0 && spec.StorageReservation != "" {
+	if err := spec.ValidateCapacityScope(); err != nil {
+		return nil, nil, err
+	}
+	if len(spec.Mounts) == 0 && spec.CapacityManaged() {
 		return nil, nil, fmt.Errorf("persistent_storage.storage_reservation requires at least one mount")
 	}
 	if len(spec.Mounts) == 0 && spec.StoragePath == "" && spec.StorageSize == "" && spec.StorageClassName == "" && spec.ResetToken == "" {
@@ -893,6 +898,9 @@ func mergePersistentStorageSpecs(base, override *model.AppPersistentStorageSpec)
 	}
 	if strings.TrimSpace(override.StorageSize) != "" {
 		merged.StorageSize = strings.TrimSpace(override.StorageSize)
+	}
+	if override.CapacityScope != "" {
+		merged.CapacityScope = override.CapacityScope
 	}
 	if override.StorageReservation != "" {
 		merged.StorageReservation = override.StorageReservation

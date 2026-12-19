@@ -15,7 +15,9 @@ import (
 // on an opt-in queue. Completion alone never refunds or activates capacity.
 const storageGrantPrefix = "storagegrant"
 
-func IsStorageGrantTask(id string) bool { return strings.HasPrefix(id, storageGrantPrefix+"_") }
+func IsStorageGrantTask(id string) bool {
+	return strings.HasPrefix(id, storageGrantPrefix+"_") || accountTaskID(id)
+}
 
 func storageTask(ctx context.Context, q sqlQueryer, id, updater string) (model.NodeUpdateTask, error) {
 	var t model.NodeUpdateTask
@@ -96,6 +98,9 @@ func (s *Store) PendingStorageGrants(ctx context.Context, updater string, limit 
 }
 
 func (s *Store) UpdateStorageGrantTask(ctx context.Context, updater, id, status string) (model.NodeUpdateTask, error) {
+	if accountTaskID(id) {
+		return s.updateAccountTask(ctx, updater, id, status)
+	}
 	var t model.NodeUpdateTask
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

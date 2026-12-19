@@ -23,6 +23,10 @@ type storageNodeFixture struct {
 
 func nodeFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 	t.Helper()
+	return makeNodeFixture(t, s, name, false)
+}
+func makeNodeFixture(t *testing.T, s *Store, name string, account bool) *storageNodeFixture {
+	t.Helper()
 	f := &storageNodeFixture{s: s, id: "up-" + name}
 	for _, q := range []string{
 		`INSERT INTO fugue_node_keys(id,label,prefix,hash,scope,status,created_at,updated_at)
@@ -39,6 +43,17 @@ func nodeFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 	f.part = sc.InventoryPart{Schema: 2, Device: d, Parts: 1, Revisions: map[string]int64{}, Cleared: []int64{}, Snapshot: sc.Observation{
 		NodeUID: d.NodeUID, FS: d.FS, VG: d.VG, FSTotal: 60 * storageGiB, Device: 60 * storageGiB, Free: 50 * storageGiB, TotalInodes: 100000, FreeInodes: 80000,
 		VGTotal: 200 * storageGiB, VGFree: 70 * storageGiB, Extent: 4 << 20, Quota: true, Thick: true, Complete: true, Volumes: []sc.Volume{}}}
+	if account {
+		_, err := s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["storage_grant_v2","storage_account_v3"]' WHERE id=$1`, f.id)
+		mustNoErr(t, err)
+		f.part.Schema = 3
+		f.part.Device.Capabilities = []string{"boot_guard", "ext4_project", "idmap", "linear_lv", sc.AccountTask, sc.GrantTask}
+		o := &f.part.Snapshot
+		o.VGTotal = 360 * storageGiB
+		o.FSTotal = 200 * storageGiB
+		o.Device = o.FSTotal
+		o.Free = 190 * storageGiB
+	}
 	f.report(t)
 	if f.pool.State != "discovered" {
 		t.Fatal(f.pool)
@@ -50,7 +65,12 @@ func nodeFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 }
 func (f *storageNodeFixture) transition(t *testing.T, state string) {
 	t.Helper()
-	f.pool = testkit.Must(f.s.ConfigureStorageNodePool(t.Context(), f.pool.ID, sc.PoolUpdate{Revision: f.pool.Revision, Fingerprint: f.pool.Fingerprint, Limits: sc.PoolLimits{Device: 60 * storageGiB, Logical: 500 * storageGiB, MaxVolumes: 100, Inodes: 10000}, State: state, Evidence: "isolated driver evidence"}))(t)
+	limits := sc.PoolLimits{Device: f.part.Snapshot.Device, Logical: 500 * storageGiB, MaxVolumes: 100, Inodes: 10000}
+	if f.part.Schema == 3 {
+		limits.Sellable = 160 * storageGiB
+		limits.SellableInodes = 60000
+	}
+	f.pool = testkit.Must(f.s.ConfigureStorageNodePool(t.Context(), f.pool.ID, sc.PoolUpdate{Revision: f.pool.Revision, Fingerprint: f.pool.Fingerprint, Limits: limits, State: state, Evidence: "isolated driver evidence"}))(t)
 }
 func (f *storageNodeFixture) report(t *testing.T) {
 	t.Helper()
@@ -60,7 +80,7 @@ func (f *storageNodeFixture) report(t *testing.T) {
 	f.part.Sequence++
 	f.part.Domain = f.pool.Domain
 	f.part.Allocation = f.pool.Allocation
-	f.part.Count = int64(len(f.part.Snapshot.Volumes))
+	f.part.Count = int64(len(f.part.Snapshot.Volumes) + len(f.part.Accounts) + len(f.part.Members))
 	f.part.Snapshot.At = time.Now().UTC()
 	f.part.Digest = f.part.Checksum()
 	r := testkit.Must(f.s.ReportStorageInventory(t.Context(), f.id, f.part))(t)
@@ -68,7 +88,11 @@ func (f *storageNodeFixture) report(t *testing.T) {
 		t.Fatalf("unpublished: %+v", r)
 	}
 	f.pool = testkit.Must(f.s.StorageNodePool(t.Context(), r.Pool))(t)
-	mustNoErr(t, f.s.ReconcileStorageGrants(t.Context(), r.Domain, r.Published))
+	if f.part.Schema == 3 {
+		mustNoErr(t, f.s.ReconcileAccountStorage(t.Context(), r.Domain, r.Published))
+	} else {
+		mustNoErr(t, f.s.ReconcileStorageGrants(t.Context(), r.Domain, r.Published))
+	}
 }
 func (f *storageNodeFixture) policy(t *testing.T, stage string, window int64) {
 	t.Helper()
@@ -78,6 +102,12 @@ func (f *storageNodeFixture) policy(t *testing.T, stage string, window int64) {
 	current.AllowFull = true
 	current.AllowReplacement = true
 	current.Contract = "shared_ceiling"
+	if f.part.Schema == 3 {
+		current.Contract = sc.AccountContract
+		current.DefaultMode = sc.AccountContract
+		current.AllowFull = false
+		current.AllowReplacement = false
+	}
 	current.Window = window
 	req := sc.PolicyUpdate{Preview: true, Policy: current}
 	review := testkit.Must(f.s.ReviewStoragePolicy(t.Context(), current.Runtime, &req))(t)

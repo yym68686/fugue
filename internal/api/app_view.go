@@ -49,6 +49,17 @@ func operationViewForPrincipal(principal model.Principal, op model.Operation) mo
 
 func sanitizeAppForAPI(app model.App) model.App {
 	out := cloneApp(app)
+	if ps := out.Spec.PersistentStorage; ps.AccountStorage() {
+		if out.StorageSummary == nil {
+			out.StorageSummary = &model.AppStorageSummary{CapacityScope: ps.CapacityScope, State: "pending"}
+		}
+		if out.CurrentResourceUsage != nil {
+			u := *out.CurrentResourceUsage
+			u.PersistentStorageUsedBytes = nil
+			u.PersistentStorageCapacityBytes = nil
+			out.CurrentResourceUsage = &u
+		}
+	}
 	if out.StoredStatus == nil {
 		stored := out.Status
 		stored.SourceSync = model.CloneAppSourceSyncStatus(out.Status.SourceSync)

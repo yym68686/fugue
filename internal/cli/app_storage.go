@@ -159,7 +159,7 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if ps := app.Spec.PersistentStorage; ps != nil && ps.StorageReservation != "" {
+			if ps := app.Spec.PersistentStorage; ps.CapacityManaged() && !ps.AccountStorage() {
 				v, err := doOpenAPIQuery[sc.View](client, opGetAppStorageCapacity, url.Values{"view": {"allocation"}}, nil, app.ID)
 				if err != nil {
 					return err
@@ -173,6 +173,7 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 
 func (c *CLI) newAppStorageSetCommand() *cobra.Command {
 	opts := struct {
+		StorageScope string
 		StorageSize  string
 		StorageClass string
 		StorageMode  string
@@ -242,6 +243,16 @@ local file.
 					{Kind: model.AppPersistentStorageMountKindDirectory, Path: model.DefaultAppWorkspaceMountPath, Mode: 0o755},
 				}
 			}
+			if spec.PersistentStorage == nil && spec.Workspace == nil {
+				if err = chooseStorageScope(client, app.TenantID, spec.RuntimeID, opts.StorageScope, storage, spec.Replicas <= 1 && spec.Postgres == nil); err != nil {
+					return err
+				}
+			} else if opts.StorageScope != "" {
+				return fmt.Errorf("an existing mount keeps its storage contract")
+			}
+			if err = storage.ValidateCapacityScope(); err != nil {
+				return err
+			}
 			spec.Workspace = nil
 			spec.PersistentStorage = storage
 			response, err := client.DeployApp(app.ID, &spec)
@@ -266,6 +277,7 @@ local file.
 			return c.renderAppStorageState(finalApp, &response.Operation, false)
 		}),
 	}
+	cmd.Flags().StringVar(&opts.StorageScope, "storage-scope", "", "New storage contract, account or volume (default from workspace)")
 	cmd.Flags().StringVar(&opts.StorageSize, "size", "", "Persistent storage size, for example 10Gi")
 	cmd.Flags().StringVar(&opts.StorageClass, "class", "", "Persistent storage class")
 	cmd.Flags().StringVar(&opts.StorageMode, "mode", "", "Persistent storage mode: dedicated_pvc or movable_rwo")
@@ -452,6 +464,13 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 	}
 	switch view.StorageMode {
 	case "persistent_storage":
+		if view.PersistentStorage.AccountStorage() {
+			pairs = append(pairs, "capacity_scope", "account", "mount_count", strconv.Itoa(len(view.PersistentStorage.Mounts)))
+			if app.StorageSummary != nil {
+				pairs = append(pairs, "storage_state", app.StorageSummary.State)
+			}
+			break
+		}
 		pairs = append(pairs, "persistent_mode", strings.TrimSpace(view.PersistentStorage.Mode), "storage_size", strings.TrimSpace(view.PersistentStorage.StorageSize), "storage_class", strings.TrimSpace(view.PersistentStorage.StorageClassName), "mount_count", fmt.Sprintf("%d", len(view.PersistentStorage.Mounts)))
 	default:
 		pairs = append(pairs, "mount_count", "0")

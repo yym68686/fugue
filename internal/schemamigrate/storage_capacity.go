@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS fugue_storage_holds (
  PRIMARY KEY(volume_id,generation),
  FOREIGN KEY(volume_id,generation) REFERENCES fugue_storage_bindings(volume_id,generation)
 );
-` + nodeStorageSQL
+` + nodeStorageSQL + accountStorageSQL
 
 func MigrateStorageCapacity(ctx context.Context, databaseURL string) error {
 	dsn, err := normalizeDatabaseURL(databaseURL)
