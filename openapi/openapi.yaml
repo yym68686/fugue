@@ -3819,11 +3819,15 @@ paths:
       operationId: projectPlatformIntent
       summary: Preview Pinned Platform Configuration
       x-fugue-custom-domain-projection: >-
-        Verified custom-domain bindings in managed, manual and external DNS modes
-        project their Fugue-authoritative targets as FUGUE_ROUTE records. Shared
+        Verified custom-domain bindings project their Fugue-authoritative
+        targets as FUGUE_ROUTE records. A new external hostname that requires
+        shared TLS enters the serving configuration when a certificate has
+        been registered for that hostname, tenant and application together.
+        The existing application target remains available during enrollment.
+        Managed and manual DNS retain their own enrollment paths. Shared
         targets require every referenced hostname and path to have the same app
         and tenant owner. Default application targets reference the default route
-        only when no verified custom-domain binding owns that target. Address
+        only when no enrolled custom-domain binding owns that target. Address
         sources and protected names are preserved; conflicts remain explicit
         issues. DNS/TLS health never changes desired hostname membership.
         Symbolic coverage does not prove output equivalence or authorize promotion.

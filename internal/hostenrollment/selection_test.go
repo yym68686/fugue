@@ -55,7 +55,10 @@ func TestSelectedHostRequiresSignedFenceAndCurrentListener(t *testing.T) {
 		op.Expires = op.Issued + 600
 		claimed := time.Unix(op.Issued+2, 0).UTC()
 		done := claimed.Add(time.Second)
-		raw := encode(op)
+		raw, err := canonicalStatement(op)
+		if err != nil {
+			t.Fatal(err)
+		}
 		data := map[string]any{"boot": op.Boot, "head": op.Head, "machine": op.Machine, "action": op.Action, "statement": fmt.Sprintf("%x", sha256.Sum256(raw)), "result": result}
 		tasks[task] = model.NodeUpdateTask{ID: task, Type: Operation, Status: "completed", NodeUpdaterID: u.ID, MachineID: u.MachineID, ClusterNodeName: u.ClusterNodeName,
 			CreatedAt: then, ClaimedAt: &claimed, CompletedAt: &done, ResultMessage: string(encode(data)),

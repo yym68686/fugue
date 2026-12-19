@@ -59,11 +59,7 @@ func overlayIP(text string) bool {
 
 func validateGateway(data []byte, updater, machine, node string, now time.Time) error {
 	var p GatewayStatement
-	if err := json.Unmarshal(data, &p); err != nil {
-		return errors.New("invalid gateway command")
-	}
-	canonical, _ := json.Marshal(p)
-	if !bytes.Equal(data, canonical) || p.Schema != "fugue.edge-gateway-command/v1" || !commit.MatchString(p.Head) {
+	if !decodeStatement(data, &p) || p.Schema != "fugue.edge-gateway-command/v1" || !commit.MatchString(p.Head) {
 		return errors.New("unknown gateway command shape or release")
 	}
 	if err := validateOwner(p.Updater, p.Machine, p.Node, p.Boot, p.Issued, p.Expires, updater, machine, node, now); err != nil {

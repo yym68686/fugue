@@ -59,9 +59,10 @@ func TestExternalCertificateWaitDoesNotBlockSharedTarget(t *testing.T) {
 	active.Hostname = "ready.customer.test"
 	active.TLSStatus = model.AppDomainTLSStatusReady
 	active.TLSReadyAt = &now
+	registered := []string{active.Hostname}
 	project := func(all []model.AppDomain, want ...string) {
 		t.Helper()
-		signed := sharedTLSDomains(all, cfg)
+		signed := sharedTLSDomains(all, registered, cfg)
 		hosts := map[string]model.AppDomain{}
 		result := platformIntentProjectionResponse{}
 		route := func(host string) platformconfig.RouteIntent {
@@ -92,20 +93,20 @@ func TestExternalCertificateWaitDoesNotBlockSharedTarget(t *testing.T) {
 	if both[0].Hostname != pending.Hostname {
 		t.Fatal("changed stored ownership during projection")
 	}
+	// Readiness alone cannot grant the first certificate binding.
 	both[0].TLSStatus = model.AppDomainTLSStatusReady
 	both[0].TLSReadyAt = &now
+	project(both, active.Hostname)
+	registered = append(registered, pending.Hostname)
 	project(both, pending.Hostname, active.Hostname)
-	// The first-issue rule cannot hide an already served name during
-	// renewal, a managed zone, or an inconsistent ready observation.
-	renewal := active
-	renewal.TLSStatus = model.AppDomainTLSStatusPending
+	// A subsequent failure can clear both readiness fields while the
+	// same certificate registration remains. Keep all dependencies.
+	both[1].TLSStatus = model.AppDomainTLSStatusError
+	both[1].TLSReadyAt = nil
+	project(both, pending.Hostname, active.Hostname)
 	managed := pending
 	managed.DNSMode = model.AppDomainDNSModeManaged
-	inconsistent := active
-	inconsistent.TLSReadyAt = nil
-	for _, d := range []model.AppDomain{renewal, managed, inconsistent} {
-		if len(sharedTLSDomains([]model.AppDomain{d}, cfg)) != 1 {
-			t.Fatalf("incorrectly suppressed lifecycle validation for %s", d.Hostname)
-		}
+	if len(sharedTLSDomains([]model.AppDomain{managed}, nil, cfg)) != 1 {
+		t.Fatal("managed DNS must keep its independent issuance lifecycle")
 	}
 }

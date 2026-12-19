@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
+	"fugue/internal/staticedgecontract"
 	"fugue/internal/testkit"
 )
 
@@ -20,7 +21,7 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `
     INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,machine_id,cluster_node_name,capabilities_json,created_at,updated_at)
-    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host","prepare-edge-host","pair-edge-gateway","report-lvm-localpv-inventory"]',now(),now())`)))
+    VALUES ('updater-a','active','test','test','machine-a','node-a','["reconcile-edge-host","prepare-edge-host","pair-edge-gateway","report-lvm-localpv-inventory","operate-edge-host"]',now(),now())`)))
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	testkit.NoErr(t, err)
 	t.Setenv(hostenrollment.IssuerEnv, base64.StdEncoding.EncodeToString(testkit.Must(x509.MarshalPKIXPublicKey(pub))(t)))
@@ -77,6 +78,27 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 		t.Fatal("signed gateway operation changed or lost priority")
 	}
 	testkit.Must(s.ClaimNodeUpdateTask(staged.ID, command.Updater))(t)
+
+	// Exercise submission and delivery of an actual sorted nested statement
+	// before switching the updater to its independent boot capabilities.
+	guard := hostenrollment.OperationStatement{
+		Schema: "fugue.edge-host-operation/v1", Action: "fence-cluster", Role: "edge", Head: command.Head,
+		Node: command.Node, Machine: command.Machine, Updater: command.Updater,
+		Boot: command.Boot, Manager: hash, Issued: now, Expires: now + 120,
+		Inputs: &hostenrollment.LaunchInputs{Arch: "amd64", Archive: hash, CoreIP: "192.0.2.1",
+			Engine: "worker", Gateway: hash, Generation: 1, Group: "group-a", Listen: "192.0.2.2",
+			Manifest: hash, Repository: command.Repository, Revision: command.Revision},
+		Exit: &hostenrollment.ClusterExit{Observed: now, SelectionGone: now - 120, DNSExpires: now - 30,
+			AdvertisementExpires: now - 45, Agent: hash, Configuration: hash, Coverage: hash, Management: hash,
+			Mounts: hash, Predecessor: hash, Report: hash, SSH: hash, Workloads: hash},
+	}
+	data = testkit.Must(staticedgecontract.CanonicalJSON(testkit.Must(json.Marshal(guard))(t)))(t)
+	payload = map[string]string{"statement": base64.StdEncoding.EncodeToString(data), "signature": hex.EncodeToString(ed25519.Sign(priv, data))}
+	fence := testkit.Must(s.CreateNodeUpdateTask(admin, command.Updater, "", "", hostenrollment.Operation, payload))(t)
+	claimed := testkit.Must(s.ClaimNodeUpdateTask(fence.ID, command.Updater))(t)
+	if claimed.Payload["statement"] != payload["statement"] || claimed.Payload["signature"] != payload["signature"] {
+		t.Fatal("API changed the host fence before delivery")
+	}
 
 	// A fenced registration only receives signed manager work. Inventory
 	// and a queued cluster action remain ineligible, including direct claims.

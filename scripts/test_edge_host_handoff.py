@@ -127,6 +127,21 @@ class BootIdentity(unittest.TestCase):
 
 
 class InterruptedInspection(unittest.TestCase):
+    def test_interrupted_declarations_trace_back_only_through_identical_intents(self):
+        intent = dict(action="detach", machine="machine-a")
+        anchor = dict(intent, action="isolate")
+        previous = dict(generation=6, transition=intent)
+        for changed, expected in ((intent, ["d"*40,"c"*40]), (dict(intent,machine="machine-b"),["d"*40])):
+            other = dict(generation=5, transition=changed)
+            first = dict(generation=4, transition=anchor)
+            with self.subTest(changed), patch.object(handoff, "transition", side_effect=lambda d:d["transition"]), \
+                    patch.object(handoff, "last_edit", side_effect=["d"*40, "c"*40]), \
+                    patch.object(handoff, "invoke", side_effect=[json.dumps(other), json.dumps(first)]):
+                base, old, heads = handoff.isolation_history("base", previous, intent)
+                self.assertEqual(heads,expected)
+                self.assertEqual(old,first if changed == intent else other)
+                self.assertEqual(base,expected[-1]+"^")
+
     def test_detach_reentry_needs_the_entire_readonly_history_since_isolation(self):
         row = dict(bootID="boot", node="node", machine="host")
         intent = dict(action="detach", manager="a"*64, role="edge")
@@ -149,13 +164,25 @@ class InterruptedInspection(unittest.TestCase):
         maintain = operation("window", "maintain", stopped)
         read = operation("read", "inspect-exit", stopped)
         report = dict(maintain, id="report", type="report-lvm-localpv-inventory")
-        def check(tasks):
+        def check(tasks, history=(stopped,)):
             def api(method, path):
                 self.assertEqual(method, "GET")
                 if "task_id=" in path:
                     return dict(tasks=[r for r in tasks if "task_id="+r["id"]+"&" in path])
                 return dict(tasks=tasks)
-            handoff.inspected_only(api, "updater", intent, row, anchor, stopped, inputs)
+            handoff.inspected_only(api, "updater", intent, row, anchor, history, inputs)
+        newest = "c"*40
+        latest = operation("second", "maintain", newest)
+        inspection = operation("inspection", "inspect-exit", newest)
+        history = [newest, stopped]
+        check([initial], [])
+        check([inspection, latest, report, maintain, initial], history)
+        check([latest, read, maintain, initial], history)
+        for invalid in ([latest, initial], [inspection, maintain, initial],
+                        [latest, read, read, maintain, initial],
+                        [maintain, latest, initial], [latest, maintain, maintain, initial]):
+            with self.subTest(order=[x["id"] for x in invalid]), self.assertRaises(ValueError):
+                check(invalid, history)
         check([report, maintain, initial])
         check([read, report, maintain, initial])
         check([dict(report, status="pending"), maintain, initial])

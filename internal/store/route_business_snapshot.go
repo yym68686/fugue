@@ -25,6 +25,7 @@ type RouteBusinessSnapshot struct {
 	Apps                    []model.App                    `json:"apps"`
 	Operations              []RouteBusinessOperation       `json:"operations,omitempty"`
 	Domains                 []model.AppDomain              `json:"domains"`
+	SharedCertificateHosts  []string                       `json:"shared_certificate_hosts,omitempty"`
 	RouteTables             []model.ProjectRouteTable      `json:"route_tables"`
 	Runtimes                []model.Runtime                `json:"runtimes"`
 	RoutePolicies           []model.EdgeRoutePolicy        `json:"route_policies"`
@@ -238,6 +239,18 @@ WHERE o.type='deploy' AND o.status IN ('pending','running','waiting-agent','comp
 	out.Domains, err = readRouteBusinessRows(ctx, tx, `SELECT hostname, tenant_id, app_id, status, dns_mode, dns_zone_id, dns_record_id, dns_record_source, dns_status, dns_record_kind, tls_status, verification_txt_name, verification_txt_value, route_target, last_message, dns_last_message, tls_last_message, last_checked_at, dns_last_checked_at, verified_at, tls_last_checked_at, tls_ready_at, created_at, updated_at FROM fugue_app_domains WHERE status='verified'`, scanAppDomain)
 	if err != nil {
 		return out, fmt.Errorf("capture route domains: %w", err)
+	}
+	// Capture durable certificate ownership in the same view as the binding.
+	// Expiry and health are separate serving checks. Never load PEM into this snapshot.
+	out.SharedCertificateHosts, err = readRouteBusinessRows(ctx, tx, `SELECT d.hostname
+ FROM fugue_app_domains d JOIN fugue_edge_tls_certificates c USING (hostname, tenant_id, app_id)
+ WHERE d.status='verified' ORDER BY d.hostname`, func(row sqlScanner) (string, error) {
+		var host string
+		err := row.Scan(&host)
+		return host, err
+	})
+	if err != nil {
+		return out, fmt.Errorf("capture shared certificate ownership: %w", err)
 	}
 	out.RouteTables, err = projectroutepg.ListTx(ctx, tx)
 	if err != nil {

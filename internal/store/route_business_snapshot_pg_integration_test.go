@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,4 +82,38 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_by_type='api-key', updated_by_id='operator' WHERE id=$1`, current.TrafficPolicies[0].ID)))
 	edited, err := s.CaptureRouteBusinessSnapshot(ctx)
 	testkit.Requiref(t, !(err != nil || len(edited.Operations) != 0), "stale completion remained eligible after unrelated policy write: %+v, %v", edited.Operations, err)
+}
+
+func TestRouteBusinessSnapshotBindsSharedCertificateToDomainOwner(t *testing.T) {
+	s := billingBatchPGStore(t)
+	tenant := billingBatchPGTenant(t, s)
+	project := mustCreateProject(t, s, tenant.ID, "snapshot", "")
+	app, err := s.CreateApp(tenant.ID, project.ID, "binding", "", model.AppSpec{Image: "registry.example/image:v1", Ports: []int{8080}, Replicas: 1})
+	mustNoErr(t, err)
+	host := "external.example.test"
+	_, err = s.db.Exec(`INSERT INTO fugue_app_domains (hostname,tenant_id,app_id,status,dns_mode,tls_status,verified_at,created_at,updated_at)
+    VALUES ($1,$2,$3,'verified','external','ready',now(),now(),now())`, host, tenant.ID, app.ID)
+	mustNoErr(t, err)
+	check := func(want bool) {
+		t.Helper()
+		snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
+		mustNoErr(t, err)
+		if slices.Contains(snapshot.SharedCertificateHosts, host) != want {
+			t.Fatalf("expected shared certificate registration=%t, got %v", want, snapshot.SharedCertificateHosts)
+		}
+	}
+	check(false)
+	_, err = s.db.Exec(`INSERT INTO fugue_edge_tls_certificates (hostname,tenant_id,app_id,certificate_pem,private_key_pem,created_at,updated_at)
+    VALUES ($1,$2,'different','fixture','fixture',now(),now())`, host, tenant.ID)
+	mustNoErr(t, err)
+	check(false)
+	_, err = s.db.Exec(`UPDATE fugue_edge_tls_certificates SET tenant_id='different',app_id=$2 WHERE hostname=$1`, host, app.ID)
+	mustNoErr(t, err)
+	check(false)
+	_, err = s.db.Exec(`UPDATE fugue_edge_tls_certificates SET tenant_id=$2 WHERE hostname=$1`, host, tenant.ID)
+	mustNoErr(t, err)
+	check(true)
+	_, err = s.db.Exec(`UPDATE fugue_app_domains SET tls_status='error',tls_ready_at=NULL WHERE hostname=$1`, host)
+	mustNoErr(t, err)
+	check(true)
 }

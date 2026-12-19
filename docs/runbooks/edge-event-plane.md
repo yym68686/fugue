@@ -406,10 +406,10 @@ A successful build alone grants no listener authority.
 
 * After a failed `detach`, first read the updater's task history and the
   actual boot. A new declaration of the same detachment is supported only
-  when the preceding isolated state is intact and the interrupted host
-  operations consist of a confirmed maintenance window and at most one
-  matching inspection. The verifier walks back to the original isolation
-  receipt. Missing evidence, an unknown operation or a fence write blocks
+  when the preceding isolated state is intact. The verifier walks back
+  to the original isolation receipt. Each interrupted declaration must
+  match a completed maintenance window and at most one inspection in
+  the same ordered updater history. Missing evidence, an unknown operation or a fence write blocks
   this path. Resolve the first failed prerequisite before proceeding.
 * After a handoff loses its public confirmation, read the current
   transaction and process identity. Use `verify-host` for a matching

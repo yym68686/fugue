@@ -135,36 +135,60 @@ def check_preparation(intent, facts, prior, items):
                 baseline["observed"]["digest"] == facts["observed"]["digest"], "changed maintenance inputs")
 
 
+HISTORY_LIMIT = 256
+
+
+def isolation_history(base, prev, intent):
+    """Return the original declaration and every identical detach since it, newest first."""
+    interrupted = []
+    # Each declaration needs at least one task plus the isolation boundary
+    # in the same bounded updater history. Never infer success from Git.
+    while transition(prev) == intent:
+        require(len(interrupted) + 1 < HISTORY_LIMIT, "isolation history exceeds the updater window")
+        commit = last_edit(base, HOSTS)
+        require(re.fullmatch("[a-f0-9]{40}", commit), "missing withdrawal declaration")
+        interrupted.append(commit)
+        base = commit + "^"
+        parent = json.loads(invoke("git", "show", base+":"+str(HOSTS)))
+        require(prev["generation"] == parent["generation"] + 1, "unexpected host generation")
+        prev = parent
+    return base, prev, interrupted
+
+
 def inspected_only(api, updater, intent, row, anchor, interrupted, inputs):
-    """Bridge a stopped pre-fence check only across a complete, read-only task history."""
+    """Prove one read-only maintenance sequence per interrupted declaration."""
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", updater), "invalid updater")
-    tasks = api("GET", "/v1/node-update-tasks?node_updater_id="+updater+"&limit=256&details=false")["tasks"]
-    # The authoritative log is newest first. Truncation before the exact
-    # isolate inspection, another write or a pending claim all block recovery.
-    actions = []
+    tasks = api("GET", f"/v1/node-update-tasks?node_updater_id={updater}&limit={HISTORY_LIMIT}&details=false")["tasks"]
+    # Most recent first. Each window has one maintain followed by at most
+    # one inspect-exit. Ignore only readers that cannot change ownership.
+    remaining = iter(interrupted)
+    head = next(remaining, None)
+    inspected = False
     for summary in tasks:
         require(summary["node_updater_id"] == updater, "different updater history")
-        # Periodic inventory readers cannot transfer service ownership and
-        # can be queued even while the cluster remains fully isolated.
         if summary["type"] in ("report-image-cache-inventory", "report-lvm-localpv-inventory"):
             continue
-        require(summary["status"] == "completed" and summary["type"] == "operate-edge-host" and len(actions) <= 2,
+        require(summary["status"] == "completed" and summary["type"] == "operate-edge-host",
                 "unexpected action since isolation")
         item = observed_task(api, summary["id"])
         if item["id"] == anchor["task"]:
-            require(actions in (["maintain"], ["inspect-exit", "maintain"]),
-                    "incomplete pre-fence observation sequence")
+            require(head is None, "incomplete pre-fence observation sequence")
             initial = fields(dict(intent, action="inspect-exit"), row, updater, anchor["head"])
             require(confirm(item, dict(initial, inputs=inputs)) == anchor["inspection"],
                     "different isolation inspection")
             return
+        require(head is not None, "unexpected host operation before maintenance")
         action = json.loads(base64.b64decode(item["payload"]["statement"], validate=True))["action"]
-        require(action in ("inspect-exit", "maintain"), "prior host write requires readback")
-        expected = fields(dict(intent, action=action), row, updater, interrupted)
+        expected = fields(dict(intent, action=action), row, updater, head)
         if action == "inspect-exit":
+            require(not inspected, "duplicate exit inspection")
             expected["inputs"] = inputs
+            inspected = True
+        else:
+            require(action == "maintain", "prior host write requires readback")
+            head = next(remaining, None)
+            inspected = False
         confirm(item, expected)
-        actions.append(action)
     raise ValueError("missing isolation task boundary")
 
 
@@ -175,11 +199,8 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         return reattach(api, repo, base, head, intent, prev, private, snapshot)
     expected = {"preflight": "stage", "withdraw": "preflight", "verify-withdrawal": "withdraw",
                 "isolate": "verify-withdrawal", "detach": "isolate"}[action]
-    interrupted = None
-    if action == "detach" and transition(prev) == intent:
-        interrupted = last_edit(base, HOSTS)
-        base = interrupted + "^"
-        prev = json.loads(invoke("git", "show", base+":"+str(HOSTS)))
+    if action == "detach":
+        base, prev, interrupted = isolation_history(base, prev, intent)
     prior = predecessor(repo, base, prev, intent, expected)
     member(intent, snapshot, head)
     policy, binding = read(POLICY), read(PAIRING)
@@ -192,8 +213,7 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         manifest, _ = qualified(intent, Path(tmp), repo)
         inputs = launch_inputs(intent, row, binding, manifest, repo)
     if action == "detach":
-        if interrupted:
-            inspected_only(api, updater, intent, row, prior, interrupted, inputs)
+        inspected_only(api, updater, intent, row, prior, interrupted, inputs)
         return detach(api, repo, head, intent, row, peer, updater, private, inputs, snapshot, policy, prior)
     receipt = exit_receipt(api, repo, head, intent, row, updater, private, inputs)
     facts = receipt["result"]

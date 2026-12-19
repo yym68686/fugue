@@ -14,11 +14,17 @@ import (
 // Keep it in the domain and issuance stores, outside the common input to
 // route, path, TLS and DNS probes. Its app's existing CNAME target remains
 // available for verification. Managed records have their own DNS lifecycle.
-func sharedTLSDomains(domains []model.AppDomain, cfg applicationDomainConfig) []model.AppDomain {
+// Registration stays attached to the owner through TLS checks and renewal.
+// A failed health check can clear TLSReadyAt, even after successful delivery.
+func sharedTLSDomains(domains []model.AppDomain, registered []string, cfg applicationDomainConfig) []model.AppDomain {
+	bound := make(map[string]bool, len(registered))
+	for _, h := range registered {
+		bound[h] = true
+	}
 	out := make([]model.AppDomain, 0, len(domains))
 	for _, d := range domains {
-		if d.DNSMode == model.AppDomainDNSModeExternal && d.TLSReadyAt == nil &&
-			d.TLSStatus != model.AppDomainTLSStatusReady && !cfg.isPlatformOwnedDomainBinding(d.Hostname) &&
+		if d.DNSMode == model.AppDomainDNSModeExternal && !bound[d.Hostname] &&
+			!cfg.isPlatformOwnedDomainBinding(d.Hostname) &&
 			cfg.managedEdgeCustomDomain(d.Hostname) {
 			continue
 		}

@@ -13,6 +13,8 @@ import (
 	"os"
 	"regexp"
 	"time"
+
+	"fugue/internal/staticedgecontract"
 )
 
 const Task = "reconcile-edge-host"
@@ -55,7 +57,25 @@ func key(value string) (ed25519.PublicKey, error) {
 	return k, nil
 }
 
-// The issuer and the installer use sorted, compact JSON with integer times.
+// The issuer and updater use recursively sorted compact JSON. Re-encode
+// the typed statement so unknown, repeated and explicitly omitted fields
+// cannot survive validation. The signature always covers the original bytes.
+func canonicalStatement(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return staticedgecontract.CanonicalJSON(raw)
+}
+
+func decodeStatement(data []byte, target any) bool {
+	if json.Unmarshal(data, target) != nil {
+		return false
+	}
+	want, err := canonicalStatement(target)
+	return err == nil && bytes.Equal(data, want)
+}
+
 type Statement struct {
 	Action      string `json:"action"`
 	Arch        string `json:"arch"`
@@ -104,11 +124,7 @@ func Validate(kind string, payload map[string]string, updater, machine, node str
 		return validateGateway(data, updater, machine, node, now)
 	}
 	var p Statement
-	if json.Unmarshal(data, &p) != nil {
-		return errors.New("invalid host statement")
-	}
-	canonical, err := json.Marshal(p)
-	if err != nil || !bytes.Equal(canonical, data) || p.Schema != "fugue.edge-host-command/v1" {
+	if !decodeStatement(data, &p) || p.Schema != "fugue.edge-host-command/v1" {
 		return errors.New("unknown host operation or predecessor")
 	}
 	switch kind {

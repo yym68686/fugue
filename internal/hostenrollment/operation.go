@@ -3,7 +3,6 @@ package hostenrollment
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/netip"
 	"time"
@@ -55,7 +54,6 @@ func (in LaunchInputs) valid() bool {
 }
 
 // ClusterExit binds independently collected withdrawal and runtime evidence.
-// Keep fields in lexical order, as in the other signed updater statements.
 type ClusterExit struct {
 	AdvertisementExpires int64  `json:"advertisement_expires"`
 	Agent                string `json:"agent"`
@@ -106,11 +104,7 @@ type OperationStatement struct {
 
 func validateOperation(data []byte, updater, machine, node string, now time.Time) error {
 	var op OperationStatement
-	if json.Unmarshal(data, &op) != nil {
-		return errors.New("invalid host operation")
-	}
-	canonical, _ := json.Marshal(op)
-	if !bytes.Equal(data, canonical) || op.Schema != "fugue.edge-host-operation/v1" ||
+	if !decodeStatement(data, &op) || op.Schema != "fugue.edge-host-operation/v1" ||
 		!commit.MatchString(op.Head) || !digest.MatchString(op.Manager) ||
 		(op.Role != "edge" && op.Role != "dns") {
 		return errors.New("noncanonical or incomplete host operation")
