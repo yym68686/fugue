@@ -9,7 +9,6 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/edgetopology"
-	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformconsumer"
@@ -34,7 +33,7 @@ import (
 )
 
 func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
-	for _, mode := range []string{"valid", "valid-host", "host-wrong-owner", "host-stale-member", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
+	for _, mode := range []string{"valid", "host-enroll", "host-mixed", "valid-host", "host-wrong-owner", "host-stale-member", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC()
 			group := "edge-group-test"
@@ -100,6 +99,19 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			}
 			bundle.GeneratedAt = now
 			bundle = bundleauth.SignEdgeRouteBundleWithKeyring(bundle, keys, time.Hour)
+			shadow := mode == "host-enroll" || mode == "host-mixed"
+			trial := release
+			trial.ID, trial.ReleaseChannel, trial.FencingToken, trial.CanaryRuleRef = "new-shadow", "shadow", 9, ""
+			trialRoute, trialTLS := ra, ta
+			for _, a := range []*model.PlatformConsumerAssignment{&trialRoute, &trialTLS} {
+				a.ArtifactReleaseID, a.ReleaseChannel, a.FencingToken = trial.ID, trial.ReleaseChannel, trial.FencingToken
+			}
+			var trialProjection model.EdgeRouteIntentSnapshot
+			if shadow {
+				trialProjection, err = routeartifact.ProjectRelease(parent, route, trialRoute, trial, keys)
+				mustNoErr(t, err)
+			}
+			var staged []platformcontrol.PlatformConsumerHeartbeatEnvelope
 			var reports []platformcontrol.PlatformConsumerHeartbeatEnvelope
 			changed := false
 			rejectReport := false
@@ -111,12 +123,13 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/edge/nodes/edge/host-serving":
-					var recv hostenrollment.Receiver
-					if json.NewDecoder(r.Body).Decode(&recv) != nil || r.Header.Get("Authorization") != "Bearer edge-scoped" || r.URL.RawQuery != "" || r.Method != "POST" {
+					var observed platformconsumer.HostObservationRequest
+					if json.NewDecoder(r.Body).Decode(&observed) != nil || !observed.AcceptShadow || r.Header.Get("Authorization") != "Bearer edge-scoped" || r.URL.RawQuery != "" || r.Method != "POST" {
 						t.Error("invalid standalone identity request")
 						w.WriteHeader(403)
 						return
 					}
+					recv := observed.Receiver
 					if mode == "host-wrong-owner" {
 						recv.Invocation = "different"
 					}
@@ -126,7 +139,24 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					}
 					h := platformconsumer.HostObservation{Identity: platformconsumer.Identity{Token: "host-reporter", ExpiresAt: time.Now().Add(110 * time.Second), Component: "edge-worker", NodeID: "edge", ScopeKey: scope, ArtifactKinds: []string{route.ArtifactKind, tlsArtifact.ArtifactKind}},
 						Receiver: recv, Binding: projection.TrafficRelease, Parent: parent, Route: member, TLS: routeartifact.Member{Artifact: tlsArtifact, Assignment: ta, Release: release}}
+					if shadow {
+						h.Identity.Token = "shadow-ticket"
+						h.Route.Assignment, h.TLS.Assignment = trialRoute, trialTLS
+						h.Route.Release, h.TLS.Release = trial, trial
+						h.Binding = trialProjection.TrafficRelease
+						if mode == "host-mixed" {
+							h.TLS.Assignment.ReleaseChannel = "gray"
+						}
+					}
 					json.NewEncoder(w).Encode(h)
+				case "/v1/platform-state/consumers/shadow-heartbeat":
+					if r.Header.Get("Authorization") != "Bearer shadow-ticket" || !shadow {
+						t.Error("shadow report sent without candidate authority")
+					}
+					var fact platformcontrol.PlatformConsumerHeartbeatEnvelope
+					mustNoErr(t, json.NewDecoder(r.Body).Decode(&fact))
+					staged = append(staged, fact)
+					json.NewEncoder(w).Encode(model.PlatformConsumerHeartbeatResponse{Consumer: model.PlatformConsumerInstance{IdentityVerified: true, ConsumerID: fact.ConsumerID, Sequence: fact.Sequence, ExpectedConsumerSetID: fact.ExpectedConsumerSetID, EvidenceHash: fact.EvidenceHash}})
 				case "/v1/platform-state/consumers/identity":
 					identityReads++
 					if mode == "tls-identity-denied" && identityReads == 2 {
@@ -224,7 +254,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				s.Config.SyncInterval = time.Millisecond
 			}
 			switch mode {
-			case "valid-host", "host-wrong-owner", "host-stale-member":
+			case "host-enroll", "host-mixed", "valid-host", "host-wrong-owner", "host-stale-member":
 				s.Config.CaddyEnabled = false
 				s.Config.BundleSigningKey = ""
 				s.Config.EdgeToken = "edge-scoped"
@@ -284,6 +314,46 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 			}
 			err = s.syncPlatformServing(context.Background(), probe, tlsProbe)
+			if shadow {
+				if len(reports) != 0 || assignmentReads != 0 || s.platformServingEvidence != nil || routeCalls != 0 {
+					t.Fatal("shadow changed serving evidence")
+				}
+				if _, e := os.Stat(cache + ".platform-serving.json"); !os.IsNotExist(e) {
+					t.Fatal("shadow persisted serving receipt")
+				}
+				if current, ok := s.Bundle(); !ok || current.TrafficRelease.ReleaseID != release.ID {
+					t.Fatal("shadow replaced active configuration")
+				}
+				if mode == "host-mixed" {
+					if err == nil || len(staged) != 0 {
+						t.Fatal("mixed release accepted", err)
+					}
+					return
+				}
+				mustNoErr(t, err)
+				if len(staged) != 2 || staged[0].ArtifactKind != route.ArtifactKind || staged[1].ArtifactKind != tlsArtifact.ArtifactKind || tlsCalls != 1 {
+					t.Fatal("missing isolated shadow observations", len(staged), tlsCalls)
+				}
+				for _, v := range staged {
+					if v.FencingToken != 9 || v.CandidateGeneration != v.DesiredGeneration || v.ApplyStatus != "staged" || v.ProbeStatus != "shadow_validated" || v.ActualGeneration != "" || v.LKGGeneration != "" || v.ServingLKG {
+						t.Fatal("incorrect shadow report", v)
+					}
+				}
+				if !slices.Contains(staged[0].CompatibilityCapabilities, platformcontrol.OriginServiceBindingCapabilityV1) {
+					t.Fatal("missing signed Service support")
+				}
+				shadow = false
+				mustNoErr(t, s.syncPlatformServing(context.Background(), probe, tlsProbe))
+				if len(staged) != 2 || len(reports) != 2 || tlsCalls != 2 || routeCalls != 1 {
+					t.Fatal("serving selection reused candidate evidence")
+				}
+				for _, v := range reports {
+					if v.FencingToken != release.FencingToken || v.ActualGeneration == "" || v.ApplyStatus != "applied" || v.ProbeStatus != "passed" {
+						t.Fatal("lost real serving report after promotion")
+					}
+				}
+				return
+			}
 			if mode == "positive-report-rejected" {
 				s.servingObservations.mu.Lock()
 				observed := cloneServingObservation(s.servingObservations.latest)

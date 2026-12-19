@@ -59,6 +59,32 @@ class Withdrawal(unittest.TestCase):
             with self.subTest(drift), self.assertRaises(ValueError):
                 report()
 
+    def test_later_maintenance_must_not_reuse_cluster_exit_times(self):
+        public = dict(at=self.at, announcement="")
+        prior = dict(ttl=180, discovery=dict(expires=self.at + 60))
+        leases = host.observed_leases(prior, public)
+        receipt = dict(action="verify-host", leases=leases)
+        def report(now):
+            return host.withdrawn(self.status, self.isolated, self.anchor, self.coverage, now,
+                                  leases=host.previous_leases(receipt))
+        with self.assertRaisesRegex(ValueError, "discovery leases"):
+            report(self.at + 180)
+        proof = report(self.at + 181)
+        self.assertEqual(host.traffic.moment(proof["selection_gone"]), self.at)
+        self.assertEqual(host.traffic.moment(proof["dns_expires"]), self.at + 181)
+        switched = dict(action="switch-engine", withdrawal=proof)
+        self.assertEqual(host.previous_leases(switched), leases)
+        with self.assertRaisesRegex(ValueError, "withdrawn predecessor"):
+            host.previous_leases(dict(action="resume-host", withdrawal=proof))
+        with self.assertRaises(ValueError):
+            host.observed_leases(dict(ttl=1), dict(public, announcement=host.traffic.ANNOUNCEMENT))
+        short = host.observed_leases(dict(ttl=1, discovery=dict(expires=self.at + 360)), public)
+        self.assertEqual(short["advertisement_expires"], self.at + 360)
+        with self.assertRaisesRegex(ValueError, "discovery leases"):
+            host.require_expired(short, short["advertisement_expires"] - 1)
+        recovery = host.observed_leases(None, public)
+        self.assertGreater(recovery["dns_expires"] - self.at, host.traffic.MAX_DNS_TTL)
+
     def test_traffic_proof_cannot_be_borrowed_from_another_release(self):
         for delta in (dict(report="b"*64),dict(state="restart_unconfirmed"),dict(observed={})):
             with self.subTest(delta),self.assertRaises(ValueError):
@@ -129,6 +155,71 @@ class ListenerHandoff(unittest.TestCase):
             self.assertEqual(final["state"],"committed")
             self.assertEqual(self.actions,["observe","plan","apply","observe","observe","resolve","observe"])
             self.assertEqual(probe.call_args.kwargs["owner"],after)
+
+    def test_maintenance_after_admission_binds_generation_and_checks_public_owner(self):
+        live = dict(self.after, state="committed")
+        admitted = dict(self.intent, action="resume-host", detachment="6"*40, fence="5"*64)
+        requested = dict(admitted, action="withdraw-host")
+        commit = "a"*40
+        prior = dict(head=commit, machine="host", action="resume-host", selected=live,
+                     admission=dict(announcement=host.traffic.ANNOUNCEMENT), public=dict(digest="ok"))
+        with patch.object(host, "transition", return_value=admitted), \
+                patch.object(host, "published_receipt", return_value=(commit, prior)):
+            host.check_previous(requested, {}, live, {}, "repo", "base")
+            for change in (dict(generation=2), dict(engine="haproxy"), dict(action="switch-engine")):
+                with self.subTest(change), self.assertRaises(ValueError):
+                    host.check_previous(dict(requested, **change), {}, live, {}, "repo", "base")
+            with self.assertRaises(ValueError):
+                host.check_previous(requested, {}, dict(live, digest="0"*64), {}, "repo", "base")
+            prior["admission"]["announcement"] = ""
+            with self.assertRaises(ValueError):
+                host.check_previous(requested, {}, live, {}, "repo", "base")
+
+        self.window.intent = requested
+        anchor = dict(inspection=dict(result=dict(ssh={})), coverage=dict(address="192.0.2.5"), original={})
+        proof = dict(body="ok")
+        coverage = dict(address="192.0.2.5", dns=dict(plans={"a": dict(ttl=120)}),
+                        authority=dict(ttl=60), peer=proof)
+        with patch.object(host.traffic, "endpoint", return_value={}), \
+                patch.object(host.traffic, "original_control", return_value=anchor["original"]), \
+                patch.object(host, "confirmation_task", return_value="confirmed"), \
+                patch.object(host.traffic, "coverage", return_value=coverage) as observe, \
+                patch.object(host.traffic, "parity", return_value=dict(alternate="192.0.2.5", maintenance=False)) as parity, \
+                patch.object(host.traffic, "probe", return_value=proof) as probe, \
+                patch.object(host.traffic, "withdraw", return_value=dict(stopped=proof)) as stop, \
+                patch.object(host, "gh") as main:
+            def run():
+                return host.admitted_host(self.window, {}, {}, {}, anchor, {}, live)
+            main.return_value = dict(object=dict(sha="b"*40))
+            with self.assertRaisesRegex(ValueError, "superseded"):
+                run()
+            main.return_value = dict(object=dict(sha=self.window.head))
+            probe.return_value = dict(body="different")
+            with self.assertRaisesRegex(ValueError, "different origin"):
+                run()
+            stop.assert_not_called()
+            probe.return_value = proof
+            self.window.intent = dict(requested, action="verify-host")
+            restored = run()
+            self.assertEqual(restored["admission"], proof)
+            self.assertTrue(probe.call_args.kwargs["announce"])
+            stop.assert_not_called()
+            self.window.intent = requested
+            result = run()
+            self.assertEqual(result["ttl"], 120)
+            self.assertTrue(observe.call_args.kwargs["detached"])
+            self.assertFalse(observe.call_args.kwargs["absent"])
+            self.assertEqual(probe.call_args.kwargs["owner"], live)
+            stop.assert_called_once()
+            self.assertEqual(stop.call_args.kwargs["owner"], live)
+            self.assertEqual(result["selected"], live)
+            parity.return_value["maintenance"] = True
+            self.window.intent = dict(requested, action="verify-host")
+            held = run()
+            self.assertTrue(observe.call_args.kwargs["absent"])
+            self.assertFalse(observe.call_args.kwargs["drained"])
+            self.assertEqual(held["ttl"], host.traffic.MAX_DNS_TTL)
+            stop.assert_called_once()
 
     def test_resumption_needs_exact_receipt_and_generation(self):
         self.status = dict(self.after, state="committed")

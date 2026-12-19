@@ -19,30 +19,36 @@ func validateProducerQualityInputs(state *storeProjection, previous, next platfo
 	return validateProducerDNSInputChange(state, previous, next, keys, validate)
 }
 
-func validateProducerDNSInputChange(state *storeProjection, previous, next platformproducer.Policy, keys bundleauth.Keyring, validate func(platformproducer.Policy, platformproducer.Policy, model.PlatformArtifact, model.PlatformArtifact, model.PlatformArtifact) error) error {
-	inputs := make([]model.PlatformArtifact, 0, 3)
-	for _, reference := range []struct{ id, digest, kind string }{
-		{previous.StaticIntentArtifactID, previous.StaticIntentDigest, model.PlatformArtifactKindPlatformIntent},
-		{previous.DNSPolicyArtifactID, previous.DNSPolicyDigest, model.PlatformArtifactKindPolicySnapshot},
-		{next.DNSPolicyArtifactID, next.DNSPolicyDigest, model.PlatformArtifactKindPolicySnapshot},
-	} {
-		index := platformArtifactIndex(state.PlatformArtifacts, reference.id)
-		if index < 0 {
-			return ErrConflict
-		}
-		artifact := state.PlatformArtifacts[index]
-		if artifact.ID != reference.id || artifact.ContentHash != reference.digest || artifact.ArtifactKind != reference.kind || artifact.ScopeKey != previous.TargetScope || artifact.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(artifact, keys).Pass {
-			return ErrConflict
-		}
-		inputs = append(inputs, artifact)
+func verifiedProducerInput(read dnsRouteSourceReader, id, digest, kind, scope string, keys bundleauth.Keyring) (model.PlatformArtifact, error) {
+	artifact, err := read.artifact(id)
+	if err != nil || artifact.ID != id || artifact.ContentHash != digest || artifact.ArtifactKind != kind || artifact.ScopeKey != scope ||
+		artifact.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(artifact, keys).Pass {
+		return model.PlatformArtifact{}, ErrConflict
 	}
-	if validate(previous, next, inputs[0], inputs[1], inputs[2]) != nil {
+	return artifact, nil
+}
+
+func validateProducerDNSInputChange(state *storeProjection, previous, next platformproducer.Policy, keys bundleauth.Keyring, validate func(platformproducer.Policy, platformproducer.Policy, model.PlatformArtifact, model.PlatformArtifact, model.PlatformArtifact) error) error {
+	read := stateDNSRouteSourceReader(state)
+	static, err := verifiedProducerInput(read, previous.StaticIntentArtifactID, previous.StaticIntentDigest, model.PlatformArtifactKindPlatformIntent, previous.TargetScope, keys)
+	if err != nil {
+		return err
+	}
+	oldDNS, err := verifiedProducerInput(read, previous.DNSPolicyArtifactID, previous.DNSPolicyDigest, model.PlatformArtifactKindPolicySnapshot, previous.TargetScope, keys)
+	if err != nil {
+		return err
+	}
+	newDNS, err := verifiedProducerInput(read, next.DNSPolicyArtifactID, next.DNSPolicyDigest, model.PlatformArtifactKindPolicySnapshot, previous.TargetScope, keys)
+	if err != nil {
+		return err
+	}
+	if validate(previous, next, static, oldDNS, newDNS) != nil {
 		return ErrConflict
 	}
 	return nil
 }
 
-func validatePhysicalDNSGrayBaseline(state *storeProjection, policy platformproducer.Policy, full model.PlatformArtifactRelease) error {
+func validatePhysicalDNSGrayBaseline(state *storeProjection, policy platformproducer.Policy, full model.PlatformArtifactRelease, operation string) error {
 	laneKey := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, policy.TargetScope, "gray")
 	lane, found := platformReleaseLaneByKey(state.PlatformReleaseLanes, laneKey)
 	if !found {
@@ -59,7 +65,11 @@ func validatePhysicalDNSGrayBaseline(state *storeProjection, policy platformprod
 		return ErrConflict
 	}
 	gray := state.PlatformArtifactReleases[index]
-	if gray.Status != model.PlatformArtifactReleaseStatusActive || gray.FencingToken != lane.FencingToken || gray.ReleasedAt.After(full.ReleasedAt) && gray.VerificationState != model.PlatformArtifactVerificationStateFailed {
+	if gray.Status != model.PlatformArtifactReleaseStatusActive || gray.FencingToken != lane.FencingToken {
+		return ErrConflict
+	}
+	// A failed gray still means the new policy reached serving readers.
+	if gray.ReleasedAt.After(full.ReleasedAt) && (operation == maintenanceRecovery || gray.VerificationState != model.PlatformArtifactVerificationStateFailed) {
 		return ErrConflict
 	}
 	return nil

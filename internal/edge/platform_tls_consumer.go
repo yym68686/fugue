@@ -2,8 +2,6 @@ package edge
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -144,28 +142,8 @@ func (s *Service) SyncPlatformTLSShadowOnce(ctx context.Context) error {
 	if err := lkgcache.AtomicWriteFile(path, raw, 0600); err != nil {
 		return errors.New("persist TLS candidate failed")
 	}
-	nonce := make([]byte, 16)
-	if _, err := rand.Read(nonce); err != nil {
+	if err = s.reportShadow(ctx, client, id, selection, c); err != nil {
 		return err
-	}
-	// No independent TLS serving/LKG generation has been established yet.
-	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: id.BoundConsumerID(), Component: id.Component, NodeID: id.NodeID, ArtifactKind: a.ArtifactKind, ScopeKey: a.ScopeKey, ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, ProtocolVersion: model.PlatformConsumerProtocolVersionV1, SchemaVersion: model.PlatformConsumerSchemaVersionV1, Sequence: c.Sequence, IssuedAt: c.VerifiedAt, Nonce: hex.EncodeToString(nonce), GenerationSequence: a.GenerationSequence, DesiredGeneration: a.ExpectedGeneration, CandidateGeneration: a.ExpectedGeneration, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
-	h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.CellRoutesCapabilityV1, platformcontrol.PhysicalNetworkBoundedCapabilityV3, platformcontrol.PhysicalNetworkDeliveryCapabilityV4, platformcontrol.PhysicalNetworkFailureAwareCapabilityV5, platformcontrol.PhysicalComparableDeliveryCapabilityV6, platformcontrol.PhysicalPairedContinuityCapabilityV7, platformcontrol.PhysicalDynamicQualityCapabilityV1, platformcontrol.PhysicalOrderCapabilityV1, platformcontrol.PhysicalOrderProjectionCapabilityV1, platformcontrol.BusinessEdgeExplorationCapabilityV1, platformcontrol.BusinessDNSBaselineCapabilityV1, platformcontrol.BusinessUnifiedCapabilityV2, platformcontrol.DNSAvailabilityCapabilityV1}
-	h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.DNSAvailabilityRedundantCapabilityV2, platformcontrol.StaticEdgePolicyCapabilityV1, platformcontrol.PhysicalLastValidCapabilityV8, platformcontrol.SharedCustomHostTLSCapabilityV1, platformcontrol.AppVersionReleaseCapabilityV1)
-	h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-	if err != nil {
-		return err
-	}
-	current, err := s.selectRouteBundleSource()
-	if err != nil || current != selection {
-		return errors.New("TLS reporting activation changed")
-	}
-	var receipt model.PlatformConsumerHeartbeatResponse
-	if err = client.PostJSON(ctx, "/v1/platform-state/consumers/shadow-heartbeat", id.Token, h, &receipt); err != nil {
-		return err
-	}
-	if !receipt.Consumer.IdentityVerified || receipt.Consumer.ConsumerID != h.ConsumerID || receipt.Consumer.Sequence != h.Sequence || receipt.Consumer.ExpectedConsumerSetID != h.ExpectedConsumerSetID || receipt.Consumer.EvidenceHash != h.EvidenceHash {
-		return errors.New("TLS heartbeat receipt mismatch")
 	}
 	s.mu.Lock()
 	s.platformTLSReadiness = readiness

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"fugue/internal/hostenrollment"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformconsumer"
@@ -31,7 +30,7 @@ func (s *Server) handleBeginEdgeHostServingObservation(w http.ResponseWriter, r 
 		httpx.WriteError(w, http.StatusForbidden, "not authorized for this host receiver")
 		return
 	}
-	var request hostenrollment.Receiver
+	var request platformconsumer.HostObservationRequest
 	if httpx.DecodeJSON(r, &request) != nil || request.Invocation == "" || request.Epoch == "" || !strings.HasPrefix(request.Instance, "host-") {
 		httpx.WriteError(w, http.StatusBadRequest, "host receiver identity required")
 		return
@@ -39,7 +38,7 @@ func (s *Server) handleBeginEdgeHostServingObservation(w http.ResponseWriter, r 
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	selection, err := s.store.EdgeHostSelection(ctx, node)
-	if err != nil || selection.Receiver != request || selection.Group != scope.GroupID() {
+	if err != nil || selection.Receiver != request.Receiver || selection.Group != scope.GroupID() {
 		httpx.WriteError(w, http.StatusConflict, "standalone receiver is not the confirmed selection")
 		return
 	}
@@ -57,10 +56,13 @@ func (s *Server) handleBeginEdgeHostServingObservation(w http.ResponseWriter, r 
 	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: selection.Credential,
 		Component: model.PlatformConsumerComponentEdgeWorker, NodeID: node, ScopeKey: "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}}
-	response, err := s.hostServingInputs(ctx, claims, selection.Group)
+	response, err := s.hostServingInputs(ctx, claims, selection.Group, request.AcceptShadow)
 	if err != nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "verified host serving release unavailable")
 		return
+	}
+	if response.Binding.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow {
+		claims.HostShadowReleaseID = response.Binding.ReleaseID
 	}
 	now := time.Now().UTC()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(s.auth.PlatformComponentIdentityKeyring, claims, now, platformConsumerIdentityTTL)
@@ -75,13 +77,25 @@ func (s *Server) handleBeginEdgeHostServingObservation(w http.ResponseWriter, r 
 	httpx.WriteJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) hostServingInputs(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims, group string) (platformconsumer.HostObservation, error) {
+func (s *Server) hostServingInputs(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims, group string, acceptShadow bool) (platformconsumer.HostObservation, error) {
 	var h platformconsumer.HostObservation
 	members, _, err := s.readCheckedConsumerAssignments(ctx, claims, true, time.Now().UTC(), s.store.NewPlatformArtifactReadOnlySession)
 	if err != nil {
 		return h, err
 	}
+	// An error, a partial pair, or a release race must never downgrade a
+	// serving observation to a candidate. Recheck the complete set of lanes.
+	shadow := len(members) == 0 && acceptShadow
+	if shadow {
+		members, _, err = s.readCheckedConsumerAssignments(ctx, claims, false, time.Now().UTC(), s.store.NewPlatformArtifactReadOnlySession)
+		if err != nil {
+			return h, err
+		}
+	}
 	for _, m := range members {
+		if (m.Assignment.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow) != shadow {
+			return h, errors.New("host assignment changed during observation")
+		}
 		switch m.Assignment.ArtifactKind {
 		case model.PlatformArtifactKindEdgeRouteBundle:
 			h.Route = m
@@ -101,7 +115,7 @@ func (s *Server) hostServingInputs(ctx context.Context, claims platformcontrol.P
 	if err != nil {
 		return h, err
 	}
-	if !routeartifact.ReleaseContainsTLS(h.Parent, h.TLS.Artifact) || trafficbinding.ValidateGroup(route.TrafficRelease, group, true) != nil {
+	if !routeartifact.ReleaseContainsTLS(h.Parent, h.TLS.Artifact) || route.TrafficRelease == nil || trafficbinding.ValidateGroup(route.TrafficRelease, group, !shadow) != nil {
 		return h, errors.New("invalid host serving membership")
 	}
 	if _, err = routeartifact.VerifyTLSCandidate(h.TLS, h.Route, claims.ScopeKey, group, keys); err != nil {

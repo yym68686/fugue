@@ -428,6 +428,16 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	if _, _, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "gray"); err != nil || found {
 		t.Fatal("producer bootstrapped serving", err)
 	}
+	hostClaims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-host:test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}}
+	if delayedShadow {
+		if _, err := server.hostServingInputs(ctx, hostClaims, "edge-group-a", false); err == nil {
+			t.Fatal("legacy reader received a candidate")
+		}
+		read, err := server.hostServingInputs(ctx, hostClaims, "edge-group-a", true)
+		if err != nil || read.Binding == nil || read.Binding.ReleaseID != shadow.ID || read.Binding.ReleaseChannel != "shadow" || read.Route.Assignment.ArtifactReleaseID != read.TLS.Assignment.ArtifactReleaseID {
+			t.Fatal("unassigned physical reader did not receive the signed candidate pair", err)
+		}
+	}
 	report(first, shadow)
 	_, gray, _, _, err := state.ReleasePlatformArtifact(first.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete"}, principal)
 	mustNoErr(t, err)
@@ -452,6 +462,10 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			t.Fatal("missing reader evidence did not block gray", err)
 		}
 		waiting, selected := active("shadow")
+		read, err := server.hostServingInputs(ctx, hostClaims, "edge-group-a", true)
+		if err != nil || read.Binding == nil || read.Binding.ReleaseID != full.ID || read.Binding.ReleaseChannel != "full" {
+			t.Fatal("shadow replaced a live serving assignment", err)
+		}
 		// Global DNS still reports its serving assignment while Edge preflights.
 		report(first, full)
 		report(waiting, selected)

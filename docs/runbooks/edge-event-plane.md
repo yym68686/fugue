@@ -439,6 +439,59 @@ A successful build alone grants no listener authority.
    selection, actual origin dispatch and usage attribution. Keep a
    recoverable predecessor through peak load and a configuration change.
 
+### Updating an admitted host
+
+Use the same Fleet declaration and package qualification for later updates.
+Never repeat the cluster handoff on an independent host. Preserve the
+versioned manager, gateway, fence, binding and role.
+
+1. If a restart changed the boot or listener invocation, use `verify-host`
+   for the installed generation. On an admitted host this rechecks the
+   live public receiver, process identity, paired origin, original weight,
+   authoritative DNS and discovery. It does not change traffic control.
+2. Use `withdraw-host` with the unchanged admitted generation. Fleet checks
+   the exact preceding admission or admitted verification, observed owner
+   and current main head. It captures the longest affected DNS lifetime,
+   requests one drain and checks that this invocation stopped advertising.
+   Publish the maintenance exclusion separately. An already excluded
+   receiver must prove both authoritative DNS paths omit it even while
+   admitted. Use the maximum DNS lifetime in that case and retain the
+   original maintenance hold. Keep the listener running.
+3. With the exclusion effective, use `verify-host` to observe both DNS
+   authorities, the drained listener and its alternate. The receipt records
+   fresh DNS and HTTP/3 expiry times. Without a verified pre-drain TTL,
+   the observation covers the maximum supported TTL. Inspect both deadlines
+   before staging. A prior cluster exit cannot supply deadlines after admission.
+4. Once both leases have expired and clients have drained, use
+   `switch-engine` for the next generation. Another switch or rollback
+   while still withdrawn retains those deadlines and checks fresh activity.
+   Use `resume-host` only for the proven selection. Remove maintenance in
+   its own declaration and check normal selection and dispatch again.
+
+### Rejoining a serving publication
+
+A confirmed host can request a shadow observation when it has no serving
+assignment. The API verifies the registered boot, invocation and updater
+receipt and returns the complete route and TLS pair. The shadow credential
+can only report staging for that release. The host checks the signed
+projection, route index and TLS readiness policy. It keeps the serving cache,
+cursor and last known good evidence separate. A partial or changing serving
+assignment fails the observation. Gray and full each require a fresh check
+of the applied group bundle, durable cache and the actual listener.
+
+When a maintenance removal is waiting for reader capability, compare the
+active producer, last verified full and latest gray before changing policy.
+If the selected receiver supports shadow observation, check both staged
+records for that receiver and the exact shadow. If maintenance must be
+restored before an upgrade, `edge_maintenance_recovery` in the normal offline
+lane is limited to the immediate successor of that full's producer. Pin the
+pending policy, unchanged full and evidence hash with `baseline_mode` set to
+`declared`. Reissue the verified DNS source with only a fresh generation.
+Any newer gray, changed custody, different hold, stale evidence or additional
+producer blocks this recovery. Both activation keys and both generations of
+policy inputs are checked again during hosted address inheritance. Verify a
+new full with the original membership before proceeding with maintenance.
+
 ### Recovering an interrupted transition
 
 * After a failed `detach`, first read the updater's task history and the

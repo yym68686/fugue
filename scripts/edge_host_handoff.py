@@ -248,8 +248,7 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         if action == "preflight" and prior["action"] == "preflight":
             require(original == prior["original"] and local["announcement"] == prior["local"]["announcement"],
                     "previous withdrawal changed live control")
-        ttl = max(report["authority"]["ttl"], *(p["ttl"] for p in report["dns"]["plans"].values()))
-        require(0 < ttl <= 3600, "unaccounted DNS cache lifetime")
+        ttl = traffic.dns_lifetime(report)
         result.update(parity=parity, original=original, local=local, ttl=ttl)
         if action == "withdraw":
             require(original == prior["original"] and gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head,

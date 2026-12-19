@@ -92,6 +92,35 @@ func platformComponentAuthTestKeyring() platformcontrol.PlatformComponentIdentit
 	return platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
 }
 
+func TestHostShadowCredentialCannotWriteServingEvidence(t *testing.T) {
+	ring := platformComponentAuthTestKeyring()
+	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-host:observed", HostShadowReleaseID: "shadow-first", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-b", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}}
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(ring, claims, time.Now(), time.Minute))(t)
+	auth := &Authenticator{PlatformComponentIdentityKeyring: ring}
+	handler := auth.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stored, ok := PlatformComponentIdentityFromContext(r.Context())
+		if !ok || stored.HostShadowReleaseID != claims.HostShadowReleaseID {
+			t.Fatal("lost signed shadow scope")
+		}
+		w.WriteHeader(204)
+	}))
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"POST", "shadow-heartbeat", 204}, {"POST", "shadow-heartbeat?token=test", 403}, {"GET", "shadow-heartbeat", 403},
+		{"POST", "trusted-heartbeat", 403}, {"GET", "assignment?serving_only=true", 403}, {"GET", "artifacts/member", 403},
+	} {
+		req := httptest.NewRequest(tc.method, "/v1/platform-state/consumers/"+tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s %s status %d, want %d", tc.method, tc.path, w.Code, tc.status)
+		}
+	}
+}
+
 func TestHostCredentialIsBoundToSelectedReadAndTrustedReport(t *testing.T) {
 	ring := platformComponentAuthTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-host:observation",

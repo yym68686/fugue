@@ -60,6 +60,7 @@ type PlatformComponentIdentityClaims struct {
 	AuthorityID           string   `json:"authority_id,omitempty"`
 	WorkerEnrollmentID    string   `json:"worker_enrollment_id,omitempty"`
 	WorkerFrontServiceUID string   `json:"worker_front_service_uid,omitempty"`
+	HostShadowReleaseID   string   `json:"host_shadow_release_id,omitempty"`
 	ScopeKey              string   `json:"scope_key"`
 	ArtifactKinds         []string `json:"artifact_kinds"`
 	IssuedAtUnix          int64    `json:"issued_at"`

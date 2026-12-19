@@ -174,6 +174,14 @@ func (s *Service) syncPlatformServingOnce(ctx context.Context, routeProbe platfo
 			return err
 		}
 		observation.Expected = servingPublication(projection.TrafficRelease)
+		if h.Binding.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow {
+			observation.Stage = "host_shadow"
+			if err = s.observeHostShadow(ctx, client, h, selection, projection, payload, tlsProbe); err != nil {
+				return err
+			}
+			observation.Outcome = "awaiting_release"
+			return nil
+		}
 		id = h.Identity
 		routeCandidate = edgePlatformCandidate{Artifact: h.Route.Artifact, Assignment: h.Route.Assignment, Release: h.Route.Release, ReleaseSet: &h.Parent, TrafficRelease: b}
 		tlsCandidate = edgePlatformCandidate{Artifact: h.TLS.Artifact, Assignment: h.TLS.Assignment, Release: h.TLS.Release}
@@ -404,7 +412,10 @@ func (s *Service) nextPlatformServingSequence() (int64, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	path := s.Config.CachePath + ".platform-serving-cursor.json"
+	return advanceObserverSequence(s.Config.CachePath+".platform-serving-cursor.json", previous.Sequence)
+}
+
+func advanceObserverSequence(path string, floor int64) (int64, error) {
 	var persisted int64
 	if raw, err := platformconsumer.ReadFile(path, 1024); err == nil {
 		if json.Unmarshal(raw, &persisted) != nil || persisted <= 0 {
@@ -413,7 +424,7 @@ func (s *Service) nextPlatformServingSequence() (int64, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	last := max(previous.Sequence, persisted)
+	last := max(floor, persisted)
 	if last == math.MaxInt64 {
 		return 0, errors.New("traffic serving cursor exhausted")
 	}
@@ -486,11 +497,7 @@ func (s *Service) reportPlatformServingFact(ctx context.Context, client platform
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: id.BoundConsumerID(), Component: id.Component, NodeID: id.NodeID, ArtifactKind: assigned.ArtifactKind, ScopeKey: assigned.ScopeKey, ReleaseSetID: assigned.ReleaseSetID, ExpectedConsumerSetID: assigned.ExpectedConsumerSetID, FencingToken: assigned.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", CompatibilityCapabilities: []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.CellRoutesCapabilityV1, platformcontrol.PhysicalNetworkBoundedCapabilityV3, platformcontrol.PhysicalNetworkDeliveryCapabilityV4, platformcontrol.PhysicalNetworkFailureAwareCapabilityV5, platformcontrol.PhysicalComparableDeliveryCapabilityV6, platformcontrol.PhysicalPairedContinuityCapabilityV7, platformcontrol.PhysicalDynamicQualityCapabilityV1, platformcontrol.PhysicalOrderCapabilityV1, platformcontrol.PhysicalOrderProjectionCapabilityV1, platformcontrol.BusinessEdgeExplorationCapabilityV1, platformcontrol.BusinessDNSBaselineCapabilityV1, platformcontrol.BusinessUnifiedCapabilityV2, platformcontrol.DNSAvailabilityCapabilityV1, "caddy_apply_probe"}, Sequence: sequence, IssuedAt: time.Now().UTC(), Nonce: hex.EncodeToString(nonce), GenerationSequence: assigned.GenerationSequence, DesiredGeneration: assigned.ExpectedGeneration, ApplyStatus: "failed", ProbeStatus: "failed", LastError: "traffic serving apply, cache or readiness verification failed"}
-	h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.DNSAvailabilityRedundantCapabilityV2, platformcontrol.StaticEdgePolicyCapabilityV1, platformcontrol.PhysicalLastValidCapabilityV8, platformcontrol.SharedCustomHostTLSCapabilityV1, platformcontrol.AppVersionReleaseCapabilityV1)
-	if assigned.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle {
-		h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.OriginServiceBindingCapabilityV1)
-	}
+	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: id.BoundConsumerID(), Component: id.Component, NodeID: id.NodeID, ArtifactKind: assigned.ArtifactKind, ScopeKey: assigned.ScopeKey, ReleaseSetID: assigned.ReleaseSetID, ExpectedConsumerSetID: assigned.ExpectedConsumerSetID, FencingToken: assigned.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", CompatibilityCapabilities: append(edgeReaderCapabilities(assigned.ArtifactKind), "caddy_apply_probe"), Sequence: sequence, IssuedAt: time.Now().UTC(), Nonce: hex.EncodeToString(nonce), GenerationSequence: assigned.GenerationSequence, DesiredGeneration: assigned.ExpectedGeneration, ApplyStatus: "failed", ProbeStatus: "failed", LastError: "traffic serving apply, cache or readiness verification failed"}
 	if positive {
 		if s.Config.HostedExecutorAdmission && assigned.ReleaseChannel == "full" && assigned.ScopeKey == "global" && s.Config.CachePath != "" && s.Config.CaddyEnabled && s.PlatformTokenFile != "" {
 			h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, routeartifact.HostedPacketKind)
@@ -800,4 +807,47 @@ func (s *Service) probeLocalRouteWithRoots(ctx context.Context, route model.Edge
 		}
 	}
 	return proof, nil
+}
+
+// The serving group can predate this physical receiver. Validate both
+// candidate members locally before reporting either capability. No applied
+// routes, serving evidence, TLS readiness or serving cursor is written.
+func (s *Service) observeHostShadow(ctx context.Context, client platformconsumer.Client, h platformconsumer.HostObservation, selection routeSourceSelection, projection model.EdgeRouteIntentSnapshot, payload platformTLSCandidatePayload, probe platformTLSProbe) error {
+	if s.Config.CachePath == "" || payload.Policy.TLSReadiness == nil {
+		return errors.New("host shadow requires cache and probe policy")
+	}
+	index, err := validatePlatformCandidateIndex(h.Route.Artifact, s.Config.EdgeGroupID, projection)
+	if err != nil {
+		return err
+	}
+	tls := edgePlatformCandidate{Artifact: h.TLS.Artifact, Assignment: h.TLS.Assignment, Release: h.TLS.Release}
+	readiness, err := s.observePlatformTLSReadiness(ctx, tls, h.Route.Artifact, nil, payload, probe)
+	if err != nil {
+		return err
+	}
+	// As with the cluster shadow, a not-yet-installed certificate cannot
+	// supply positive serving evidence. Installed scope is tested separately
+	// against the exact gray/full bundle after application.
+	if readiness == nil || s.appliedHostIndex(readiness.BundleVersion) == nil {
+		return errServingBundleChanged
+	}
+	seq, err := advanceObserverSequence(s.Config.CachePath+".host-shadow-cursor.json", 0)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	route := edgePlatformCandidate{Assignment: h.Route.Assignment, Sequence: seq, VerifiedAt: now}
+	tls.Sequence, tls.VerifiedAt = seq, now
+	if err = s.reportShadow(ctx, client, h.Identity, selection, route); err != nil {
+		return err
+	}
+	if err = s.reportShadow(ctx, client, h.Identity, selection, tls); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.platformCandidate = PlatformCandidateStatus{TrafficRelease: h.Binding, State: "shadow_verified", ArtifactID: h.Route.Artifact.ID, Digest: h.Route.Artifact.ContentHash, ReleaseSetID: h.Parent.ID, RouteCount: len(projection.Routes), RouteIndexDigest: index, Sequence: seq, VerifiedAt: now, ReportedAt: time.Now().UTC()}
+	s.platformTLSCandidate = PlatformTLSCandidateStatus{State: "shadow_verified", ArtifactID: h.TLS.Artifact.ID, Digest: h.TLS.Artifact.ContentHash, ReleaseSetID: h.Parent.ID, RouteArtifactID: h.Route.Artifact.ID, RouteDigest: h.Route.Artifact.ContentHash, CertificateCount: len(payload.Certificates), AllowlistCount: len(payload.TLSAllowlist), Sequence: seq, VerifiedAt: now, ReportedAt: time.Now().UTC()}
+	s.platformServing = PlatformServingStatus{State: "awaiting_release"}
+	return nil
 }

@@ -35,10 +35,17 @@ func physicalDNSReconfigurationFixture(t *testing.T) reconfigurationFixture {
 }
 
 func physicalDNSFixtureWithQuery(t *testing.T, edit func(map[string]any)) reconfigurationFixture {
+	return physicalDNSFixtureWithInput(t, edit, nil)
+}
+
+func physicalDNSFixtureWithInput(t *testing.T, edit func(map[string]any), holds []platformproducer.OfflineEdge) reconfigurationFixture {
 	t.Helper()
 	serving := newServingFixture(t, false)
 	source, err := serving.s.GetPlatformArtifact(serving.policy.DNSPolicyArtifactID)
 	mustNoErr(t, err)
+	if len(holds) > 0 {
+		source.Content["offline_edges"] = holds
+	}
 	source.Content["generation"] = "dns-active"
 	source.Content["dns_query_policy"].(map[string]any)["ranking_mode"] = "active"
 	if edit != nil {
@@ -55,7 +62,7 @@ func physicalDNSFixtureWithQuery(t *testing.T, edit func(map[string]any)) reconf
 	old := savePhysicalDNSTestArtifact(t, serving.s, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, serving.policy.Generation, serving.policy)
 	_, serving.authority, _, _, err = serving.s.ReleasePlatformArtifact(old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	parent := serving.candidate(t)
+	parent := serving.compileCandidate(t, len(holds) > 0)
 	now := time.Now().UTC()
 	full := model.PlatformArtifactRelease{ID: "physical-baseline-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: "full", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1, LaneKey: platformsafety.ReleaseLaneKey(parent.ArtifactKind, parent.ScopeKey, "full"), ReleasedAt: now, ReleasedByType: model.ActorTypeBootstrap, ReleasedByID: platformproducer.Actor, VerificationState: model.PlatformArtifactVerificationStateVerified, VerifiedLKGGeneration: parent.Generation}
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "physical-baseline-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: full.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, serving.s.platformArtifactSigningKeyring())

@@ -143,7 +143,7 @@ def snapshot(nodes, namespace, query, now, revision):
 HOSTS = POLICY.with_name("hosts.json")
 DIGEST = re.compile("[a-f0-9]{64}")
 TRAFFIC = {"preflight", "withdraw", "verify-withdrawal", "isolate", "detach", "reattach"}
-STANDALONE = {"start-worker", "switch-engine", "verify-host", "resume-host", "restore-host", "return-cluster"}
+STANDALONE = {"start-worker", "switch-engine", "verify-host", "resume-host", "withdraw-host", "restore-host", "return-cluster"}
 ACTIONS = TRAFFIC | STANDALONE | {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
 
 

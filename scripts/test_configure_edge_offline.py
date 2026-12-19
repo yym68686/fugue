@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import configure_edge_offline as offline
-from scripts.test_reconfigure_physical_dns import fixture as physical_fixture
+from scripts.test_reconfigure_physical_dns import Ledger, fixture as physical_fixture
 
 
 def preview_digest(hold):
@@ -99,6 +99,47 @@ class OfflineConfigurationTests(unittest.TestCase):
         config['projection_policy']['generation'] += '-offline'
         config['projection_policy']['offline_edges'] = [{'edge_id': 'edge-a', 'edge_group_id': 'edge-group-a', 'public_ipv4': '8.8.8.8', 'reason': 'maintenance', 'expected_recovery_date': '2020-01-01'}]
         return config, source
+
+    def test_recovery_pins_the_last_verified_source_even_while_removal_is_pending(self):
+        config, _ = self.fixture()
+        config['precondition']['operation'] = 'edge_maintenance_recovery'
+        with self.assertRaisesRegex(ValueError, 'exact verified full'):
+            offline.validate(config)
+        config['baseline_mode'] = 'declared'
+        offline.validate(config)
+        old = dict(config['projection_policy'], generation='last-held')
+        for case in ('exact', 'wrong owner', 'different policy', 'newer failed gray', 'different evidence',
+                     'different full', 'mismatched source'):
+            with self.subTest(case):
+                declared = copy.deepcopy(config)
+                api = Ledger(*physical_fixture())
+                prior = api.artifacts['dns-source']
+                prior.update(generation=old['generation'], content=old, content_hash=offline.digest(old))
+                full = api.authorities[('release_set', 'global', 'full')]
+                full['artifact']['metadata'].update(producer_policy_release_id='held-release',
+                                                    producer_dns_policy_id=prior['id'],
+                                                    producer_dns_policy_digest=prior['content_hash'])
+                full['release']['released_at'] = '2025-01-01T00:00:00Z'
+                if case == 'wrong owner':
+                    full['artifact']['metadata']['producer_policy_release_id'] = 'old-release'
+                elif case == 'different policy':
+                    declared['projection_policy']['offline_edges'][0]['public_ipv4'] = '9.9.9.9'
+                elif case == 'newer failed gray':
+                    gray = copy.deepcopy(full)
+                    gray['release'].update(released_at='2025-01-01T00:01:00Z', verification_state='failed')
+                    api.authorities[('release_set', 'global', 'gray')] = gray
+                elif case == 'different evidence':
+                    api.lkg['verification_evidence_hash'] = 'sha256:' + '0' * 64
+                elif case == 'different full':
+                    full['release']['fencing_token'] += 1
+                elif case == 'mismatched source':
+                    prior['content_hash'] = 'sha256:' + '1' * 64
+                if case == 'exact':
+                    self.assertEqual(offline.publication_baseline(declared, api), config)
+                else:
+                    with self.assertRaises(ValueError):
+                        offline.publication_baseline(declared, api)
+                self.assertFalse(api.release_bodies)
 
     def test_explicit_hold_and_resume_preserve_other_policy(self):
         config, source = self.fixture()

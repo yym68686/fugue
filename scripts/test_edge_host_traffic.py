@@ -219,6 +219,35 @@ class Coverage(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 traffic.exclusion(read, self.row, self.address)
 
+    def test_admitted_listener_keeps_maintenance_separate_from_drain(self):
+        pair = dict(sender=self.row["node"], receiver=self.alternate, group=self.row["group"])
+        common = dict(edge_group_id=pair["group"], healthy=True, draining=False,
+                      last_heartbeat_at=datetime.now(timezone.utc).isoformat(), tls_status="ready",
+                      route_bundle_version="current", caddy_applied_version="current", caddy_route_count=2)
+        control = dict(reason="maintenance", state="suspended", serving_evidence="excluded_from_verified_full")
+        nodes = {pair["sender"]: dict(common, id=pair["sender"], public_ipv4=self.address,
+                                      observation=dict(dns_admission_intent=control)),
+                 pair["receiver"]: dict(common, id=pair["receiver"], public_ipv4=self.peer["address"])}
+
+        def read(method, path):
+            self.assertEqual(method, "GET")
+            return dict(node=nodes[path.split("/")[-1]])
+
+        self.assertTrue(traffic.parity(read, pair, self.address, drained=False)["maintenance"])
+        with self.assertRaises(ValueError):
+            traffic.exclusion(read, self.row, self.address)
+        with patch.object(traffic, "dns_coverage", side_effect=TimeoutError) as check:
+            with self.assertRaises(TimeoutError):
+                traffic.coverage(read, {}, {}, self.row, dict(node=self.alternate), self.address, {},
+                                 absent=True, detached=True, drained=False)
+            self.assertTrue(check.call_args.kwargs["absent"])
+            control["serving_evidence"] = "included_in_verified_full"
+            self.assertFalse(traffic.parity(read, pair, self.address, drained=False)["maintenance"])
+            with self.assertRaisesRegex(ValueError, "exclusion"):
+                traffic.coverage(read, {}, {}, self.row, dict(node=self.alternate), self.address, {},
+                                 absent=True, detached=True, drained=False)
+            check.assert_called_once()
+
     def test_one_control_write_even_when_the_result_is_lost(self):
         now = datetime.now(timezone.utc)
         state = dict(last_heartbeat_at=now.isoformat(), edge_id="edge-a", edge_group_id="group-a",
@@ -235,6 +264,28 @@ class Coverage(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             traffic.withdraw(api, {}, self.row, self.address, traffic.original_control(state))
         self.assertEqual(mutations, ["/v1/admin/edge/nodes/edge-a/drain"])
+
+    @patch.object(traffic.time, "sleep")
+    def test_withdrawing_a_host_checks_both_probes_on_the_same_invocation(self, sleep):
+        state = dict(last_heartbeat_at=datetime.now(timezone.utc).isoformat(), edge_id="edge-a", edge_group_id="group-a",
+                     draining=False, canary_state="canary", workload_mode="dynamic", canary_weight=1,
+                     tls_ready=True, route_ready=True, public_probe_status="passing", dns_eligible=True)
+        drained = dict(state, draining=True, canary_state="drained", dns_eligible=False)
+        writes = []
+
+        def api(verb, path):
+            if verb == "POST":
+                writes.append(path)
+            return dict(desired_state=drained if writes else state)
+
+        owner = dict(digest="b"*64)
+        samples = [dict(announcement=traffic.ANNOUNCEMENT, at=10), dict(announcement="", at=30)]
+        with patch.object(traffic, "probe", side_effect=samples) as probe:
+            result = traffic.withdraw(api, {}, self.row, self.address, traffic.original_control(state), owner=owner)
+        self.assertEqual(writes, ["/v1/admin/edge/nodes/edge-a/drain"])
+        self.assertEqual(result["stopped"], samples[-1])
+        self.assertEqual([call.kwargs["owner"] for call in probe.call_args_list], [owner, owner])
+        self.assertGreater(result["expires"], samples[-1]["at"])
 
     @patch.object(traffic.time, "sleep")
     def test_resume_restores_only_the_captured_admission_with_dns_still_held(self, sleep):

@@ -79,10 +79,17 @@ func newServingFixture(t *testing.T, legacyPolicyInput bool) servingFixture {
 }
 
 func (f servingFixture) candidate(t *testing.T) model.PlatformArtifact {
+	return f.compileCandidate(t, false)
+}
+
+func (f servingFixture) compileCandidate(t *testing.T, dynamicDNS bool) model.PlatformArtifact {
 	t.Helper()
 	now := time.Now().UTC()
 	generation := model.NewID("candidate")
 	request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: generation, Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}}, Policy: f.input, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}}}}}
+	if dynamicDNS {
+		addServingDNSSelection(&request, now)
+	}
 	request.Policy.Generation = generation
 	compiled := testkit.Must(platformconfig.Compile(request))(t)
 	prepareCompiledInputPin(t, f.s, compiled)
@@ -104,6 +111,19 @@ func (f servingFixture) candidate(t *testing.T) model.PlatformArtifact {
 	parent.Metadata[platformproducer.StaticIntentDigestMetadata] = f.policy.StaticIntentDigest
 	parent.Metadata[platformproducer.DNSPolicyIDMetadata] = f.policy.DNSPolicyArtifactID
 	parent.Metadata[platformproducer.DNSPolicyDigestMetadata] = f.policy.DNSPolicyDigest
+	if dynamicDNS {
+		// Include the previous publication reference before the parent is
+		// signed, so recovery exercises hosted policy inheritance.
+		digest := testkit.Must(f.s.GetPlatformArtifact(ids[1]))(t).ContentHash
+		ref := platformconfig.PreviousTrafficPublicationReference{
+			ReleaseSetID: "prior-set", ReleaseID: "prior-release", FencingToken: 1, ReleaseSetDigest: digest,
+			RouteArtifactID: "prior-route", RouteArtifactDigest: digest,
+			TLSArtifactID: "prior-tls", TLSArtifactDigest: digest,
+			DNSArtifactID: "prior-dns", DNSArtifactDigest: digest,
+		}
+		parent.Metadata[platformconfig.HostedAddressSourceMetadata] = string(testkit.Must(json.Marshal(ref))(t))
+		parent.Metadata[platformconfig.HostedAddressReservationsDigestMetadata] = digest
+	}
 	return save(parent)
 }
 

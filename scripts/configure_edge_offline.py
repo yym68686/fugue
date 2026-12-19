@@ -20,7 +20,7 @@ from scripts.observe_front_candidate import now
 from scripts.publish_agent_edge_shadow import ArtifactHTTPError, canonical
 from scripts.reconcile_agent_edge_trust import strict_json
 from scripts.reconfigure_cell_producer import DIGEST, IDENTITY, validate_ref
-from scripts.reconfigure_physical_dns import SCOPE, baseline, bounded_json, validate_runtime_summary
+from scripts.reconfigure_physical_dns import SCOPE, bounded_json, timestamp, validate_runtime_summary, verified_lkg
 
 UID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 WORKER_TARGET_FIELDS = ('node_uid', 'service_uid', 'release_digest', 'worker_source_sha', 'worker_image_digest')
@@ -171,8 +171,10 @@ def validate(config):
     if origin.scheme != 'https' or config['origin'] != 'https://' + str(origin.hostname) or not re.fullmatch(r'[a-z0-9][a-z0-9.-]+[a-z0-9]', str(origin.hostname)):
         raise ValueError('canonical TLS API origin required')
     precondition = config['precondition']
-    if set(precondition) != {'operation', 'previous_policy', 'serving_full', 'verification_evidence_hash'} or precondition['operation'] != 'edge_offline' or not DIGEST.fullmatch(precondition['verification_evidence_hash']):
+    if set(precondition) != {'operation', 'previous_policy', 'serving_full', 'verification_evidence_hash'} or precondition['operation'] not in {'edge_offline', 'edge_maintenance_recovery'} or not DIGEST.fullmatch(precondition['verification_evidence_hash']):
         raise ValueError('fenced offline configuration precondition required')
+    if precondition['operation'] == 'edge_maintenance_recovery' and config['baseline_mode'] != 'declared':
+        raise ValueError('maintenance recovery must pin the exact verified full')
     for field in ['previous_policy', 'serving_full']:
         validate_ref(precondition[field])
     policy = config['projection_policy']
@@ -338,11 +340,42 @@ def publish(config, api, save):
             time.sleep(10)
 
 
+def publication_baseline(config, api):
+    pre = config["precondition"]
+    if pre["operation"] != "edge_maintenance_recovery":
+        return wait_verified_baseline(config, api)
+
+    # Recovery is bound to the original full, including its producer, even
+    # while the next policy is waiting for its first capable reader.
+    full = selected(api, "global", "full", "release_set")
+    if authority_identity(full) != pre["serving_full"]:
+        raise ValueError("maintenance recovery baseline changed")
+    meta = full["artifact"]["metadata"]
+    owner = meta["producer_policy_release_id"]
+    if not owner or owner == pre["previous_policy"]["release_id"]:
+        raise ValueError("maintenance removal is not pending")
+    lkg = verified_lkg(full, owner, api)
+    if lkg["verification_evidence_hash"] != pre["verification_evidence_hash"]:
+        raise ValueError("maintenance recovery evidence changed")
+    gray = selected(api, "global", "gray", "release_set").get("release")
+    if gray and timestamp(gray["released_at"]) > timestamp(full["release"]["released_at"]):
+        raise ValueError("newer gray release prevents maintenance recovery")
+    source_id = meta["producer_dns_policy_id"]
+    if not IDENTITY.fullmatch(source_id):
+        raise ValueError("missing verified DNS input")
+    old = api("GET", "/v1/admin/artifacts/" + source_id)["artifact"]
+    expected = dict(config["projection_policy"], generation=old["generation"])
+    if (old.get("id") != source_id or old.get("status") != "validated" or
+            old.get("content_hash") != meta["producer_dns_policy_digest"] or
+            not exact(old, "policy_snapshot", "global", expected)):
+        raise ValueError("recovery must preserve the entire verified DNS policy")
+    return config
+
+
 def publish_once(config, api, save):
     validate(config)
     declaration = digest(config)
-    config = wait_verified_baseline(config, api)
-    baseline(config, api)
+    config = publication_baseline(config, api)
     precondition = config['precondition']
     old = api('GET', '/v1/admin/artifacts/' + precondition['previous_policy']['artifact_id'])['artifact']
     previous = old['content']
@@ -352,6 +385,12 @@ def publish_once(config, api, save):
     if source.get('content_hash') != previous['dns_policy_digest'] or not exact(source, 'policy_snapshot', 'global', source['content']):
         raise ValueError('pinned source integrity mismatch')
     changed = check_delta(source['content'], config['projection_policy'])
+    if precondition['operation'] == 'edge_maintenance_recovery':
+        removed = {e['edge_id'] for e in holds(source['content'])}
+        plain = [e for e in holds(config['projection_policy']) if e['edge_id'] == changed and
+                 e['reason'] == 'maintenance' and 'recovery' not in e]
+        if changed in removed or len(plain) != 1:
+            raise ValueError('only a missing plain maintenance hold can be restored')
     current = selected(api, SCOPE, 'shadow')
     if authority_identity(current) != precondition['previous_policy'] and current.get('artifact', {}).get('generation') != config['producer_generation']:
         raise ValueError('producer changed')
@@ -365,7 +404,7 @@ def publish_once(config, api, save):
                 'offline_edges': holds(config['projection_policy']), 'producer_activated': False, 'routing_acceptance_complete': False, 'automatic_readmission': any(hold.get('recovery') for hold in holds(config['projection_policy'])),
                 'preview_capture_mode': 'paired_read_only'}
     candidates = preview_candidates(config, api, save, evidence, old['id'], artifact['id'])
-    config = wait_verified_baseline(config, api)
+    config = publication_baseline(config, api)
     precondition = config['precondition']
     evidence.update(phase='publishing_producer', resolved_precondition=precondition, candidate_edge_ids=candidates)
     save(evidence)

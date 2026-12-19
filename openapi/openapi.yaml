@@ -100,6 +100,13 @@ x-fugue-business-exploration:
 x-fugue-edge-offline:
   semantics: >-
     edge_offline is an independently fenced global producer reconfiguration.
+    edge_maintenance_recovery retracts only its immediate, unserved removal
+    of one plain maintenance hold. It requires the exact original producer,
+    the intervening activation bound to the same verified full and LKG,
+    no newer gray publication, and identical signed source content except
+    for advancing generations. Both producer transitions are checked again
+    when inheriting hosted address reservations. Recovery can neither
+    admit a receiver nor change live traffic or its verification evidence.
     Only one offline_edges entry and input/producer generations may change.
     All other constraints, immutable static intent and serving controls remain
     exact. The entry pins the physical edge ID, group and address, reason and
@@ -1582,10 +1589,15 @@ paths:
         Query credentials and Pod identities are not accepted. The control plane
         verifies the signed release, route and TLS artifacts before returning them
         over the authenticated bootstrap channel. No signing key is exported.
-        The two-minute credential only permits serving assignment rechecks and
-        trusted heartbeats from this incarnation. The host must still verify the
-        applied signed group bundle, durable state and listener. This request
-        neither changes selection nor records a successful observation.
+        The two-minute serving credential permits only serving assignment
+        rechecks and trusted heartbeats from this incarnation. The host must
+        verify the applied signed group bundle, durable state and listener.
+        With accept_shadow=true and no serving assignment, a confirmed receiver
+        may instead receive its exact shadow route and TLS pair. The shadow
+        channel in traffic_release identifies this response. Its credential
+        permits only shadow heartbeats for that publication. The candidate
+        must be validated in isolation and cannot be used to serve traffic.
+        This exchange neither changes selection nor records an observation.
       tags: [Edge]
       x-fugue-handler: handleBeginEdgeHostServingObservation
       security:
@@ -1600,10 +1612,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/EdgeHostServingReceiver"
+              $ref: "#/components/schemas/EdgeHostObservationRequest"
       responses:
         '200':
-          description: Selected and verified release for this serving observation
+          description: Verified serving assignment or explicitly requested shadow candidate
           content:
             application/json:
               schema:
@@ -4765,7 +4777,9 @@ paths:
         expectation, fence, freshness, replay and capability checks as trusted
         heartbeats. DNS retains its live Pod and declared backend checks.
         Global Worker nodes use the same active/staged physical reporter binding as
-        trusted heartbeats; shadow validation still cannot change serving state.
+        trusted heartbeats. A standalone receiver must supply a shadow-only
+        credential scoped to this selected host incarnation and release.
+        Shadow validation cannot change serving state.
         Edge shadow reports must leave actual_generation and lkg_generation
         empty and must not claim serving_lkg or lkg_expired. A staged candidate
         does not establish an applied or recoverable generation. Only staged and
@@ -43392,7 +43406,7 @@ components:
       properties:
         operation:
           type: string
-          enum: [placement, placement_constraints, dns_source, activate_serving, refresh_serving, continuous_serving, expand_membership, shrink_membership, physical_dns, retire_dns_selector, dynamic_quality, edge_offline, business_exploration, dns_availability, dns_availability_recovery, runtime_input, pause_cell, resume_cell]
+          enum: [placement, placement_constraints, dns_source, activate_serving, refresh_serving, continuous_serving, expand_membership, shrink_membership, physical_dns, retire_dns_selector, dynamic_quality, edge_offline, edge_maintenance_recovery, business_exploration, dns_availability, dns_availability_recovery, runtime_input, pause_cell, resume_cell]
           default: placement
           description: activate_serving requires a shadow or paused predecessor and bounded serving settings with single_publication=true. refresh_serving requires a serving predecessor with single_publication=true, permits only a new generation and requires the exact baseline full/LKG to have been produced by that predecessor policy publication. continuous_serving requires that same completed single-publication predecessor and only clears single_publication while retaining every other setting. expand_membership and shrink_membership require a serving predecessor (single or continuous) whose exact current full is its verified positive LKG. Both preserve that full/LKG while moving the producer to shadow with new pinned input artifacts and unchanged serving settings. shrink_membership removes exactly one existing Edge from static execution membership, retains at least one member and the minimum-healthy floor, and preserves every remaining member and all unrelated inputs. It requires no ACK or fresh capability from the removed member; subsequent candidate admission still requires fresh authenticated evidence from every remaining member. It cannot enroll a process, change public DNS transport, or automatically re-add a recovered node. For expand_membership, static input may only change generation and add exactly one Edge already declared identically in route_placement_transition.next_topology; projection policy may only change generation and the matching topology digest. physical_dns applies only to an existing continuously serving global producer with no placement transition. It changes only generation and the pinned DNS policy, whose sole strategy change must add exactly one physical_routes hostname while preserving every existing entry. Both input signatures, unchanged static intent, exact predecessor-owned full/LKG and its source metadata are checked transactionally; in-flight gray publications conflict. It does not directly publish a DNS answer. Existing members, pools, labels, failure domains, routes, ownership, constraints, schedules and serving settings remain identical. All input signatures and old full input metadata are checked in the transaction. Activation and refresh require the cohort in the exact full baseline; candidate publication independently revalidates pinned inputs, membership and fresh runtime gates. Placement and membership changes cannot activate serving, enroll a process or select public transport. retire_dns_selector applies only to that same continuous global producer with an unmapped, unscoped legacy DNS baseline. It adds an explicit ordered_projection, disables ECS and exploration, and preserves every existing measured physical route and all other policy. Each override must exactly retain the signed current full DNS member's normal global physical order and complete candidate membership. Static records cannot receive overrides. The default order must contain the existing physical candidate set. Signed input and member integrity, lineage, exact full/LKG, source metadata and no pending gray are checked under the same locks. It changes producer configuration only; compatible consumer admission and positive LKG remain independent.
         previous_policy:
@@ -43828,6 +43842,21 @@ components:
           $ref: "#/components/schemas/PlatformConsumerInstance"
         drift:
           type: boolean
+    EdgeHostObservationRequest:
+      type: object
+      additionalProperties: false
+      required: [instance_uid, release_epoch, invocation]
+      properties:
+        instance_uid:
+          $ref: "#/components/schemas/EdgeHostServingReceiver/properties/instance_uid"
+        release_epoch:
+          $ref: "#/components/schemas/EdgeHostServingReceiver/properties/release_epoch"
+        invocation:
+          $ref: "#/components/schemas/EdgeHostServingReceiver/properties/invocation"
+        accept_shadow:
+          type: boolean
+          default: false
+          description: Request a shadow pair only when the selected process has no serving assignment.
     EdgeHostServingReceiver:
       type: object
       additionalProperties: false

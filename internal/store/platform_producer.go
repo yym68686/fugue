@@ -446,7 +446,7 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		state.PlatformArtifacts = append(state.PlatformArtifacts, a)
 	}
 	if guard.Phase != "" && parent.Metadata[platformconfig.HostedFleetHandoffMetadata] != "" {
-		if err := pgLoadHostedFleetHandoff(ctx, tx, state, guard.BaselineArtifactID); err != nil {
+		if err := pgLoadHostedFleetHandoff(ctx, tx, state, guard.BaselineArtifactID, release); err != nil {
 			return err
 		}
 	}

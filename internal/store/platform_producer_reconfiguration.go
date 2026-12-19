@@ -20,7 +20,7 @@ func membershipReconfiguration(operation string) bool {
 }
 
 func globalDNSReconfiguration(operation string) bool {
-	return operation == "physical_dns" || operation == "retire_dns_selector" || operation == "dynamic_quality" || operation == "edge_offline" || operation == "business_exploration" || operation == "dns_availability" || operation == "dns_availability_recovery"
+	return operation == "physical_dns" || operation == "retire_dns_selector" || operation == "dynamic_quality" || operation == "edge_offline" || operation == maintenanceRecovery || operation == "business_exploration" || operation == "dns_availability" || operation == "dns_availability_recovery"
 }
 
 func sourcePolicyReconfiguration(operation string) bool {
@@ -82,7 +82,7 @@ func validateProducerReconfigurationRequest(a model.PlatformArtifact, req model.
 		if p.Mode != "serving" || p.Serving == nil || !p.Serving.SinglePublication {
 			return p, ErrInvalidInput
 		}
-	case "resume_cell", "placement_constraints", "dns_source", "continuous_serving", "physical_dns", "retire_dns_selector", "dynamic_quality", "edge_offline", "business_exploration", "dns_availability", "dns_availability_recovery", "runtime_input":
+	case "resume_cell", "placement_constraints", "dns_source", "continuous_serving", "physical_dns", "retire_dns_selector", "dynamic_quality", "edge_offline", maintenanceRecovery, "business_exploration", "dns_availability", "dns_availability_recovery", "runtime_input":
 		if p.Mode != "serving" || p.Serving == nil || p.Serving.SinglePublication {
 			return p, ErrInvalidInput
 		}
@@ -144,7 +144,7 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 	if !exists || lane.Frozen {
 		return ErrConflict
 	}
-	old, _, err := exactPublication(state, r.PreviousPolicy, a.ArtifactKind, a.ScopeKey, "shadow", keys, false)
+	old, currentPolicy, err := exactPublication(state, r.PreviousPolicy, a.ArtifactKind, a.ScopeKey, "shadow", keys, false)
 	if err != nil {
 		return err
 	}
@@ -298,10 +298,14 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 				return ErrConflict
 			}
 		}
-		if (r.Operation == "refresh_serving" || r.Operation == "continuous_serving" || membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation)) && (full.Metadata[platformproducer.PolicyReleaseMetadata] != r.PreviousPolicy.ReleaseID || !producerOwnsPublication(release)) {
+		if r.Operation == maintenanceRecovery {
+			if err := validateMaintenanceRecovery(stateDNSRouteSourceReader(state), full, release, currentPolicy, a, r.VerificationEvidenceHash, req.IdempotencyKey, keys, nil); err != nil {
+				return err
+			}
+		} else if (r.Operation == "refresh_serving" || r.Operation == "continuous_serving" || membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation)) && (full.Metadata[platformproducer.PolicyReleaseMetadata] != r.PreviousPolicy.ReleaseID || !producerOwnsPublication(release)) {
 			return ErrConflict
 		}
-		if (membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation)) && (full.Metadata[platformproducer.StaticIntentIDMetadata] != oldSources.StaticIntentArtifactID || full.Metadata[platformproducer.StaticIntentDigestMetadata] != oldSources.StaticIntentDigest || full.Metadata[platformproducer.DNSPolicyIDMetadata] != oldSources.DNSPolicyArtifactID || full.Metadata[platformproducer.DNSPolicyDigestMetadata] != oldSources.DNSPolicyDigest) {
+		if r.Operation != maintenanceRecovery && (membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation)) && (full.Metadata[platformproducer.StaticIntentIDMetadata] != oldSources.StaticIntentArtifactID || full.Metadata[platformproducer.StaticIntentDigestMetadata] != oldSources.StaticIntentDigest || full.Metadata[platformproducer.DNSPolicyIDMetadata] != oldSources.DNSPolicyArtifactID || full.Metadata[platformproducer.DNSPolicyDigestMetadata] != oldSources.DNSPolicyDigest) {
 			return ErrConflict
 		}
 		if membershipReconfiguration(r.Operation) {
@@ -310,7 +314,7 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 			}
 		}
 		if sourcePolicyReconfiguration(r.Operation) {
-			if err := validatePhysicalDNSGrayBaseline(state, oldSources, release); err != nil {
+			if err := validatePhysicalDNSGrayBaseline(state, oldSources, release, r.Operation); err != nil {
 				return err
 			}
 		}
@@ -384,6 +388,29 @@ func (s *Store) pgProducerReconfiguration(ctx context.Context, tx *sql.Tx, a mod
 		if err := pgLoadProducerMembershipInputs(ctx, tx, state, previous, p); err != nil {
 			return err
 		}
+	}
+	if r.Operation == maintenanceRecovery {
+		read := stateDNSRouteSourceReader(state)
+		active, err := read.release(r.PreviousPolicy.ReleaseID)
+		if err != nil {
+			return err
+		}
+		if err := pgLoadHostedFleetHandoff(ctx, tx, state, r.ServingFull.ArtifactID, active); err != nil {
+			return err
+		}
+		prior, err := read.artifact(r.ServingFull.ArtifactID)
+		if err != nil {
+			return err
+		}
+		id, err := releaseSetMemberID(prior, model.PlatformArtifactKindDNSAnswerBundle)
+		if err != nil {
+			return err
+		}
+		dns, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		state.PlatformArtifacts = append(state.PlatformArtifacts, dns)
 	}
 	if r.Operation == "retire_dns_selector" {
 		if err := pgLoadDNSRetirementBaseline(ctx, tx, state, r.ServingFull.ArtifactID); err != nil {

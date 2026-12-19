@@ -74,11 +74,40 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     return original, current, peer, anchored, baseline
 
 
-def withdrawn(status, isolated, anchor, coverage, now):
+def previous_leases(receipt):
+    # Only inherit deadlines from an exact, successfully observed predecessor.
+    # A resumed host has no transferable withdrawal.
+    if receipt["action"] == "verify-host":
+        require("leases" in receipt and "admission" not in receipt, "verify the current withdrawal first")
+        return receipt["leases"]
+    require(receipt["action"] in ("start-worker", "switch-engine"), "missing withdrawn predecessor")
+    report = receipt["withdrawal"]
+    return {k: int(traffic.moment(report[k])) for k in ("selection_gone", "dns_expires", "advertisement_expires")}
+
+
+def observed_leases(prior, public):
+    # This probe covers both transports after checking both DNS authorities.
+    # A recovery without a verified pre-drain sample covers every allowed TTL.
+    ttl = prior["ttl"] if prior else traffic.MAX_DNS_TTL
+    require(type(ttl) is int and 0 < ttl <= traffic.MAX_DNS_TTL, "unknown DNS lifetime")
+    gone = public["at"]
+    expires = traffic.announcement_expiry(public)
+    if prior:
+        expires = max(expires, prior["discovery"]["expires"])
+    return dict(selection_gone=gone, dns_expires=gone + ttl + 1, advertisement_expires=expires)
+
+
+def require_expired(leases, now):
+    require(0 < leases["selection_gone"] <= leases["dns_expires"] <= now and
+            0 < leases["advertisement_expires"] <= now, "discovery leases outstanding")
+
+
+def withdrawn(status, isolated, anchor, coverage, now, *, leases=None):
     """Encode the manager contract in its exact Go struct order."""
     live, proof = status["live"], anchor["exit"]
-    require(0 < proof["selection_gone"] <= proof["dns_expires"] <= now and
-            0 < proof["advertisement_expires"] <= now, "discovery leases outstanding")
+    if leases is None:
+        leases = proof
+    require_expired(leases, now)
     facts = isolated["result"]
     require(facts["observed"] == status and facts["state"] == "isolated" and
             facts["report"] == proof["report"] and
@@ -97,9 +126,9 @@ def withdrawn(status, isolated, anchor, coverage, now):
                 "host listener has not drained")
         clients, inflight = activity["tcp"] + activity["quic"], activity["requests"]
     return dict(machine=live["machine"], boot=live["boot"], role="edge", predecessor=status["digest"],
-                observed=timestamp(now), selection_gone=timestamp(proof["selection_gone"]),
-                dns_expires=timestamp(proof["dns_expires"]),
-                advertisement_expires=timestamp(proof["advertisement_expires"]),
+                observed=timestamp(now), selection_gone=timestamp(leases["selection_gone"]),
+                dns_expires=timestamp(leases["dns_expires"]),
+                advertisement_expires=timestamp(leases["advertisement_expires"]),
                 inventory=digest(canonical(isolated)), external_report=digest(canonical(anchor["fence"])),
                 alternate_coverage=digest(canonical(coverage)), current_connections=clients, inflight=inflight,
                 ssh_consumers=0, cluster_consumers=0, authority_report="")
@@ -226,9 +255,15 @@ def check_previous(intent, previous, current, anchor, repo, base):
         return
     if action == "verify-host":
         check_target(current, selection(intent, live["configuration"]))
-        return
-    require(action in ("switch-engine", "resume-host") and
-            predecessor["action"] in ("start-worker", "switch-engine", "verify-host") and
+        if not predecessor or predecessor["action"] != "withdraw-host":
+            return
+    allowed = {
+        "verify-host": ("withdraw-host",),
+        "withdraw-host": ("resume-host", "verify-host"),
+        "switch-engine": ("start-worker", "switch-engine", "verify-host"),
+        "resume-host": ("start-worker", "switch-engine", "verify-host"),
+    }
+    require(predecessor and predecessor["action"] in allowed.get(action, ()) and
             predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"],
             "verified host predecessor required")
     check_target(current, selection(predecessor, live["configuration"]))
@@ -236,17 +271,22 @@ def check_previous(intent, previous, current, anchor, repo, base):
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == predecessor["action"] and current["state"] in ("committed", "restored") and
             prior["selected"] == current and prior["public"]["digest"], "unverified engine predecessor")
-    if action == "resume-host":
-        require(intent == dict(predecessor, action=action), "cannot modify a generation during admission")
-        return
+    if action != "switch-engine":
+        require(intent == dict(predecessor, action=action), "cannot modify a generation during traffic control")
+        if action == "withdraw-host":
+            require(prior.get("admission", {}).get("announcement"), "no confirmed host admission")
+        elif action == "resume-host":
+            require("admission" not in prior, "host already admitted")
+        return prior
     require(intent["generation"] == live["generation"]+1, "switch must advance one generation")
     if "platform" in predecessor:
         require(intent.get("platform") == dict(predecessor["platform"], source="selected"),
                 "switch must retain the authorized platform certificate")
+    return prior
 
 
-def confirm_public(window, policy, status, coverage):
-    local = traffic.probe(policy, window.current, window.intent["listen"], announce=False, owner=status)
+def confirm_public(window, policy, status, coverage, *, announce=False):
+    local = traffic.probe(policy, window.current, window.intent["listen"], announce=announce, owner=status)
     require(local["body"] == coverage["peer"]["body"], "different origin response after handoff")
     if status["state"] in ("awaiting_external_proof", "restored"):
         result = window.resolve(status, "confirm", dict(local=local, coverage=coverage))
@@ -255,6 +295,46 @@ def confirm_public(window, policy, status, coverage):
     else:
         result = status
     return result, local
+
+
+def confirmation_task(window, anchor, selected):
+    api, current = window.api, window.current
+    proof = registered_updater(api, current, "observe")
+    labels = proof["labels"]
+    require(proof["id"] == anchor["updater"] and labels["fugue.io/host-fence-task"] == anchor["task"] and
+            labels["fugue.io/host-boot-id"] == current["bootID"] and
+            labels["fugue.io/host-observation"] == selected["digest"], "standalone heartbeat differs")
+    task_id = labels["fugue.io/host-confirm-task"]
+    confirmations = [r["task"] for r in window.receipts if r["action"] == "resolve" and
+                     r["result"].get("observed") == selected]
+    if confirmations:
+        require(confirmations == [task_id], "different selection confirmation")
+    return task_id
+
+
+def admitted_host(window, policy, snapshot, peer, anchor, pair, status):
+    """Prove the current owner after restart or before a new maintenance window."""
+    api, row, listen = window.api, window.current, window.intent["listen"]
+    parity = traffic.parity(api, pair, listen, drained=False)
+    absent = parity["maintenance"]
+    coverage = traffic.coverage(api, policy, snapshot, row, peer, listen, anchor["inspection"]["result"]["ssh"],
+                                absent=absent, detached=True, drained=False, until=window.until - 60)
+    # The last published TTL is unknown if the listener was already
+    # excluded. Today's records only establish the surviving peer's TTL.
+    ttl = traffic.MAX_DNS_TTL if absent else traffic.dns_lifetime(coverage)
+    require(coverage["address"] == parity["alternate"] == anchor["coverage"]["address"], "alternate changed")
+    require(traffic.original_control(traffic.endpoint(api, row, listen, drained=False)) == anchor["original"],
+            "different live admission")
+    selected, public = confirm_public(window, policy, status, coverage, announce=True)
+    task = confirmation_task(window, anchor, selected)
+    result = dict(selected=selected, public=public, coverage=coverage, parity=parity, ttl=ttl, task=task)
+    if window.intent["action"] == "verify-host":
+        return dict(result, admission=public)
+    require(gh(f"repos/{window.repo}/git/ref/heads/main")["object"]["sha"] == window.head,
+            "superseded host withdrawal")
+    discovery = traffic.withdraw(api, policy, row, listen, anchor["original"], owner=selected)
+    require(discovery["stopped"]["body"] == public["body"], "different origin after withdrawal")
+    return dict(result, discovery=discovery)
 
 
 def operate(api, doc, prev, snapshot, repo, base, head, private):
@@ -268,10 +348,16 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         inputs = launch_inputs(intent, current, binding, installed, repo)
     window = HostWindow(api, repo, head, intent, current, anchor["updater"], private)
     before = window.begin(original, intent["fence"])
-    check_previous(intent, prev, before, anchor, repo, base)
+    prior = check_previous(intent, prev, before, anchor, repo, base)
     result = dict(head=head, machine=current["machine"], boot=current["bootID"], action=action,
                   detachment=anchor["head"], fence=intent["fence"], receipts=window.receipts)
     listen = intent["listen"]
+    admitted = action == "withdraw-host"
+    if action == "verify-host":
+        state = traffic.edge_state(api, current["node"], current["group"])
+        admitted = state["draining"] is False
+    if admitted:
+        return dict(result, **admitted_host(window, policy, snapshot, peer, anchor, binding["pair"], before))
     traffic.exclusion(api, current, listen)
     if action == "return-cluster":
         restored, _ = window.submit("return-cluster", extra=dict(fence=intent["fence"]))
@@ -280,6 +366,8 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
                 "return to cluster not observed")
         return dict(result, task=restored["task"])
     if action == "switch-engine":
+        leases = previous_leases(prior)
+        require_expired(leases, time.time())
         target = window.stage(inputs, before)
     else:
         target = selection(intent, before["live"]["current"]["configuration"])
@@ -306,23 +394,17 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         target = status["live"]["current"]
     elif action in ("start-worker", "switch-engine"):
         traffic.exclusion(api, current, listen)
-        report = withdrawn(status, isolated, anchor, coverage, int(time.time()))
+        report = withdrawn(status, isolated, anchor, coverage, int(time.time()),
+                           leases=leases if action == "switch-engine" else anchor["exit"])
         require(window.until - time.time() > 105, "insufficient time for handoff and independent confirmation")
         status = window.activate(status, target, report)
         result["withdrawal"] = report
     check_target(status, target)
     selected, public = confirm_public(window, policy, status, coverage)
-    proof = registered_updater(api, current, "observe")
-    labels = proof["labels"]
-    require(proof["id"] == anchor["updater"] and labels["fugue.io/host-fence-task"] == anchor["task"] and
-            labels["fugue.io/host-boot-id"] == current["bootID"] and
-            labels["fugue.io/host-observation"] == selected["digest"], "standalone heartbeat differs")
-    task_id = labels["fugue.io/host-confirm-task"]
-    confirmations = [r["task"] for r in window.receipts if r["action"] == "resolve" and
-                     r["result"].get("observed") == selected]
-    if confirmations:
-        require(confirmations == [task_id], "different selection confirmation")
+    task_id = confirmation_task(window, anchor, selected)
     traffic.exclusion(api, current, listen)
+    if action == "verify-host":
+        result["leases"] = observed_leases(prior, public)
     if action == "resume-host":
         parity = traffic.parity(api, binding["pair"], listen, drained=True)
         require(parity["alternate"] == coverage["address"] and

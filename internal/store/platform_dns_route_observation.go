@@ -22,6 +22,7 @@ type dnsRouteSourceReader struct {
 	artifact        func(string) (model.PlatformArtifact, error)
 	encodedArtifact func(string) (model.PlatformArtifact, int, error)
 	release         func(string) (model.PlatformArtifactRelease, error)
+	releaseAtFence  func(string, int64) (model.PlatformArtifactRelease, error)
 	lane            func(string) (model.PlatformReleaseLane, error)
 	lkg             func(string) (*model.PlatformLKGSnapshot, error)
 }
@@ -256,6 +257,9 @@ func pgDNSRouteSourceReader(ctx context.Context, tx *sql.Tx) dnsRouteSourceReade
 		release: func(id string) (model.PlatformArtifactRelease, error) {
 			return pgGetPlatformArtifactRelease(ctx, tx, id, false)
 		},
+		releaseAtFence: func(lane string, fence int64) (model.PlatformArtifactRelease, error) {
+			return pgReleaseAtFence(ctx, tx, lane, fence)
+		},
 		lane: func(id string) (model.PlatformReleaseLane, error) {
 			return scanPlatformReleaseLane(tx.QueryRowContext(ctx, `SELECT lane_key, artifact_kind, scope_key, release_channel, fencing_token, version, active_release_id, frozen, freeze_reason, updated_at FROM fugue_platform_release_lanes WHERE lane_key=$1`, id))
 		},
@@ -287,6 +291,22 @@ func stateDNSRouteSourceReader(state *storeProjection) dnsRouteSourceReader {
 				return model.PlatformArtifactRelease{}, ErrNotFound
 			}
 			return state.PlatformArtifactReleases[i], nil
+		},
+		releaseAtFence: func(lane string, fence int64) (model.PlatformArtifactRelease, error) {
+			var found model.PlatformArtifactRelease
+			for _, r := range state.PlatformArtifactReleases {
+				if r.LaneKey != lane || r.FencingToken != fence {
+					continue
+				}
+				if found.ID != "" && found.ID != r.ID {
+					return found, ErrConflict
+				}
+				found = r
+			}
+			if found.ID == "" {
+				return found, ErrNotFound
+			}
+			return found, nil
 		},
 		lane: func(id string) (model.PlatformReleaseLane, error) {
 			v, ok := platformReleaseLaneByKey(state.PlatformReleaseLanes, id)

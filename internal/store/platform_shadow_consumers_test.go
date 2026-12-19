@@ -74,6 +74,12 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		preserve()
 	}
 	seal(&h)
+	other := claims
+	other.HostShadowReleaseID = "superseded"
+	if _, e := s.AcceptPlatformShadowConsumerHeartbeat(other, h, time.Now().UTC(), celldns.Keys()); e == nil {
+		t.Fatal("credential scoped to another release was accepted")
+	}
+	preserve()
 	proof, _, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 	testkit.Require(t, !(err != nil || len(proof.inputs) == 0), "shadow input closure unavailable", err)
 	digest := proof.inputs[0]

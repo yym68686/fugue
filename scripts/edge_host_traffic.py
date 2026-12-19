@@ -16,6 +16,8 @@ from scripts.edge_host_enrollment import digest, require
 from scripts.edge_node_participation import serving_excludes
 from scripts.publish_agent_edge_shadow import ArtifactHTTPError
 
+MAX_DNS_TTL = 3600
+
 
 def moment(value):
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -72,8 +74,9 @@ def parity(api, pair, listen, *, drained):
     require(src["public_ipv4"] == listen and listen != dst["public_ipv4"] and not src.get("public_ipv6") and
             src["route_bundle_version"] == dst["route_bundle_version"] and src["route_bundle_version"] and
             src["caddy_route_count"] == dst["caddy_route_count"] > 0, "different publication or unaccounted address")
+    intent = src.get("observation", {}).get("dns_admission_intent", {})
     return dict(publication=digest(src["route_bundle_version"].encode()), routes=src["caddy_route_count"],
-                alternate=dst["public_ipv4"])
+                alternate=dst["public_ipv4"], maintenance=maintenance_excludes(intent))
 
 
 def listener_args(status):
@@ -220,7 +223,7 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
             candidates = [c for group in [rr, *rr.get("scoped_candidates", [])] for c in group.get("candidates", [])]
             if listen in rr.get("values", []) or any(c.get("edge_id") == row["node"] or c.get("ip") == listen
                                                      for c in candidates):
-                require(not absent and rr["name"] in affected and 0 < rr["ttl"] <= 3600,
+                require(not absent and rr["name"] in affected and 0 < rr["ttl"] <= MAX_DNS_TTL,
                         "unexpected DNS reference to public address")
                 maximum = max(maximum, rr["ttl"])
     require(absent or (affected and maximum), "no active DNS baseline")
@@ -330,20 +333,24 @@ def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
     raise ValueError("incomplete current DNS coverage") from pending
 
 
+def maintenance_excludes(intent):
+    return intent.get("reason") == "maintenance" and serving_excludes(intent)
+
+
 def exclusion(api, row, listen, *, drained=True):
     state = api("GET", "/v1/edge/nodes/" + row["node"])["node"]
     intent = state["observation"]["dns_admission_intent"]
     require(state["id"] == row["node"] and state["edge_group_id"] == row["group"] and
             state["public_ipv4"] == listen and state["draining"] is drained and not state.get("public_ipv6") and
-            intent["reason"] == "maintenance" and serving_excludes(intent),
+            maintenance_excludes(intent),
             "verified maintenance exclusion required")
     return dict(reason=intent["reason"], confirmed=int(time.time()))
 
 
-def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=False, until=None):
+def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=False, drained=True, until=None):
     """Bind the surviving SSH, DNS, TCP and QUIC paths to the alternate's live registration."""
     if absent:
-        exclusion(api, row, listen)
+        exclusion(api, row, listen, drained=drained)
     dns, servers = dns_coverage(api, snapshot, row, listen, peer["node"], absent=absent, until=until)
     alternate = api("GET", "/v1/edge/nodes/" + peer["node"])["node"]
     address = alternate["public_ipv4"]
@@ -362,7 +369,19 @@ def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=
     return dict(ssh=remote, dns=dns, peer=live, authority=public, address=address)
 
 
-def withdraw(api, policy, row, address, original):
+def dns_lifetime(report):
+    ttl = max(report["authority"]["ttl"], *(p["ttl"] for p in report["dns"]["plans"].values()))
+    require(0 < ttl <= MAX_DNS_TTL, "unaccounted DNS cache lifetime")
+    return ttl
+
+
+def announcement_expiry(sample):
+    lease = re.fullmatch(r'h3=":443"; ma=([1-9][0-9]*)', ANNOUNCEMENT)
+    require(lease and not sample["announcement"], "HTTP/3 discovery still in use or lifetime unknown")
+    return sample["at"] + int(lease[1]) + 1
+
+
+def withdraw(api, policy, row, address, original, *, owner=None):
     """One control write. A timeout after the write must be observed, never repeated."""
     before = endpoint(api, row, address, drained=False)
     require(original_control(before) == original, "Edge control changed since inspection")
@@ -374,11 +393,9 @@ def withdraw(api, policy, row, address, original):
     # discovery convergence is asynchronous, never replay the write.
     for delay in (5, 15, 30, 45, 60):
         time.sleep(delay)
-        sample = probe(policy, row, address, announce=None)
+        sample = probe(policy, row, address, announce=None, owner=owner)
         if not sample["announcement"]:
-            lease = re.fullmatch(r'h3=":443"; ma=([1-9][0-9]*)', ANNOUNCEMENT)
-            require(lease, "unknown HTTP/3 discovery lifetime")
-            return dict(stopped=sample, expires=sample["at"] + int(lease[1]) + 1)
+            return dict(stopped=sample, expires=announcement_expiry(sample))
     raise ValueError("discovery still announced after drain")
 
 

@@ -13,7 +13,7 @@ import (
 	"fugue/internal/platformsafety"
 )
 
-func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProjection, baselineID string) error {
+func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProjection, baselineID string, active model.PlatformArtifactRelease) error {
 	i := platformArtifactIndex(state.PlatformArtifacts, baselineID)
 	if i < 0 {
 		return ErrConflict
@@ -24,7 +24,25 @@ func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProje
 		return err
 	}
 	state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, previous)
-	for _, id := range []string{previous.ArtifactID, prior.Metadata[platformproducer.DNSPolicyIDMetadata]} {
+	ids := []string{previous.ArtifactID, prior.Metadata[platformproducer.DNSPolicyIDMetadata]}
+	if active.FencingToken == previous.FencingToken+2 {
+		pending, err := pgReleaseAtFence(ctx, tx, previous.LaneKey, previous.FencingToken+1)
+		if err != nil {
+			return err
+		}
+		policy, err := pgGetPlatformArtifactForUpdate(ctx, tx, pending.ArtifactID, true)
+		if err != nil {
+			return err
+		}
+		removed, err := platformproducer.Decode(policy)
+		if err != nil {
+			return ErrConflict
+		}
+		state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, pending)
+		state.PlatformArtifacts = append(state.PlatformArtifacts, policy)
+		ids = append(ids, removed.DNSPolicyArtifactID)
+	}
+	for _, id := range ids {
 		old, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, true)
 		if err != nil {
 			return err
@@ -49,6 +67,18 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 		return ErrConflict
 	}
 	previous, err := read.release(prior.Metadata[platformproducer.PolicyReleaseMetadata])
+	if err == nil && active.FencingToken == previous.FencingToken+2 && read.releaseAtFence != nil {
+		pending, err := read.releaseAtFence(previous.LaneKey, previous.FencingToken+1)
+		if err != nil || pending.Status != model.PlatformArtifactReleaseStatusSuperseded ||
+			active.LaneKey != pending.LaneKey || active.Status != model.PlatformArtifactReleaseStatusActive || active.ReleasedAt.Before(pending.ReleasedAt) {
+			return ErrConflict
+		}
+		restored, err := read.artifact(active.ArtifactID)
+		if err != nil || restored.Generation != active.Generation || restored.ID != active.ArtifactID {
+			return ErrConflict
+		}
+		return validateMaintenanceRecovery(read, prior, full, pending, restored, lkg.VerificationEvidenceHash, active.IdempotencyKey, keys, candidate)
+	}
 	if err != nil || previous.ID == active.ID || active.FencingToken != previous.FencingToken+1 || previous.FencingToken <= 0 ||
 		previous.Status != model.PlatformArtifactReleaseStatusSuperseded || previous.LaneKey != active.LaneKey ||
 		previous.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || previous.ScopeKey != platformproducer.Scope ||
@@ -72,10 +102,7 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 	if err != nil {
 		return ErrConflict
 	}
-	pin := func(artifact model.PlatformArtifact, release model.PlatformArtifactRelease) model.PlatformPublicationPrecondition {
-		return model.PlatformPublicationPrecondition{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash, ReleaseID: release.ID, FencingToken: release.FencingToken}
-	}
-	precondition := model.PlatformProducerReconfiguration{PreviousPolicy: pin(old, previous), ServingFull: pin(prior, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash}
+	precondition := model.PlatformProducerReconfiguration{PreviousPolicy: publicationPin(old, previous), ServingFull: publicationPin(prior, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash}
 	operation, err := hostedFleetHandoffOperation(next, precondition, active.IdempotencyKey)
 	if err != nil {
 		return ErrConflict

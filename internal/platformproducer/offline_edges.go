@@ -2,6 +2,7 @@ package platformproducer
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -157,6 +158,53 @@ func SelectDNSCandidateEndpoints(nodes []model.EdgeNode, holds []OfflineEdge) ([
 
 func ValidateOfflineEdgeUpdate(previous, next Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
 	return validatePhysicalDNSUpdate(previous, next, static, oldDNS, newDNS, "edge_offline")
+}
+
+// ValidateMaintenanceRecovery checks the same immutable inputs during
+// activation and both phases of the hosted address handoff. A second change
+// cannot be smuggled in while the first has no serving publication.
+func ValidateMaintenanceRecovery(before, pending, restore Policy, static, originalDNS, pendingDNS, restoredDNS, prior model.PlatformArtifact, candidate *model.PlatformArtifact) ([]OfflineEdge, error) {
+	if err := ValidateOfflineEdgeUpdate(before, pending, static, originalDNS, pendingDNS); err != nil {
+		return nil, err
+	}
+	if err := ValidateOfflineEdgeUpdate(pending, restore, static, pendingDNS, restoredDNS); err != nil {
+		return nil, err
+	}
+	// Re-issue the complete original policy at a higher sequence. In
+	// particular the hold cannot gain a recovery policy or enrollment.
+	restored := maps.Clone(restoredDNS.Content)
+	restored["generation"] = originalDNS.Generation
+	digest, err := platformconfig.Digest(restored)
+	if err != nil || digest != originalDNS.ContentHash || restoredDNS.Generation == originalDNS.Generation {
+		return nil, fmt.Errorf("recovery differs from the verified DNS source")
+	}
+	intent, err := DecodeStaticIntent(static)
+	if err != nil {
+		return nil, err
+	}
+	original, err := DecodeProjectionPolicy(originalDNS, intent.Consumers, before.HostedZoneTemplates)
+	if err != nil {
+		return nil, err
+	}
+	proposed, err := DecodeProjectionPolicy(pendingDNS, intent.Consumers, pending.HostedZoneTemplates)
+	if err != nil {
+		return nil, err
+	}
+	removed, added, err := singleOfflineChange(original.OfflineEdges, proposed.OfflineEdges)
+	if err != nil || removed.Reason != "maintenance" || removed.Recovery != nil || added.EdgeID != "" {
+		return nil, fmt.Errorf("recovery requires one unserved maintenance removal")
+	}
+	held, err := PublicationOfflineHolds(prior, original.OfflineEdges)
+	if err != nil || !slices.ContainsFunc(held, func(h OfflineEdge) bool { return sameOfflineEdge(h, removed) }) {
+		return nil, fmt.Errorf("maintenance is absent from the signed baseline")
+	}
+	if candidate != nil {
+		effective, err := PublicationOfflineHolds(*candidate, original.OfflineEdges)
+		if err != nil || !slices.EqualFunc(held, effective, sameOfflineEdge) {
+			return nil, fmt.Errorf("recovery changed effective membership")
+		}
+	}
+	return held, nil
 }
 
 // ValidateHostedOfflineHandoff checks a single signed endpoint change at

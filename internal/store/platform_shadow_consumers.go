@@ -91,6 +91,9 @@ func releaseSetMemberID(parent model.PlatformArtifact, kind string) (string, err
 }
 
 func acceptShadowObservation(state *storeProjection, claims platformcontrol.PlatformComponentIdentityClaims, set model.PlatformExpectedConsumerSet, h platformcontrol.PlatformConsumerHeartbeatEnvelope, at time.Time, keys bundleauth.Keyring) (model.PlatformConsumerInstance, error) {
+	if claims.HostShadowReleaseID != "" && claims.HostShadowReleaseID != set.ArtifactReleaseID {
+		return model.PlatformConsumerInstance{}, ErrConflict
+	}
 	if err := validateShadowObservation(state, set, h, keys); err != nil {
 		return model.PlatformConsumerInstance{}, err
 	}
