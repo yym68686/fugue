@@ -10,7 +10,7 @@ from scripts.edge_fleet import POLICY
 from scripts.edge_fleet_host import DIGEST, execute, transition
 from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, gh, invoke, observed_task,
-                                          previous_receipt, qualified, read, registered_updater, require)
+                                          previous_receipt, published_receipt, qualified, read, registered_updater, require)
 from scripts.edge_host_handoff import check_isolation, independent_boot, resolve_command, task
 from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs,
                                           ordered, release, timestamp)
@@ -210,8 +210,7 @@ def check_previous(intent, previous, current, anchor, repo, base):
             predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"],
             "verified host predecessor required")
     check_target(current, selection(predecessor, live["configuration"]))
-    commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
-    prior = previous_receipt(repo, commit)
+    commit, prior = published_receipt(repo, base, HOSTS)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == predecessor["action"] and current["state"] in ("committed", "restored") and
             prior["selected"] == current and prior["public"]["digest"], "unverified engine predecessor")

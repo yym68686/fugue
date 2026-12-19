@@ -243,12 +243,50 @@ def verify_inspection(api, prior, expected):
             prior == {**receipt(payload, inspected), "task":task["id"]}, "previous inspection differs")
 
 
-def previous_receipt(repo, base):
-    runs = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={base}&branch=main&event=push&status=success")
-    matches = [r for r in runs["workflow_runs"] if r["head_sha"] == base and r["run_attempt"] == 1 and
-               r["head_repository"]["full_name"] == repo and r["path"] == ".github/workflows/ci.yml"]
-    require(len(matches) == 1, "missing successful inspection push")
-    run = str(matches[0]["id"])
+def last_edit(base, path):
+    return invoke("git", "log", "--first-parent", "-1", "--format=%H", base, "--", str(path)).decode().strip()
+
+
+def published_receipt(repo, base, path):
+    """A main push may contain more commits after the declaration edit.
+
+    Walk forward within this exact revision of the file. Only commits with
+    no push at all can be skipped. A failed or ambiguous run is a barrier.
+    """
+    edit = last_edit(base, path)
+    require(re.fullmatch("[a-f0-9]{40}", edit), "missing declaration history")
+    candidates = [edit]
+    if edit != base:
+        history = invoke("git", "rev-list", "--first-parent", "--reverse", edit+".."+base).decode()
+        candidates.extend(history.splitlines())
+    # Bound remote requests even for a long-lived unchanged declaration.
+    for commit in candidates[:12]:
+        run = publication(repo, commit)
+        if run is not None:
+            return commit, download_receipt(run)
+    raise ValueError("missing main push for declaration")
+
+
+def publication(repo, head):
+    runs = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={head}&branch=main&event=push")
+    if runs["total_count"] == 0 and not runs["workflow_runs"]:
+        return None
+    require(runs["total_count"] == len(runs["workflow_runs"]) == 1, "ambiguous declaration push")
+    run = runs["workflow_runs"][0]
+    require(run["head_sha"] == head and run["head_branch"] == "main" and run["event"] == "push" and
+            run["status"] == "completed" and run["conclusion"] == "success" and run["run_attempt"] == 1 and
+            run["head_repository"]["full_name"] == repo and run["path"] == ".github/workflows/ci.yml",
+            "declaration push did not finish successfully on the first attempt")
+    return str(run["id"])
+
+
+def previous_receipt(repo, head):
+    run = publication(repo, head)
+    require(run is not None, "missing successful inspection push")
+    return download_receipt(run)
+
+
+def download_receipt(run):
     with tempfile.TemporaryDirectory() as tmp:
         invoke("gh", "run", "download", run, "-n", f"edge-host-enrollment-{run}-1", "-D", tmp)
         return read(Path(tmp)/"registration.json")
@@ -331,8 +369,8 @@ def main():
         updater=registration(api,row,d["action"])
         require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded enrollment")
         if d["action"] in PREREQUISITE:
-            inspected_head = invoke("git", "log", "-1", "--format=%H", base, "--", str(CONFIG)).decode().strip()
-            verify_inspection(api, previous_receipt(repo, inspected_head),
+            inspected_head, prior = published_receipt(repo, base, CONFIG)
+            verify_inspection(api, prior,
                               command(prev, row, m, updater, inspected_head, repo))
         distribute(d,archive,repo)
         require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded before signature")

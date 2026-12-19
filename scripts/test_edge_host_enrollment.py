@@ -12,6 +12,36 @@ from scripts import edge_host_enrollment as enrollment
 TEST_ENVIRONMENT = "unit"
 
 
+class PublicationBoundary(unittest.TestCase):
+    def test_first_actual_main_push_owns_a_multi_commit_change(self):
+        edit, pushed, later = "1"*40, "2"*40, "3"*40
+        repo = "owner/example"
+        run = dict(id=71, head_sha=pushed, head_branch="main", event="push", conclusion="success",
+                   status="completed", run_attempt=1, head_repository=dict(full_name=repo),
+                   path=".github/workflows/ci.yml")
+        empty = dict(total_count=0, workflow_runs=[])
+
+        def resolve(*runs):
+            with mock.patch.object(enrollment, "last_edit", return_value=edit), \
+                    mock.patch.object(enrollment, "invoke", return_value=(pushed+"\n"+later).encode()), \
+                    mock.patch.object(enrollment, "gh", side_effect=[empty,dict(total_count=len(runs),workflow_runs=runs)]) as gh, \
+                    mock.patch.object(enrollment, "download_receipt", return_value={"head":pushed}) as fetch:
+                result = enrollment.published_receipt(repo,later,enrollment.HOSTS)
+                self.assertEqual(gh.call_count,2)
+                self.assertIn("head_sha="+edit,gh.call_args_list[0].args[0])
+                self.assertIn("head_sha="+pushed,gh.call_args_list[1].args[0])
+                fetch.assert_called_once_with("71")
+                return result
+
+        self.assertEqual(resolve(run),(pushed,{"head":pushed}))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            resolve(run,run)
+        for change in (dict(conclusion="failure"), dict(run_attempt=2), dict(head_sha=later),
+                       dict(event="pull_request"), dict(head_repository=dict(full_name="other/example"))):
+            with self.subTest(change), self.assertRaises(ValueError):
+                resolve(dict(run,**change))
+
+
 class HostEnrollment(unittest.TestCase):
     def setUp(self):
         self.head = "a"*40

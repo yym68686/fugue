@@ -368,8 +368,7 @@ class Handoff(unittest.TestCase):
 
         previous = doc("stage", 3)
         preflight = doc("preflight", 4)
-        with patch.object(handoff,"invoke",return_value=stage["head"].encode()), \
-             patch.object(handoff,"previous_receipt",return_value=stage) as prior, \
+        with patch.object(handoff,"published_receipt",return_value=(stage["head"],stage)) as prior, \
              patch.object(handoff,"read",side_effect=lambda f: binding if f==handoff.PAIRING else {}), \
              patch.object(handoff,"registered_updater",return_value=dict(id="agent")), \
              patch.object(handoff,"qualified",return_value=(manifest,Path("."))), \
@@ -385,8 +384,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(result["bindings"],bindings.fingerprint(snap["bindings"]))
             self.assertEqual(transition(preflight)["action"], "preflight")
             drain.assert_not_called()
-            prior.return_value = result
-            handoff.invoke.return_value = result["head"].encode()
+            prior.return_value = (result["head"], result)
             snap["bindings"]["front"]["fingerprint"] = "a"*64
             with self.assertRaisesRegex(ValueError, "changed maintenance inputs"):
                 handoff.handoff(api,doc("withdraw",5),preflight,snap,"repo","base",snap["revision"],b"")

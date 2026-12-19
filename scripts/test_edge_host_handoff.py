@@ -132,27 +132,28 @@ class InterruptedInspection(unittest.TestCase):
         intent = dict(action="preflight", machine="host")
         prior = dict(intent, action="withdraw")
         receipt = dict(intent, head=baseline)
-        history = [previous.encode(), baseline.encode(), json.dumps(intent).encode()]
         with patch.object(handoff, "transition", side_effect=lambda v:v), \
-                patch.object(handoff, "invoke", side_effect=history), \
-                patch.object(handoff, "previous_receipt", return_value=receipt) as read:
+                patch.object(handoff, "last_edit", return_value=previous), \
+                patch.object(handoff, "invoke", return_value=json.dumps(intent).encode()), \
+                patch.object(handoff, "published_receipt", return_value=(baseline,receipt)) as read:
             self.assertEqual(handoff.predecessor("repo", previous, prior, intent, "stage"), receipt)
-            read.assert_called_once_with("repo", baseline)
+            read.assert_called_once_with("repo", previous+"^", handoff.HOSTS)
 
     def test_reads_target_the_original_stage_and_cannot_skip_a_write(self):
         stage, previous = "a"*40, "b"*40
         intent = dict(action="preflight", machine="host")
         receipt = dict(intent, head=stage, action="stage")
         for earlier in ("stage", "withdraw"):
-            history = [previous.encode(), stage.encode(), json.dumps(dict(intent, action=earlier)).encode()]
+            entry = json.dumps(dict(intent, action=earlier)).encode()
             with self.subTest(earlier), patch.object(handoff, "transition", side_effect=lambda v: v), \
-                    patch.object(handoff, "invoke", side_effect=history), \
-                    patch.object(handoff, "previous_receipt", return_value=receipt) as check:
+                    patch.object(handoff, "last_edit", return_value=previous), \
+                    patch.object(handoff, "invoke", return_value=entry), \
+                    patch.object(handoff, "published_receipt", return_value=(stage,receipt)) as check:
                 if earlier == "withdraw":
                     with self.assertRaisesRegex(ValueError, "predecessor"):
                         handoff.predecessor("repo", previous, intent, intent, "stage")
                     check.assert_not_called()
                 else:
                     result = handoff.predecessor("repo", previous, intent, intent, "stage")
-                    check.assert_called_once_with("repo", stage)
+                    check.assert_called_once_with("repo", previous+"^", handoff.HOSTS)
                     self.assertEqual(result, receipt)

@@ -138,8 +138,7 @@ class ListenerHandoff(unittest.TestCase):
         receipt = dict(head=commit, machine="host", action="start-worker", selected=self.status,
                        public=dict(digest="ok"))
         with patch.object(host, "transition", return_value=predecessor), \
-                patch.object(host, "invoke", return_value=commit.encode()), \
-                patch.object(host, "previous_receipt", return_value=receipt):
+                patch.object(host, "published_receipt", return_value=(commit, receipt)):
             def check(directive=requested):
                 host.check_previous(directive, {}, self.status, {}, "repo", "base")
             check()

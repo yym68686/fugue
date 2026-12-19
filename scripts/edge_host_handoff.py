@@ -12,8 +12,8 @@ from scripts import edge_host_traffic as traffic
 from scripts.edge_fleet import POLICY
 from scripts.edge_fleet_host import DIGEST, transition
 from scripts.edge_gateway_pair import canonical
-from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, gh, invoke, member, observed_task,
-                                          previous_receipt, qualified, read, registered_updater, require,
+from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, gh, invoke, last_edit, member, observed_task,
+                                          previous_receipt, published_receipt, qualified, read, registered_updater, require,
                                           sign, submit)
 from scripts.edge_host_operations import confirm, exit_verdict, fields, launch_inputs, timestamp, signed_object
 
@@ -92,25 +92,21 @@ def task(api, repo, head, intent, row, updater, private, action, *, extra=None, 
 
 def predecessor(repo, base, prev, intent, expected):
     earlier = transition(prev)
-    commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
-    # An observation can be interrupted before the CI job even starts.
-    # Walk only identical, read-only declarations. Never skip a writer,
-    # another release, or the successful stage receipt.
-    if intent["action"] == "preflight" and earlier == {**intent, "action":"withdraw"}:
-        # Re-establish a baseline after an interrupted withdrawal. This
-        # observation may only succeed against a still-admitted live Edge.
-        # Bind to the last *successful* preflight, never assume a write failed.
-        commit = invoke("git", "log", "-1", "--format=%H", commit+"^", "--", str(HOSTS)).decode().strip()
-        earlier = transition(json.loads(invoke("git", "show", commit+":"+str(HOSTS))))
-        expected = "preflight"
-    elif intent["action"] == "preflight" and earlier == intent:
-        history = invoke("git", "log", "-8", "--format=%H", commit+"^", "--", str(HOSTS))
-        for commit in history.decode().splitlines():
-            earlier = transition(json.loads(invoke("git", "show", commit+":"+str(HOSTS))))
-            if earlier != intent:
-                break
+    # Walk only identical read-only declarations. A preflight after an
+    # interrupted withdrawal must prove the live node is still admitted.
+    if intent["action"] == "preflight":
+        if earlier == dict(intent, action="withdraw"):
+            base = last_edit(base, HOSTS) + "^"
+            earlier = transition(json.loads(invoke("git", "show", base+":"+str(HOSTS))))
+            expected = "preflight"
+        else:
+            for _ in range(8):
+                if earlier != intent:
+                    break
+                base = last_edit(base, HOSTS) + "^"
+                earlier = transition(json.loads(invoke("git", "show", base+":"+str(HOSTS))))
     require(earlier == {**intent, "action": expected}, "handoff predecessor or release differs")
-    prior = previous_receipt(repo, commit)
+    commit, prior = published_receipt(repo, base, HOSTS)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == expected, "unexpected host receipt")
     return prior
@@ -259,8 +255,7 @@ def reattach(api, repo, base, head, intent, prev, private, snapshot):
     """A separately requested recovery requires a live cluster, including all former Services."""
     member(intent, snapshot, head)
     previous = transition(prev)
-    commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
-    prior = previous_receipt(repo, commit)
+    commit, prior = published_receipt(repo, base, HOSTS)
     require(previous["action"] in ("isolate", "return-cluster") and prior["head"] == commit and
             prior["machine"] == intent["machine"] and prior["action"] == previous["action"],
             "no confirmed return to cluster")

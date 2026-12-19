@@ -11,8 +11,8 @@ from scripts import edge_fleet_gateway as gateway
 from scripts.edge_fleet import POLICY
 from scripts.edge_fleet_host import DIGEST, transition
 from scripts.edge_gateway_pair import canonical
-from scripts.edge_host_enrollment import (HOSTS, PAIRING, completed, digest, distribute, gh, invoke, member,
-                                          observed_task, previous_receipt, qualified, read, readback,
+from scripts.edge_host_enrollment import (HOSTS, PAIRING, completed, digest, distribute, gh, member,
+                                          observed_task, published_receipt, qualified, read, readback,
                                           registration, require, sign, sign_bytes, submit)
 
 
@@ -180,8 +180,7 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
             distribute(intent, archive, repo)
     if intent["action"] == "stage":
         require(transition(prev) == {**intent, "action":"inspect-inputs"}, "missing input inspection")
-        origin = invoke("git","log","-1","--format=%H",base,"--",str(HOSTS)).decode().strip()
-        prior = previous_receipt(repo, origin)
+        origin, prior = published_receipt(repo, base, HOSTS)
         expected = {**control, "head":origin, "action":"inspect-inputs"}
         require(confirm(observed_task(api, prior["task"]), expected) == prior, "inspection receipt changed")
         inspected = inspection(prior, expected)

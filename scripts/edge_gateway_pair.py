@@ -5,7 +5,7 @@ import json
 import re
 import time
 
-from scripts.edge_host_enrollment import (PAIRING, completed, digest, gh, invoke, observed_task, previous_receipt,
+from scripts.edge_host_enrollment import (PAIRING, completed, digest, gh, observed_task, published_receipt,
                                           readback, registration, require, sign, submit)
 
 SIDES = ("sender", "receiver")
@@ -102,8 +102,7 @@ def pair_hosts(api, d, prev, snapshot, repo, base, head, private):
         uid = registration(api,row,d["action"])
         commands[side] = fields(d["action"], d["pair"], row, uid, head)
     if d["action"]=="bind-peer":
-        origin = invoke("git","log","-1","--format=%H",base,"--",str(PAIRING)).decode().strip()
-        prior = previous_receipt(repo,origin)
+        origin, prior = published_receipt(repo, base, PAIRING)
         for side in SIDES:
             expected = {**commands[side],"head":origin,"action":"create-identity"}
             task = observed_task(api,prior[side]["task"])
