@@ -118,7 +118,12 @@ func TestEventPlaneLoopback(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	// Each test client sends exactly one HTTP/2 stream. The response
+	// trailer can arrive before net/http releases that stream to the idle
+	// pool. Close the connection when the stream settles so an idle socket
+	// cannot outlive both clients and keep HAProxy in soft stop.
 	transport := &http.Transport{
+		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{RootCAs: roots},
 		ForceAttemptHTTP2: true,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -148,12 +153,10 @@ func TestEventPlaneLoopback(t *testing.T) {
 	rejected := &http.Client{Transport: transport.Clone()}
 	bad := send(rejected, "X-Fugue-Edge-Route-Host")
 	bad.Body.Close()
-	rejected.CloseIdleConnections()
 	if bad.StatusCode != http.StatusServiceUnavailable || bad.ProtoMajor != 2 || calls.Load() != 0 {
 		t.Fatalf("untrusted routing header got %s over %s, origin calls %d", bad.Status, bad.Proto, calls.Load())
 	}
 	client := &http.Client{Transport: transport}
-	defer client.CloseIdleConnections()
 	resp := send(client, "")
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || resp.Header.Get("Alt-Svc") != "" {
@@ -183,7 +186,6 @@ func TestEventPlaneLoopback(t *testing.T) {
 		t.Fatalf("stream interrupted: %v", err)
 	}
 	<-done
-	client.CloseIdleConnections()
 	cancel()
 	select {
 	case e := <-ended:

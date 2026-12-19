@@ -89,8 +89,17 @@ def task(api, repo, head, intent, row, updater, private, action, *, extra=None, 
 
 def predecessor(repo, base, prev, intent, expected):
     earlier = transition(prev)
-    require(earlier == {**intent, "action": expected}, "handoff predecessor or release differs")
     commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
+    # An observation can be interrupted before the CI job even starts.
+    # Walk only identical, read-only declarations. Never skip a writer,
+    # another release, or the successful stage receipt.
+    if intent["action"] == "preflight" and earlier == intent:
+        history = invoke("git", "log", "-8", "--format=%H", commit+"^", "--", str(HOSTS))
+        for commit in history.decode().splitlines():
+            earlier = transition(json.loads(invoke("git", "show", commit+":"+str(HOSTS))))
+            if earlier != intent:
+                break
+    require(earlier == {**intent, "action": expected}, "handoff predecessor or release differs")
     prior = previous_receipt(repo, commit)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == expected, "unexpected host receipt")

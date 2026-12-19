@@ -57,3 +57,23 @@ class BootIdentity(unittest.TestCase):
                            dict(head="b"*40),dict(fence="c"*64),dict(report="d"*64)):
             with self.subTest(difference=difference),self.assertRaises(ValueError):
                 check(dict(result=dict(isolation,**difference)),self.original,current,proof)
+
+
+class InterruptedInspection(unittest.TestCase):
+    def test_reads_target_the_original_stage_and_cannot_skip_a_write(self):
+        stage, previous = "a"*40, "b"*40
+        intent = dict(action="preflight", machine="host")
+        receipt = dict(intent, head=stage, action="stage")
+        for earlier in ("stage", "withdraw"):
+            history = [previous.encode(), stage.encode(), json.dumps(dict(intent, action=earlier)).encode()]
+            with self.subTest(earlier), patch.object(handoff, "transition", side_effect=lambda v: v), \
+                    patch.object(handoff, "invoke", side_effect=history), \
+                    patch.object(handoff, "previous_receipt", return_value=receipt) as check:
+                if earlier == "withdraw":
+                    with self.assertRaisesRegex(ValueError, "predecessor"):
+                        handoff.predecessor("repo", previous, intent, intent, "stage")
+                    check.assert_not_called()
+                else:
+                    result = handoff.predecessor("repo", previous, intent, intent, "stage")
+                    check.assert_called_once_with("repo", stage)
+                    self.assertEqual(result, receipt)
