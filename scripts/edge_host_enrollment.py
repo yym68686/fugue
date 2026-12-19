@@ -94,18 +94,24 @@ def member(d, snapshot, head):
     return row
 
 
-def registration(api, row, action):
+def registered_updater(api, row, action):
     items = api("GET", "/v1/node-updaters")["node_updaters"]
-    matches = [v for v in items if v.get("machine_id") == row["machine"] and v.get("status") == "active" and
-               v.get("cluster_node_name") == row["node"]]
+    matches = [v for v in items if v.get("status") == "active" and
+               (v.get("machine_id") == row["machine"] or v.get("cluster_node_name") == row["node"])]
     require(len(matches) == 1, "expected one active updater")
     item = matches[0]
+    require(item.get("machine_id") == row["machine"] and item.get("cluster_node_name") == row["node"] and
+            item.get("id"), "updater registration changed")
     when = datetime.fromisoformat((item.get("last_heartbeat_at") or item["last_seen_at"]).replace("Z", "+00:00"))
     age = (datetime.now(timezone.utc)-when).total_seconds()
     permitted = capability(action) == OPERATION or "standalone-host" not in item["capabilities"]
     require(-5 <= age < 900 and capability(action) in item["capabilities"] and permitted,
             "host cannot accept a fresh enrollment")
-    return item["id"]
+    return item
+
+
+def registration(api, row, action):
+    return registered_updater(api, row, action)["id"]
 
 
 def qualified(d, work, repo):
@@ -304,7 +310,11 @@ def main():
     require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
             "API issuer differs from production signer")
     if path == HOSTS:
-        from scripts.edge_host_operations import operate
+        from scripts.edge_fleet_host import TRAFFIC, transition
+        if transition(d)["action"] in TRAFFIC:
+            from scripts.edge_host_handoff import handoff as operate
+        else:
+            from scripts.edge_host_operations import operate
         result = operate(api, d, prev, snapshot, repo, base, head, private)
         Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True)+"\n")
         return

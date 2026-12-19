@@ -1,0 +1,221 @@
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from scripts import edge_host_bindings as bindings, edge_host_traffic as traffic
+from scripts import edge_host_handoff as handoff
+from scripts.edge_fleet import GROUP, NODE
+
+
+class Coverage(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(node="edge-a", group="group-a")
+        self.address = "8.8.8.8"
+        self.alternate = "edge-b"
+        self.query = dict(name="app.example", ttl=60, candidates=[dict(ip=self.address, edge_id="edge-a")])
+        self.peer = dict(edge_id="edge-b", edge_group_id="group-a", family="A",
+                         probe_ids=["cert", "origin"], address="8.8.4.4")
+        self.source = dict(self.peer, edge_id="edge-a", probe_ids=["old"], address=self.address)
+        self.record = dict(hostname=self.query["name"], minimum_healthy_edges=1, targets=[self.source, self.peer])
+        self.plan = dict(records=[self.record], probes=[self.peer, self.source])
+        self.bundle = dict(readiness_plan=self.plan, query_views=[dict(records=[self.query])])
+
+    def check(self, *ready, absent=False):
+        return traffic.check_plan(self.bundle, self.row, self.address, self.alternate, set(ready), absent=absent)
+
+    def test_all_probe_ids_must_survive_on_peer_for_each_name(self):
+        self.assertEqual(self.check("cert", "origin")["affected"], 1)
+        with self.assertRaisesRegex(ValueError, "insufficient"):
+            self.check("cert", "old")
+        self.record["minimum_healthy_edges"] = 2
+        with self.assertRaisesRegex(ValueError, "insufficient"):
+            self.check("cert", "origin", "old")
+
+    def test_scope_and_residual_probe_both_block_withdrawal(self):
+        self.record["targets"] = [self.peer]
+        self.query["scoped_candidates"] = [dict(candidates=self.query.pop("candidates"))]
+        with self.assertRaisesRegex(ValueError, "still probing"):
+            self.check("cert", "origin", absent=True)
+        self.plan["probes"] = [self.peer]
+        with self.assertRaisesRegex(ValueError, "unexpected DNS reference"):
+            self.check("cert", "origin", absent=True)
+        self.query.pop("scoped_candidates")
+        self.assertEqual(self.check("cert", "origin", absent=True)["affected"], 0)
+
+    def test_multiple_zones_on_same_receiver_use_one_exact_backend(self):
+        now = datetime.now(timezone.utc)
+        assignment = dict(artifact_id="child", artifact_release_id="release", release_set_id="set")
+        observation = dict(state="ready", source="selected_artifact_consumer", backend_pod_uid="uid",
+                           observed_at=now.isoformat(), **assignment)
+        dns = dict(physical_node_id="node-a", edge_group_id="group-a", public_ipv4="9.9.9.9",
+                   healthy=True, udp_listen=True, tcp_listen=True, serving_observation=observation)
+        records = [dict(dns, id="zone-a"), dict(dns, id="zone-b")]
+        facts = dict(ready=True, ready_probe_ids=["cert", "origin"], backend=dict(pod_uid="uid"),
+                     snapshot=dict(assignment=assignment, node_id="node-a", edge_group_id="group-a",
+                                   checkpoint_valid_until=(now+timedelta(seconds=60)).isoformat()))
+        values = {
+            "/v1/dns/nodes": dict(nodes=records),
+            "/v1/admin/artifacts/child": dict(artifact=dict(id="child", status="validated",
+                                                         artifact_kind="dns_answer_bundle", content=self.bundle)),
+            "/v1/admin/platform-state/dns-runtime-facts/node-a": facts,
+        }
+        snapshot = dict(nodes=[dict(node="node-a", roles=dict(dns=True))])
+        reads = []
+
+        def api(method, path):
+            self.assertEqual(method, "GET")
+            reads.append(path)
+            return values[path]
+
+        def inspect():
+            return traffic.dns_coverage(api, snapshot, self.row, self.address, self.alternate, absent=False)
+
+        result, addresses = inspect()
+        self.assertEqual(addresses, {"9.9.9.9"})
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(result["plans"]["node-a"]["ttl"], 60)
+        records[1]["serving_observation"] = dict(observation, backend_pod_uid="other")
+        with self.assertRaisesRegex(ValueError, "per-zone"):
+            inspect()
+        records.pop()
+        facts["backend"]["pod_uid"] = "changed"
+        with self.assertRaisesRegex(ValueError, "changed or expired"):
+            inspect()
+
+    def test_one_control_write_even_when_the_result_is_lost(self):
+        now = datetime.now(timezone.utc)
+        state = dict(last_heartbeat_at=now.isoformat(), edge_id="edge-a", edge_group_id="group-a",
+                     draining=False, canary_state="canary", workload_mode="dynamic", canary_weight=1,
+                     tls_ready=True, route_ready=True, public_probe_status="passing", dns_eligible=True)
+        mutations = []
+
+        def api(verb, path):
+            if verb == "POST":
+                mutations.append(path)
+                raise TimeoutError()
+            return dict(desired_state=state)
+
+        with self.assertRaises(TimeoutError):
+            traffic.withdraw(api, {}, self.row, self.address, traffic.original_control(state))
+        self.assertEqual(mutations, ["/v1/admin/edge/nodes/edge-a/drain"])
+
+    def test_legacy_ssh_must_match_acknowledged_projection(self):
+        uid = "a"*36
+        route = dict(hostname="ssh.example", public_port=2222, target_port=22)
+        legacy = dict(hostNetwork=True, ready=True, uid="legacy",
+                      loaded=dict(listeners=1, active_conns=0, bundle_version="before"))
+        node = dict(self.row, components=dict(ssh=2), sshFronts=[
+            legacy, dict(hostNetwork=False, ready=True, uid=uid)])
+        now = datetime.now(timezone.utc)
+        actual = dict(routes=1, digest=traffic.projection([route]), copies=1)
+        ack = dict(edge_id="edge-a", edge_group_id="group-a", instance_uid=uid, persisted=True,
+                   observed_at=now.isoformat(), expires_at=(now+timedelta(seconds=40)).isoformat(),
+                   routes=[route], connections=[], bundle_version="current", route_digest="digest")
+
+        def api(*args):
+            return dict(fresh=True, current_routes_match=True, acknowledgement=ack)
+
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            traffic.ssh_coverage(api, node, actual)
+        legacy["loaded"]["bundle_version"] = "current"
+        self.assertEqual(traffic.ssh_coverage(api, node, actual, withdrawn=True)[1], {"ssh.example"})
+        ack["connections"] = [dict(count=1)]
+        with self.assertRaisesRegex(ValueError, "active SSH"):
+            traffic.ssh_coverage(api, node, actual, withdrawn=True)
+
+
+class PublicBinding(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(node="a", machine="machine", group="region", dependencies=["ssh_handoff"])
+        self.ip = "192.0.2.12"
+        self.services = []
+        for manager, ports in [(bindings.FRONT, [80, 443]), (bindings.PROBE, [15443]),
+                               (bindings.SSH, [3022]), (None, [443])]:
+            name = manager or "udp"
+            item = dict(name=name, namespace="ns", uid=name, resourceVersion="1", annotations={},
+                        labels={"app.kubernetes.io/managed-by": manager})
+            selector = {NODE:"a", GROUP:"region"} if manager != bindings.SSH else {"fugue.pro/ssh-front-slot":"slot"}
+            spec = dict(type="ClusterIP", selector=selector, ipFamilies=["IPv4"], externalIPs=[self.ip],
+                        externalTrafficPolicy="Local",
+                        ports=[dict(port=port, protocol="TCP" if manager else "UDP") for port in ports])
+            self.services.append(dict(metadata=item, spec=spec))
+
+    def inspect(self):
+        return bindings.inventory(self.services, self.row, self.ip, "ns")
+
+    def test_service_recreation_or_changed_route_invalidates_saved_owner(self):
+        before = self.inspect()
+        first = self.services[0]
+        first["metadata"]["annotations"][bindings.MARK] = before["front"]["marker"]
+        del first["spec"]["externalIPs"], first["spec"]["externalTrafficPolicy"]
+        self.assertEqual(bindings.fingerprint(before), bindings.fingerprint(self.inspect()))
+        first["metadata"]["uid"] = "another"
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            self.inspect()
+
+    def test_unknown_shared_or_incomplete_address_fails_closed(self):
+        self.services[0]["spec"]["externalIPs"].append("192.0.2.3")
+        with self.assertRaisesRegex(ValueError, "shared"):
+            self.inspect()
+        self.services.pop(0)
+        with self.assertRaisesRegex(ValueError, "missing public"):
+            self.inspect()
+
+
+class Handoff(unittest.TestCase):
+    def test_preflight_is_read_only_and_exact_before_withdrawal(self):
+        from scripts.edge_fleet_host import transition
+        from scripts.edge_host_enrollment import digest
+        from scripts.edge_gateway_pair import canonical
+        row = dict(node="edge-a", nodeUID="uid", bootID="original", machine="machine", group="us",
+                   state="candidate", dependencies=[], roles=dict(edge=True, dns=False), clusterRoles=[])
+        old = dict(machine=row["machine"], nodeUID=row["nodeUID"], bootHash=digest(row["bootID"].encode()))
+        alt = dict(machine="alternate", nodeUID="peer", bootHash=digest(b"boot"))
+        peer = dict(row, **{k:alt[k] for k in ("machine", "nodeUID")}, node="edge-b", bootID="boot")
+        pair = dict(sender="edge-a", receiver="edge-b", group="us")
+        binding = dict(action="bind-peer", pair=pair, members=dict(sender=old,receiver=alt))
+        release = dict(old, run=41, attempt=1, role="edge", generation=2, engine="worker", manager="e"*64,
+                       archive="a"*64, revision="a"*40, manifest="c"*64, listen="192.0.2.30",
+                       core_ip="192.0.2.31", gateway=digest(canonical(pair)))
+        stage = dict(action="stage", head="e"*40, boot=row["bootID"], machine=row["machine"],
+                     result=dict(staged=release["manifest"], predecessor="d"*64, configuration="c"*64))
+        snap = dict(revision="a"*40, schema="fugue.edge-host-inventory/v1", nodes=[row,peer],
+                    bindings={"front":dict(fingerprint="f"*64, attached=True)})
+        report = dict(address="192.0.2.90", peer=dict(body="page"), dns=dict(plans={"node":dict(ttl=90)}),
+                      authority=dict(ttl=60))
+        facts = dict(staged=dict(configuration="c"*64), observed=dict(digest="d"*64), ssh={}, runtime={}, agent={},
+                     management="m")
+        manifest = dict(arch="amd64", files={"bin/fugue-edge-host":release["manager"]})
+
+        def doc(action, generation):
+            return dict(schema="fugue.edge-host-fleet/v1", generation=generation, transition=dict(release,action=action))
+
+        def api(verb, path):
+            raise AssertionError("unexpected control write " + path)
+
+        previous = doc("stage", 3)
+        preflight = doc("preflight", 4)
+        with patch.object(handoff,"invoke",return_value=stage["head"].encode()), \
+             patch.object(handoff,"previous_receipt",return_value=stage) as prior, \
+             patch.object(handoff,"read",side_effect=lambda f: binding if f==handoff.PAIRING else {}), \
+             patch.object(handoff,"registered_updater",return_value=dict(id="agent")), \
+             patch.object(handoff,"qualified",return_value=(manifest,Path("."))), \
+             patch.object(handoff,"exit_receipt",return_value=dict(task="task",result=facts)), \
+             patch.object(traffic,"coverage",return_value=report), \
+             patch.object(traffic,"parity",return_value=dict(alternate=report["address"])), \
+             patch.object(traffic,"probe",return_value=dict(body="page")), \
+             patch.object(traffic,"endpoint", return_value={}), \
+             patch.object(traffic,"original_control",return_value=dict(edge_id="edge-a")), \
+             patch.object(traffic,"withdraw") as drain:
+            result = handoff.handoff(api,preflight,previous,snap,"repo","base",snap["revision"],b"")
+            self.assertEqual(result["ttl"],90)
+            self.assertEqual(result["bindings"],bindings.fingerprint(snap["bindings"]))
+            self.assertEqual(transition(preflight)["action"], "preflight")
+            drain.assert_not_called()
+            prior.return_value = result
+            handoff.invoke.return_value = result["head"].encode()
+            snap["bindings"]["front"]["fingerprint"] = "a"*64
+            with self.assertRaisesRegex(ValueError, "changed maintenance inputs"):
+                handoff.handoff(api,doc("withdraw",5),preflight,snap,"repo","base",snap["revision"],b"")
+            drain.assert_not_called()

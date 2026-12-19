@@ -57,6 +57,7 @@ def disposition(node, pods, namespace):
     counts = Counter()
     footprint = []
     pins = set()
+    ssh = []
     for pod in pods:
         spec, m = pod["spec"], pod["metadata"]
         if spec.get("nodeName") != key["node"]:
@@ -80,6 +81,16 @@ def disposition(node, pods, namespace):
                 pins.add("dns_handoff")
             elif name == "ssh-front":
                 counts["ssh"] += 1
+                states = [c for c in pod.get("status", {}).get("containerStatuses", []) if c["name"] == name]
+                ready = len(states) == 1 and states[0].get("ready") is True and not m.get("deletionTimestamp")
+                front = dict(uid=m["uid"], hostNetwork=spec.get("hostNetwork", False), ready=ready)
+                if front["hostNetwork"]:
+                    http = c.get("readinessProbe", {}).get("httpGet", {})
+                    ports = [p["containerPort"] for p in c.get("ports", [])
+                             if http.get("port") in (p["containerPort"], p.get("name"))]
+                    if http.get("path") == "/readyz" and len(ports) == 1:
+                        front.update(pod=m["name"], healthPort=ports[0])
+                ssh.append(front)
                 pins.add("ssh_handoff")
             elif name in ("edge-control", "edge-origin-relay", "origin-relay"):
                 mixed.append(name)
@@ -89,6 +100,8 @@ def disposition(node, pods, namespace):
     result.update(pods=len(footprint), components=dict(counts), workloads=cluster_workloads(pods),
                   podDigest=hashlib.sha256(json.dumps(sorted(footprint)).encode()).hexdigest(),
                   clusterRoles=sorted(set(mixed)))
+    if ssh:
+        result["sshFronts"] = sorted(ssh, key=lambda item: item["uid"])
     if not mixed and not pins - {"ssh_handoff"} and counts["edge"]:
         try:
             result["mounts"] = bind_inventory(pods, key["group"])
@@ -129,7 +142,8 @@ def snapshot(nodes, namespace, query, now, revision):
 
 HOSTS = POLICY.with_name("hosts.json")
 DIGEST = re.compile("[a-f0-9]{64}")
-ACTIONS = {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
+TRAFFIC = {"preflight", "withdraw", "verify-withdrawal"}
+ACTIONS = TRAFFIC | {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
 
 
 def changed(base):
@@ -151,7 +165,9 @@ def transition(doc):
     fields = {"machine", "role", "action"}
     require(intent["action"] in ACTIONS and intent["role"] in ("dns", "edge") and
             re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", intent["machine"]), "invalid host identity or operation")
-    if intent["action"] in ("inspect-inputs", "inspect-exit", "stage"):
+    if intent["action"] in TRAFFIC:
+        require(intent.get("engine") == "worker", "cluster handoff requires the compatibility Worker")
+    if intent["action"] in TRAFFIC or intent["action"] in ("inspect-inputs", "inspect-exit", "stage"):
         if "platform" in intent:
             fields.add("platform")
             tls = intent["platform"]

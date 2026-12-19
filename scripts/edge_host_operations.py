@@ -88,17 +88,28 @@ def timestamp(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def stage_command(control, inspected, private):
-    # The inner signature uses the Go Release field order. Only the outer
-    # updater statement uses lexical order. No withdrawal is possible here.
-    cfg = control["inputs"]
+def ordered(value):
+    # Go signs struct order for these messages. The outer updater envelope is sorted separately.
+    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+
+
+def signed_object(fields, private):
+    raw = fields["schema"].encode() + b"\n" + ordered({**fields, "signature": ""})
+    return {**fields, "signature": sign_bytes(raw, private)}
+
+
+def release(control, target, predecessor, withdrawal, private):
     version = dict(schema="fugue.edge-host-release/v1", machine=control["machine"], boot=control["boot"],
-                   role=control["role"], generation=cfg["generation"], engine=cfg["engine"],
-                   revision=cfg["revision"], manifest=cfg["manifest"], configuration=inspected["configuration"],
-                   predecessor=inspected["observed"]["digest"], withdrawal="", issued=timestamp(control["issued"]),
-                   expires=timestamp(control["expires"]), signature="")
-    raw = version["schema"] + "\n" + json.dumps(version, separators=(",",":"))
-    version["signature"] = sign_bytes(raw.encode(), private)
+                   role=control["role"], generation=target["generation"], engine=target["engine"],
+                   revision=target["revision"], manifest=target["manifest"], configuration=target["configuration"],
+                   predecessor=predecessor, withdrawal=withdrawal, issued=timestamp(control["issued"]),
+                   expires=timestamp(control["expires"]))
+    return signed_object(version, private)
+
+
+def stage_command(control, inspected, private):
+    target = {**control["inputs"], "configuration": inspected["configuration"]}
+    version = release(control, target, inspected["observed"]["digest"], "", private)
     command = dict(action="stage", machine=control["machine"], role=control["role"], release=version)
     return base64.b64encode(canonical(command)).decode()
 

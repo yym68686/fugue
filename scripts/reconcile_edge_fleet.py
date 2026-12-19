@@ -27,7 +27,7 @@ from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mi
 from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
 
 INPUTS = [str(POLICY), str(hosts.HOSTS), str(private_access.ACCESS), str(private_access.PAIRING),
-          "scripts/edge_gateway_pair.py", "scripts/edge_host_enrollment.py", "scripts/edge_host_operations.py",
+          "scripts/edge_gateway_pair.py", "scripts/edge_host_*.py",
           "internal/api/internal/nodeinstaller/edge_host_exit.py", WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
@@ -663,9 +663,15 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
         for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
             report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
         host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
-        write(work / "host-inventory.json", host_report)
         gateway_plan = private_access.prepare(policy, state, views, args.tool, base=push_base,
                                               head=os.environ["GITHUB_SHA"], list_items=list_items)
+        changing_host = not gateway_plan and hosts.changed(push_base)
+        if changing_host:
+            intent = hosts.transition(json.loads(hosts.HOSTS.read_bytes()))
+            if intent["action"] in hosts.TRAFFIC:
+                from scripts.edge_host_bindings import witness
+                witness(host_report, intent, json.loads(private_access.PAIRING.read_bytes()), ns, list_items)
+        write(work / "host-inventory.json", host_report)
         if gateway_plan:
             report(work, state, "observations")
             write(work / "gateway-plan.json", gateway_plan)
@@ -673,7 +679,7 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
             return
         # Signed host operations run only after this inventory has been archived.
         # Do not rotate a Worker under a host command in the same main push.
-        if hosts.changed(push_base):
+        if changing_host:
             report(work, state, "observations")
             return
     write(work / "schedule.json", selection)

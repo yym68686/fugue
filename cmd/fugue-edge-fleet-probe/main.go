@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -29,9 +30,24 @@ type witness struct {
 	Body     string `json:"body"`
 	AltSvc   string `json:"altSvc"`
 	Status   int    `json:"status"`
+	Listener string `json:"listener,omitempty"`
 }
 
-func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, node, group string) (witness, error) {
+// The optional host observation binds the directed public request to one service
+// invocation. Credentials and launch identities are never sent to the peer.
+type launch struct {
+	instance, epoch, invocation string
+}
+
+func (l launch) proof(node, group, nonce string) string {
+	input := strings.Join([]string{"fugue.edge-listener/v1", node, group, l.instance, l.epoch, l.invocation, nonce}, "\n")
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(input)))
+}
+
+func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, node, group string, expected *launch) (witness, error) {
+	if expected != nil && (protocol != "h3" && protocol != "h2" || expected.instance == "" || expected.epoch == "" || expected.invocation == "") {
+		return witness{}, errors.New("expected a complete host listener identity")
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return witness{}, err
@@ -74,6 +90,13 @@ func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, no
 				w.Proof == "" || err != nil || !until.After(time.Now()) {
 				return w, errors.New("missing fresh node route witness")
 			}
+			if expected != nil {
+				values := response.Header.Values("X-Fugue-Route-Listener")
+				if len(values) != 1 || values[0] != expected.proof(node, group, token) {
+					return w, errors.New("different or missing host listener proof")
+				}
+				w.Listener = values[0]
+			}
 			continue
 		}
 		w.Status = response.StatusCode
@@ -87,8 +110,16 @@ func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, no
 }
 
 func run(args []string) error {
-	if len(args) != 6 {
-		return errors.New("usage: fugue-edge-fleet-probe IP HOST PATH NODE GROUP h2|h3")
+	if len(args) > 0 && args[0] == "verify-dns" {
+		return authority(args[1:], os.Stdout)
+	}
+	var expected *launch
+	switch len(args) {
+	case 6:
+	case 9:
+		expected = &launch{args[6], args[7], args[8]}
+	default:
+		return errors.New("usage: fugue-edge-fleet-probe IP HOST PATH NODE GROUP h2|h3 [INSTANCE EPOCH INVOCATION]")
 	}
 	ip, err := netip.ParseAddr(args[0])
 	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
@@ -115,7 +146,7 @@ func run(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	result, err := observe(ctx, rt, args[5], args[1], args[2], args[3], args[4])
+	result, err := observe(ctx, rt, args[5], args[1], args[2], args[3], args[4], expected)
 	if err != nil {
 		return err
 	}

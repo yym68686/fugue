@@ -1,0 +1,59 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import json
+import time
+import unittest
+from unittest.mock import patch
+
+from scripts import edge_host_handoff as handoff
+from scripts import edge_host_enrollment as enrollment
+
+
+class BootIdentity(unittest.TestCase):
+    def setUp(self):
+        self.original = dict(machine="machine-a", node="node-a", group="group-a",
+                             bootID="11111111-1111-1111-1111-111111111111")
+        self.boot = "22222222-2222-2222-2222-222222222222"
+        self.fence = "a"*64
+        self.since = int(time.time()) - 10
+        self.reg = dict(machine_id="machine-a", cluster_node_name="node-a", id="updater-a",
+                        capabilities=["heartbeat", "standalone-host", "operate-edge-host"],
+                        last_heartbeat_at=datetime.now(timezone.utc).isoformat(), status="active",
+                        labels={"fugue.io/host-boot-id":self.boot, "fugue.io/host-fence":self.fence})
+
+    def identify(self, *items, restart=True):
+        def api(method, path):
+            self.assertEqual((method,path), ("GET", "/v1/node-updaters"))
+            return {"node_updaters":items}
+        return handoff.independent_boot(api,self.original,"updater-a",self.fence,
+                                        since=self.since,require_restart=restart)
+
+    def test_only_a_new_boot_with_the_same_owner_and_fence_is_independent(self):
+        current = self.identify(self.reg)
+        self.assertEqual((current["runtime"], current["bootID"]), ("host", self.boot))
+        self.assertNotEqual(current["bootID"], self.original["bootID"])
+        for change in (dict(id="another"), dict(machine_id="other"), dict(cluster_node_name="other"),
+                       dict(capabilities=self.reg["capabilities"]+["restart-k3s-agent"]),
+                       dict(last_heartbeat_at=(datetime.now(timezone.utc)-timedelta(seconds=35)).isoformat()),
+                       dict(labels={**self.reg["labels"], "fugue.io/host-fence":"b"*64}),
+                       dict(labels={**self.reg["labels"], "fugue.io/host-boot-id":self.original["bootID"]})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.identify(dict(self.reg,**change))
+
+    def test_doubly_registered_node_or_machine_is_ambiguous(self):
+        for change in (dict(machine_id="other"),dict(cluster_node_name="other")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.identify(self.reg,dict(self.reg,id="other",**change))
+
+    def test_cold_receipt_must_bind_the_acknowledged_reboot_and_head(self):
+        current=self.identify(self.reg)
+        proof=dict(head="a"*40,result=dict(fence=self.fence,report="b"*64))
+        status=dict(state="unassigned",digest="c"*64,live=dict(boot=self.boot,machine="machine-a",role="edge"))
+        isolation=dict(state="isolated",previous_boot=self.original["bootID"],observed=status,
+                       head=proof["head"],**proof["result"])
+        check=handoff.check_isolation
+        self.assertEqual(check(dict(result=isolation),self.original,current,proof),status)
+        for difference in (dict(state="restart_unconfirmed"),dict(previous_boot=self.boot),
+                           dict(head="b"*40),dict(fence="c"*64),dict(report="d"*64)):
+            with self.subTest(difference=difference),self.assertRaises(ValueError):
+                check(dict(result=dict(isolation,**difference)),self.original,current,proof)

@@ -7560,7 +7560,12 @@ jobs:
         with:
           name: edge-fleet-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fleet-readback
-      - run: python3 -B -m unittest scripts.test_edge_host_enrollment
+      - *fleet-go
+      - name: Build the independent public verifier and check host transitions
+        run: |
+          set -euo pipefail
+          go build -trimpath -o "$RUNNER_TEMP/fugue-edge-fleet-probe" ./cmd/fugue-edge-fleet-probe
+          python3 -B -m unittest scripts.test_edge_host_enrollment scripts.test_edge_host_handoff scripts.test_edge_host_traffic
       - name: Verify the successful source run and register the exact host manager
         env:
           FLEET_BASE_SHA: ${{ github.event.before }}
