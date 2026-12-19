@@ -127,6 +127,46 @@ class BootIdentity(unittest.TestCase):
 
 
 class InterruptedInspection(unittest.TestCase):
+    def test_detach_reentry_needs_the_entire_readonly_history_since_isolation(self):
+        row = dict(bootID="boot", node="node", machine="host")
+        intent = dict(action="detach", manager="a"*64, role="edge")
+        anchor = dict(task="initial", head="a"*40)
+        stopped = "b"*40
+        inputs = dict(generation=3)
+        def operation(identifier, action, head):
+            control = handoff.fields(dict(intent, action=action), row, "updater", head)
+            if action == "inspect-exit":
+                control.update(inputs=inputs)
+            raw = handoff.canonical(dict(control, issued=10, expires=60))
+            response = {k: control[k] for k in ("machine", "boot", "head", "action")}
+            response.update(statement=handoff.digest(raw), result={})
+            return dict(id=identifier, status="completed", node_updater_id="updater", type=enrollment.OPERATION,
+                        machine_id="host", cluster_node_name="node", result_message=json.dumps(response),
+                        payload=dict(statement=base64.b64encode(raw).decode()))
+
+        initial = operation("initial", "inspect-exit", anchor["head"])
+        anchor["inspection"] = dict(json.loads(initial["result_message"]), task="initial")
+        maintain = operation("window", "maintain", stopped)
+        read = operation("read", "inspect-exit", stopped)
+        report = dict(maintain, id="report", type="report-lvm-localpv-inventory")
+        def check(tasks):
+            def api(method, path):
+                self.assertEqual(method, "GET")
+                if "task_id=" in path:
+                    return dict(tasks=[r for r in tasks if "task_id="+r["id"]+"&" in path])
+                return dict(tasks=tasks)
+            handoff.inspected_only(api, "updater", intent, row, anchor, stopped, inputs)
+        check([report, maintain, initial])
+        check([read, report, maintain, initial])
+        check([dict(report, status="pending"), maintain, initial])
+        for tasks in ([read, initial], [maintain], [dict(maintain,status="pending"),initial],
+                      [operation("window","maintain","c"*40),initial],
+                      [operation("fence","fence-cluster",stopped),read,maintain,initial],
+                      [dict(report,type="unknown"),maintain,initial],
+                      [dict(maintain,status="running"),initial], [maintain,maintain,initial]):
+            with self.subTest(ids=[t["id"] for t in tasks]), self.assertRaises(ValueError):
+                check(tasks)
+
     def test_aborted_withdrawal_needs_a_new_read_bound_to_the_successful_preflight(self):
         previous, baseline = "b"*40, "a"*40
         intent = dict(action="preflight", machine="host")

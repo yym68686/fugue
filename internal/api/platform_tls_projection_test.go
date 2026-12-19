@@ -6,6 +6,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -42,5 +43,69 @@ func TestDomainTLSProjectionSeparatesIntentAndOriginalLifecycleFacts(t *testing.
 	for _, domains := range [][]model.AppDomain{nil, {domain, domain}, {{Hostname: domain.Hostname, AppID: "other", TenantID: domain.TenantID, Status: domain.Status, TLSStatus: domain.TLSStatus}}} {
 		broken := newProjection()
 		testkit.Require(t, projectDomainTLSLifecycle(&broken, []model.EdgeTLSAllowlistEntry{entry}, domains) != nil, "unbound domain source accepted")
+	}
+}
+
+func TestExternalCertificateWaitDoesNotBlockSharedTarget(t *testing.T) {
+	cfg := customDNSTestServer().legacyApplicationDomains()
+	app := customDNSApp("app", "tenant", "site.apps.example.test")
+	target := cfg.primaryCustomDomainTarget(app)
+	pending := customDNSDomain("new.customer.test", app.ID, app.TenantID, target, model.AppDomainDNSModeExternal)
+	pending.DNSStatus = model.AppDomainDNSStatusReady
+	pending.TLSStatus = model.AppDomainTLSStatusPending
+	now := time.Now().UTC()
+	pending.VerifiedAt = &now
+	active := pending
+	active.Hostname = "ready.customer.test"
+	active.TLSStatus = model.AppDomainTLSStatusReady
+	active.TLSReadyAt = &now
+	project := func(all []model.AppDomain, want ...string) {
+		t.Helper()
+		signed := sharedTLSDomains(all, cfg)
+		hosts := map[string]model.AppDomain{}
+		result := platformIntentProjectionResponse{}
+		route := func(host string) platformconfig.RouteIntent {
+			return platformconfig.RouteIntent{Hostname: host, AppID: app.ID, TenantID: app.TenantID, PathPrefix: "/", Enabled: true, UpstreamURL: "http://origin"}
+		}
+		result.Intent.Routes = append(result.Intent.Routes, route(app.Route.Hostname))
+		for _, d := range signed {
+			hosts[d.Hostname] = d
+			result.Intent.Routes = append(result.Intent.Routes, route(d.Hostname))
+		}
+		if _, _, _, ok := cfg.projectRouteEdgePolicy(pending.Hostname, hosts); ok != slices.Contains(want, pending.Hostname) {
+			t.Fatalf("project path selected=%v, wanted %v", ok, want)
+		}
+		if err := projectCustomDomainDNSWithDomains(&result, signed, map[string]model.App{app.ID: app}, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Issues) > 0 || len(result.Intent.DNS) != 1 {
+			t.Fatalf("lost shared target: issues=%v, records=%v", result.Issues, result.Intent.DNS)
+		}
+		r := result.Intent.DNS[0]
+		if r.Hostname != target || !slices.Equal(r.Route.Hostnames, want) {
+			t.Fatalf("target %q dependencies %v, want %q %v", r.Hostname, r.Route.Hostnames, target, want)
+		}
+	}
+	project([]model.AppDomain{pending}, app.Route.Hostname)
+	both := []model.AppDomain{pending, active}
+	project(both, active.Hostname)
+	if both[0].Hostname != pending.Hostname {
+		t.Fatal("changed stored ownership during projection")
+	}
+	both[0].TLSStatus = model.AppDomainTLSStatusReady
+	both[0].TLSReadyAt = &now
+	project(both, pending.Hostname, active.Hostname)
+	// The first-issue rule cannot hide an already served name during
+	// renewal, a managed zone, or an inconsistent ready observation.
+	renewal := active
+	renewal.TLSStatus = model.AppDomainTLSStatusPending
+	managed := pending
+	managed.DNSMode = model.AppDomainDNSModeManaged
+	inconsistent := active
+	inconsistent.TLSReadyAt = nil
+	for _, d := range []model.AppDomain{renewal, managed, inconsistent} {
+		if len(sharedTLSDomains([]model.AppDomain{d}, cfg)) != 1 {
+			t.Fatalf("incorrectly suppressed lifecycle validation for %s", d.Hostname)
+		}
 	}
 }

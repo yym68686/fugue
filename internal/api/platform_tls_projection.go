@@ -9,6 +9,24 @@ import (
 	"fugue/internal/platformconfig"
 )
 
+// Fleet Workers consume shared certificates. A verified external alias
+// waiting for its first certificate cannot yet serve a local HTTPS page.
+// Keep it in the domain and issuance stores, outside the common input to
+// route, path, TLS and DNS probes. Its app's existing CNAME target remains
+// available for verification. Managed records have their own DNS lifecycle.
+func sharedTLSDomains(domains []model.AppDomain, cfg applicationDomainConfig) []model.AppDomain {
+	out := make([]model.AppDomain, 0, len(domains))
+	for _, d := range domains {
+		if d.DNSMode == model.AppDomainDNSModeExternal && d.TLSReadyAt == nil &&
+			d.TLSStatus != model.AppDomainTLSStatusReady && !cfg.isPlatformOwnedDomainBinding(d.Hostname) &&
+			cfg.managedEdgeCustomDomain(d.Hostname) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 func projectDomainTLSLifecycle(result *platformIntentProjectionResponse, entries []model.EdgeTLSAllowlistEntry, domains []model.AppDomain) error {
 	byHost := make(map[string]model.AppDomain, len(domains))
 	for _, domain := range domains {

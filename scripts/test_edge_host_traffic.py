@@ -394,7 +394,7 @@ class Handoff(unittest.TestCase):
         preflight = doc("preflight", 4)
         with patch.object(handoff,"published_receipt",return_value=(stage["head"],stage)) as prior, \
              patch.object(handoff,"read",side_effect=lambda f: binding if f==handoff.PAIRING else {}), \
-             patch.object(handoff,"registered_updater",return_value=dict(id="agent")), \
+             patch.object(handoff,"registered_updater",return_value=dict(id="agent",capabilities=["operate-edge-host"])), \
              patch.object(handoff,"qualified",return_value=(manifest,Path("."))), \
              patch.object(handoff,"exit_receipt",return_value=dict(task="task",result=facts)), \
              patch.object(traffic,"coverage",return_value=report), \

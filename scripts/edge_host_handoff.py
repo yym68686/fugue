@@ -135,6 +135,39 @@ def check_preparation(intent, facts, prior, items):
                 baseline["observed"]["digest"] == facts["observed"]["digest"], "changed maintenance inputs")
 
 
+def inspected_only(api, updater, intent, row, anchor, interrupted, inputs):
+    """Bridge a stopped pre-fence check only across a complete, read-only task history."""
+    require(re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", updater), "invalid updater")
+    tasks = api("GET", "/v1/node-update-tasks?node_updater_id="+updater+"&limit=256&details=false")["tasks"]
+    # The authoritative log is newest first. Truncation before the exact
+    # isolate inspection, another write or a pending claim all block recovery.
+    actions = []
+    for summary in tasks:
+        require(summary["node_updater_id"] == updater, "different updater history")
+        # Periodic inventory readers cannot transfer service ownership and
+        # can be queued even while the cluster remains fully isolated.
+        if summary["type"] in ("report-image-cache-inventory", "report-lvm-localpv-inventory"):
+            continue
+        require(summary["status"] == "completed" and summary["type"] == "operate-edge-host" and len(actions) <= 2,
+                "unexpected action since isolation")
+        item = observed_task(api, summary["id"])
+        if item["id"] == anchor["task"]:
+            require(actions in (["maintain"], ["inspect-exit", "maintain"]),
+                    "incomplete pre-fence observation sequence")
+            initial = fields(dict(intent, action="inspect-exit"), row, updater, anchor["head"])
+            require(confirm(item, dict(initial, inputs=inputs)) == anchor["inspection"],
+                    "different isolation inspection")
+            return
+        action = json.loads(base64.b64decode(item["payload"]["statement"], validate=True))["action"]
+        require(action in ("inspect-exit", "maintain"), "prior host write requires readback")
+        expected = fields(dict(intent, action=action), row, updater, interrupted)
+        if action == "inspect-exit":
+            expected["inputs"] = inputs
+        confirm(item, expected)
+        actions.append(action)
+    raise ValueError("missing isolation task boundary")
+
+
 def handoff(api, doc, prev, snapshot, repo, base, head, private):
     intent = transition(doc)
     action = intent["action"]
@@ -142,16 +175,25 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         return reattach(api, repo, base, head, intent, prev, private, snapshot)
     expected = {"preflight": "stage", "withdraw": "preflight", "verify-withdrawal": "withdraw",
                 "isolate": "verify-withdrawal", "detach": "isolate"}[action]
+    interrupted = None
+    if action == "detach" and transition(prev) == intent:
+        interrupted = last_edit(base, HOSTS)
+        base = interrupted + "^"
+        prev = json.loads(invoke("git", "show", base+":"+str(HOSTS)))
     prior = predecessor(repo, base, prev, intent, expected)
     member(intent, snapshot, head)
     policy, binding = read(POLICY), read(PAIRING)
     row, peer = bindings.peer_rows(snapshot, intent, binding)
     require(row["bootID"] == prior["boot"] and not row["roles"]["dns"], "host changed or DNS handoff required")
-    updater = registered_updater(api, row, "inspect-exit")["id"]
+    registered = registered_updater(api, row, "inspect-exit")
+    require("standalone-host" not in registered["capabilities"], "host already detached")
+    updater = registered["id"]
     with tempfile.TemporaryDirectory() as tmp:
         manifest, _ = qualified(intent, Path(tmp), repo)
         inputs = launch_inputs(intent, row, binding, manifest, repo)
     if action == "detach":
+        if interrupted:
+            inspected_only(api, updater, intent, row, prior, interrupted, inputs)
         return detach(api, repo, head, intent, row, peer, updater, private, inputs, snapshot, policy, prior)
     receipt = exit_receipt(api, repo, head, intent, row, updater, private, inputs)
     facts = receipt["result"]

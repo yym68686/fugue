@@ -177,6 +177,7 @@ func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal 
 	if err != nil {
 		return platformIntentProjectionResponse{}, errors.New("business route snapshot unavailable")
 	}
+	business.Domains = sharedTLSDomains(business.Domains, domainsConfig)
 	source := &platformProjectionSource{edgeRouteIntentSource: routeBusinessSource{business}}
 	observed := map[string]model.App{}
 	advance("route_inputs")
