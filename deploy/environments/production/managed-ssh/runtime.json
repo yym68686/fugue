@@ -1,9 +1,9 @@
 {
   "apiVersion": "ssh.fugue.dev/v1",
   "kind": "ManagedSSHRuntimeIntent",
-  "generation": 24,
-  "expectedPreviousGeneration": 23,
-  "expectedPreviousDigest": "sha256:9be08d85b3658b2528d3b3e9474be6009c36d9d526a523d6eb942c3a4bd2cf8a",
+  "generation": 25,
+  "expectedPreviousGeneration": 24,
+  "expectedPreviousDigest": "sha256:4f4b43d75e054d5e211ebfd9c58f9b162d60bc58e4c6653bc1d1e2662ad67c1f",
   "controllerNamespace": "fugue-system",
   "controllerAccount": "fugue-ssh-control",
   "runtimeConfigMap": "fugue-ssh-runtime",
@@ -97,24 +97,12 @@
         "service_uid": "a70a1fac-4aaa-4dac-a6db-b48247450def",
         "image": "ghcr.io/yym68686/fugue-ssh-front@sha256:450dc95654924f790dec0fe2911a59ae44f5ab4a67a156002a095a7853f8827b",
         "binding_publication": {"port_start": 22000, "port_end": 32000, "intent_digest": "sha256:93a6291cb5901d276c38732bdca8fab19fa86f29a3b7c96c2c60bebfaa081b34"}
-      },
-      {
-        "edge_id": "86eabf26-42a9-4f9d-998a-754115f8b829",
-        "publication_suspended": true,
-        "edge_group_id": "edge-group-country-us",
-        "namespace": "fugue-system",
-        "pod_labels": {"fugue.pro/ssh-front-slot": "ssh-front-01ac958544d7c26a7164ca13"},
-        "public_address": "154.51.41.196",
-        "public_service": "fugue-managed-ssh-us-secondary-canary",
-        "service_uid": "da28d881-14e5-44ce-ac8e-247cb692f8dd",
-        "image": "ghcr.io/yym68686/fugue-ssh-front@sha256:3e9908984365189c0c7157fa4418f9ef2318f6aa01f7bf113ad0bfd04726649b",
-        "binding_publication": {"port_start": 22000, "port_end": 32000, "intent_digest": "sha256:92f016142a69c327f29c092022ee624a5aa3761063668161a47e7f3d642b9c59"}
       }
     ],
     "rollback_retention_seconds": 3600
   },
   "artifactReceiptDigest": "sha256:3b1eed4ddffd1bc634063829085db0b559f84d366d1a0b15b6307f0e67faacda",
   "artifactSourceCommit": "21114ec1d0bf57888403f29abfcf9ce84c533cba",
-  "artifactScope": "general-image",
+  "artifactScope": "retire-suspended-edge",
   "artifactRunID": 50116385653
 }

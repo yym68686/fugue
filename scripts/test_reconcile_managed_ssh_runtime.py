@@ -8,6 +8,8 @@ import unittest
 
 from scripts import reconcile_managed_ssh_runtime as runtime
 
+TEST_ENVIRONMENT = "unit"
+
 
 class ManagedSSHRuntimeTest(unittest.TestCase):
     @classmethod
@@ -223,6 +225,69 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
         config["runtime"]["releases"]["amd64"].update(image=receipt["image"], helper_digest=receipt["helper_digest"])
         writes.clear()
         return config, receipt, state, writes, kube
+
+    def suspended_edge(self, suspended=True, same_group=True):
+        config, receipt, state, writes, kube = self.node_fixture(previous=True)
+        receipt["checks"].append("direct-runtime-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        edges = config["runtime"]["required_edges"]
+        for name, address in (("a", "192.0.2.1"), ("b", "192.0.2.2")):
+            edges.append(dict(edge_id="edge-"+name, edge_group_id="group-one", namespace="test-system",
+                              pod_labels={"slot": "front-"+name}, public_address=address,
+                              public_service="public-"+name, service_uid="service-"+name,
+                              image="registry.example/front@sha256:"+"d"*64,
+                              binding_publication=dict(port_start=22000, port_end=23000,
+                                                       intent_digest="sha256:"+"a"*64)))
+        edges[0]["publication_suspended"] = suspended
+        if not same_group:
+            edges[1]["edge_group_id"] = "group-two"
+        before = runtime.reconcile(config, receipt, kube)
+        config.update(generation=3, expectedPreviousGeneration=2, expectedPreviousDigest=before["digest"],
+                      artifactScope=runtime.RETIRE_EDGE)
+        del edges[0]
+        del state["pod", "test-tenant", "sandbox"]
+        writes.clear()
+        return config, receipt, state, writes, kube
+
+    def test_retirement_narrows_only_one_grant_even_if_a_pinned_workload_has_ended(self):
+        config, receipt, state, writes, kube = self.suspended_edge()
+        self.assertTrue(runtime.reconcile(config, receipt, kube)["verified"])
+        self.assertEqual([r["kind"] for r in writes], ["Role", "ConfigMap"])
+        self.assertEqual(writes[0]["rules"][0]["resourceNames"], ["public-b"])
+        # A new read of the same declaration must not restore a removed grant.
+        writes.clear()
+        runtime.reconcile(config, receipt, kube)
+        self.assertEqual([r["kind"] for r in writes], ["ConfigMap"])
+
+    def test_retirement_requires_previous_suspension_and_unchanged_peer_and_targets(self):
+        for opt in (dict(suspended=False), dict(same_group=False), "executor", "namespace", "peer", "role", "live"):
+            config, receipt, state, writes, kube = self.suspended_edge(**opt if isinstance(opt, dict) else {})
+            if opt == "executor":
+                config["runtime"]["node_executors"][0]["target"]["user"] = "someone"
+            elif opt == "namespace":
+                config["tenantNamespaces"].append("other-tenant")
+            elif opt == "peer":
+                config["runtime"]["required_edges"][0]["public_address"] = "192.0.2.3"
+            elif opt == "role":
+                state["role", "test-system", "managed-ssh-public-binding"]["rules"][0]["verbs"].append("delete")
+            elif opt == "live":
+                state["configmap", "test-system", "test-runtime"]["data"]["runtime.json"] = "{}"
+            with self.subTest(opt), self.assertRaises(ValueError):
+                runtime.reconcile(config, receipt, kube)
+            self.assertEqual(writes, [])
+
+    def test_unconfirmed_revocation_cannot_publish_or_expand_permissions_on_recovery(self):
+        config, receipt, state, writes, kube = self.suspended_edge()
+        def partial(args, value=None):
+            if value and value["kind"] == "ConfigMap":
+                raise RuntimeError("interrupted after grant reduction")
+            return kube(args, value)
+
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            runtime.reconcile(config, receipt, partial)
+        self.assertEqual([x["kind"] for x in writes], ["Role"])
+        runtime.reconcile(config, receipt, kube)
+        self.assertEqual([x["kind"] for x in writes], ["Role", "ConfigMap"])
 
     def test_general_release_never_reenrolls_local_targets_or_rewrites_grants(self):
         config, receipt, state, writes, kube = self.general_upgrade()

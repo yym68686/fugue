@@ -300,11 +300,11 @@ def dns_coverage(api, snapshot, row, listen, alternate, *, absent):
     return dict(plans=reports, consumers=digest(canonical(receipts))), set(servers.values())
 
 
-def exclusion(api, row, listen):
+def exclusion(api, row, listen, *, drained=True):
     state = api("GET", "/v1/edge/nodes/" + row["node"])["node"]
     intent = state["observation"]["dns_admission_intent"]
     require(state["id"] == row["node"] and state["edge_group_id"] == row["group"] and
-            state["public_ipv4"] == listen and state["draining"] and not state.get("public_ipv6") and
+            state["public_ipv4"] == listen and state["draining"] is drained and not state.get("public_ipv6") and
             intent["state"] == "suspended" and intent["reason"] == "maintenance" and
             intent["serving_evidence"] == "excluded_from_verified_full",
             "verified maintenance exclusion required")
@@ -351,3 +351,25 @@ def withdraw(api, policy, row, address, original):
             require(lease, "unknown HTTP/3 discovery lifetime")
             return dict(stopped=sample, expires=sample["at"] + int(lease[1]) + 1)
     raise ValueError("discovery still announced after drain")
+
+
+def resume(api, policy, row, address, original, owner, expected_body):
+    """Restore only the captured canary. DNS stays excluded until its own publication."""
+    current = endpoint(api, row, address, drained=True)
+    restored = dict(current, draining=False, canary_state="canary", canary_weight=1)
+    require(original_control(restored) == original, "different admission predecessor")
+    exclusion(api, row, address)
+    response = api("POST", "/v1/admin/edge/nodes/" + row["node"] + "/undrain")
+    require(original_control(response["desired_state"]) == original, "different restored admission")
+    # A timeout or rejected response is not authority to send a second
+    # write. Wait only for the active process to consume the desired state.
+    for delay in (5, 15, 30, 45, 60):
+        time.sleep(delay)
+        selected = endpoint(api, row, address, drained=False)
+        require(original_control(selected) == original, "admission changed during verification")
+        sample = probe(policy, row, address, announce=None, owner=owner)
+        require(sample["body"] == expected_body, "different origin after admission")
+        if sample["announcement"]:
+            exclusion(api, row, address, drained=False)
+            return sample
+    raise ValueError("HTTP/3 discovery unavailable after admission")

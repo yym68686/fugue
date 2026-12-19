@@ -129,3 +129,23 @@ class ListenerHandoff(unittest.TestCase):
             self.assertEqual(final["state"],"committed")
             self.assertEqual(self.actions,["observe","plan","apply","observe","observe","resolve","observe"])
             self.assertEqual(probe.call_args.kwargs["owner"],after)
+
+    def test_resumption_needs_exact_receipt_and_generation(self):
+        self.status = dict(self.after, state="committed")
+        predecessor = dict(self.intent, detachment="6"*40, fence="5"*64)
+        requested = dict(predecessor, action="resume-host")
+        commit = "a"*40
+        receipt = dict(head=commit, machine="host", action="start-worker", selected=self.status,
+                       public=dict(digest="ok"))
+        with patch.object(host, "transition", return_value=predecessor), \
+                patch.object(host, "invoke", return_value=commit.encode()), \
+                patch.object(host, "previous_receipt", return_value=receipt):
+            def check(directive=requested):
+                host.check_previous(directive, {}, self.status, {}, "repo", "base")
+            check()
+            for change in (dict(generation=2), dict(fence="7"*64), dict(engine="haproxy")):
+                with self.subTest(change), self.assertRaises(ValueError):
+                    check(dict(requested, **change))
+            receipt["selected"] = dict(self.status, transaction="1"*64, digest="9"*64)
+            with self.assertRaises(ValueError):
+                check()

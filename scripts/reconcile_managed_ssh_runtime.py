@@ -18,6 +18,7 @@ MANAGER = "fugue-managed-ssh-runtime"
 GENERATION = "ssh.fugue.dev/runtime-generation"
 DIGEST = "ssh.fugue.dev/runtime-digest"
 LOCAL_NODE = "unix:/run/fugue/node-transport/exec.sock"
+RETIRE_EDGE = "retire-suspended-edge"
 
 
 def verify_artifact_run(config, repository, token, request=None, job_name="managed_ssh_artifact"):
@@ -65,7 +66,7 @@ def name(value):
 
 def validate(config, receipt):
     expected = {"apiVersion", "kind", "generation", "expectedPreviousGeneration", "expectedPreviousDigest", "controllerNamespace", "controllerAccount", "runtimeConfigMap", "tenantNamespaces", "runtime", "artifactReceiptDigest", "artifactSourceCommit", "artifactRunID"}
-    if config.get("artifactScope") == "general-image":
+    if config.get("artifactScope") in ("general-image", RETIRE_EDGE):
         expected.add("artifactScope")
     if set(config) != expected or config["apiVersion"] != "ssh.fugue.dev/v1" or config["kind"] != "ManagedSSHRuntimeIntent":
         raise ValueError("invalid managed SSH runtime declaration")
@@ -158,7 +159,7 @@ def validate(config, receipt):
             raise ValueError("node transport requires a private numeric address")
         secrets.add(enrollment["tls_secret"])
     expected_release = {"image":receipt.get("image"), "helper_digest":receipt.get("helper_digest"), "architecture":receipt.get("architecture")}
-    verified_release = options["releases"] if local_releases is None or config.get("artifactScope") == "general-image" else local_releases
+    verified_release = options["releases"] if local_releases is None or config.get("artifactScope") in ("general-image", RETIRE_EDGE) else local_releases
     if verified_release != {receipt.get("architecture"):expected_release} or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", expected_release["image"]) or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_release["helper_digest"]):
         raise ValueError("runtime release differs from verified immutable artifact")
     if not isinstance(options["api_servers"], list) or not 1 <= len(options["api_servers"]) <= 16:
@@ -371,6 +372,39 @@ def check_general_image(config, previous, runtime_json):
         raise ValueError("general image release cannot modify enrollment or policy")
 
 
+def retirement_role(config, previous, runtime_json):
+    """Only remove one suspended publication with a surviving peer.
+
+    The data and grants of every executor stay byte-for-byte unchanged.
+    A departed workload cannot authorize a new target or block a revocation.
+    """
+    old, new = previous["runtime"], config["runtime"]
+    if runtime_json != canonical(old):
+        raise ValueError("live runtime differs from its declaration")
+    if previous == config:
+        return None
+    edges = new["required_edges"]
+    removed = [edge for edge in old["required_edges"] if edge not in edges]
+    if (len(removed) != 1 or not removed[0].get("binding_publication") or
+            removed[0].get("publication_suspended") is not True or
+            config["tenantNamespaces"] != previous["tenantNamespaces"] or
+            edges != [edge for edge in old["required_edges"] if edge != removed[0]] or
+            canonical(dict(old, required_edges=edges)) != canonical(new)):
+        raise ValueError("only one suspended SSH publication may be retired")
+    retiring = removed[0]
+    if not any(edge["edge_group_id"] == retiring["edge_group_id"] and
+               edge["namespace"] == retiring["namespace"] and edge.get("binding_publication") and
+               edge["public_address"] != retiring["public_address"] and
+               not edge.get("publication_suspended") for edge in edges):
+        raise ValueError("retirement needs an active SSH publication in the same group")
+    desired = objects(config)
+    changed = [obj for obj in objects(previous) if obj not in desired]
+    if (len(changed) != 1 or changed[0]["kind"] != "Role" or
+            changed[0]["metadata"]["name"] != "managed-ssh-public-binding"):
+        raise ValueError("retirement must narrow one public binding grant")
+    return changed[0]
+
+
 def reconcile(config, receipt, kube=kubectl):
     validate(config, receipt)
     configuration_digest = digest(config)
@@ -378,6 +412,8 @@ def reconcile(config, receipt, kube=kubectl):
     raw = kube(["get", "configmap", configmap, "-n", namespace, "--ignore-not-found", "-o", "json"])
     current = strict_json(raw) if raw.strip() else None
     general_only = config.get("artifactScope") == "general-image"
+    retiring = config.get("artifactScope") == RETIRE_EDGE
+    prior_role = None
     if current:
         metadata = current.get("metadata", {})
         annotations = metadata.get("annotations", {})
@@ -391,7 +427,9 @@ def reconcile(config, receipt, kube=kubectl):
                 raise ValueError("configuration update cannot transfer controller ownership")
         if previous_declaration["runtime"]["namespace"] != config["runtime"]["namespace"] or not set(previous_declaration["tenantNamespaces"]).issubset(config["tenantNamespaces"]):
             raise ValueError("namespace removal requires explicit authorization and serving retirement")
-        if general_only:
+        if retiring:
+            prior_role = retirement_role(config, previous_declaration, current["data"].get("runtime.json"))
+        elif general_only:
             check_general_image(config, previous_declaration, current["data"].get("runtime.json"))
         elif "local_node_releases" in config["runtime"] and previous_declaration["runtime"]["releases"] != config["runtime"]["releases"]:
             raise ValueError("local node artifact publication cannot change the general runtime image")
@@ -400,7 +438,7 @@ def reconcile(config, receipt, kube=kubectl):
                 raise ValueError("same-generation runtime substitution")
         elif annotations.get(GENERATION) != str(config["expectedPreviousGeneration"]) or annotations.get(DIGEST) != config["expectedPreviousDigest"]:
             raise ValueError("runtime configuration predecessor changed")
-    elif general_only or config["expectedPreviousGeneration"] != 0 or "local_node_releases" in config["runtime"]:
+    elif general_only or retiring or config["expectedPreviousGeneration"] != 0 or "local_node_releases" in config["runtime"]:
         raise ValueError("existing runtime configuration missing; explicit restoration required")
     # The controller can automatically select a verified successor. Reject bad
     # live enrollment inputs before touching RBAC or publishing any intent.
@@ -410,26 +448,35 @@ def reconcile(config, receipt, kube=kubectl):
         # remain pinned and must never fall back to the general executor.
         consumers = dict(consumers, node_executors=[
             e for e in consumers.get("node_executors", []) if e["address"] != LOCAL_NODE])
-    verify_node_enrollments(consumers, kube)
+    if not retiring:
+        verify_node_enrollments(consumers, kube)
     for tenant in config["tenantNamespaces"]:
         metadata = strict_json(kube(["get", "namespace", tenant, "-o", "json"])).get("metadata", {})
         if metadata.get("name") != tenant or metadata.get("deletionTimestamp"):
             raise ValueError("tenant execution namespace missing or terminating")
     planned = []
+    reduction = None
     for desired in objects(config):
         metadata = desired["metadata"]
         args = ["get", desired["kind"], metadata["name"], "--ignore-not-found", "-o", "json"]
         if metadata.get("namespace"):
             args.extend(["-n", metadata["namespace"]])
         existing = kube(args)
-        if general_only:
-            # Never repair, create or re-apply a grant during an image change.
+        if general_only or retiring:
+            # An image change or retirement cannot repair or create grants.
             actual = strict_json(existing) if existing.strip() else {}
             observed = actual.get("metadata", {})
             if (observed.get("deletionTimestamp") or
-                    any(observed.get("labels", {}).get(k) != v for k, v in metadata["labels"].items()) or
-                    any(actual.get(k) != v for k, v in desired.items() if k != "metadata")):
+                    any(observed.get("labels", {}).get(k) != v for k, v in metadata["labels"].items())):
                 raise ValueError("existing SSH ownership, grants or network policy drifted")
+            if all(actual.get(k) == v for k, v in desired.items() if k != "metadata"):
+                continue
+            if (not prior_role or desired["kind"] != "Role" or metadata != prior_role["metadata"] or
+                    observed.get("namespace") != metadata["namespace"] or observed.get("name") != metadata["name"] or
+                    not observed.get("uid") or not observed.get("resourceVersion") or
+                    actual.get("rules") != prior_role["rules"]):
+                raise ValueError("existing SSH ownership, grants or network policy drifted")
+            reduction = (args, dict(actual, rules=desired["rules"]))
             continue
         if existing.strip():
             previous = strict_json(existing).get("metadata", {})
@@ -437,6 +484,12 @@ def reconcile(config, receipt, kube=kubectl):
                 raise ValueError("runtime resource ownership differs from reviewed declaration")
             desired["metadata"]["resourceVersion"] = previous["resourceVersion"]
         planned.append(desired)
+    if reduction:
+        lookup, role = reduction
+        kube(["replace", "-f", "-"], role)
+        updated = strict_json(kube(lookup))
+        if (updated["metadata"]["uid"] != role["metadata"]["uid"] or updated.get("rules") != role["rules"]):
+            raise ValueError("SSH publication permission was not revoked")
     for desired in planned:
         try:
             kube(["apply", "--server-side", "--field-manager="+MANAGER, "-f", "-"], desired)

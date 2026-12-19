@@ -9,7 +9,7 @@ from scripts import edge_host_traffic as traffic
 from scripts.edge_fleet import POLICY
 from scripts.edge_fleet_host import DIGEST, execute, transition
 from scripts.edge_gateway_pair import canonical
-from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, invoke, observed_task,
+from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, gh, invoke, observed_task,
                                           previous_receipt, qualified, read, registered_updater, require)
 from scripts.edge_host_handoff import check_isolation, independent_boot, resolve_command, task
 from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs,
@@ -205,15 +205,20 @@ def check_previous(intent, previous, current, anchor, repo, base):
     if action == "verify-host":
         check_target(current, selection(intent, live["configuration"]))
         return
-    require(action == "switch-engine" and predecessor["action"] in ("start-worker", "switch-engine", "verify-host")
-            and predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"]
-            and intent["generation"] == live["generation"]+1, "switch requires a selected predecessor")
+    require(action in ("switch-engine", "resume-host") and
+            predecessor["action"] in ("start-worker", "switch-engine", "verify-host") and
+            predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"],
+            "verified host predecessor required")
     check_target(current, selection(predecessor, live["configuration"]))
     commit = invoke("git", "log", "-1", "--format=%H", base, "--", str(HOSTS)).decode().strip()
     prior = previous_receipt(repo, commit)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == predecessor["action"] and current["state"] in ("committed", "restored") and
             prior["selected"] == current and prior["public"]["digest"], "unverified engine predecessor")
+    if action == "resume-host":
+        require(intent == dict(predecessor, action=action), "cannot modify a generation during admission")
+        return
+    require(intent["generation"] == live["generation"]+1, "switch must advance one generation")
     if "platform" in predecessor:
         require(intent.get("platform") == dict(predecessor["platform"], source="selected"),
                 "switch must retain the authorized platform certificate")
@@ -291,8 +296,16 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
             labels["fugue.io/host-boot-id"] == current["bootID"] and
             labels["fugue.io/host-observation"] == selected["digest"], "standalone heartbeat differs")
     task_id = labels["fugue.io/host-confirm-task"]
-    confirmations = [r["task"] for r in window.receipts if r["action"] == "resolve"]
+    confirmations = [r["task"] for r in window.receipts if r["action"] == "resolve" and
+                     r["result"].get("observed") == selected]
     if confirmations:
         require(confirmations == [task_id], "different selection confirmation")
     traffic.exclusion(api, current, listen)
+    if action == "resume-host":
+        parity = traffic.parity(api, binding["pair"], listen, drained=True)
+        require(parity["alternate"] == coverage["address"] and
+                gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head,
+                "alternate changed or superseded host admission")
+        result["admission"] = traffic.resume(api, policy, current, listen, anchor["original"], selected, public["body"])
+        result["parity"] = parity
     return dict(result, task=task_id, selected=selected, public=public, coverage=coverage)

@@ -126,6 +126,51 @@ class Coverage(unittest.TestCase):
             traffic.withdraw(api, {}, self.row, self.address, traffic.original_control(state))
         self.assertEqual(mutations, ["/v1/admin/edge/nodes/edge-a/drain"])
 
+    @patch.object(traffic.time, "sleep")
+    def test_resume_restores_only_the_captured_admission_with_dns_still_held(self, sleep):
+        state = dict(last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
+                     edge_id=self.row["node"], edge_group_id=self.row["group"], workload_mode="dynamic",
+                     draining=False, canary_state="canary", canary_weight=1, tls_ready=True,
+                     route_ready=True, public_probe_status="passing", dns_eligible=True)
+        original = traffic.original_control(state)
+        drained = dict(state, draining=True, canary_state="drained", dns_eligible=False)
+        owner = {"digest": "a"*64}
+
+        def execute(*, lost=False, changed=False, held=True):
+            def api(method, path):
+                if method == "POST":
+                    self.assertEqual(path, "/v1/admin/edge/nodes/edge-a/undrain")
+                    writes.append(path)
+                    if lost:
+                        raise TimeoutError()
+                    return dict(desired_state=state)
+                if path.endswith("desired-state"):
+                    return dict(desired_state=state if writes else drained)
+                hold = dict(state="suspended", reason="maintenance", serving_evidence="excluded_from_verified_full")
+                if not held:
+                    hold["state"] = "allowed"
+                return dict(node=dict(id="edge-a", edge_group_id="group-a", public_ipv4=self.address,
+                                      draining=not writes, observation=dict(dns_admission_intent=hold)))
+            samples = [dict(body="ok", announcement=""), dict(body="ok", announcement=traffic.ANNOUNCEMENT)]
+            with patch.object(traffic, "probe", side_effect=samples) as probe:
+                prior = dict(original, canary_weight=2) if changed else original
+                result = traffic.resume(api, {}, self.row, self.address, prior, owner, "ok")
+                self.assertEqual(probe.call_args.kwargs["owner"], owner)
+                self.assertEqual(result, samples[-1])
+
+        writes = []
+        for option in (dict(changed=True), dict(held=False)):
+            with self.assertRaises(ValueError):
+                execute(**option)
+            self.assertFalse(writes)
+        with self.assertRaises(TimeoutError):
+            execute(lost=True)
+        self.assertEqual(len(writes), 1)
+        writes.clear()
+        execute()
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(sleep.call_count, 2)
+
     def test_legacy_ssh_must_match_acknowledged_projection(self):
         uid = "a"*36
         route = dict(hostname="ssh.example", public_port=2222, target_port=22)
