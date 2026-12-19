@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-host-fleet/v1",
-  "generation": 24,
+  "generation": 25,
   "transition": {
     "machine": "machine_1791687416_50fd3159d028",
     "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
@@ -11,7 +11,7 @@
     "manifest": "cf6b7563468d833feb30460a9c7d53007dcdb7b8a836d9c162e807bdacd484a3",
     "archive": "bac9319338443101865fa7dd3d79d6d259f99f8d7ca9acc678bf9f87b397301c",
     "role": "edge",
-    "action": "detach",
+    "action": "start-worker",
     "engine": "worker",
     "generation": 3,
     "manager": "92a08de84a7e7bbdaf77c926e556748a4e4c1b8eec991bd07a72185e733bf4b7",
@@ -21,6 +21,8 @@
       "source": "b2ad21f6-1345-4abb-8521-e28a4a07323e",
       "certificate": "181c9a600e8692e5db3e6ea733f18acf28f0c5a04cb0b562bf0dafd255bc3ed8"
     },
-    "core_ip": "51.38.126.103"
+    "core_ip": "51.38.126.103",
+    "detachment": "d88b7d9a9080ba34d047abf6cfada3ad873d4477",
+    "fence": "6f02950eb64fa0192077c3186d07d2c079901313f5b4ed329cb115f0be8895a4"
   }
 }
