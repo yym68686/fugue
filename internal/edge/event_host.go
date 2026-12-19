@@ -265,6 +265,11 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	}
 	// A return to Worker still delivers the previous engine's outbox.
 	go p.receipts.run(runCtx, s)
+	closeActivity, err := p.listenActivity(runCtx, os.Getenv("RUNTIME_DIRECTORY"), dir)
+	if err != nil {
+		return err
+	}
+	defer closeActivity()
 	if engine == "serve-worker" {
 		err := s.runHostWorker(runCtx, root, listen, certs)
 		if errors.Is(err, context.Canceled) {

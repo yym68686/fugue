@@ -206,6 +206,9 @@ func TestEventHostHandoff(t *testing.T) {
 	clearClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	t.Setenv("INVOCATION_ID", "isolated-host-process")
+	runtime := testkit.Must(os.MkdirTemp("", "traffic-"))(t)
+	defer os.RemoveAll(runtime)
+	t.Setenv("RUNTIME_DIRECTORY", runtime)
 	check, err := CheckHost(t.Context(), cfg, src, log.Default(), "serve-worker", root, endpoint.String())
 	if err != nil || check.Active != 1 || check.Hosts != 1 || check.Certificates != 1 || check.ServiceTargets != 1 || check.ControlTargets != 0 {
 		t.Fatalf("cold Service evidence = %+v, err = %v", check, err)
@@ -308,9 +311,25 @@ func TestEventHostHandoff(t *testing.T) {
 				t.Fatalf("step %d: %s %d %q %v advertisement=%q", i, res.Proto, res.StatusCode, got, err, res.Header.Get("Alt-Svc"))
 			}
 		}
+		state := readHostActivity(t, runtime)
+		if state.TCP < 1 || state.QUIC < 1 {
+			cancel()
+			t.Fatalf("step %d idle clients must prevent a handoff: %+v", i, state)
+		}
 		elapsed := time.Since(started)
 		h2.CloseIdleConnections()
 		_ = h3.Close()
+		for _, delay := range []time.Duration{0, 10, 50, 200, 500, 1000} {
+			time.Sleep(delay * time.Millisecond)
+			state = readHostActivity(t, runtime)
+			if state.TCP == 0 && state.QUIC == 0 && state.Requests == 0 {
+				break
+			}
+		}
+		if state.TCP != 0 || state.QUIC != 0 || state.Requests != 0 {
+			cancel()
+			t.Fatalf("step %d activity remained after closing both clients: %+v", i, state)
+		}
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("step %d drain: %v", i, err)
@@ -339,5 +358,39 @@ func TestEventHostCgroupAccounting(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "memory.max"), []byte("max"), 0600))
 	if got := sampleFlowResourcesAt(dir, false); got.containerLimit > 0 || got.memoryLimit > 0 {
 		t.Fatal("unlimited service fell back to worker heap")
+	}
+}
+
+func readHostActivity(t *testing.T, runtime string) hostActivity {
+	t.Helper()
+	conn := testkit.Must(net.DialTimeout("unix", filepath.Join(runtime, "traffic.sock"), 2*time.Second))(t)
+	defer conn.Close()
+	mustNoErr(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	var state hostActivity
+	mustNoErr(t, json.NewDecoder(conn).Decode(&state))
+	if state.Invocation != os.Getenv("INVOCATION_ID") {
+		t.Fatalf("activity belongs to another invocation: %+v", state)
+	}
+	return state
+}
+
+func TestHostActivityRequiresBothHAProxyListeners(t *testing.T) {
+	const header = "# pxname,svname,qcur,qmax,scur,status\n"
+	const tcp = "event,edge-tcp,,,12,OPEN\n"
+	const quic = "event,edge-quic,,,4,OPEN\n"
+	a, b, err := proxySessions(strings.NewReader(header + tcp + quic))
+	if err != nil || a != 12 || b != 4 {
+		t.Fatalf("bad listener counters: %d, %d, %v", a, b, err)
+	}
+	for name, rows := range map[string]string{
+		"missing": tcp, "duplicate": tcp + tcp + quic, "truncated": tcp + quic[:len(quic)-2],
+		"short row": tcp + "event,edge-quic,,,0\n",
+		"negative":  tcp + strings.Replace(quic, "4", "-1", 1),
+		"extra":     tcp + quic + "event,new,,,0,OPEN\n",
+		"excess":    tcp + quic + strings.Repeat("\n", 1<<16),
+	} {
+		if _, _, err := proxySessions(strings.NewReader(header + rows)); err == nil {
+			t.Errorf("%s activity report accepted", name)
+		}
 	}
 }

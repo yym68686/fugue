@@ -43,6 +43,7 @@ func (p hostProbe) message() []byte {
 }
 
 type hostDiscovery struct {
+	tcp, quic  atomic.Int64
 	pub        ed25519.PublicKey
 	invocation string
 	current    atomic.Pointer[hostProbe]

@@ -90,30 +90,43 @@ func certPayload(pair *tls.Certificate) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func runCertCommand(ctx context.Context, dir, command string, payload []byte) error {
+func openHostAdmin(ctx context.Context, dir, command string, payload []byte) (net.Conn, error) {
 	d := net.Dialer{Timeout: time.Second}
 	c, err := d.DialContext(ctx, "unix", filepath.Join(dir, "admin.sock"))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			c.Close()
+		}
+	}()
+	if err = c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return nil, err
+	}
+	if _, err = io.WriteString(c, command+"\n"); err != nil {
+		return nil, err
+	}
+	if len(payload) > 0 {
+		if _, err = c.Write(payload); err != nil {
+			return nil, err
+		}
+		if _, err = io.WriteString(c, "\n"); err != nil {
+			return nil, err
+		}
+	}
+	if err = c.(*net.UnixConn).CloseWrite(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func runCertCommand(ctx context.Context, dir, command string, payload []byte) error {
+	c, err := openHostAdmin(ctx, dir, command, payload)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	if err = c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		return err
-	}
-	if _, err = io.WriteString(c, command+"\n"); err != nil {
-		return err
-	}
-	if len(payload) > 0 {
-		if _, err = c.Write(payload); err != nil {
-			return err
-		}
-		if _, err = io.WriteString(c, "\n"); err != nil {
-			return err
-		}
-	}
-	if err = c.(*net.UnixConn).CloseWrite(); err != nil {
-		return err
-	}
 	// CLI diagnostics are not transaction state. The read-back probe below
 	// decides whether both protocols actually switched.
 	_, err = io.Copy(io.Discard, io.LimitReader(c, 64<<10))

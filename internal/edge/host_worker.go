@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -109,7 +110,7 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 		r.Header.Set(edgeClientRemoteAddrHeader, r.RemoteAddr)
 		s.handleProxy(w, r)
 	})
-	tcp, err := net.Listen("tcp", addr.String())
+	tcp, err := s.hostTCP(addr)
 	if err != nil {
 		return err
 	}
@@ -124,6 +125,13 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 			return edgeContextWithDownstreamConn(ctx, conn)
 		}}
 	h3 := &http3.Server{Handler: handler, TLSConfig: conf.Clone(), IdleTimeout: 2 * time.Minute}
+	if d := s.hostDiscovery; d != nil {
+		h3.ConnContext = func(ctx context.Context, conn *quic.Conn) context.Context {
+			d.quic.Add(1)
+			context.AfterFunc(conn.Context(), func() { d.quic.Add(-1) })
+			return ctx
+		}
+	}
 	done := make(chan error, 2)
 	go func() { done <- https.ServeTLS(tcp, "", "") }()
 	go func() { done <- h3.Serve(udp) }()
@@ -181,7 +189,7 @@ func (s *Service) startHostHTTP(secure netip.AddrPort, fail context.CancelCauseF
 	if err != nil || addr.Addr() != secure.Addr() || addr.Port() == 0 || addr == secure {
 		return nil, errors.New("invalid standalone challenge listener")
 	}
-	socket, err := net.Listen("tcp", addr.String())
+	socket, err := s.hostTCP(addr)
 	if err != nil {
 		return nil, err
 	}

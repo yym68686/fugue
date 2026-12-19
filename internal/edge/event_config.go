@@ -167,7 +167,13 @@ func (p *eventPlane) render(listener netip.AddrPort) (string, error) {
 		if listener.Addr().Is6() {
 			proto = "quic6@"
 		}
+		if p.host {
+			bind = "option socket-stats\n  " + bind + " name edge-tcp"
+		}
 		bind += "\n  bind " + proto + listener.String() + " ssl crt tls.pem strict-sni alpn h3"
+		if p.host {
+			bind += " name edge-quic"
+		}
 	}
 	// Keep the same request-stream credit across TLS transports. With
 	// HAProxy's QUIC default, 100 long responses prevent even the next

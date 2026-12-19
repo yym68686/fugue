@@ -41,6 +41,7 @@ func TestEventHostWorker(t *testing.T) {
 	t.Setenv("PATH", dir)
 	p, _, _ := fixtureEventPlane(t)
 	p.host, p.quic = true, true
+	p.service.hostDrain = new(atomic.Bool)
 	clear(p.pools)
 	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 	payload := bytes.Repeat([]byte("x"), 1456108)
@@ -125,6 +126,12 @@ func TestEventHostWorker(t *testing.T) {
 			t.Fatalf("want %d over HTTP/%d and announcement %q, got %s %d %q %v announcement=%q", check.want, check.major, advertisement, resp.Proto, resp.StatusCode, body, err, resp.Header.Get("Alt-Svc"))
 		}
 	}
+	p.service.hostDrain.Store(true)
+	state, err := p.activity(ctx, dir)
+	if err != nil || !state.Draining || state.TCP < 1 || state.QUIC < 1 || state.Requests != 0 {
+		t.Fatalf("idle established H2 and H3 must prevent handoff: %+v, %v", state, err)
+	}
+	p.service.hostDrain.Store(false)
 	// The original H2 client trusts only the previous leaf. Reusing that
 	// connection after rotation must not require accepting the new identity.
 	nextCert, nextKey := testCaddyTLSKeyPair(t, host)
