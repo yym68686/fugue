@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-host-fleet/v1",
-  "generation": 8,
+  "generation": 9,
   "transition": {
     "machine": "machine_1791687416_50fd3159d028",
     "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
@@ -11,7 +11,7 @@
     "manifest": "1f6126a8fcb1eb6cff8739ba386e14c957b8eed9d4c24ec21528138e1a3fb5a1",
     "archive": "0a5a18c250d50f87906c4564bfb42af97329e18821a6e32115b80debca27aba9",
     "role": "edge",
-    "action": "inspect-inputs",
+    "action": "stage",
     "engine": "worker",
     "generation": 2,
     "manager": "1e662c95f3aad0d182a39f66f736e78f7d292cd8605c9f7845bad8a6cdd59b2e",
