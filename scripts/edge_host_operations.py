@@ -103,9 +103,51 @@ def stage_command(control, inspected, private):
     return base64.b64encode(canonical(command)).decode()
 
 
+def exit_verdict(data, row, control):
+    status = data["observed"]
+    live = status["live"]
+    require(all(live[k] == control[k] for k in ("machine","boot","role")) and
+            DIGEST.fullmatch(status["digest"]) and type(data["at"]) is int and
+            control["issued"] <= data["at"] <= control["expires"], "foreign exit inspection")
+    if data["blocked"]:
+        return data["blocked"]
+    cfg = control["inputs"]
+    require(all(data["staged"][k] == cfg[k] for k in ("engine","generation","manifest","revision")) and
+            all(DIGEST.fullmatch(v) for v in (data["staged"]["configuration"], data["management"],
+                                               data["agent"]["identity"], data["agent"]["killall"])),
+            "unconfirmed exit inputs")
+    if (live["current"]["generation"] or live["current"]["engine"] != "off" or
+            status["state"] != "unassigned" or live.get("vacant") or live.get("invocation") or live.get("started")):
+        return "host_assigned"
+    runtime = data["runtime"]
+    if (not row.get("workloads") or row["workloads"] != runtime["workloads"] or
+            row["pods"] != runtime["pods"] or sum(row["components"].values()) != runtime["containers"]):
+        return "runtime_changed"
+    if not row.get("mounts") or row["mounts"] != runtime.get("mounts"):
+        return "storage_changed"
+    if row["roles"].get("dns"):
+        return "dns_handoff"
+    if "ssh_handoff" in row["dependencies"] and not data["ssh"]["copies"]:
+        return "ssh_unobserved"
+    activity = data["activity"]
+    require(set(activity) == {"ssh", "quic", "requests", "tcp"} and
+            all(type(n) is int and n >= 0 for n in activity.values()), "unknown activity")
+    if data["flows"]["ssh"] or activity["ssh"]:
+        return "ssh_connections"
+    if data["ssh"]["routes"]:
+        return "ssh_coverage"
+    if activity["requests"]:
+        return "requests_active"
+    if activity["quic"]:
+        return "quic_connections"
+    if activity["tcp"] or data["flows"]["tcp"]:
+        return "tcp_connections"
+    return "withdrawal_required"
+
+
 def operate(api, doc, prev, snapshot, repo, base, head, private):
     intent = transition(doc)
-    require(intent["action"] in ("stage","inspect-inputs"), "no activation from package preparation")
+    require(intent["action"] in ("stage","inspect-inputs","inspect-exit"), "no activation from package preparation")
     row = member(intent, snapshot, head)
     binding = read(PAIRING)
     receiver = binding["pair"]["receiver"]
@@ -118,7 +160,8 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
     with tempfile.TemporaryDirectory() as tmp:
         m, archive = qualified(intent, Path(tmp), repo)
         control["inputs"] = launch_inputs(intent, row, binding, m, repo)
-        distribute(intent, archive, repo)
+        if intent["action"] != "inspect-exit":
+            distribute(intent, archive, repo)
     if intent["action"] == "stage":
         require(transition(prev) == {**intent, "action":"inspect-inputs"}, "missing input inspection")
         origin = invoke("git","log","-1","--format=%H",base,"--",str(HOSTS)).decode().strip()
@@ -138,6 +181,11 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
     receipt = confirm(tasks["host"], control)
     if intent["action"] == "inspect-inputs":
         inspection(receipt, control)
+    elif intent["action"] == "inspect-exit":
+        reason = exit_verdict(receipt["result"], row, control)
+        receipt["assessment"] = dict(state="held", next=reason, at=receipt["result"]["at"],
+                                     inventory=snapshot["revision"], task=receipt["task"])
+        print(json.dumps(receipt["assessment"], sort_keys=True))
     else:
         check_stage(receipt, intent, inspected, control["issued"])
     print("Observed", intent["action"], "for", row["node"], intent["manifest"])

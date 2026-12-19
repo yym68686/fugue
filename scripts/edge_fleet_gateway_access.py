@@ -99,15 +99,16 @@ def create(service, *, preview):
     return live
 
 
-def eligible(state, uid):
-    # Successful Fleet attempts stay in the journal. Only an unfinished
-    # operation or a change of the current receiver blocks publication.
-    prior = state["attempts"].get(uid)
-    require((not prior or prior["phase"] == "verified") and state["nodes"][uid]["reason"] == "verified",
+def eligible(prior, row, key):
+    # Only attempts are durable. A new engine may have no stored node rows.
+    # Both admission and execution must use a decision for their own view.
+    require(not prior or prior["phase"] == "verified", "unresolved gateway receiver operation")
+    require(row and all(row.get(k) == v for k, v in key.items()) and row.get("reason") == "verified"
+            and row.get("next") == "observe" and row.get("selection") and row.get("witness"),
             "gateway receiver has not completed Fleet convergence")
 
 
-def prepare(policy, state, tool, *, base, head, current, list_items):
+def prepare(policy, state, views, tool, *, base, head, list_items):
     desired = json.loads(ACCESS.read_bytes())
     if desired["action"] == "disabled":
         return None
@@ -121,10 +122,12 @@ def prepare(policy, state, tool, *, base, head, current, list_items):
             release.command(["git", "diff", "--name-only", base, head]) == str(ACCESS),
             "gateway admission requires its own current main declaration")
     uid = binding["members"]["receiver"]["nodeUID"]
-    eligible(state, uid)
     key = {"node":pair["receiver"], "nodeUID":uid, "group":pair["group"]}
-    initial, caps = current(policy, key)
-    require(all(caps.values()) and scope(policy, initial, binding, desired) == key, "receiver no longer selected")
+    row = state["nodes"].get(uid)
+    eligible(state["attempts"].get(uid), row, key)
+    initial = views.get(uid)
+    require(initial and all(row["capabilities"].values()) and scope(policy, initial, binding, desired) == key,
+            "receiver no longer selected")
     prior, forward, _ = workers.verified_worker(policy, initial["worker"], tool)
     target = prior["workerTarget"]
     require(target["scope"] == "node" and target["slot"] == initial["active"]["active_slot"]
@@ -135,12 +138,22 @@ def prepare(policy, state, tool, *, base, head, current, list_items):
     collision_free(service, list_items("services", "-A"))
     access.create({"grant":grant}, preview=True)
     create(service, preview=True)
+    # Bind the stable identity of both public listeners and the independent
+    # witness. Timestamps and resource usage samples naturally change.
+    evidence = {k: row["witness"][k] for k in ("host", "proof", "body", "altSvc")}
     return {"base":base, "head":head, "key":key, "desired":desired, "policy":pin,
-            "grant":grant, "service":service}
+            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service}
 
 
-def publish(policy, state, args, plan, *, head, current, list_items, write):
-    require(prepare(policy, state, args.tool, base=plan["base"], head=head, current=current,
+def publish(policy, state, args, plan, *, head, current, decide, list_items, write):
+    # This runs in a new process. Never certify the target by reloading a
+    # cached "verified" row, or rely on plan having stored any observations.
+    key = plan["key"]
+    uid = key["nodeUID"]
+    view, caps = current(policy, key)
+    row = decide(policy, view, caps, {}, args.probe)
+    fresh = {"attempts": state["attempts"], "nodes": {uid: row}}
+    require(prepare(policy, fresh, {uid: view}, args.tool, base=plan["base"], head=head,
                     list_items=list_items) == plan, "private access changed after archival")
     ns = policy["namespace"]
     desired, grant, service = plan["desired"], plan["grant"], plan["service"]

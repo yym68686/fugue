@@ -5,11 +5,35 @@ import json
 import re
 import subprocess
 
+from internal.api.internal.nodeinstaller.edge_host_exit import bind_inventory, workload_digest
 from scripts.edge_fleet import POLICY, node_key, participation, require
 
 CLUSTER_ROLES = ("app-runtime", "builder", "internal-maintenance", "storage", "control-plane")
 EDGE_CONTAINERS = {"edge", "caddy", "http3", "edge-front", "image-cache", "edge-image-gc"}
 DNS_CONTAINERS = {"dns", "fugue-dns"}
+
+
+def cluster_workloads(pods):
+    entries = []
+    for pod in pods:
+        spec, meta, state = pod["spec"], pod["metadata"], pod.get("status", {})
+        if state.get("phase") in ("Succeeded","Failed"):
+            continue
+        if state.get("phase") != "Running" or spec.get("ephemeralContainers") or meta.get("deletionTimestamp"):
+            return ""
+        if any(v.get("state", {}).get("terminated", {}).get("exitCode") != 0
+               for v in state.get("initContainerStatuses", [])):
+            return ""
+        statuses = state.get("containerStatuses", [])
+        names = {c["name"] for c in spec["containers"]}
+        if len(statuses) != len(names) or {c["name"] for c in statuses} != names:
+            return ""
+        for c in statuses:
+            identity = re.fullmatch("containerd://([a-f0-9]{64})", c.get("containerID", ""))
+            if not identity or not c.get("ready") or "running" not in c.get("state", {}):
+                return ""
+            entries.append((meta["namespace"], meta["uid"], c["name"], identity[1]))
+    return workload_digest(entries) if entries else ""
 
 
 def disposition(node, pods, namespace):
@@ -62,9 +86,14 @@ def disposition(node, pods, namespace):
             else:
                 counts["other"] += 1
                 pins.add("unclassified_workload")
-    result.update(pods=len(footprint), components=dict(counts),
+    result.update(pods=len(footprint), components=dict(counts), workloads=cluster_workloads(pods),
                   podDigest=hashlib.sha256(json.dumps(sorted(footprint)).encode()).hexdigest(),
                   clusterRoles=sorted(set(mixed)))
+    if not mixed and not pins - {"ssh_handoff"} and counts["edge"]:
+        try:
+            result["mounts"] = bind_inventory(pods, key["group"])
+        except (KeyError, TypeError, ValueError):
+            pins.add("unrecognized_storage")
     if roles["dns"]:
         pins.add("dns_handoff")
     if not result["machine"] or not result["bootID"]:
@@ -100,7 +129,7 @@ def snapshot(nodes, namespace, query, now, revision):
 
 HOSTS = POLICY.with_name("hosts.json")
 DIGEST = re.compile("[a-f0-9]{64}")
-ACTIONS = {"observe", "inspect-inputs", "stage", "apply", "confirm", "restore"}
+ACTIONS = {"observe", "inspect-inputs", "inspect-exit", "stage", "apply", "confirm", "restore"}
 
 
 def changed(base):
@@ -122,7 +151,7 @@ def transition(doc):
     fields = {"machine", "role", "action"}
     require(intent["action"] in ACTIONS and intent["role"] in ("dns", "edge") and
             re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", intent["machine"]), "invalid host identity or operation")
-    if intent["action"] in ("inspect-inputs", "stage"):
+    if intent["action"] in ("inspect-inputs", "inspect-exit", "stage"):
         if "platform" in intent:
             fields.add("platform")
             tls = intent["platform"]

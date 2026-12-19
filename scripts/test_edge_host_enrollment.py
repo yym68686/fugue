@@ -278,3 +278,125 @@ class HostOperationTests(unittest.TestCase):
         ordered["signature"] = ""
         data = (r["schema"]+"\n"+json.dumps(ordered,separators=(",",":"))).encode()
         self.assertEqual(original, enrollment.sign_bytes(data, private))
+
+
+class HostExitInspection(unittest.TestCase):
+    def setUp(self):
+        scripts = Path("internal/api/internal/nodeinstaller")
+        self.env = {"__name__":"test_host"}
+        for name in ("edge_host.py","edge_host_operation.py","edge_host_exit.py"):
+            exec(compile((scripts/name).read_bytes(), name, "exec"), self.env)
+
+    def test_restart_or_unreported_container_prevents_runtime_match(self):
+        from scripts.edge_fleet_host import cluster_workloads
+        pod = dict(metadata=dict(namespace="system", uid="pod"),
+                   spec=dict(containers=[dict(name="edge")]),
+                   status=dict(phase="Running", containerStatuses=[
+                       dict(name="edge", ready=True, state=dict(running={}), containerID="containerd://"+"a"*64)]))
+        sandbox = dict(metadata=pod["metadata"], state="SANDBOX_READY", id="sandbox")
+        c = dict(metadata=dict(name="edge"), state="CONTAINER_RUNNING", podSandboxId="sandbox", id="a"*64,
+                 labels={"io.kubernetes.pod.uid":"pod","io.kubernetes.pod.namespace":"system",
+                         "io.kubernetes.container.name":"edge"})
+        observed = self.env["workload_identity"]
+        digest, uids = observed([sandbox], [c])
+        self.assertEqual(uids, {"pod"})
+        self.assertEqual(digest, cluster_workloads([pod]))
+        changed, _ = observed([sandbox], [dict(c, id="b"*64)])
+        self.assertNotEqual(digest, changed)
+        with self.assertRaises(ValueError):
+            observed([sandbox,dict(sandbox, id="another")], [c])
+        pod["status"]["containerStatuses"][0]["ready"] = False
+        self.assertEqual(cluster_workloads([pod]), "")
+
+    def test_original_tuple_counts_public_flows_not_replies_or_expired_clients(self):
+        count = self.env["public_flows"]
+        lines = ["ipv4 2 tcp 6 30 ESTABLISHED src=192.0.2.2 dst=192.0.2.1 sport=8888 dport=443 src=10.0.0.2 dst=192.0.2.2 sport=18443 dport=8888",
+                 "ipv4 2 tcp 6 30 ESTABLISHED src=192.0.2.1 dst=198.51.100.2 sport=7777 dport=443 src=198.51.100.2 dst=192.0.2.1 sport=443 dport=7777",
+                 "ipv4 2 udp 17 120 src=192.0.2.2 dst=192.0.2.1 sport=8888 dport=443 src=10.0.0.2 dst=192.0.2.2 sport=443 dport=8888",
+                 "ipv4 2 tcp 6 30 TIME_WAIT src=192.0.2.2 dst=192.0.2.1 sport=8888 dport=80",
+                 "ipv4 2 tcp 6 90 ESTABLISHED src=192.0.2.2 dst=192.0.2.1 sport=8888 dport=2201"]
+        self.assertEqual(count(lines, "192.0.2.1", {2201}), dict(tcp=1, quic_mappings=1, ssh=1))
+        with self.assertRaises(KeyError):
+            count(["ipv4 2 tcp 6 30 ESTABLISHED truncated"], "192.0.2.1", {2201})
+
+    def test_missing_receipt_is_a_named_stop_with_no_mutation(self):
+        scope = self.env
+        scope["staged_selection"] = mock.Mock(side_effect=FileNotFoundError)
+        scope["bootstrap_ready"] = mock.Mock()
+        result = scope["exit_inventory"]({"inputs": {}}, {})
+        self.assertEqual(result["blocked"], "staged_generation")
+        scope["bootstrap_ready"].assert_not_called()
+
+    def test_first_assignment_requires_an_unassigned_manager_not_an_interrupted_service(self):
+        from scripts.edge_host_operations import exit_verdict
+        owner = dict(role="edge", machine="machine-b", boot="boot-b")
+        live = dict(owner, current=dict(engine="off", generation=0))
+        launch = dict(engine="worker", generation=1, revision="a"*40, manifest="b"*64)
+        control = dict(owner, inputs=launch, issued=20, expires=60)
+        status = dict(state="unassigned", digest="d"*64, live=live)
+        row = dict(workloads="a"*64, mounts="b"*64, pods=1, components=dict(edge=1), roles=dict(edge=True), dependencies=[])
+        data = dict(at=22, observed=status, blocked="", staged=dict(launch, configuration="c"*64),
+                    management="e"*64, agent=dict(identity="f"*64, killall="b"*64),
+                    runtime=dict(workloads=row["workloads"], mounts=row["mounts"], pods=1, containers=1),
+                    ssh=dict(routes=0), flows=dict(ssh=0, tcp=0),
+                    activity=dict(ssh=0, quic=0, requests=0, tcp=0))
+        self.assertEqual(exit_verdict(data, row, control), "withdrawal_required")
+        self.assertEqual(exit_verdict(data, dict(row, workloads="9"*64), control), "runtime_changed")
+        self.assertEqual(exit_verdict(data, dict(row, mounts="d"*64), control), "storage_changed")
+        status["live"] = dict(live, vacant=True, current=dict(engine="worker", generation=1))
+        self.assertEqual(exit_verdict(data, row, control), "host_assigned")
+        status["live"] = dict(live, invocation="unknown")
+        self.assertEqual(exit_verdict(data, row, control), "host_assigned")
+
+    def test_no_connections_requires_present_counters_and_every_front_slot(self):
+        total = self.env["metric_total"]
+        body = 'clients{slot="a"} 0\nclients{slot="b"} 5\nclients_ready 13\n'
+        self.assertEqual(total(body,"clients"), 5)
+        for sample in ("", "clients 1.5", "clients -1", "clients_missing 0"):
+            with self.subTest(sample=sample), self.assertRaises(ValueError):
+                total(sample, "clients")
+
+    def test_zero_ssh_application_count_cannot_mask_an_open_kernel_connection(self):
+        self.env["inspect_command"] = mock.Mock(side_effect=[
+            'LISTEN 0 256 *:7836 *:* users:(("ssh-front",pid=256,fd=4))\n'
+            'LISTEN 0 256 *:2202 *:* users:(("ssh-front",pid=256,fd=5))',
+            '0 0 192.0.2.1:2202 192.0.2.2:41000 users:(("ssh-front",pid=256,fd=8))'])
+        status = dict(status="ok", instance_uid="instance", active_conns=0, listeners=1)
+        self.assertEqual(self.env["ssh_activity"](status,"instance","256",(),{2202}), 1)
+        with self.assertRaises(ValueError):
+            self.env["ssh_activity"](status,"changed","256",(),{2202})
+
+    def test_idle_front_emits_only_type_and_still_needs_process_and_kernel_confirmation(self):
+        key = "fugue_edge_front_tcp_active_connections"
+        data = 'fugue_edge_front_info{component="front"} 1\n# TYPE '+key+' gauge\n'
+        sample = self.env["front_activity"]
+        kernel = mock.Mock(return_value=({8080, 8443}, 0))
+        self.env["tcp_activity"] = kernel
+        self.assertEqual(sample(data,"100",()),0)
+        self.assertEqual(sample(data+key+'{slot="a"} 3\n',"100",()),3)
+        kernel.return_value = ({8080, 8443}, 2)
+        self.assertEqual(sample(data,"100",()),2)
+        with self.assertRaises(ValueError):
+            sample(data.splitlines()[0],"100",())
+        kernel.return_value = ({8080}, 0)
+        with self.assertRaises(ValueError):
+            sample(data,"100",())
+
+    def test_declared_host_mount_requires_its_owner_and_read_only_root(self):
+        bind = self.env["bind_inventory"]
+        mount = dict(name="root", mountPath="/host", readOnly=True)
+        container = dict(name="edge-image-gc", volumeMounts=[mount])
+        spec = dict(containers=[container], volumes=[dict(name="root",hostPath={"path":"/"})])
+        pod = dict(metadata=dict(uid="pod"),spec=spec)
+        self.assertEqual(bind([pod],"group"), self.env["workload_digest"]([
+            ("pod","edge-image-gc","/","/host",True)]))
+        for other in (dict(mount,readOnly=False), dict(mount,subPath="etc"),dict(mount,mountPath="/other")):
+            container["volumeMounts"] = [other]
+            with self.assertRaises(ValueError):
+                bind([pod],"group")
+        container.update(name="edge",volumeMounts=[mount])
+        with self.assertRaises(ValueError):
+            bind([pod],"group")
+        spec["volumes"] = [dict(name="root", persistentVolumeClaim=dict(claimName="storage"))]
+        with self.assertRaises(ValueError):
+            bind([pod],"group")

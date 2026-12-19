@@ -84,13 +84,13 @@ func validateOperation(data []byte, updater, machine, node string, now time.Time
 	if err := validateOwner(op.Updater, op.Machine, op.Node, op.Boot, op.Issued, op.Expires, updater, machine, node, now); err != nil {
 		return err
 	}
-	project := op.Role == "edge" && (op.Action == "inspect-inputs" || op.Action == "stage")
+	project := op.Role == "edge" && (op.Action == "inspect-inputs" || op.Action == "inspect-exit" || op.Action == "stage")
 	if project != (op.Inputs != nil) || (project && !op.Inputs.valid()) {
 		return errors.New("missing or unexpected host launch inputs")
 	}
 	switch op.Action {
-	case "observe", "inspect-inputs":
-		if op.Command != "" || (op.Action == "inspect-inputs" && !project) {
+	case "observe", "maintain", "inspect-inputs", "inspect-exit":
+		if op.Command != "" || (op.Action != "observe" && op.Action != "maintain" && !project) {
 			return errors.New("unexpected command on observation")
 		}
 		return nil

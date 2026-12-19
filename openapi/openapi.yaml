@@ -32687,6 +32687,11 @@ components:
       additionalProperties: false
       properties:
         labels:
+          description: >-
+            A standalone-host heartbeat includes fugue.io/host-boot-id
+            (the current Linux boot UUID) and fugue.io/host-fence
+            (SHA-256 of the local cluster exclusion record). These are
+            observations, not authority to change runtime ownership.
           type: object
           additionalProperties:
             type: string
@@ -32828,8 +32833,19 @@ components:
         for that machine and role. A signed release is required for stage,
         plan and apply. Plan and apply also require current withdrawal
         evidence. Resolve requires signed evidence for the exact transaction.
-        Observe and inspect-inputs omit command. For a projected Edge,
-        inspect-inputs and stage bind inputs containing API bootstrap IP,
+        Observe, maintain, inspect-exit and inspect-inputs omit command.
+        Maintain requests an immediate observation and up to five minutes
+        of polling for other operate-edge-host tasks for this push. It cannot
+        extend its own validity, claim cluster work, or authorize a mutation.
+        Subsequent tasks still require their own signatures, expiry and
+        predecessor checks. Inspect-exit
+        is an Edge-only read of the enrolled manager, staged generation,
+        independent API bootstrap, cluster agent, local workloads, storage,
+        TCP and SSH activity. It returns digests, counts, current runtime
+        identity and the first blocking condition with an observation time.
+        It does not stop workloads, authorize a cluster exit or change DNS.
+        For a projected Edge, inspect-inputs, stage and inspect-exit
+        bind the same inputs containing API bootstrap IP,
         private gateway pairing digest, engine, generation, group, public
         listen address and the qualified archive identity (repository,
         revision, architecture, archive and manifest SHA-256). Host secrets

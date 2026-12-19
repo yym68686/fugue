@@ -63,6 +63,9 @@ def verify(node, desired, kind, text, signature, work):
     require(data == json.dumps(p, sort_keys=True, separators=(",", ":")).encode(), "non-canonical statement")
     fresh(p)
     if kind == "operate-edge-host":
+        window = os.environ.get("FUGUE_HOST_WINDOW_HEAD")
+        if window:
+            require(p["head"] == window and p["action"] != "maintain", "different maintenance release")
         check_operation(p)
         return p
     if kind == "pair-edge-gateway":

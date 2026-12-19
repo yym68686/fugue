@@ -1,5 +1,10 @@
 import copy
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from scripts import edge_fleet_gateway as gateway
 from scripts import edge_fleet_gateway_access as access
@@ -90,16 +95,74 @@ class PrivateReceiverTests(unittest.TestCase):
 
 
     def test_completed_handoff_allows_access_but_unresolved_worker_does_not(self):
-        uid = self.key["nodeUID"]
-        state = {"nodes":{uid:{"reason":"verified"}}, "attempts":{}}
-        access.eligible(state, uid)
-        state["attempts"][uid] = {"phase":"verified"}
-        access.eligible(state, uid)
+        row = dict(self.key, reason="verified", next="observe", selection="digest", witness={"proof":"hash"})
+        access.eligible(None, row, self.key)
+        access.eligible({"phase":"verified"}, row, self.key)
         for phase in ("applying", "blocked", "external_pending", "prepare_blocked"):
-            state["attempts"][uid]["phase"] = phase
-            with self.assertRaisesRegex(ValueError,"convergence"):
-                access.eligible(state, uid)
-        state["attempts"][uid]["phase"] = "verified"
-        state["nodes"][uid]["reason"] = "observation_failed"
-        with self.assertRaisesRegex(ValueError,"convergence"):
-            access.eligible(state, uid)
+            with self.assertRaisesRegex(ValueError,"unresolved"):
+                access.eligible({"phase":phase}, row, self.key)
+        for bad in (None, dict(row, reason="observation_failed"), dict(row,nodeUID="changed"),
+                    dict(row, next="release_listener"),dict(row,witness=None)):
+            with self.assertRaisesRegex(ValueError, "convergence"):
+                access.eligible(None, bad, self.key)
+
+    def test_execution_reobserves_receiver_after_engine_reset_before_any_write(self):
+        from scripts import reconcile_edge_fleet as fleet
+        key=self.key
+        uid=key["nodeUID"]
+        pair=dict(receiver=key["node"], group=key["group"], sender_ip="100.64.0.1",
+                  receiver_ip="100.64.0.2", port=18200)
+        peer=dict(action="bind-peer", pair=pair, members={"receiver":{"nodeUID":uid}})
+        previous=dict(schema=access.SCHEMA,generation=1)
+        desired=dict(previous,generation=2,action="publish",pair=access.digest(access.canonical(pair)),worker={})
+        view=dict(key, namespace="test",active={"active_slot":"a"},worker={},local=[],endpoints=[])
+        grant={"metadata":{"name":"gateway"}}
+        service={"metadata":{"name":"gateway"},"spec":{"externalIPs":[pair["receiver_ip"]],"ports":[{"port":18200}]}}
+        row=dict(key, reason="verified", next="observe", capabilities={"workerAuthorities":True},selection="listener-a",
+                 witness=dict(proof="root",body="ok",host="health.example.test",altSvc="h3"))
+        policy=dict(self.policy,namespace="test",generation=1,features={},target={})
+        planned={"nodes":{uid:row},"attempts":{}}
+        head="c"*40
+        def live(policy, key):
+            return view, row["capabilities"]
+        def items(*args):
+            return []
+        def run(archived, current_row, restored):
+            access.publish(policy, restored,args,archived,head=head,current=live,
+                           decide=lambda policy,v,caps,prior,probe:current_row,list_items=items,write=fleet.write)
+        with tempfile.TemporaryDirectory() as work:
+            path=Path(work)
+            args=SimpleNamespace(tool="tool", probe="probe", work=path)
+            (path/"access").write_text(json.dumps(desired))
+            (path/"pairing").write_text(json.dumps(peer))
+            target=dict(key,scope="node",slot="a")
+            with (patch.object(access,"ACCESS",path/"access"),patch.object(access,"PAIRING",path/"pairing"),
+                  patch.object(access.subprocess,"check_output",return_value=json.dumps(previous).encode()),
+                  patch.object(access.release,"command",side_effect=lambda cmd:head if cmd[1]=="rev-parse" else str(path/"access")),
+                  patch.object(access.workers,"verified_worker",return_value=({"workerTarget":target},{},None)),
+                  patch.object(access,"scope",return_value=key),patch.object(access,"resources",return_value=(grant,service)),
+                  patch.object(access.access,"verified_policy",return_value=({"uid":"net"},None)),
+                  patch.object(access.access,"create") as create_grant, patch.object(access,"create") as create_service):
+                plan=access.prepare(policy,planned,{uid:view},args.tool,base="b"*40,head=head,list_items=items)
+                fleet.write(path/"gateway-plan.json",plan)
+                archived=json.loads((path/"gateway-plan.json").read_bytes())
+                clean=fleet.load_state(policy,None,"push",head,"new-engine")
+                self.assertNotIn(uid,clean["nodes"])
+                create_grant.reset_mock()
+                create_service.reset_mock()
+                for altered in (dict(row,reason="held"),dict(row,selection="different"),
+                                dict(row,witness=dict(row["witness"],proof="other"))):
+                    with self.assertRaises(ValueError):
+                        run(archived,altered,planned)
+                with self.assertRaises(ValueError):
+                    run(archived,row,dict(clean,attempts={uid:{"phase":"applying"}}))
+                self.assertFalse(any(not c.kwargs["preview"] for c in create_grant.call_args_list))
+                self.assertFalse(any(not c.kwargs["preview"] for c in create_service.call_args_list))
+                # Stop exactly at the first write. A fresh Fleet process
+                # with no cached nodes must get here after live verification.
+                def capture(config, *, preview):
+                    if not preview:
+                        raise StopIteration("first mutation")
+                create_grant.side_effect=capture
+                with self.assertRaisesRegex(StopIteration,"first mutation"):
+                    run(archived,dict(row,witness=dict(row["witness"],at="later")),clean)

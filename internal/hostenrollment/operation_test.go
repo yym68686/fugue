@@ -28,11 +28,17 @@ control.update(issued=1000,expires=1800,inputs=dict(arch="amd64",archive="c"*64,
     platform=dict(source="22222222-2222-2222-2222-222222222222",certificate="8"*64),
     repository="example/platform",revision="f"*40))
 inspect = signer.sign(control,key)
+session={k:v for k,v in control.items() if k!="inputs"}
+session["action"]="maintain"
+maintain=signer.sign(session,key)
+unexpected=signer.sign(dict(session,inputs=control["inputs"]),key)
+exitcheck = signer.sign(dict(control, action="inspect-exit"), key)
+extra = signer.sign(dict(control, action="inspect-exit", command="e30="), key)
 control["action"] = "stage"
 control["command"] = ops.stage_command(control,dict(observed=dict(digest="1"*64),configuration="2"*64),key)
 stage = signer.sign(control,key)
 control["inputs"]["generation"] += 1
-print(json.dumps(dict(issuer=base64.b64encode(der).decode(),inspect=inspect,stage=stage,changed=signer.sign(control,key))))
+print(json.dumps(dict(issuer=base64.b64encode(der).decode(),inspect=inspect,maintain=maintain,unexpected=unexpected,exitcheck=exitcheck,extra=extra,stage=stage,changed=signer.sign(control,key))))
 `
 	cmd := exec.Command("python3", "-B", "-c", fixture)
 	cmd.Dir = "../.."
@@ -41,8 +47,8 @@ print(json.dumps(dict(issuer=base64.b64encode(der).decode(),inspect=inspect,stag
 		t.Fatalf("create signed fixture: %v: %s", err, out)
 	}
 	var result struct {
-		Issuer                  string
-		Inspect, Stage, Changed map[string]string
+		Issuer                                                          string
+		Inspect, Stage, Changed, Exitcheck, Extra, Maintain, Unexpected map[string]string
 	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		t.Fatal(err)
@@ -51,6 +57,18 @@ print(json.dumps(dict(issuer=base64.b64encode(der).decode(),inspect=inspect,stag
 	now := time.Unix(1100, 0)
 	check := func(payload map[string]string) error {
 		return Validate(Operation, payload, "updater-a", "machine-a", "node-a", now)
+	}
+	if err := check(result.Maintain); err != nil {
+		t.Fatal(err)
+	}
+	if check(result.Unexpected) == nil {
+		t.Fatal("maintenance may not select a release")
+	}
+	if err := check(result.Exitcheck); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(result.Extra); err == nil {
+		t.Fatal("exit inventory admitted a command")
 	}
 	if err := check(result.Inspect); err != nil {
 		t.Fatalf("inspection: %v", err)

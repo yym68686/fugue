@@ -13,8 +13,8 @@ def check_operation(p):
         cmd = json.loads(base64.b64decode(p["command"], validate=True))
         require(all(cmd[k] == p[k] for k in ("machine","role","action")), "different signed operation")
     else:
-        require(action == "observe" or (action == "inspect-inputs" and p["role"] == "edge"), "unknown host action")
-    if p["role"] == "edge" and action in ("inspect-inputs", "stage"):
+        require(action in ("observe", "maintain") or (action in ("inspect-inputs", "inspect-exit") and p["role"] == "edge"), "unknown host action")
+    if p["role"] == "edge" and action in ("inspect-inputs", "inspect-exit", "stage"):
         keys.add("inputs")
         cfg = p["inputs"]
         optional = set()
@@ -235,8 +235,15 @@ def run_operation(p):
             and trusted(MANAGER,False) and file_sha(MANAGER)==p["manager"], "manager or issuer changed")
     observe={k:p[k] for k in ("role","machine")}
     observe["action"]="observe"
-    if p["action"]=="observe":
-        return json.loads(controller("fleet",data=json.dumps(observe).encode()))
+    if p["action"] in ("observe", "maintain"):
+        status = json.loads(controller("fleet", data=json.dumps(observe).encode()))
+        if p["action"] == "maintain":
+            fresh(p)
+            return dict(observed=status, until=min(p["expires"], int(time.time())+300))
+        return status
+    if p["action"]=="inspect-exit":
+        status = json.loads(controller("fleet", data=json.dumps(observe).encode()))
+        return exit_inventory(p, status)
     if "inputs" not in p:
         fresh(p)
         return json.loads(controller("fleet",data=base64.b64decode(p["command"],validate=True)))

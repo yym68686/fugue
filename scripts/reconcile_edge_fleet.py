@@ -27,7 +27,8 @@ from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mi
 from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
 
 INPUTS = [str(POLICY), str(hosts.HOSTS), str(private_access.ACCESS), str(private_access.PAIRING),
-          "scripts/edge_gateway_pair.py", "scripts/edge_host_enrollment.py", WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
+          "scripts/edge_gateway_pair.py", "scripts/edge_host_enrollment.py", "scripts/edge_host_operations.py",
+          "internal/api/internal/nodeinstaller/edge_host_exit.py", WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
           "scripts/check_http3_ingress.py", "scripts/http3_worker_access.py", "scripts/replace_idle_worker_slot.py",
           "scripts/check_unselected_front_roll.py", "scripts/run_node_worker_handoff.py", "scripts/retire_front_hostport.py",
@@ -663,8 +664,8 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
             report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
         host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
         write(work / "host-inventory.json", host_report)
-        gateway_plan = private_access.prepare(policy, state, args.tool, base=push_base,
-                                              head=os.environ["GITHUB_SHA"], current=current, list_items=list_items)
+        gateway_plan = private_access.prepare(policy, state, views, args.tool, base=push_base,
+                                              head=os.environ["GITHUB_SHA"], list_items=list_items)
         if gateway_plan:
             report(work, state, "observations")
             write(work / "gateway-plan.json", gateway_plan)
@@ -992,7 +993,7 @@ def main():
     elif args.phase == "execute" and (args.work / "gateway-plan.json").is_file():
         require(os.environ["GITHUB_EVENT_NAME"] == "push", "gateway requires a main push")
         private_access.publish(policy, state, args, json.loads((args.work / "gateway-plan.json").read_bytes()),
-                               head=os.environ["GITHUB_SHA"], current=current, list_items=list_items, write=write)
+                               head=os.environ["GITHUB_SHA"], current=current, decide=decide, list_items=list_items, write=write)
     else:
         apply(policy, state, cm, args)
 

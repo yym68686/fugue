@@ -31,10 +31,15 @@ func TestHostOwnershipSuppressesClusterExecution(t *testing.T) {
 		t.Fatal("missing entrypoint")
 	}
 	prefix = strings.ReplaceAll(prefix, "/var/lib/fugue-host", dir)
+	boot := filepath.Join(dir, "boot")
+	if err := os.WriteFile(boot, []byte("11111111-1111-1111-1111-111111111111\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prefix = strings.ReplaceAll(prefix, "/proc/sys/kernel/random/boot_id", boot)
 	harness := prefix + `
 api_form() {
   case "$*" in
-    *"/v1/node-updater/heartbeat"*"capabilities=heartbeat,standalone-host"*) echo "heartbeat" >&2 ;;
+    *"/v1/node-updater/heartbeat"*"capabilities=heartbeat,standalone-host"*"fugue.io/host-boot-id=11111111-1111-1111-1111-111111111111,fugue.io/host-fence="*) echo "heartbeat" >&2 ;;
     *"/v1/node-updater/tasks?format=env&limit=1"*) echo "polled" >&2 ;;
     *) exit 29 ;;
   esac
@@ -51,5 +56,57 @@ if fugue_enter_cluster_execution; then exit 24; fi
 	c.Stdin = strings.NewReader(harness)
 	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "heartbeat") || !strings.Contains(string(out), "polled") {
 		t.Fatalf("unexpected cluster action or missing heartbeat: %v %s", err, out)
+	}
+}
+
+func TestMaintenancePollBindsWindowToAcknowledgedTask(t *testing.T) {
+	prefix, _, ok := strings.Cut(Render("https://control.example.test", "", ""), "case \"${1:-run-once}\" in")
+	if !ok {
+		t.Fatal("missing updater entrypoint")
+	}
+	harness := prefix + `
+calls=0
+claims=0
+finished=0
+host_window_head=""
+host_window_until=0
+sleep() { calls=$((calls+1)); }
+date() { if [ "$calls" -lt 4 ]; then echo 1900000000; else echo 1900000120; fi; }
+api_form() {
+  case "$calls" in
+    0|2) echo "FUGUE_NODE_UPDATE_TASK_ID=t$calls"; echo 'FUGUE_NODE_UPDATE_TASK_TYPE=operate-edge-host' ;;
+    1|3) : ;;
+    4) exit 43 ;;
+    5) echo 'FUGUE_NODE_UPDATE_TASK_ID=old'; echo 'FUGUE_NODE_UPDATE_TASK_TYPE=restart-k3s-agent' ;;
+  esac
+}
+claim_task() { claims=$((claims+1)); }
+clear_last_error() { :; }
+post_task_heartbeat() { :; }
+complete_task() { finished=$((finished+1)); }
+reconcile_edge_host() {
+  if [ "$calls" -eq 0 ]; then
+    FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE='{"action":"maintain","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","result":{"until":1900000120}}'
+  else
+    [ "$host_window_head" = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ] && [ "$finished" -eq 1 ] || exit 32
+    FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE='{"action":"observe"}'
+  fi
+}
+poll_task standalone
+poll_host_window
+[ "$calls" -eq 4 ] && [ "$finished" -eq 2 ] && [ "$claims" -eq 2 ] || exit 31
+calls=5
+if poll_task maintenance; then exit 33; fi
+[ "$claims" -eq 2 ] || exit 34
+calls=0
+host_window_head=""
+claim_task() { return 1; }
+if poll_task standalone; then exit 35; fi
+[ -z "$host_window_head" ] && [ "$finished" -eq 2 ]
+`
+	cmd := exec.Command("bash")
+	cmd.Stdin = strings.NewReader(harness)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("maintenance window claimed an ineligible task, replayed work or failed to expire: %v %s", err, output)
 	}
 }

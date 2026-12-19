@@ -1668,9 +1668,15 @@ reconcile_edge_node_env() {
 __FUGUE_RUNTIME_FENCE__
 
 fugue_host_heartbeat() {
+  local boot="" fence="" record=/var/lib/fugue-host/cluster.fenced
+  IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
+  if [ -f "$record" ] && [ ! -L "$record" ]; then
+    fence="$(sha256sum "$record")" || return 1
+  fi
   api_form POST /v1/node-updater/heartbeat \
     --data-urlencode "updater_version=$FUGUE_NODE_UPDATER_VERSION" \
     --data-urlencode "capabilities=heartbeat,standalone-host,operate-edge-host" \
+    --data-urlencode "labels=fugue.io/host-boot-id=$boot,fugue.io/host-fence=${fence%% *}" \
     --data-urlencode "os=$(uname -s)" \
     --data-urlencode "arch=$(uname -m)" >/dev/null
 }
@@ -4373,7 +4379,7 @@ FUGUE_LOCALPV_EXPAND_PY
 reconcile_edge_host() {
   local result="" node=""
   node="$(node_deep_health_cluster_node_name)" || return 1
-  if ! result="$(FUGUE_API_BASE="$FUGUE_API_BASE" python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
+  if ! result="$(FUGUE_HOST_WINDOW_HEAD="${host_window_head:-}" FUGUE_API_BASE="$FUGUE_API_BASE" python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
     "$FUGUE_NODE_UPDATE_TASK_TYPE" "$FUGUE_NODE_UPDATE_TASK_STATEMENT" "$FUGUE_NODE_UPDATE_TASK_SIGNATURE" <<'PY_EDGE_HOST'
 __FUGUE_EDGE_HOST_PYTHON__
 PY_EDGE_HOST
@@ -4544,10 +4550,12 @@ PY_NODE_RESOURCE_POLICY
 }
 
 run_once() {
+  local host_window_head="" host_window_until=0
   if ! fugue_enter_cluster_execution; then
     if ! fugue_cluster_execution_allowed; then
       fugue_host_heartbeat || return 1
-      poll_task standalone
+      poll_task standalone || return $?
+      poll_host_window
     fi
     return 0
   fi
@@ -4566,6 +4574,33 @@ run_once() {
   fi
   heartbeat reconcile-observe || log "heartbeat failed"
   poll_task cluster
+  poll_host_window
+}
+
+# Only a verified and acknowledged maintain task can enter this window.
+# One systemd invocation, no durable timer or ability to claim cluster work.
+poll_host_window() {
+  local n
+  [ -n "$host_window_head" ] || return 0
+  for ((n=0; n<60; n++)); do
+    sleep 5
+    [ "$(date +%s)" -lt "$host_window_until" ] || return 0
+    poll_task maintenance || return $?
+  done
+}
+
+open_host_window() {
+  local window
+  window="$(python3 -c '
+import json, sys
+r=json.load(sys.stdin)
+if r.get("action") == "maintain":
+    print(r["head"], r["result"]["until"])
+' <<<"$FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE")" || return 1
+  if [[ "$window" =~ ^([a-f0-9]{40})[[:space:]]([0-9]{10})$ ]]; then
+    host_window_head="${BASH_REMATCH[1]}"
+    host_window_until="${BASH_REMATCH[2]}"
+  fi
 }
 
 post_task_heartbeat() {
@@ -4578,7 +4613,9 @@ post_task_heartbeat() {
 
 poll_task() {
   local mode="$1" task_env="" rc=0
-  task_env="$(mktemp)"
+  unset FUGUE_NODE_UPDATE_TASK_ID FUGUE_NODE_UPDATE_TASK_TYPE
+  unset FUGUE_NODE_UPDATE_TASK_STATEMENT FUGUE_NODE_UPDATE_TASK_SIGNATURE
+  task_env="$(mktemp)" || return 1
   if ! api_form GET "/v1/node-updater/tasks?format=env&limit=1" >"${task_env}"; then
     record_last_error "task poll failed; continuing in degraded offline mode"
     log "task poll failed; continuing in degraded offline mode"
@@ -4586,17 +4623,17 @@ poll_task() {
     return 0
   fi
   # shellcheck disable=SC1090
-  . "${task_env}"
+  . "${task_env}" || { rm -f "${task_env}"; return 1; }
   rm -f "${task_env}"
   if [ -z "${FUGUE_NODE_UPDATE_TASK_ID:-}" ]; then
     log "no pending task"
     return 0
   fi
-  if [ "$mode" = standalone ] && [ "${FUGUE_NODE_UPDATE_TASK_TYPE}" != operate-edge-host ]; then
+  if [ "$mode" != cluster ] && [ "${FUGUE_NODE_UPDATE_TASK_TYPE}" != operate-edge-host ]; then
     return 1
   fi
   log "claiming task ${FUGUE_NODE_UPDATE_TASK_ID} (${FUGUE_NODE_UPDATE_TASK_TYPE})"
-  claim_task
+  claim_task || return 1
   FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE=""
   FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE=""
   # run_task is expected to return the task's exact status so this function
@@ -4616,6 +4653,9 @@ poll_task() {
       return 1
     fi
     post_task_heartbeat "$mode" || true
+    if [ "$mode" != maintenance ] && [ "$FUGUE_NODE_UPDATE_TASK_TYPE" = operate-edge-host ]; then
+      open_host_window || return 1
+    fi
     return 0
   fi
   record_last_error "${FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE:-task ${FUGUE_NODE_UPDATE_TASK_ID} failed with exit code ${rc}}"
