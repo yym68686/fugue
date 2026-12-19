@@ -18,8 +18,8 @@ import (
 // A process name or PID alone is not an identity. Bind both the listener
 // and its supervisor to one systemd invocation and verified executables.
 type unitStatus struct {
-	state, invocation, group, fragment, reload, dropIns string
-	pid                                                 int
+	state, invocation, group, install string
+	pid                               int
 }
 
 type linuxOwner struct {
@@ -41,10 +41,14 @@ func (o linuxOwner) systemd(args ...string) (string, error) {
 }
 
 func (o linuxOwner) status() (unitStatus, error) {
-	raw, err := o.systemd("show", "--no-pager", "--property=MainPID,ControlGroup,ActiveState,InvocationID,FragmentPath,NeedDaemonReload,DropInPaths,LoadState,Job")
+	raw, err := o.systemd("show", "--no-pager", "--property=MainPID,ControlGroup,ActiveState,InvocationID,FragmentPath,NeedDaemonReload,DropInPaths,LoadState,UnitFileState,Job")
 	if err != nil {
 		return unitStatus{}, err
 	}
+	return o.parseUnitStatus(raw)
+}
+
+func (o linuxOwner) parseUnitStatus(raw string) (unitStatus, error) {
 	fields := make(map[string]string)
 	for line := range strings.SplitSeq(raw, "\n") {
 		k, v, ok := strings.Cut(line, "=")
@@ -52,11 +56,20 @@ func (o linuxOwner) status() (unitStatus, error) {
 			fields[k] = v
 		}
 	}
-	u := unitStatus{state: fields["ActiveState"], invocation: fields["InvocationID"], group: fields["ControlGroup"], fragment: fields["FragmentPath"], reload: fields["NeedDaemonReload"], dropIns: fields["DropInPaths"]}
-	u.pid, err = strconv.Atoi(fields["MainPID"])
-	if err != nil || fields["LoadState"] != "loaded" || u.fragment != "/etc/systemd/system/"+o.unit() || u.reload != "no" || fields["Job"] != "" || u.dropIns != o.dropIn() {
+	if fields["LoadState"] != "loaded" || fields["FragmentPath"] != "/etc/systemd/system/"+o.unit() ||
+		fields["DropInPaths"] != o.dropIn() || fields["NeedDaemonReload"] != "no" || fields["Job"] != "" {
 		return unitStatus{}, errors.New("unexpected service definition or pending job")
 	}
+	install := fields["UnitFileState"]
+	if install != "disabled" && install != "enabled" {
+		return unitStatus{}, errors.New("unexpected service installation state")
+	}
+	pid, err := strconv.Atoi(fields["MainPID"])
+	if err != nil || pid < 0 {
+		return unitStatus{}, errors.New("invalid service PID")
+	}
+	u := unitStatus{state: fields["ActiveState"], invocation: fields["InvocationID"],
+		group: fields["ControlGroup"], install: install, pid: pid}
 	return u, nil
 }
 
@@ -253,7 +266,7 @@ func (o linuxOwner) observe() (Observation, error) {
 		live.Vacant = live.Current.Engine != "off"
 		return live, nil
 	}
-	if live.Current.Engine == "off" || u.state != "active" || u.pid <= 1 || u.invocation == "" || u.group != "/system.slice/"+o.unit() {
+	if live.Current.Engine == "off" || u.state != "active" || u.install != "enabled" || u.pid <= 1 || u.invocation == "" || u.group != "/system.slice/"+o.unit() {
 		return live, errors.New("ambiguous service or listener")
 	}
 	base := filepath.Join(o.dir, rel, "bin")
@@ -335,6 +348,21 @@ func (o linuxOwner) start(want Selection) error {
 	if err := o.vacant(); err != nil {
 		return err
 	}
+	// A disabled, inactive unit may have been unloaded. Enroll it only
+	// after the signed selection and before touching its restart budget.
+	// Conditions and check-selected still fence every subsequent boot.
+	unit, err := o.status()
+	if err != nil {
+		return err
+	}
+	if unit.install == "disabled" {
+		if _, err := o.systemd("enable"); err != nil {
+			return err
+		}
+		if err := o.vacant(); err != nil {
+			return err
+		}
+	}
 	// systemd counts normal starts too. Give the newly authorized
 	// generation its own crash budget, only after the exact predecessor
 	// is gone. Automatic restarts never pass through this path.
@@ -348,7 +376,7 @@ func (o linuxOwner) start(want Selection) error {
 	// final read while the service is still fetching routes and binding.
 	// Wait for the first invocation only. Never issue a second start.
 	first, err := o.status()
-	if err != nil || first.state != "active" || first.pid <= 1 || first.invocation == "" {
+	if err != nil || first.state != "active" || first.install != "enabled" || first.pid <= 1 || first.invocation == "" {
 		return errors.New("new service invocation is not active")
 	}
 	deadline := time.Now().Add(30 * time.Second)

@@ -97,3 +97,23 @@ func TestFenceCoversRebootAndRestoreButNotIndependentDNS(t *testing.T) {
 		t.Fatalf("root ownership check failed: %v", err)
 	}
 }
+
+func TestFirstStartUsesOnlyPersistentlyInstallableHostUnits(t *testing.T) {
+	for _, role := range []string{"edge", "dns"} {
+		owner := linuxOwner{role: role}
+		base := "LoadState=loaded\nFragmentPath=/etc/systemd/system/" + owner.unit() +
+			"\nDropInPaths=" + owner.dropIn() + "\nNeedDaemonReload=no\nActiveState=inactive\nMainPID=0\n"
+		for _, install := range []string{"disabled", "enabled"} {
+			u, err := owner.parseUnitStatus(base + "UnitFileState=" + install + "\n")
+			if err != nil || u.install != install {
+				t.Errorf("%s %s service could not be inspected before first start: %v", role, install, err)
+			}
+		}
+		for _, extra := range []string{"", "UnitFileState=masked", "UnitFileState=enabled-runtime",
+			"UnitFileState=enabled\nJob=42", "UnitFileState=disabled\nDropInPaths=/tmp/other.conf"} {
+			if _, err := owner.parseUnitStatus(base + extra + "\n"); err == nil {
+				t.Errorf("%s accepted unsafe unit state %q", role, extra)
+			}
+		}
+	}
+}
