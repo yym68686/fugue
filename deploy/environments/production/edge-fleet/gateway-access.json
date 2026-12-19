@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-gateway-access/v1",
-  "generation": 2,
+  "generation": 3,
   "action": "publish",
   "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
   "worker": {
