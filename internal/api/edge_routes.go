@@ -1177,18 +1177,24 @@ func edgeRouteCachePolicyIDForKind(routeKind string) string {
 }
 
 func edgeRouteDeploymentGeneration(app model.App) string {
-	if value := strings.TrimSpace(app.Status.LastOperationID); value != "" {
+	// Live observations replace UpdatedAt and may point to a different
+	// serving release. The cache epoch belongs to the frozen business row.
+	status := app.Status
+	if app.StoredStatus != nil {
+		status = *app.StoredStatus
+	}
+	if value := strings.TrimSpace(status.LastOperationID); value != "" {
 		return value
 	}
 	if value := strings.TrimSpace(app.Spec.Image); value != "" {
 		sum := sha256.Sum256([]byte(value))
 		return "image_" + hex.EncodeToString(sum[:])[:16]
 	}
-	if app.Status.CurrentReleaseReadyAt != nil && !app.Status.CurrentReleaseReadyAt.IsZero() {
-		return "release_" + app.Status.CurrentReleaseReadyAt.UTC().Format("20060102T150405Z")
+	if status.CurrentReleaseReadyAt != nil && !status.CurrentReleaseReadyAt.IsZero() {
+		return "release_" + status.CurrentReleaseReadyAt.UTC().Format("20060102T150405Z")
 	}
-	if !app.Status.UpdatedAt.IsZero() {
-		return "status_" + app.Status.UpdatedAt.UTC().Format("20060102T150405Z")
+	if !status.UpdatedAt.IsZero() {
+		return "status_" + status.UpdatedAt.UTC().Format("20060102T150405Z")
 	}
 	if !app.UpdatedAt.IsZero() {
 		return "app_" + app.UpdatedAt.UTC().Format("20060102T150405Z")

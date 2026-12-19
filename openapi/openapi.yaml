@@ -3829,6 +3829,9 @@ paths:
         Symbolic coverage does not prove output equivalence or authorize promotion.
       description: >-
         Read-only preview selected by one exact signed validated producer policy.
+        Every view derives deployment generations and cache namespaces from
+        durable deployment inputs. Refreshing runtime observations can change
+        readiness without creating a new deployment generation.
         The default view=configuration projects desired intent and policy from a
         consistent business snapshot and pinned sources only. It never probes
         Kubernetes, DNS, origins or TLS, refreshes quality evidence, or requires

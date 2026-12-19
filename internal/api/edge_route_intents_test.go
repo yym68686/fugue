@@ -386,3 +386,64 @@ func TestDeriveEdgeRouteIntentSnapshotPinsUnknownObservationTimestamp(t *testing
 	testkit.Requiref(t, len(captured) == 1 && captured[0].ObservedStatus != nil, "expected observed status on pending app: %+v", captured)
 	testkit.Requiref(t, !captured[0].ObservedStatus.ObservedAt.After(snapshot.GeneratedAt), "expected observed_at (%s) <= snapshot generated_at (%s)", captured[0].ObservedStatus.ObservedAt, snapshot.GeneratedAt)
 }
+
+func TestRouteGenerationUsesBusinessSnapshotAcrossObservers(t *testing.T) {
+	s, source, _ := projectionFixture(t, 1, 0)
+	app := &source.apps[0]
+	app.Spec.Image = ""
+	app.Status = model.AppStatus{Phase: "importing", UpdatedAt: time.Date(2025, 1, 3, 10, 0, 0, 0, time.UTC)}
+	snapshot, ok, _ := s.managedAppStatusCache.GetObservedList()
+	if !ok {
+		t.Fatal("missing observer fixture")
+	}
+	observedAt := time.Now().UTC()
+	expected := edgeRouteDeploymentGeneration(*app)
+	capture := func(at time.Time) platformIntentProjectionResponse {
+		cache := managedAppStatusListData{Items: snapshot.ManagedApps(), OK: true, RefreshedAt: at, ExpiresAt: observedAt.Add(time.Minute)}
+		s.managedAppStatusCache.SetList(cache)
+		frozen := &platformProjectionSource{edgeRouteIntentSource: source}
+		observed := map[string]model.App{}
+		routes, err := s.deriveEdgeRouteIntentSnapshotWithCapture(t.Context(), frozen, func(rows []model.App) {
+			for _, row := range rows {
+				observed[row.ID] = row
+			}
+		}, nil, applicationDomainConfig{AppBaseDomain: "example.test"}, true)
+		mustNoErr(t, err)
+		if observed[app.ID].Status.UpdatedAt != at {
+			t.Fatal("observation time was not applied")
+		}
+		draft, err := projectBusinessRouteDraft(routes, frozen.apps, observed, nil, nil, nil, nil, nil, nil, nil)
+		mustNoErr(t, err)
+		return draft
+	}
+	before, after := capture(observedAt.Add(-12*time.Second)), capture(observedAt)
+	if len(before.Intent.Routes) != 2 || len(after.Intent.Routes) != 2 {
+		t.Fatal("missing default or domain route")
+	}
+	if !reflect.DeepEqual(before.Intent, after.Intent) {
+		t.Fatalf("same business snapshot changed with observation time: %q vs %q", before.Intent.Routes[0].DeploymentGeneration, after.Intent.Routes[0].DeploymentGeneration)
+	}
+	for _, route := range before.Intent.Routes {
+		if route.DeploymentGeneration != expected || route.CacheNamespace == "" {
+			t.Fatal("missing durable route or cache identity")
+		}
+	}
+	app.Status.LastOperationID = "operation-next"
+	changed := capture(observedAt)
+	if changed.Intent.Generation == after.Intent.Generation || changed.Intent.Routes[0].CacheNamespace == after.Intent.Routes[0].CacheNamespace {
+		t.Fatal("new business operation did not rotate the route and cache")
+	}
+}
+
+func TestRouteGenerationRetainsDurableReleaseWhenOverlayChanges(t *testing.T) {
+	now := time.Now().UTC()
+	app := model.App{ID: "app-example", UpdatedAt: now}
+	for _, status := range []model.AppStatus{{}, {CurrentReleaseReadyAt: &now}, {UpdatedAt: now}, {LastOperationID: "operation-a"}} {
+		app.Status = status
+		observed := runtime.ApplyAppObservedStatus(app, model.AppObservedStatus{ObservedAt: now.Add(time.Hour)})
+		observed.Status.CurrentReleaseReadyAt = nil
+		if edgeRouteDeploymentGeneration(observed) != edgeRouteDeploymentGeneration(app) {
+			t.Fatal("effective runtime status took ownership of the deployment generation")
+		}
+	}
+}
