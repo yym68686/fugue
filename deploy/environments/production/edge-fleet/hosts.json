@@ -1,24 +1,24 @@
 {
   "schema": "fugue.edge-host-fleet/v1",
-  "generation": 2,
+  "generation": 3,
   "transition": {
     "machine": "machine_1791687416_50fd3159d028",
     "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
     "bootHash": "aef7bc085af4d88ad820282d0d6d5875678bf3d3eab6330aa4628fa849b58924",
-    "run": 50409169489,
+    "run": 50428413575,
     "attempt": 1,
-    "revision": "85b0d48a73617d1c9a2ad7f4180060a185320df7",
-    "manifest": "0f10e65bb887e4a71ef2af8bc5ab4b9ad961f4097e0dc819d0737e3f96739ca4",
-    "archive": "ad9557f86894e14709f44cfff9022f619a8e811c5fbd353956062cee63ebc522",
+    "revision": "732352b1eb6b368c5ad2d9f5786c666894e69983",
+    "manifest": "c3b694d31bc4dba077d9e5e5e7842a8c73278ca3612de83e5c7fd15daa80f775",
+    "archive": "d7890edb0c44ebc6c3e2d56274e8cc54d1a95065292248929486b6c40322c4fe",
     "role": "edge",
     "action": "inspect-inputs",
     "engine": "worker",
     "generation": 1,
-    "manager": "6145a412fda6f77791fd3cacb50fd684b8eca71e0885f769a48563446e326864",
+    "manager": "adda1d946841601f12752670aa44483e99eec654940d98a28a9548c71b013261",
     "gateway": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
     "listen": "154.51.41.196",
     "platform": {
-      "source": "d2376eb0-07c1-4332-a9b1-597b82015456",
+      "source": "b2ad21f6-1345-4abb-8521-e28a4a07323e",
       "certificate": "181c9a600e8692e5db3e6ea733f18acf28f0c5a04cb0b562bf0dafd255bc3ed8"
     },
     "core_ip": "51.38.126.103"
