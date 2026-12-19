@@ -226,14 +226,42 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                 names=digest(canonical(sorted(names))))
 
 
+def selected_authorities(api, expected):
+    # The inventory projects a failed or expired backend read as "unknown".
+    # Never combine partial reads from different polls or use legacy health.
+    require(expected, "no deployed DNS authority")
+    for delay in (0, 15, 45):
+        if delay:
+            time.sleep(delay)
+        rows = api("GET", "/v1/dns/nodes")["nodes"]
+        covered, unavailable = set(), set()
+        for dns in rows:
+            observed = dns.get("serving_observation") or {}
+            key = dns.get("physical_node_id") or dns["id"]
+            if observed.get("backend_pod_uid"):
+                require(key in expected, "unaccounted DNS authority")
+                covered.add(key)
+            else:
+                require(not dns.get("healthy"), "unidentified healthy authority")
+                if key in expected:
+                    unavailable.add(key)
+                    require(observed.get("state") == "unknown" and
+                            observed.get("source") == "selected_artifact_consumer",
+                            "authority has no bound consumer")
+        covered -= unavailable
+        if covered == expected:
+            return rows
+        print("Missing selected backend observations", sorted(expected-covered), flush=True)
+    raise ValueError("incomplete current DNS backend inventory")
+
+
 def dns_coverage(api, snapshot, row, listen, alternate, *, absent):
     """Read the selected consumers, including every deployed authority, not the last generated policy."""
     expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
     servers, artifacts, receipts, reports = {}, {}, {}, {}
-    for dns in api("GET", "/v1/dns/nodes")["nodes"]:
-        observation = dns.get("serving_observation", {})
+    for dns in selected_authorities(api, expected):
+        observation = dns.get("serving_observation") or {}
         if not observation.get("backend_pod_uid"):
-            require(not dns.get("healthy"), "unidentified healthy authority")
             continue
         require(observation["state"] == "ready" and observation["source"] == "selected_artifact_consumer" and
                 dns["healthy"] and dns["udp_listen"] and dns["tcp_listen"] and
@@ -267,8 +295,8 @@ def dns_coverage(api, snapshot, row, listen, alternate, *, absent):
                 "selected DNS assignment changed or expired")
         reports[key] = check_plan(artifacts[artifact], row, listen, alternate,
                                   set(facts["ready_probe_ids"]), absent=absent)
-    require(expected and set(servers) == expected and len(set(servers.values())) == len(expected) and
-            len({a["names"] for a in reports.values()}) == 1, "missing or divergent DNS authorities")
+    require(set(servers) == expected and len(set(servers.values())) == len(expected), "shared DNS authority address")
+    require(len({a["names"] for a in reports.values()}) == 1, "divergent DNS authorities")
     return dict(plans=reports, consumers=digest(canonical(receipts))), set(servers.values())
 
 

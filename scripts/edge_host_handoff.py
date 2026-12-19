@@ -93,7 +93,14 @@ def predecessor(repo, base, prev, intent, expected):
     # An observation can be interrupted before the CI job even starts.
     # Walk only identical, read-only declarations. Never skip a writer,
     # another release, or the successful stage receipt.
-    if intent["action"] == "preflight" and earlier == intent:
+    if intent["action"] == "preflight" and earlier == {**intent, "action":"withdraw"}:
+        # Re-establish a baseline after an interrupted withdrawal. This
+        # observation may only succeed against a still-admitted live Edge.
+        # Bind to the last *successful* preflight, never assume a write failed.
+        commit = invoke("git", "log", "-1", "--format=%H", commit+"^", "--", str(HOSTS)).decode().strip()
+        earlier = transition(json.loads(invoke("git", "show", commit+":"+str(HOSTS))))
+        expected = "preflight"
+    elif intent["action"] == "preflight" and earlier == intent:
         history = invoke("git", "log", "-8", "--format=%H", commit+"^", "--", str(HOSTS))
         for commit in history.decode().splitlines():
             earlier = transition(json.loads(invoke("git", "show", commit+":"+str(HOSTS))))
@@ -164,6 +171,9 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
         require(parity["alternate"] == report["address"] and local["body"] == report["peer"]["body"],
                 "paired response or address differs")
         original = traffic.original_control(traffic.endpoint(api, row, listen, drained=False))
+        if action == "preflight" and prior["action"] == "preflight":
+            require(original == prior["original"] and local["announcement"] == prior["local"]["announcement"],
+                    "previous withdrawal changed live control")
         ttl = max(report["authority"]["ttl"], *(p["ttl"] for p in report["dns"]["plans"].values()))
         require(0 < ttl <= 3600, "unaccounted DNS cache lifetime")
         result.update(parity=parity, original=original, local=local, ttl=ttl)

@@ -60,6 +60,18 @@ class BootIdentity(unittest.TestCase):
 
 
 class InterruptedInspection(unittest.TestCase):
+    def test_aborted_withdrawal_needs_a_new_read_bound_to_the_successful_preflight(self):
+        previous, baseline = "b"*40, "a"*40
+        intent = dict(action="preflight", machine="host")
+        prior = dict(intent, action="withdraw")
+        receipt = dict(intent, head=baseline)
+        history = [previous.encode(), baseline.encode(), json.dumps(intent).encode()]
+        with patch.object(handoff, "transition", side_effect=lambda v:v), \
+                patch.object(handoff, "invoke", side_effect=history), \
+                patch.object(handoff, "previous_receipt", return_value=receipt) as read:
+            self.assertEqual(handoff.predecessor("repo", previous, prior, intent, "stage"), receipt)
+            read.assert_called_once_with("repo", baseline)
+
     def test_reads_target_the_original_stage_and_cannot_skip_a_write(self):
         stage, previous = "a"*40, "b"*40
         intent = dict(action="preflight", machine="host")

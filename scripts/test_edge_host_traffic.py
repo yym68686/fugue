@@ -43,6 +43,28 @@ class Coverage(unittest.TestCase):
         self.query.pop("scoped_candidates")
         self.assertEqual(self.check("cert", "origin", absent=True)["affected"], 0)
 
+    @patch.object(traffic.time, "sleep")
+    def test_incomplete_reads_must_converge_in_one_snapshot(self, sleep):
+        def rows(*ready):
+            return [dict(id=key, healthy=key in ready, serving_observation=dict(
+                source="selected_artifact_consumer", state="ready" if key in ready else "unknown",
+                backend_pod_uid=key if key in ready else "")) for key in ("a","b")]
+
+        observations = iter([rows("a"), rows("b"), rows("a","b")])
+
+        def api(method, path):
+            self.assertEqual((method,path), ("GET", "/v1/dns/nodes"))
+            return dict(nodes=next(observations))
+
+        self.assertEqual(traffic.selected_authorities(api, {"a","b"}), rows("a","b"))
+        self.assertEqual(sleep.call_count, 2)
+        observations = iter([rows("a")]*3)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            traffic.selected_authorities(api, {"a","b"})
+        observations = iter([rows("a","b")])
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            traffic.selected_authorities(api, {"a"})
+
     def test_multiple_zones_on_same_receiver_use_one_exact_backend(self):
         now = datetime.now(timezone.utc)
         assignment = dict(artifact_id="child", artifact_release_id="release", release_set_id="set")
