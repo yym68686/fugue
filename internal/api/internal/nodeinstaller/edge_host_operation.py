@@ -290,6 +290,33 @@ def cold_check(generation, temp):
     return json.loads(result.stdout)
 
 
+def operation_id():
+    task = os.environ["FUGUE_HOST_TASK_ID"]
+    require(re.fullmatch("[a-zA-Z0-9_-]{1,160}",task), "missing updater operation identifier")
+    return task
+
+
+def selection_labels():
+    """Pointers to receipts only. The API checks the original signed statements and results."""
+    record = json.loads(local_value(STATE/"cluster.fenced", 16384))
+    if record["boot"] == BOOT.read_text().strip() or absent(STATE/"edge/selected"):
+        return ""
+    require(record["manager"] == file_sha(MANAGER), "unverified manager")
+    req = dict(action="observe", machine=record["machine"], role="edge")
+    status = json.loads(controller("fleet", data=json.dumps(req).encode()))
+    if status["state"] not in ("committed", "restored") or status["live"]["current"]["engine"] == "off":
+        return ""
+    observation = status["digest"]
+    require(re.fullmatch("[a-f0-9]{64}", observation), "ambiguous receiver")
+    ref = STATE/"edge"/("confirmed-"+observation)
+    if absent(ref):
+        return ""
+    task = local_value(ref,160).decode()
+    require(all(re.fullmatch("[a-zA-Z0-9_-]{1,160}",v) for v in (record["task"],task)), "invalid receipt reference")
+    return (",fugue.io/host-fence-task="+record["task"]+",fugue.io/host-confirm-task="+task+
+            ",fugue.io/host-observation="+observation)
+
+
 def run_operation(p):
     role=p["role"]
     home=STATE/role
@@ -313,7 +340,17 @@ def run_operation(p):
         return exit_inventory(p, status)
     if "inputs" not in p:
         fresh(p)
-        return json.loads(controller("fleet",data=base64.b64decode(p["command"],validate=True)))
+        raw = base64.b64decode(p["command"],validate=True)
+        result = json.loads(controller("fleet",data=raw))
+        if p["action"] == "resolve" and p["role"] == "edge" and json.loads(raw)["evidence"]["action"] == "confirm":
+            status = json.loads(controller("fleet",data=json.dumps(observe).encode()))
+            require(status["state"] in ("committed","restored") and
+                    status["transaction"] == result["transaction"] and
+                    status["digest"] == json.loads(raw)["evidence"]["observation"] and
+                    re.fullmatch("[a-f0-9]{64}",status["digest"]), "changed after confirmation")
+            publish(STATE/"edge"/("confirmed-"+status["digest"]),operation_id().encode(),0o600)
+            result["observed"] = status
+        return result
     with tempfile.TemporaryDirectory(dir=home) as name:
         tmp=Path(name)
         cfg=owned_inputs(p,tmp)

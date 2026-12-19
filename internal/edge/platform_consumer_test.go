@@ -49,7 +49,7 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 	fixture := func() platformRouteCandidatePayload {
 		return platformRouteCandidatePayload{Policy: platformconfig.PolicySnapshot{EdgeSelectionConstraints: []platformconfig.EdgeSelectionConstraint{constraint}}, EdgeSelectionGrants: []edgetopology.RouteGrant{grant}, Routes: []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: constraint.Hostname, TenantID: constraint.TenantID}}}}
 	}
-	testkit.Require(t, shadowEdgeGrantsMatchPolicy(fixture()), "matching signed grant was rejected")
+	testkit.Require(t, routeartifact.GrantsMatchPolicy(fixture()), "matching signed grant was rejected")
 	for name, mutate := range map[string]func(*platformRouteCandidatePayload){
 		"missing grant": func(p *platformRouteCandidatePayload) { p.EdgeSelectionGrants = nil },
 		"wrong tenant":  func(p *platformRouteCandidatePayload) { p.Routes[0].TenantID = "tenant-b" },
@@ -65,7 +65,7 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			payload := fixture()
 			mutate(&payload)
-			testkit.Require(t, !shadowEdgeGrantsMatchPolicy(payload), "inconsistent shadow grant accepted")
+			testkit.Require(t, !routeartifact.GrantsMatchPolicy(payload), "inconsistent shadow grant accepted")
 		})
 	}
 	platform := fixture()
@@ -75,13 +75,13 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 	platform.EdgeSelectionGrants[0].TenantID = ""
 	platform.Routes[0].TenantID = ""
 	platform.Routes[0].Kind = model.EdgeRouteKindPlatform
-	testkit.Require(t, shadowEdgeGrantsMatchPolicy(platform), "explicit platform service grant rejected")
+	testkit.Require(t, routeartifact.GrantsMatchPolicy(platform), "explicit platform service grant rejected")
 	for _, kind := range []string{model.EdgeRouteKindPlatformRoute, model.EdgeRouteKindControlPlaneAPI, "control-plane-mesh"} {
 		platform.Routes[0].Kind = kind
-		testkit.Requiref(t, shadowEdgeGrantsMatchPolicy(platform), "platform service subtype %q rejected", kind)
+		testkit.Requiref(t, routeartifact.GrantsMatchPolicy(platform), "platform service subtype %q rejected", kind)
 	}
 	platform.Routes[0].AppID = "app-a"
-	testkit.Require(t, !shadowEdgeGrantsMatchPolicy(platform), "platform grant authorized an application route")
+	testkit.Require(t, !routeartifact.GrantsMatchPolicy(platform), "platform grant authorized an application route")
 }
 
 func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scenario string) {

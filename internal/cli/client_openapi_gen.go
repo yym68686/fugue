@@ -573,6 +573,7 @@ var (
 	opListEdgeNodes                              = openAPIEndpoint{Method: "GET", Path: "/v1/edge/nodes", Field: ""}
 	opGetEdgeNode                                = openAPIEndpoint{Method: "GET", Path: "/v1/edge/nodes/{edge_id}", Field: ""}
 	opGetEdgeNodeDesiredState                    = openAPIEndpoint{Method: "GET", Path: "/v1/edge/nodes/{edge_id}/desired-state", Field: "desired_state"}
+	opBeginEdgeHostServingObservation            = openAPIEndpoint{Method: "POST", Path: "/v1/edge/nodes/{edge_id}/host-serving", Field: ""}
 	opGetEdgeNodeQuality                         = openAPIEndpoint{Method: "GET", Path: "/v1/edge/nodes/{edge_id}/quality", Field: ""}
 	opCreateEdgeNodeToken                        = openAPIEndpoint{Method: "POST", Path: "/v1/edge/nodes/{edge_id}/token", Field: ""}
 	opGetEdgeQualityRank                         = openAPIEndpoint{Method: "GET", Path: "/v1/edge/quality-rank/{hostname}", Field: ""}

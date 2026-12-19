@@ -113,10 +113,10 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	if s.hostDiscovery != nil && !retained && !selected {
+		w.Header().Set(listenerHeader, s.probeIdentity().listener(r.Header.Get(routeproof.NonceHeader)))
+	}
 	if !retained && expectedState == "" && !selected && r.URL.Path == "/" {
-		if s.hostDiscovery != nil && r.ProtoMajor == 3 {
-			w.Header().Set(listenerHeader, s.probeIdentity().listener(r.Header.Get(routeproof.NonceHeader)))
-		}
 		if s.hostDiscovery == nil || r.Proto != "HTTP/3.0" {
 			s.advertiseDomainProof(w.Header(), host, now, until)
 		}
@@ -202,8 +202,8 @@ func (s *Service) retainedRouteProofUntil(index *edgeRouteIndex, now time.Time) 
 func (s *Service) appTrafficProofApplied(index *edgeRouteIndex) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.Config.CaddyEnabled && index != nil && !index.publication.Candidate &&
+	return index != nil && !index.publication.Candidate &&
 		s.routeIndex.Load() == index && s.bundle != nil && s.bundle.Version == index.bundleVersion &&
 		index.validUntil.After(time.Now()) && s.snapshot.Healthy && !s.snapshot.StaleCache && !s.snapshot.MaxStaleExceeded &&
-		s.snapshot.CaddyAppliedVersion == index.bundleVersion && s.snapshot.CaddyLastError == "" && s.snapshot.LastError == ""
+		s.appliedListener(s.snapshot, index.bundleVersion) && s.snapshot.LastError == ""
 }

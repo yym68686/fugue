@@ -479,8 +479,11 @@ def gateway(p, work):
 
 
 def main():
-    node, desired, kind, text, signature = sys.argv[1:]
     require(os.geteuid() == 0, "requires root updater")
+    if sys.argv[1:] == ["report-selection"]:
+        print(selection_labels())
+        return
+    node, desired, kind, text, signature = sys.argv[1:]
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         work = Path(tmp)
         p = verify(node, Path(desired), kind, text, signature, work)

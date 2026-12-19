@@ -243,7 +243,7 @@ func inferAuthKind(doc *openapi3.T, operation *openapi3.Operation) (string, erro
 		for scheme := range requirement {
 			switch scheme {
 			case "BearerAuth", "RuntimeBearerAuth", "NodeUpdaterBearerAuth", "PlatformComponentBearerAuth", "EdgeRouteIntentComponentBearerAuth":
-			case "KubernetesServiceAccountBearerAuth", "EdgeToken", "DownloadToken":
+			case "KubernetesServiceAccountBearerAuth", "EdgeNodeBearerAuth", "EdgeToken", "DownloadToken":
 				// These purpose-specific tokens are validated by their handlers.
 			default:
 				return "", fmt.Errorf("unsupported authentication scheme %q", scheme)

@@ -1158,11 +1158,7 @@ func (s *Server) handleVerifiedPlatformConsumerHeartbeat(w http.ResponseWriter, 
 	})
 }
 
-type consumerArtifactLookup struct {
-	Artifact   model.PlatformArtifact           `json:"artifact"`
-	Assignment model.PlatformConsumerAssignment `json:"assignment"`
-	Release    model.PlatformArtifactRelease    `json:"release"`
-}
+type consumerArtifactLookup = routeartifact.Member
 
 // A request may validate the same immutable child while resolving its owner,
 // selecting it, and checking a parent download. Reuse that request's artifact

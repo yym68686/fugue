@@ -9,6 +9,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/edgetopology"
+	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformconsumer"
@@ -21,6 +22,7 @@ import (
 	"fugue/internal/trafficbinding"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,7 +34,7 @@ import (
 )
 
 func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
-	for _, mode := range []string{"valid", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
+	for _, mode := range []string{"valid", "valid-host", "host-wrong-owner", "host-stale-member", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC()
 			group := "edge-group-test"
@@ -108,6 +110,23 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			assignmentReads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/v1/edge/nodes/edge/host-serving":
+					var recv hostenrollment.Receiver
+					if json.NewDecoder(r.Body).Decode(&recv) != nil || r.Header.Get("Authorization") != "Bearer edge-scoped" || r.URL.RawQuery != "" || r.Method != "POST" {
+						t.Error("invalid standalone identity request")
+						w.WriteHeader(403)
+						return
+					}
+					if mode == "host-wrong-owner" {
+						recv.Invocation = "different"
+					}
+					member := routeartifact.Member{Artifact: route, Assignment: ra, Release: release}
+					if mode == "host-stale-member" {
+						member.Assignment.FencingToken++
+					}
+					h := platformconsumer.HostObservation{Identity: platformconsumer.Identity{Token: "host-reporter", ExpiresAt: time.Now().Add(110 * time.Second), Component: "edge-worker", NodeID: "edge", ScopeKey: scope, ArtifactKinds: []string{route.ArtifactKind, tlsArtifact.ArtifactKind}},
+						Receiver: recv, Binding: projection.TrafficRelease, Parent: parent, Route: member, TLS: routeartifact.Member{Artifact: tlsArtifact, Assignment: ta, Release: release}}
+					json.NewEncoder(w).Encode(h)
 				case "/v1/platform-state/consumers/identity":
 					identityReads++
 					if mode == "tls-identity-denied" && identityReads == 2 {
@@ -205,6 +224,16 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				s.Config.SyncInterval = time.Millisecond
 			}
 			switch mode {
+			case "valid-host", "host-wrong-owner", "host-stale-member":
+				s.Config.CaddyEnabled = false
+				s.Config.BundleSigningKey = ""
+				s.Config.EdgeToken = "edge-scoped"
+				s.Config.EdgeInstanceUID = "host-" + strings.Repeat("a", 32)
+				s.Config.EdgeReleaseEpoch = strings.Repeat("b", 40)
+				s.PlatformTokenFile = ""
+				s.hostDiscovery = &hostDiscovery{invocation: strings.Repeat("c", 32), address: netip.MustParseAddrPort("192.0.2.1:443")}
+				s.hostDiscovery.leaves.Store(&map[string]*x509.Certificate{host: {DNSNames: []string{host}}})
+				s.recordCaddyApply("", 0, "", nil)
 			case "cache-missing":
 				os.Remove(cache)
 			case "cache-different":

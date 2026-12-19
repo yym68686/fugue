@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/hostenrollment"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
@@ -160,6 +161,14 @@ func (a *Authenticator) requirePlatformComponentWithKeyring(next http.Handler, k
 		if err != nil {
 			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 			return
+		}
+		if strings.HasPrefix(claims.CredentialID, hostenrollment.CredentialPrefix) {
+			read := r.Method == http.MethodGet && r.URL.Path == "/v1/platform-state/consumers/assignment" && r.URL.RawQuery == "serving_only=true"
+			report := r.Method == http.MethodPost && r.URL.Path == "/v1/platform-state/consumers/trusted-heartbeat" && r.URL.RawQuery == ""
+			if (!read && !report) || claims.Component != model.PlatformConsumerComponentEdgeWorker || claims.ScopeKey != "global" || claims.AuthorityID != "" || claims.WorkerEnrollmentID != "" || claims.WorkerFrontServiceUID != "" {
+				httpx.WriteError(w, http.StatusForbidden, "host credential only authorizes serving observation")
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), platformComponentIdentityContextKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))

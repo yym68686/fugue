@@ -235,7 +235,7 @@ func runPlan(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	plan, err := declarativerelease.BuildPlan(registry, baseSHA, headSHA, changed)
+	plan, err := productionPlan(registry, baseSHA, headSHA, changed)
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func runPlan(args []string, output io.Writer) error {
 			return edgeErr
 		}
 	}
-	if len(plan.Releases) > 0 {
+	if len(plan.Releases) > 0 || plan.Host != nil {
 		parentRaw, parentErr := exec.Command("git", "rev-parse", headSHA+"^").Output()
 		if parentErr != nil || strings.TrimSpace(string(parentRaw)) != baseSHA {
 			return errors.New("runtime production atom must be one direct-child commit")
@@ -706,6 +706,9 @@ func runEmitGitHubOutput(args []string) error {
 		"release_count=%d\nrelease_matrix=%s\ncandidate_matrix=%s\nrelease_components=%s\nedge_client_count=%d\nedge_client_matrix=%s\nedge_control_count=%d\nedge_control_matrix=%s\nedge_worker_count=%d\nedge_worker_matrix=%s\n",
 		len(plan.Releases), encoded, candidateJSON, componentJSON, len(edgeClient.Include), edgeClientJSON, len(edgeControl.Include), edgeControlJSON, len(edgeWorker.Include), edgeWorkerJSON,
 	)
+	if writeErr == nil && plan.Host != nil {
+		_, writeErr = fmt.Fprintln(file, "host_publication=true")
+	}
 	closeErr := file.Close()
 	if writeErr != nil {
 		return writeErr

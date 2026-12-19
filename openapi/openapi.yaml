@@ -1565,6 +1565,52 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/edge/nodes/{edge_id}/host-serving:
+    post:
+      operationId: beginEdgeHostServingObservation
+      summary: Read the verified serving release for a selected standalone Edge
+      description: |
+        Requires the exact node's bearer credential and a current selection
+        independently reported by the enrolled host updater after a fenced boot.
+        Query credentials and Pod identities are not accepted. The control plane
+        verifies the signed release, route and TLS artifacts before returning them
+        over the authenticated bootstrap channel. No signing key is exported.
+        The two-minute credential only permits serving assignment rechecks and
+        trusted heartbeats from this incarnation. The host must still verify the
+        applied signed group bundle, durable state and listener. This request
+        neither changes selection nor records a successful observation.
+      tags: [Edge]
+      x-fugue-handler: handleBeginEdgeHostServingObservation
+      security:
+        - EdgeNodeBearerAuth: []
+      parameters:
+        - in: path
+          name: edge_id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EdgeHostServingReceiver"
+      responses:
+        '200':
+          description: Selected and verified release for this serving observation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeHostServingObservation"
+        '400':
+          $ref: "#/components/responses/ErrorResponse"
+        '403':
+          $ref: "#/components/responses/ErrorResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
+        '503':
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/edge/nodes/{edge_id}/desired-state:
     get:
       operationId: getEdgeNodeDesiredState
@@ -17050,6 +17096,10 @@ components:
       scheme: bearer
       bearerFormat: fugue_pc_v1
       description: Short-lived Edge Control identity accepted only by the RouteIntent endpoint.
+    EdgeNodeBearerAuth:
+      type: http
+      scheme: bearer
+      description: Scoped Edge node credential in the Authorization header.
     EdgeToken:
       type: apiKey
       in: query
@@ -42748,6 +42798,31 @@ components:
           $ref: "#/components/schemas/PlatformConsumerInstance"
         drift:
           type: boolean
+    EdgeHostServingReceiver:
+      type: object
+      additionalProperties: false
+      required: [instance_uid, release_epoch, invocation]
+      properties:
+        instance_uid: {type: string, pattern: '^host-[0-9a-f]{32}$'}
+        release_epoch: {type: string, pattern: '^[0-9a-f]{40}$'}
+        invocation: {type: string, pattern: '^[0-9a-f]{32}$'}
+    EdgeHostServingObservation:
+      type: object
+      additionalProperties: false
+      required: [identity, receiver, traffic_release, release_set, route, tls]
+      properties:
+        identity:
+          $ref: "#/components/schemas/PlatformConsumerIdentityResponse"
+        receiver:
+          $ref: "#/components/schemas/EdgeHostServingReceiver"
+        traffic_release:
+          $ref: "#/components/schemas/TrafficReleaseBinding"
+        release_set:
+          $ref: "#/components/schemas/PlatformArtifact"
+        route:
+          $ref: "#/components/schemas/PlatformConsumerArtifactResponse"
+        tls:
+          $ref: "#/components/schemas/PlatformConsumerArtifactResponse"
     PlatformConsumerIdentityResponse:
       type: object
       additionalProperties: false

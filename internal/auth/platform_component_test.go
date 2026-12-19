@@ -91,3 +91,30 @@ func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *t
 func platformComponentAuthTestKeyring() platformcontrol.PlatformComponentIdentityKeyring {
 	return platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
 }
+
+func TestHostCredentialIsBoundToSelectedReadAndTrustedReport(t *testing.T) {
+	ring := platformComponentAuthTestKeyring()
+	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-host:observation",
+		Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "node-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig}}, time.Now(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := &Authenticator{PlatformComponentIdentityKeyring: ring}
+	handler := auth.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "assignment?serving_only=true", 204}, {"POST", "trusted-heartbeat", 204},
+		{"GET", "assignment", 403}, {"GET", "assignment?serving_only=false", 403}, {"GET", "artifacts/member", 403},
+		{"POST", "shadow-heartbeat", 403}, {"GET", "trusted-heartbeat", 403}, {"POST", "trusted-heartbeat?token=test", 403},
+	} {
+		req := httptest.NewRequest(tc.method, "/v1/platform-state/consumers/"+tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Errorf("%s %s status %d, want %d", tc.method, tc.path, rec.Code, tc.status)
+		}
+	}
+}

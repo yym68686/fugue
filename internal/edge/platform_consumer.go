@@ -1,28 +1,22 @@
 package edge
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
-	"maps"
 	"math"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
 	"fugue/internal/bundleauth"
-	"fugue/internal/edgetopology"
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
-	"fugue/internal/platformsafety"
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeproof"
 )
@@ -260,111 +254,10 @@ func (s *Service) SyncPlatformShadowOnce(ctx context.Context) error {
 	return nil
 }
 
-type platformRouteCandidatePayload struct {
-	EdgeSelectionGrants []edgetopology.RouteGrant      `json:"edge_selection_grants,omitempty"`
-	Schema              string                         `json:"schema_version"`
-	Generation          string                         `json:"generation"`
-	Routes              []platformconfig.CompiledRoute `json:"routes"`
-	CachePolicies       []model.CachePolicy            `json:"cache_policies,omitempty"`
-	TLSAllowlist        []model.EdgeTLSAllowlistEntry  `json:"tls_allowlist,omitempty"`
-	Policy              platformconfig.PolicySnapshot  `json:"policy"`
-	Lineage             platformconfig.Lineage         `json:"lineage"`
-}
+type platformRouteCandidatePayload = routeartifact.RouteCandidatePayload
 
-func (s *Service) verifyPlatformRouteCandidate(artifact model.PlatformArtifact, assignment model.PlatformConsumerAssignment, release model.PlatformArtifactRelease) (payload platformRouteCandidatePayload, err error) {
-	if platformcontrol.ValidateConsumerScope(s.Config.PlatformScopeKey, s.Config.EdgeGroupID) != nil || assignment.ScopeKey != platformcontrol.ConfiguredConsumerScope(s.Config.PlatformScopeKey) {
-		return payload, errors.New("edge platform candidate belongs to another configured scope")
-	}
-	if !slices.Contains([]string{"shadow", "gray", "full"}, assignment.ReleaseChannel) || assignment.ExpectedConsumerSetID == "" || assignment.ReleaseSetID == "" || assignment.ArtifactReleaseID == "" || assignment.GenerationSequence <= 0 || assignment.FencingToken <= 0 || artifact.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle || artifact.ScopeKey != assignment.ScopeKey || artifact.GenerationSequence != assignment.GenerationSequence || artifact.ID != assignment.ArtifactID || artifact.Status != model.PlatformArtifactStatusValidated || artifact.ContentHash != assignment.ContentHash || artifact.Generation != assignment.ExpectedGeneration || release.ID != assignment.ArtifactReleaseID || release.ArtifactID != assignment.ReleaseSetID || release.ArtifactKind != model.PlatformArtifactKindReleaseSet || release.ReleaseChannel != assignment.ReleaseChannel || release.Status != model.PlatformArtifactReleaseStatusActive || release.FencingToken != assignment.FencingToken || release.Generation == "" || artifact.Metadata["release_set_generation"] != release.Generation {
-		return payload, errors.New("edge platform candidate binding mismatch")
-	}
-	if !platformsafety.EvaluateArtifactIntegrity(artifact, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs)).Pass {
-		return payload, errors.New("edge platform candidate signature or digest rejected")
-	}
-	raw, err := json.Marshal(artifact.Content)
-	if err != nil {
-		return payload, errors.New("edge platform candidate content invalid")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&payload) != nil || dec.Decode(&struct{}{}) != io.EOF || payload.Schema != platformconfig.SchemaVersion || payload.Generation != artifact.Metadata["intent_generation"] || platformconfig.ValidatePolicySnapshot(payload.Policy) != nil {
-		return payload, errors.New("edge platform candidate schema invalid")
-	}
-	routeIntents := make([]platformconfig.RouteIntent, 0, len(payload.Routes))
-	for _, route := range payload.Routes {
-		routeIntents = append(routeIntents, route.RouteIntent)
-	}
-	if platformconfig.ValidateRouteIntents(routeIntents, payload.CachePolicies) != nil {
-		return payload, errors.New("edge platform candidate routes invalid")
-	}
-	policyDigest, err := platformconfig.Digest(payload.Policy)
-	if err != nil || payload.Policy.Scope != assignment.ScopeKey || payload.Lineage.IntentGeneration != payload.Generation || payload.Lineage.PolicyGeneration != payload.Policy.Generation || payload.Lineage.PolicyDigest != policyDigest {
-		return payload, errors.New("edge platform candidate policy lineage invalid")
-	}
-	if !shadowEdgeGrantsMatchPolicy(payload) {
-		return payload, errors.New("edge platform candidate shadow grants differ from signed policy")
-	}
-	for key, value := range map[string]string{"intent_generation": payload.Lineage.IntentGeneration, "policy_generation": payload.Lineage.PolicyGeneration, "intent_digest": payload.Lineage.IntentDigest, "policy_digest": payload.Lineage.PolicyDigest, "input_snapshot_digest": payload.Lineage.InputSnapshotDigest, "compiler_version": payload.Lineage.CompilerVersion} {
-		if value == "" || artifact.Metadata[key] != value {
-			return payload, errors.New("edge platform candidate lineage binding mismatch")
-		}
-	}
-	return payload, nil
-}
-
-func shadowEdgeGrantsMatchPolicy(payload platformRouteCandidatePayload) bool {
-	constraints := payload.Policy.EdgeSelectionConstraints
-	if len(constraints) != len(payload.EdgeSelectionGrants) {
-		return false
-	}
-	if len(constraints) == 0 {
-		return true
-	}
-	byHost := make(map[string]platformconfig.EdgeSelectionConstraint, len(constraints))
-	for _, constraint := range constraints {
-		if _, exists := byHost[constraint.Hostname]; exists {
-			return false
-		}
-		byHost[constraint.Hostname] = constraint
-	}
-	seen := make(map[string]bool, len(constraints))
-	for _, grant := range payload.EdgeSelectionGrants {
-		constraint, ok := byHost[grant.Hostname]
-		if !ok || seen[grant.Hostname] || grant.OwnerKind != constraint.OwnerKind || grant.TenantID != constraint.TenantID ||
-			!slices.Equal(grant.AllowedPoolIDs, constraint.AllowedPoolIDs) ||
-			!slices.Equal(grant.RequiredCapabilities, constraint.RequiredCapabilities) ||
-			!slices.Equal(grant.AllowedCountries, constraint.AllowedCountries) ||
-			grant.MinCandidates != constraint.MinCandidates || grant.MinDistinctCells != constraint.MinDistinctCells ||
-			!maps.Equal(grant.MinDistinctDomains, constraint.MinDistinctDomains) || grant.FactMaxAgeSeconds != constraint.FactMaxAgeSeconds ||
-			len(grant.RequiredRouteDigestsByCell) == 0 {
-			return false
-		}
-		seen[grant.Hostname] = true
-		paths := 0
-		for _, route := range payload.Routes {
-			if route.Hostname == grant.Hostname {
-				if route.TenantID != grant.TenantID || grant.OwnerKind == "platform" && (!platformconfig.PlatformServiceRouteKind(route.Kind) || route.AppID != "") {
-					return false
-				}
-				paths++
-			}
-		}
-		if paths == 0 {
-			return false
-		}
-		for _, digests := range grant.RequiredRouteDigestsByCell {
-			if len(digests) != paths || !slices.IsSorted(digests) {
-				return false
-			}
-			for i, digest := range digests {
-				decoded, err := hex.DecodeString(strings.TrimPrefix(digest, "sha256:"))
-				if err != nil || len(decoded) != 32 || len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") || strings.ToLower(digest) != digest || i > 0 && digests[i-1] == digest {
-					return false
-				}
-			}
-		}
-	}
-	return len(seen) == len(constraints)
+func (s *Service) verifyPlatformRouteCandidate(artifact model.PlatformArtifact, assignment model.PlatformConsumerAssignment, release model.PlatformArtifactRelease) (platformRouteCandidatePayload, error) {
+	return routeartifact.VerifyRouteCandidate(routeartifact.Member{Artifact: artifact, Assignment: assignment, Release: release}, s.Config.PlatformScopeKey, s.Config.EdgeGroupID, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
 }
 
 func matchesRouteArtifact(b *model.TrafficReleaseBinding, artifact model.PlatformArtifact) bool {

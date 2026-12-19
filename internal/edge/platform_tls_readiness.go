@@ -100,6 +100,42 @@ func probePlatformTLSWithRoots(ctx context.Context, address, hostname string, pr
 	if err != nil {
 		return nil, err
 	}
+	return probeServingAddress(ctx, address, hostname, proxy, timeout, roots)
+}
+
+// The ordinary listener may only probe loopback. A host may additionally
+// probe its own exact, installed socket and must see the selected leaf.
+func (s *Service) servingTLSAddress() (string, error) {
+	if d := s.hostDiscovery; d != nil {
+		if !d.address.IsValid() || d.address.Port() == 0 || d.address.Addr().IsUnspecified() {
+			return "", errors.New("missing host listener")
+		}
+		return d.address.String(), nil
+	}
+	return localTLSProbeAddress(s.Config.CaddyListenAddr)
+}
+
+func (s *Service) probeServingTLS(ctx context.Context, address, hostname string, proxy bool, timeout time.Duration) (*platformTLSCertificate, error) {
+	d := s.hostDiscovery
+	if d == nil {
+		return probePlatformTLS(ctx, address, hostname, proxy, timeout)
+	}
+	selected, err := s.servingTLSAddress()
+	leaves := d.leaves.Load()
+	if err != nil || address != selected || proxy || leaves == nil || (*leaves)[hostname] == nil {
+		return nil, errors.New("not an authorized host TLS target")
+	}
+	cert, err := probeServingAddress(ctx, selected, hostname, false, timeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	if leaves != d.leaves.Load() || !cert.Leaf.Equal((*leaves)[hostname]) {
+		return nil, errors.New("unexpected host TLS leaf")
+	}
+	return cert, nil
+}
+
+func probeServingAddress(ctx context.Context, address, hostname string, proxy bool, timeout time.Duration, roots *x509.CertPool) (*platformTLSCertificate, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
@@ -190,10 +226,10 @@ func (s *Service) observePlatformTLSReadiness(ctx context.Context, candidate edg
 	if len(payload.Certificates) > policy.MaxProbes {
 		return nil, errors.New("TLS readiness exceeds probe limit")
 	}
-	if !s.Config.CaddyEnabled || s.normalizedCaddyTLSMode() == caddyTLSModeOff {
+	if s.hostDiscovery == nil && (!s.Config.CaddyEnabled || s.normalizedCaddyTLSMode() == caddyTLSModeOff) {
 		return nil, errors.New("TLS readiness requires TLS-enabled Caddy")
 	}
-	address, err := localTLSProbeAddress(s.Config.CaddyListenAddr)
+	address, err := s.servingTLSAddress()
 	if err != nil {
 		return nil, err
 	}
@@ -202,8 +238,8 @@ func (s *Service) observePlatformTLSReadiness(ctx context.Context, candidate edg
 		return nil, errors.New("TLS readiness requires an unexpired serving bundle")
 	}
 	status := s.Status()
-	if status.CaddyAppliedVersion != bundle.Version {
-		return nil, errors.New("TLS readiness Caddy bundle is not current")
+	if !s.appliedListener(status, bundle.Version) {
+		return nil, errors.New("TLS readiness listener bundle is not current")
 	}
 	// Serving already materialized the exact signed group during this observation.
 	// Recheck the live binding before reusing even a fresh TLS receipt.
@@ -310,7 +346,7 @@ func (s *Service) observePlatformTLSReadiness(ctx context.Context, candidate edg
 		return nil, err
 	}
 	current, ok := s.Bundle()
-	if !ok || current.Version != bundle.Version || !current.ValidUntil.Equal(bundle.ValidUntil) || s.Status().CaddyAppliedVersion != bundle.Version {
+	if !ok || current.Version != bundle.Version || !current.ValidUntil.Equal(bundle.ValidUntil) || !s.appliedListener(s.Status(), bundle.Version) {
 		return nil, errors.New("TLS readiness serving bundle changed")
 	}
 	receipt.Facts, receipt.CheckedAt = facts, time.Now().UTC()

@@ -227,3 +227,33 @@ func (s *Service) heartbeatTLS(ctx context.Context, status Status) (string, stri
 	}
 	return model.EdgeTLSStatusReady, "host TLS listener and certificate coverage verified", &at
 }
+
+// Safe while the caller holds s.mu. Listener proofs additionally check the
+// TLS leaf, invocation, bundle digest and durable route index.
+func (s *Service) appliedListener(status Status, version string) bool {
+	if s.hostDiscovery == nil {
+		return s.Config.CaddyEnabled && status.CaddyAppliedVersion == version && status.CaddyLastError == ""
+	}
+	index := s.routeIndex.Load()
+	return !s.Config.CaddyEnabled && version != "" && index != nil && index.bundleVersion == version &&
+		!index.publication.Candidate && index.validUntil.After(time.Now()) && s.hostDiscovery.leaves.Load() != nil
+}
+
+func (s *Service) runHostServingObservations(ctx context.Context) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		attempt, cancel := context.WithTimeout(ctx, 75*time.Second)
+		err := s.SyncPlatformServingOnce(attempt)
+		cancel()
+		if err != nil && s.Logger != nil && ctx.Err() == nil {
+			s.Logger.Printf("host serving observation incomplete: %s", servingErrorClass(err))
+		}
+		timer.Reset(30 * time.Second)
+	}
+}

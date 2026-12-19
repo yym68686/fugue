@@ -113,6 +113,8 @@ func servingErrorClass(err error) string {
 		return "deadline"
 	case errors.Is(err, errServingTrafficReleaseMismatch):
 		return "publication_mismatch"
+	case errors.Is(err, errServingExecutor):
+		return "executor_not_current"
 	case errors.Is(err, errServingBundleChanged):
 		return "bundle_changed"
 	case errors.Is(err, platformconsumer.ErrAssignmentChanged):
@@ -135,8 +137,6 @@ func servingErrorClass(err error) string {
 		return "route_proof_mismatch"
 	case "placement route proof invalid":
 		return "route_proof_invalid"
-	case "traffic artifact is not the healthy applied Caddy bundle":
-		return "executor_not_current"
 	case "traffic serving cache unavailable":
 		return "cache_unavailable"
 	case "traffic serving cache differs", "traffic serving cache content differs":

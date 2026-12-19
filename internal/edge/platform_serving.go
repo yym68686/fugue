@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"fugue/internal/bundleauth"
+	"fugue/internal/hostenrollment"
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -70,6 +71,7 @@ type platformServingEvidence struct {
 }
 
 var errServingTrafficReleaseMismatch = errors.New("serving group bundle belongs to another traffic release")
+var errServingExecutor = errors.New("traffic artifact is not the healthy applied listener bundle")
 var errServingBundleChanged = errors.New("applied serving bundle changed during observation")
 var errServingHasScopedHosts = errors.New("global executor proof cannot attest independently selected hosts")
 
@@ -83,7 +85,7 @@ const platformServingBindingRetryAttempts = 3
 // Authority, Caddy, and the existing bundle/LKG. Only that execution path applies
 // configurations. This observer reports what actually reached the executor.
 func (s *Service) SyncPlatformServingOnce(ctx context.Context) error {
-	return s.syncPlatformServing(ctx, s.probePlatformServingRoute, probePlatformTLS)
+	return s.syncPlatformServing(ctx, s.probePlatformServingRoute, s.probeServingTLS)
 }
 
 func (s *Service) syncPlatformServing(ctx context.Context, routeProbe platformServingRouteProbe, tlsProbe platformTLSProbe) error {
@@ -158,84 +160,96 @@ func (s *Service) syncPlatformServingOnce(ctx context.Context, routeProbe platfo
 		return err
 	}
 	client := platformconsumer.Client{BaseURL: s.Config.APIURL, TokenFile: s.PlatformTokenFile, HTTPClient: s.HTTPClient, AuthorityID: platformcontrol.ConsumerAuthorityID(s.Config.EdgeGroupID)}
-	read := client.NewServingRead(model.PlatformConsumerComponentEdgeWorker, s.Config.EdgeID, platformcontrol.ConfiguredConsumerScope(s.Config.PlatformScopeKey))
-	observation.Stage = "route_assignment"
-	id, a, artifact, release, err := read.Sync(ctx, model.PlatformArtifactKindEdgeRouteBundle)
-	if err != nil {
-		return err
-	}
-	keys := bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs)
-	observation.Stage = "release_set"
-	parent, err := client.ReleaseSet(ctx, id, a, release)
-	if err != nil {
-		return err
-	}
-	observation.Stage = "route_projection"
-	projection, err := s.releases.ProjectRelease(parent, artifact, a, release, keys)
-	if err != nil {
-		return err
-	}
-	observation.Expected = servingPublication(projection.TrafficRelease)
-	observation.Stage = "publication_binding"
-	if !reflect.DeepEqual(b, projection.TrafficRelease) {
-		// Route synchronization and platform assignment publication are
-		// independent loops. The bundle can be replaced after the initial
-		// snapshot but before the assignment read completes. Re-read the local
-		// applied bundle once before treating that publication race as serving
-		// evidence; validatePlatformServingBundle below still rechecks the live
-		// Caddy state and durable cache before reporting anything.
-		if refreshed, ok := s.Bundle(); ok && reflect.DeepEqual(refreshed.TrafficRelease, projection.TrafficRelease) {
-			bundle = refreshed
-			b = refreshed.TrafficRelease
-			observation.Bundle, observation.Applied = servingIdentityHash(bundle.Version), servingPublication(b)
-		} else {
-			return fmt.Errorf("%w: bundle_release_set=%s assignment_release_set=%s bundle_route_generation=%s assignment_route_generation=%s bundle_release=%s bundle_channel=%s bundle_fence=%d assignment_release=%s assignment_channel=%s assignment_fence=%d", errServingTrafficReleaseMismatch, b.ReleaseSetID, projection.TrafficRelease.ReleaseSetID, b.RouteArtifactGeneration, projection.TrafficRelease.RouteArtifactGeneration, b.ReleaseID, b.ReleaseChannel, b.FencingToken, projection.TrafficRelease.ReleaseID, projection.TrafficRelease.ReleaseChannel, projection.TrafficRelease.FencingToken)
-		}
-	}
-	observation.Stage = "route_validation"
-	if _, err = s.verifyPlatformRouteCandidate(artifact, a, release); err != nil {
-		return err
-	}
-	observation.Stage = "tls_assignment"
-	_, ta, tlsArtifact, tr, err := read.Sync(ctx, model.PlatformArtifactKindCaddyRouteConfig)
-	if err != nil {
-		if errors.Is(err, platformconsumer.ErrNoServingAssignment) {
-			// A selected route without its TLS assignment is an incomplete
-			// serving release, not a member eligible to resume shadow reporting.
-			return errors.New("traffic TLS serving assignment unavailable")
-		}
-		return err
-	}
-	observation.Stage = "tls_membership"
-	member, memberKind := false, false
-	ids, idsOK := parent.Content["artifact_ids"].([]any)
-	kinds, kindsOK := parent.Content["artifact_kinds"].([]any)
-	if idsOK && kindsOK && len(ids) == len(kinds) {
-		for i, id := range ids {
-			if id == tlsArtifact.ID {
-				member = true
-				memberKind = kinds[i] == tlsArtifact.ArtifactKind
-			}
-		}
-	}
-	if !member || !memberKind {
-		// Only a fresh assignment read may classify this mismatch as retryable.
-		// An unchanged inconsistent parent still fails.
-		if err := client.CheckServingAssignment(ctx, id, a); err != nil {
+	var id platformconsumer.Identity
+	var routeCandidate, tlsCandidate edgePlatformCandidate
+	var projection model.EdgeRouteIntentSnapshot
+	var payload platformTLSCandidatePayload
+	if s.hostDiscovery != nil {
+		observation.Stage = "host_selection"
+		selected := s.probeIdentity()
+		receiver := hostenrollment.Receiver{Instance: selected.Instance, Epoch: selected.Epoch, Invocation: selected.Invocation}
+		var h platformconsumer.HostObservation
+		h, projection, payload, err = client.BeginHostObservation(ctx, s.Config.EdgeID, s.Config.EdgeGroupID, s.Config.EdgeToken, receiver, b)
+		if err != nil {
 			return err
 		}
-		return errors.New("TLS serving artifact is not a ReleaseSet member")
-	}
-	routeCandidate := edgePlatformCandidate{Artifact: artifact, Assignment: a, Release: release, ReleaseSet: &parent, TrafficRelease: b}
-	tlsCandidate := edgePlatformCandidate{Artifact: tlsArtifact, Assignment: ta, Release: tr}
-	observation.Stage = "tls_validation"
-	payload, err := s.verifyPlatformTLSCandidate(tlsCandidate, routeCandidate)
-	if err != nil {
-		if changed := client.CheckServingAssignments(ctx, id, a, ta); changed != nil {
-			return changed
+		observation.Expected = servingPublication(projection.TrafficRelease)
+		id = h.Identity
+		routeCandidate = edgePlatformCandidate{Artifact: h.Route.Artifact, Assignment: h.Route.Assignment, Release: h.Route.Release, ReleaseSet: &h.Parent, TrafficRelease: b}
+		tlsCandidate = edgePlatformCandidate{Artifact: h.TLS.Artifact, Assignment: h.TLS.Assignment, Release: h.TLS.Release}
+	} else {
+		var a model.PlatformConsumerAssignment
+		var artifact model.PlatformArtifact
+		var release model.PlatformArtifactRelease
+		read := client.NewServingRead(model.PlatformConsumerComponentEdgeWorker, s.Config.EdgeID, platformcontrol.ConfiguredConsumerScope(s.Config.PlatformScopeKey))
+		observation.Stage = "route_assignment"
+		id, a, artifact, release, err = read.Sync(ctx, model.PlatformArtifactKindEdgeRouteBundle)
+		if err != nil {
+			return err
 		}
-		return err
+		keys := bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs)
+		observation.Stage = "release_set"
+		parent, err := client.ReleaseSet(ctx, id, a, release)
+		if err != nil {
+			return err
+		}
+		observation.Stage = "route_projection"
+		projection, err = s.releases.ProjectRelease(parent, artifact, a, release, keys)
+		if err != nil {
+			return err
+		}
+		observation.Expected = servingPublication(projection.TrafficRelease)
+		observation.Stage = "publication_binding"
+		if !reflect.DeepEqual(b, projection.TrafficRelease) {
+			// Route synchronization and platform assignment publication are
+			// independent loops. The bundle can be replaced after the initial
+			// snapshot but before the assignment read completes. Re-read the local
+			// applied bundle once before treating that publication race as serving
+			// evidence; validatePlatformServingBundle below still rechecks the live
+			// Caddy state and durable cache before reporting anything.
+			if refreshed, ok := s.Bundle(); ok && reflect.DeepEqual(refreshed.TrafficRelease, projection.TrafficRelease) {
+				bundle = refreshed
+				b = refreshed.TrafficRelease
+				observation.Bundle, observation.Applied = servingIdentityHash(bundle.Version), servingPublication(b)
+			} else {
+				return fmt.Errorf("%w: bundle_release_set=%s assignment_release_set=%s bundle_route_generation=%s assignment_route_generation=%s bundle_release=%s bundle_channel=%s bundle_fence=%d assignment_release=%s assignment_channel=%s assignment_fence=%d", errServingTrafficReleaseMismatch, b.ReleaseSetID, projection.TrafficRelease.ReleaseSetID, b.RouteArtifactGeneration, projection.TrafficRelease.RouteArtifactGeneration, b.ReleaseID, b.ReleaseChannel, b.FencingToken, projection.TrafficRelease.ReleaseID, projection.TrafficRelease.ReleaseChannel, projection.TrafficRelease.FencingToken)
+			}
+		}
+		observation.Stage = "route_validation"
+		if _, err = s.verifyPlatformRouteCandidate(artifact, a, release); err != nil {
+			return err
+		}
+		observation.Stage = "tls_assignment"
+		_, ta, tlsArtifact, tr, err := read.Sync(ctx, model.PlatformArtifactKindCaddyRouteConfig)
+		if err != nil {
+			if errors.Is(err, platformconsumer.ErrNoServingAssignment) {
+				// A selected route without its TLS assignment is an incomplete
+				// serving release, not a member eligible to resume shadow reporting.
+				return errors.New("traffic TLS serving assignment unavailable")
+			}
+			return err
+		}
+		observation.Stage = "tls_membership"
+		if !routeartifact.ReleaseContainsTLS(parent, tlsArtifact) {
+			// Only a fresh assignment read may classify this mismatch as retryable.
+			// An unchanged inconsistent parent still fails.
+			if err := client.CheckServingAssignment(ctx, id, a); err != nil {
+				return err
+			}
+			return errors.New("TLS serving artifact is not a ReleaseSet member")
+		}
+		routeCandidate = edgePlatformCandidate{Artifact: artifact, Assignment: a, Release: release, ReleaseSet: &parent, TrafficRelease: b}
+		tlsCandidate = edgePlatformCandidate{Artifact: tlsArtifact, Assignment: ta, Release: tr}
+		observation.Stage = "tls_validation"
+		payload, err = s.verifyPlatformTLSCandidate(tlsCandidate, routeCandidate)
+		if err != nil {
+			if changed := client.CheckServingAssignments(ctx, id, a, ta); changed != nil {
+				return changed
+			}
+			return err
+		}
 	}
+	a, ta, artifact := routeCandidate.Assignment, tlsCandidate.Assignment, routeCandidate.Artifact
 	observation.Stage = "probe_policy"
 	policy := payload.Policy.TLSReadiness
 	if policy == nil || platformconfig.ValidateReadinessProbePolicy(policy) != nil {
@@ -539,8 +553,8 @@ func (s *Service) validatePlatformServingBundle(expected model.EdgeRouteBundle, 
 	if index != nil && len(index.hosted) != 0 {
 		return errServingHasScopedHosts
 	}
-	if !ok || !s.Config.CaddyEnabled || !status.Healthy || status.StaleCache || status.MaxStaleExceeded || !bundle.ValidUntil.After(time.Now()) || status.CaddyAppliedVersion != bundle.Version || status.CaddyLastError != "" || index == nil || index.publication.Candidate || index.bundleVersion != bundle.Version || !reflect.DeepEqual(bundle.TrafficRelease, projection.bundle.TrafficRelease) {
-		return errors.New("traffic artifact is not the healthy applied Caddy bundle")
+	if !ok || !status.Healthy || status.StaleCache || status.MaxStaleExceeded || !bundle.ValidUntil.After(time.Now()) || !s.appliedListener(status, bundle.Version) || index == nil || index.publication.Candidate || index.bundleVersion != bundle.Version || !reflect.DeepEqual(bundle.TrafficRelease, projection.bundle.TrafficRelease) {
+		return errServingExecutor
 	}
 	want := projection.bundle
 	if len(want.Routes) != len(bundle.Routes) || !reflect.DeepEqual(want.CachePolicies, bundle.CachePolicies) || !reflect.DeepEqual(want.TLSAllowlist, bundle.TLSAllowlist) {
@@ -698,7 +712,7 @@ func (s *Service) probePlatformServingRouteWithRoots(ctx context.Context, route 
 }
 
 func (s *Service) probeLocalRouteWithRoots(ctx context.Context, route model.EdgeRouteBinding, timeout time.Duration, roots *x509.CertPool, decision string, sample *routeartifact.HostedSample) (routeprobe.Proof, error) {
-	address, err := localTLSProbeAddress(s.Config.CaddyListenAddr)
+	address, err := s.servingTLSAddress()
 	if err != nil {
 		return routeprobe.Proof{}, err
 	}
@@ -751,6 +765,9 @@ func (s *Service) probeLocalRouteWithRoots(ctx context.Context, route model.Edge
 	}
 	if err != nil {
 		return proof, err
+	}
+	if s.hostDiscovery != nil && response.Header.Get(listenerHeader) != s.probeIdentity().listener(token) {
+		return routeprobe.Proof{}, errors.New("host listener identity changed")
 	}
 	if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
 		return routeprobe.Proof{}, errors.New("traffic route certificate not verified")

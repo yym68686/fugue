@@ -1668,15 +1668,18 @@ reconcile_edge_node_env() {
 __FUGUE_RUNTIME_FENCE__
 
 fugue_host_heartbeat() {
-  local boot="" fence="" record=/var/lib/fugue-host/cluster.fenced
+  local boot="" fence="" selected="" record=/var/lib/fugue-host/cluster.fenced
   IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
   if [ -f "$record" ] && [ ! -L "$record" ]; then
     fence="$(sha256sum "$record")" || return 1
+    # Missing ownership proof revokes consumer access. Management must
+    # continue to receive explicit observation or recovery commands.
+    selected="$(edge_host_control report-selection)" || selected=""
   fi
   api_form POST /v1/node-updater/heartbeat \
     --data-urlencode "updater_version=$FUGUE_NODE_UPDATER_VERSION" \
     --data-urlencode "capabilities=heartbeat,standalone-host,operate-edge-host" \
-    --data-urlencode "labels=fugue.io/host-boot-id=$boot,fugue.io/host-fence=${fence%% *}" \
+    --data-urlencode "labels=fugue.io/host-boot-id=$boot,fugue.io/host-fence=${fence%% *}$selected" \
     --data-urlencode "os=$(uname -s)" \
     --data-urlencode "arch=$(uname -m)" >/dev/null
 }
@@ -4376,13 +4379,17 @@ FUGUE_LOCALPV_EXPAND_PY
   FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="LocalPV pool expansion verified and inventory refreshed"
 }
 
+edge_host_control() {
+  FUGUE_HOST_TASK_ID="${FUGUE_NODE_UPDATE_TASK_ID:-}" FUGUE_HOST_WINDOW_HEAD="${host_window_head:-}" FUGUE_API_BASE="$FUGUE_API_BASE" python3 - "$@" <<'PY_EDGE_HOST'
+__FUGUE_EDGE_HOST_PYTHON__
+PY_EDGE_HOST
+}
+
 reconcile_edge_host() {
   local result="" node=""
   node="$(node_deep_health_cluster_node_name)" || return 1
-  if ! result="$(FUGUE_HOST_WINDOW_HEAD="${host_window_head:-}" FUGUE_API_BASE="$FUGUE_API_BASE" python3 - "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
-    "$FUGUE_NODE_UPDATE_TASK_TYPE" "$FUGUE_NODE_UPDATE_TASK_STATEMENT" "$FUGUE_NODE_UPDATE_TASK_SIGNATURE" <<'PY_EDGE_HOST'
-__FUGUE_EDGE_HOST_PYTHON__
-PY_EDGE_HOST
+  if ! result="$(edge_host_control "$node" "$FUGUE_NODE_UPDATER_DESIRED_STATE_FILE" \
+    "$FUGUE_NODE_UPDATE_TASK_TYPE" "$FUGUE_NODE_UPDATE_TASK_STATEMENT" "$FUGUE_NODE_UPDATE_TASK_SIGNATURE"
   )"; then
     FUGUE_NODE_UPDATE_TASK_ERROR_MESSAGE="Host operation refused or not confirmed"
     return 1

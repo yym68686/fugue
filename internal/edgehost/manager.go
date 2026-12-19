@@ -151,10 +151,19 @@ func (m manager) move(j *Journal, from Observation, to Selection, until time.Tim
 	return j.save(m.dir)
 }
 
-func (m manager) resolve(e Evidence) error {
+// VerifySignature is shared by the manager at handoff and by Core when
+// authenticating a historical receipt. Only the manager can assess liveness.
+func (e Evidence) VerifySignature(pub ed25519.PublicKey) error {
 	sig, err := hex.DecodeString(e.Signature)
-	if err != nil || len(m.key) != ed25519.PublicKeySize || !ed25519.Verify(m.key, e.message(), sig) || e.Schema != evidenceSchema || !digestPattern.MatchString(e.Report) {
+	if err != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, e.message(), sig) || e.Schema != evidenceSchema || !digestPattern.MatchString(e.Report) {
 		return errors.New("invalid external verification")
+	}
+	return nil
+}
+
+func (m manager) resolve(e Evidence) error {
+	if err := e.VerifySignature(m.key); err != nil {
+		return err
 	}
 	state, j, err := m.read()
 	if err != nil {

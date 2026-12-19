@@ -41,8 +41,6 @@ from scripts.prepush_shadow import edge_event_scope
 print("declaration_only=" + str(declaration_only(sys.argv[1])).lower())
 paths = Path(sys.argv[2]).read_text().splitlines()
 print("edge_event=" + edge_event_scope(paths))
-if "deploy/edge-host/package.json" in paths:
-    print("host_publication=true")
 from scripts.edge_host_enrollment import selected
 if selected(paths):
     print("host_enrollment=true")

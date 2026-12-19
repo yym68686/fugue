@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 )
@@ -72,7 +74,18 @@ func (s *Store) acceptPhysicalWorker(ctx context.Context, tx *sql.Tx, who platfo
 	if len(observation) == 1 && observation[0] != nil {
 		a, enabled = observation[0].Value(workerReporterKey{}).(workerReporterAdmission)
 	}
+	// The updater row is the serialization point for enrollment, host
+	// handoffs and return to Kubernetes. Never let a stale Pod write after
+	// the fence, or a previous host incarnation claim a successor's work.
+	host := strings.HasPrefix(who.CredentialID, hostenrollment.CredentialPrefix)
+	if enabled && host {
+		return ErrWorkerReporterChanged
+	}
 	if !enabled {
+		selected, standalone, err := readEdgeHostSelection(ctx, tx, who.NodeID)
+		if err != nil || standalone != host || (host && selected.Credential != who.CredentialID) {
+			return ErrWorkerReporterChanged
+		}
 		if who.WorkerFrontServiceUID != "" {
 			return ErrWorkerReporterChanged
 		}

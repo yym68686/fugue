@@ -1,17 +1,13 @@
 package edge
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"os"
-	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +17,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
-	"fugue/internal/platformsafety"
+	"fugue/internal/routeartifact"
 )
 
 // TLS shadow evidence never attests artifact apply or changes serving authority.
@@ -43,96 +39,14 @@ type PlatformTLSCandidateStatus struct {
 	TLSVerified      bool                `json:"tls_verified"`
 }
 
-type platformTLSCandidatePayload struct {
-	Schema       string                                `json:"schema_version"`
-	Generation   string                                `json:"generation"`
-	Certificates []platformconfig.TLSIntent            `json:"certificates"`
-	DomainStates []platformconfig.TLSDomainObservation `json:"domain_states,omitempty"`
-	TLSAllowlist []model.EdgeTLSAllowlistEntry         `json:"tls_allowlist,omitempty"`
-	Policy       platformconfig.PolicySnapshot         `json:"policy"`
-	Lineage      platformconfig.Lineage                `json:"lineage"`
+type platformTLSCandidatePayload = routeartifact.TLSCandidatePayload
+
+func (c edgePlatformCandidate) member() routeartifact.Member {
+	return routeartifact.Member{Artifact: c.Artifact, Assignment: c.Assignment, Release: c.Release}
 }
 
 func (s *Service) verifyPlatformTLSCandidate(tls, route edgePlatformCandidate) (platformTLSCandidatePayload, error) {
-	var payload platformTLSCandidatePayload
-	a, artifact, release := tls.Assignment, tls.Artifact, tls.Release
-	if a.ExpectedConsumerSetID == "" || a.GenerationSequence <= 0 || a.FencingToken <= 0 || !slices.Contains([]string{"shadow", "gray", "full"}, a.ReleaseChannel) ||
-		a.ArtifactKind != model.PlatformArtifactKindCaddyRouteConfig || artifact.ArtifactKind != a.ArtifactKind || artifact.ID != a.ArtifactID || artifact.ScopeKey != a.ScopeKey ||
-		artifact.Generation != a.ExpectedGeneration || artifact.GenerationSequence != a.GenerationSequence || artifact.ContentHash != a.ContentHash || artifact.Status != model.PlatformArtifactStatusValidated ||
-		release.ID != a.ArtifactReleaseID || release.ArtifactID != a.ReleaseSetID || release.ArtifactKind != model.PlatformArtifactKindReleaseSet || release.ScopeKey != a.ScopeKey ||
-		release.Status != model.PlatformArtifactReleaseStatusActive || release.ReleaseChannel != a.ReleaseChannel || release.FencingToken != a.FencingToken || release.Generation == "" || artifact.Metadata["release_set_generation"] != release.Generation {
-		return payload, errors.New("TLS candidate binding mismatch")
-	}
-	if !platformsafety.EvaluateArtifactIntegrity(artifact, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs)).Pass {
-		return payload, errors.New("TLS candidate signature or digest rejected")
-	}
-	routes, err := s.verifyPlatformRouteCandidate(route.Artifact, route.Assignment, route.Release)
-	if err != nil {
-		return payload, err
-	}
-	if route.Assignment.ReleaseSetID != a.ReleaseSetID || route.Assignment.ArtifactReleaseID != a.ArtifactReleaseID || route.Assignment.FencingToken != a.FencingToken || route.Assignment.ScopeKey != a.ScopeKey || route.Release.Generation != release.Generation {
-		return payload, errors.New("TLS and route candidates belong to different releases")
-	}
-	raw, err := json.Marshal(artifact.Content)
-	if err != nil {
-		return payload, errors.New("TLS candidate content invalid")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&payload) != nil || dec.Decode(&struct{}{}) != io.EOF || payload.Schema != platformconfig.SchemaVersion || payload.Generation != artifact.Metadata["intent_generation"] || platformconfig.ValidatePolicySnapshot(payload.Policy) != nil {
-		return payload, errors.New("TLS candidate schema invalid")
-	}
-	policyDigest, err := platformconfig.Digest(payload.Policy)
-	if err != nil || payload.Policy.Scope != a.ScopeKey || payload.Lineage.PolicyDigest != policyDigest || !reflect.DeepEqual(payload.Lineage, routes.Lineage) || payload.Generation != routes.Generation {
-		return payload, errors.New("TLS candidate policy or route lineage mismatch")
-	}
-	for key, value := range platformconfig.LineageMetadata(payload.Lineage) {
-		if value == "" || artifact.Metadata[key] != value {
-			return payload, errors.New("TLS candidate lineage binding mismatch")
-		}
-	}
-	intent := platformconfig.PlatformIntent{TLS: payload.Certificates}
-	hosts := map[string]map[string]bool{}
-	for _, r := range routes.Routes {
-		intent.Routes = append(intent.Routes, r.RouteIntent)
-		if hosts[r.Hostname] == nil {
-			hosts[r.Hostname] = map[string]bool{}
-		}
-		hosts[r.Hostname][r.TLSPolicy] = true
-	}
-	// TLS is selected by SNI hostname, while platform and application paths
-	// may share that hostname. The signed hostname reference must match an
-	// actual route policy; it does not rewrite the other paths' policies.
-	for _, cert := range payload.Certificates {
-		if !hosts[cert.Hostname][cert.Policy] {
-			return payload, errors.New("TLS certificate reference lacks a matching route policy")
-		}
-		delete(hosts, cert.Hostname)
-	}
-	for _, policies := range hosts {
-		for policy := range policies {
-			if policy != "" {
-				return payload, errors.New("route TLS policy has no certificate reference")
-			}
-		}
-	}
-	// The signed artifact's original creation time bounds historical events.
-	// These events are not renewed or converted to live TLS readiness evidence.
-	captured := artifact.CreatedAt
-	allowlist, err := platformconfig.CompileTLSDomains(intent, platformconfig.RuntimeSnapshot{CapturedAt: &captured, TLSDomains: payload.DomainStates})
-	if err != nil {
-		return payload, err
-	}
-	equal := func(a, b []model.EdgeTLSAllowlistEntry) bool {
-		if len(a) == 0 && len(b) == 0 {
-			return true
-		}
-		return reflect.DeepEqual(a, b)
-	}
-	if !equal(allowlist, payload.TLSAllowlist) || !equal(allowlist, routes.TLSAllowlist) {
-		return payload, errors.New("TLS candidate allowlist differs from domain facts or route artifact")
-	}
-	return payload, nil
+	return routeartifact.VerifyTLSCandidate(tls.member(), route.member(), s.Config.PlatformScopeKey, s.Config.EdgeGroupID, bundleauth.NewKeyring(s.Config.BundleSigningKey, s.Config.BundleSigningKeyID, s.Config.BundleSigningPreviousKey, s.Config.BundleSigningPreviousKeyID, s.Config.BundleRevokedKeyIDs))
 }
 
 func (s *Service) SyncPlatformTLSShadowOnce(ctx context.Context) error {

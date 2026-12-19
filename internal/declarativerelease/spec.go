@@ -188,13 +188,42 @@ type Intent struct {
 	Rollback                    string                  `json:"rollback"`
 }
 
+const HostIntentPath = "deploy/edge-host/package.json"
+
+// A published package can be installed by a later host handoff. It never
+// authorizes a change to a cluster component, a host or a traffic selector.
+type HostPublication struct {
+	Schema     string `json:"schema"`
+	Arch       string `json:"arch"`
+	Generation int64  `json:"generation"`
+}
+
+func (intent HostPublication) valid() bool {
+	return intent.Schema == "fugue.edge-host-publication/v1" && intent.Generation > 0 && (intent.Arch == "amd64" || intent.Arch == "arm64")
+}
+
+func DecodeHostPublication(data []byte) (HostPublication, error) {
+	var intent HostPublication
+	if len(data) > 4096 || decodeStrict(bytes.NewReader(data), &intent) != nil ||
+		!intent.valid() {
+		return HostPublication{}, errors.New("invalid host package intent")
+	}
+	return intent, nil
+}
+
+type HostPackagePlan struct {
+	HostPublication
+	ChangedPaths []string `json:"changedPaths"`
+}
+
 type Plan struct {
-	APIVersion string        `json:"apiVersion"`
-	Kind       string        `json:"kind"`
-	BaseSHA    string        `json:"baseSha"`
-	HeadSHA    string        `json:"headSha"`
-	Releases   []PlanRelease `json:"releases"`
-	PlanDigest string        `json:"planDigest"`
+	Host       *HostPackagePlan `json:"hostPublication,omitempty"`
+	APIVersion string           `json:"apiVersion"`
+	Kind       string           `json:"kind"`
+	BaseSHA    string           `json:"baseSha"`
+	HeadSHA    string           `json:"headSha"`
+	Releases   []PlanRelease    `json:"releases"`
+	PlanDigest string           `json:"planDigest"`
 }
 
 type PlanRelease struct {
@@ -733,6 +762,26 @@ func (intent Intent) Validate() error {
 // Unclassified paths are validation-only; callers decide whether their normal
 // CI checks are sufficient for those paths.
 func BuildPlan(registry Registry, baseSHA, headSHA string, changedPaths []string) (Plan, error) {
+	return buildPlan(registry, baseSHA, headSHA, changedPaths, nil)
+}
+
+// BuildHostPlan gives the qualified package the same shared-source coverage
+// as an explicit component intent. Only actual build inputs can be shared.
+func BuildHostPlan(registry Registry, baseSHA, headSHA string, changedPaths []string, before, after HostPublication, compiled map[string]bool) (Plan, error) {
+	if !before.valid() || !after.valid() || after.Generation != before.Generation+1 {
+		return Plan{}, errors.New("host publication must advance one generation")
+	}
+	host := &HostPackagePlan{HostPublication: after}
+	for _, name := range changedPaths {
+		if compiled[name] && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			host.ChangedPaths = append(host.ChangedPaths, name)
+		}
+	}
+	sort.Strings(host.ChangedPaths)
+	return buildPlan(registry, baseSHA, headSHA, changedPaths, host)
+}
+
+func buildPlan(registry Registry, baseSHA, headSHA string, changedPaths []string, host *HostPackagePlan) (Plan, error) {
 	if err := registry.Validate(); err != nil {
 		return Plan{}, err
 	}
@@ -752,6 +801,10 @@ func BuildPlan(registry Registry, baseSHA, headSHA string, changedPaths []string
 			return Plan{}, fmt.Errorf("duplicate changed path %q", raw)
 		}
 		changed[raw] = struct{}{}
+	}
+
+	if _, requested := changed[HostIntentPath]; requested != (host != nil) {
+		return Plan{}, errors.New("missing or unrequested host publication intent")
 	}
 
 	type candidate struct {
@@ -785,35 +838,32 @@ func BuildPlan(registry Registry, baseSHA, headSHA string, changedPaths []string
 		candidates = append(candidates, candidate{component: component, selectedPaths: selectedPaths, intentChanged: intentChanged})
 	}
 
-	plan := Plan{APIVersion: IntentAPIVersion, Kind: "ProductionReleasePlan", BaseSHA: baseSHA, HeadSHA: headSHA}
+	plan := Plan{APIVersion: IntentAPIVersion, Kind: "ProductionReleasePlan", BaseSHA: baseSHA, HeadSHA: headSHA, Host: host}
 	if len(candidates) == 0 {
 		return plan, nil
 	}
-	intentCount := 0
-	selectedIndex := -1
-	for index, item := range candidates {
-		if item.intentChanged {
-			intentCount++
-			selectedIndex = index
+	selectedCandidates := make([]candidate, 0, len(candidates))
+	selectedPathSet := make(map[string]struct{})
+	selectedName := HostIntentPath
+	if host != nil {
+		for _, source := range host.ChangedPaths {
+			selectedPathSet[source] = struct{}{}
 		}
 	}
-	if intentCount == 0 {
-		return Plan{}, fmt.Errorf("component %q runtime change is missing same-commit production intent", candidates[0].component.ID)
-	}
-	selectedCandidates := make([]candidate, 0, intentCount)
-	if intentCount > 1 {
-		for _, item := range candidates {
-			if !item.intentChanged {
-				continue
-			}
+	for _, item := range candidates {
+		if item.intentChanged {
 			selectedCandidates = append(selectedCandidates, item)
 		}
-	} else {
-		selectedCandidates = append(selectedCandidates, candidates[selectedIndex])
 	}
-	selected := selectedCandidates[0]
-	selectedPathSet := make(map[string]struct{})
+	if len(selectedCandidates) == 0 && host == nil {
+		return Plan{}, fmt.Errorf("component %q runtime change is missing same-commit production intent", candidates[0].component.ID)
+	}
+	if len(selectedCandidates) > 0 {
+		selectedName = selectedCandidates[0].component.ID
+	}
+	selectedManifest := make(map[string]bool)
 	for _, selectedCandidate := range selectedCandidates {
+		selectedManifest[selectedCandidate.component.ManifestPath] = true
 		for _, changedPath := range selectedCandidate.selectedPaths {
 			selectedPathSet[changedPath] = struct{}{}
 		}
@@ -823,11 +873,11 @@ func BuildPlan(registry Registry, baseSHA, headSHA string, changedPaths []string
 			continue
 		}
 		for _, changedPath := range item.selectedPaths {
-			if changedPath == item.component.ManifestPath && changedPath != selected.component.ManifestPath {
-				return Plan{}, fmt.Errorf("runtime commit changes multiple component manifests %q and %q", selected.component.ID, item.component.ID)
+			if changedPath == item.component.ManifestPath && !selectedManifest[changedPath] {
+				return Plan{}, fmt.Errorf("runtime commit changes multiple component manifests %q and %q", selectedName, item.component.ID)
 			}
 			if _, shared := selectedPathSet[changedPath]; !shared {
-				return Plan{}, fmt.Errorf("runtime path %q is not shared by selected component %q", changedPath, selected.component.ID)
+				return Plan{}, fmt.Errorf("runtime path %q is not shared by selected component %q", changedPath, selectedName)
 			}
 		}
 	}

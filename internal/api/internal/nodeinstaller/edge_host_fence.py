@@ -150,7 +150,7 @@ def cluster_transition(p, observe):
                 dropin.parent.mkdir(mode=0o755)
             trusted(dropin.parent,True)
             definition=agent_inputs(dropin)
-            record=dict(schema="fugue.cluster-fence/v1",machine=p["machine"],boot=p["boot"],updater=p["updater"],
+            record=dict(schema="fugue.cluster-fence/v1",task=operation_id(),machine=p["machine"],boot=p["boot"],updater=p["updater"],
                         node=p["node"],head=p["head"],manager=p["manager"],definition=definition,
                         staged=facts["staged"],inputs=p["inputs"],exit=p["exit"])
             fresh(p)

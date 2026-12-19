@@ -3594,6 +3594,9 @@ func (s *Service) startHeartbeatLoop(ctx context.Context) {
 		}
 		return
 	}
+	if s.hostDiscovery != nil && s.gateway != nil {
+		go s.runHostServingObservations(ctx)
+	}
 	go func() {
 		_ = s.HeartbeatOnce(ctx)
 		ticker := time.NewTicker(s.heartbeatInterval())
@@ -3687,6 +3690,14 @@ func (s *Service) newHeartbeatRequest(ctx context.Context) (*http.Request, telem
 		cacheStatus = "stale"
 	}
 	tlsStatus, tlsLastMessage, tlsReadyAt := s.heartbeatTLS(ctx, status)
+	// These historical heartbeat fields describe the effective HTTP
+	// listener. A host only reports it after the exact TLS check.
+	if s.hostDiscovery != nil && tlsStatus == model.EdgeTLSStatusReady && s.appliedListener(status, status.BundleVersion) {
+		if b, ok := s.Bundle(); ok && b.Version == status.BundleVersion {
+			status.CaddyAppliedVersion = b.Version
+			snapshot.Metrics.CaddyRouteCount = len(b.Routes)
+		}
+	}
 	body := map[string]any{
 		"edge_id":                  strings.TrimSpace(s.Config.EdgeID),
 		"edge_group_id":            strings.TrimSpace(s.Config.EdgeGroupID),

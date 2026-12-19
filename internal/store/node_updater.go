@@ -1022,7 +1022,11 @@ LIMIT 1`
 }
 
 func (s *Store) pgGetNodeUpdateTaskForUpdater(ctx context.Context, taskID, updaterID string) (model.NodeUpdateTask, error) {
-	task, err := scanNodeUpdateTask(s.db.QueryRowContext(ctx, `
+	return readUpdaterTask(ctx, s.db, taskID, updaterID)
+}
+
+func readUpdaterTask(ctx context.Context, q sqlQueryer, taskID, updaterID string) (model.NodeUpdateTask, error) {
+	task, err := scanNodeUpdateTask(q.QueryRowContext(ctx, `
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks
 WHERE id = $1 AND node_updater_id = $2
