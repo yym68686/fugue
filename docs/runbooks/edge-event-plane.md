@@ -351,3 +351,74 @@ or certificate rotation. The client-facing protocol survives the local
 HAProxy hop. Early responses and failed, fallback or unauthorized
 requests must never create new public readiness evidence. A successful
 probe cannot authorize a Service dispatch or a cluster exit.
+
+## Transferring a dedicated Edge
+
+Use one transition per main push in
+`deploy/environments/production/edge-fleet/hosts.json`. Increase the
+document generation for each action. Keep the active package, manager,
+machine, Node UID and boot binding from the accepted preparation. Archive
+the successful source run, host inventory, `registration.json` and any
+Service transfer report. The signing job checks the previous main
+transition and reads the corresponding task back from the updater.
+A successful build alone grants no listener authority.
+
+1. Check `preflight` against current addresses, roles, volume owners, SSH
+   routes, DNS authorities, certificate coverage and the paired receiver.
+   Keep a host with DNS in the cluster until DNS ownership has been
+   transferred independently. A mixed workload or unknown writer blocks
+   the move. Save the original traffic control and cache lifetimes.
+2. Use `withdraw` to drain and verify that discovery stopped. Publish the
+   maintenance exclusion through the separate offline configuration lane
+   with its own producer predecessor. Use `verify-withdrawal` to confirm
+   the exclusion in the active answers and observe the alternate. Keep
+   the old listener until both DNS and Alt-Svc lifetimes have elapsed.
+3. Use `isolate` to hand off just the witnessed public Service bindings.
+   Check the transfer result against all UIDs and the inventory. The old
+   host still runs K3s at this point. Require fresh DNS receiver evidence
+   on both transports and zero residual activity, including SSH and QUIC,
+   before `detach`. A rejected DNS successor can leave old answers working
+   while preventing a safe handoff. Inspect the selected release, consumer
+   generation and probe status as well as the public responses.
+4. The updater verifies the same predecessor under its ownership lock.
+   It installs a K3s startup condition and records the fence. Acknowledged
+   completion permits the controlled restart. Match the fence digest,
+   machine and updater to a **new** boot from the independent management
+   path. Check for residual runtimes, network rules, mounts and listeners.
+   Keep the recoverable installation. The old cluster Node's Ready flag
+   cannot prove what is running on the host.
+5. Use `start-worker` with the exact staged Worker, detachment commit and
+   returned fence digest. Verify the selected invocation, H2 and H3 public
+   response and matched origin on the alternate. With selection still
+   withdrawn, use `switch-engine` for an update or a return to a previously
+   qualified build. Advance the runtime generation by one each time.
+   Retain the installed manager, architecture and unit. Use the selected
+   platform certificate if one was provisioned. Exercise the Worker
+   upgrade and return before selecting HAProxy.
+6. Use `resume-host` only with the same verified selection. Check the
+   original canary control and a fresh, per-domain HTTP/3 announcement.
+   Publish removal of the maintenance exclusion separately. Verify both
+   authoritative servers, positive and negative answers, normal client
+   selection, actual origin dispatch and usage attribution. Keep a
+   recoverable predecessor through peak load and a configuration change.
+
+### Recovering an interrupted transition
+
+* After a failed `detach`, first read the updater's task history and the
+  actual boot. A new declaration of the same detachment is supported only
+  when the preceding isolated state is intact and the interrupted host
+  operations consist of a confirmed maintenance window and at most one
+  matching inspection. The verifier walks back to the original isolation
+  receipt. Missing evidence, an unknown operation or a fence write blocks
+  this path. Resolve the first failed prerequisite before proceeding.
+* After a handoff loses its public confirmation, read the current
+  transaction and process identity. Use `verify-host` for a matching
+  selection. Use `restore-host` with the live transaction and observation
+  for an unconfirmed or stopped handoff. Check public service again on
+  the recovered version. A confirmed change requires a new generation
+  to return to the older package.
+* For a cluster return, require an unassigned or restored, inactive host
+  with proven free ports. Use `return-cluster` to request the restart.
+  Confirm the original cluster and all retained Services before
+  `reattach`. Verify actual address ownership and traffic independently.
+  Do not replay a drain, an admission or an uncertain fence write.

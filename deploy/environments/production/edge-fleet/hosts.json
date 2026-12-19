@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-host-fleet/v1",
-  "generation": 22,
+  "generation": 23,
   "transition": {
     "machine": "machine_1791687416_50fd3159d028",
     "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
