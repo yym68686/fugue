@@ -1,6 +1,8 @@
 """Front transport transitions derived from the selected services and their verified standby."""
 import copy
+import http.client
 import json
+import secrets
 
 from scripts import check_unselected_front_roll as standby
 from scripts import edge_fleet_release as release
@@ -10,7 +12,7 @@ from scripts import reconcile_passive_asn_front_policy as diagnostic_policy
 from scripts import replace_front_executor as replacement
 from scripts import retire_front_hostport as parking
 from scripts import verify_diagnostic_candidate as enrollment
-from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, bounded, container, environment, front, handoff, one,
+from scripts.edge_fleet import (COMPONENT, FIXED, NODE, GROUP, PORTS, accepts, bounded, container, environment, forwards_http, front, handoff, one,
                                 release_of, require, selected, worker_on)
 from scripts.edge_fleet_ingress import owner
 
@@ -181,11 +183,13 @@ def render(policy, v, previous, old, ds, probe, policies, retained=None):
     # Fleet transitions require the Front's default deadline handling. Only
     # the idle template changes. Never mutate a selected natural-only Front.
     server["env"] = [e for e in server["env"] if e["name"] != "FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE"]
-    values = {"FUGUE_EDGE_FRONT_WORKER_TRANSPORT": binding}
+    values = {"FUGUE_EDGE_FRONT_WORKER_TRANSPORT": binding,
+              "FUGUE_EDGE_FRONT_HTTP_MODE": "tcp", "FUGUE_EDGE_FRONT_HTTP_LISTEN_ADDR": ":80"}
     for slot, ports in PORTS.items():
         prefix = "FUGUE_EDGE_FRONT_SLOT_" + slot.upper()
         values.update({prefix + "_HTTP_PORT": str(ports[0]), prefix + "_HTTPS_PORT": str(ports[1])})
     set_env(server, values)
+    require(forwards_http(pod), "fixed Front must forward HTTP with PROXY protocol")
     server["image"] = "fugue-artifact://" + pod["metadata"]["labels"][COMPONENT]
     replaced = standby.worker_policies(guard, manifest)
     expected = standby.worker_ingress(guard, manifest, v["local"], policies)
@@ -235,7 +239,7 @@ def candidate(policy, v, pod):
     binding = json.loads(env.get("FUGUE_EDGE_FRONT_WORKER_TRANSPORT") or "{}")
     usable = (accepts(policy, "front", version, group=v["group"]) and binding.get("schema") == FIXED
               and binding.get("node") == v["node"] and binding.get("group") == v["group"]
-              and bounded(pod))
+              and bounded(pod) and forwards_http(pod))
     return {"podUID": handoff.obj_uid(pod), "version": version, "ready": ready(pod), "compatible": usable}
 
 
@@ -273,6 +277,22 @@ def check_standby(directory, component, policy, work, *, images=False):
                      "--target", guard["daemonSet"], "--namespace", guard["namespace"]], timeout=180)
 
 
+def verify_http(address, host):
+    # No CA order or tenant route is needed. A fresh unknown proof must
+    # reach the challenge handler before any attempt to redirect to HTTPS.
+    token = secrets.token_urlsafe(24)
+    for path, status, location in (("/.well-known/acme-challenge/" + token, 404, None),
+                                   ("/?http-check=" + token, 308, "https://" + host + "/?http-check=" + token)):
+        conn = http.client.HTTPConnection(address, 80, timeout=6)
+        try:
+            conn.request("GET", path, headers={"Host": host, "Connection": "close"})
+            response = conn.getresponse()
+            require(response.status == status and response.getheader("Location") == location,
+                    f"Front HTTP expected {status}, received {response.status}")
+        finally:
+            conn.close()
+
+
 def selection(policy, v, action):
     """Bind exactly one selector update. The probe may only follow the public consumer."""
     parking.Cluster(v).no_worker_transaction()
@@ -292,6 +312,8 @@ def selection(policy, v, action):
     release.predecessor(v["namespace"], pod, version)
     require(handoff.ActiveCluster(v).native(pod, "--worker-fixed-rotation") == v["active"],
             "candidate did not prove the live activation")
+    if not follow:
+        verify_http(pod["status"]["podIP"], policy["probe"]["host"])
     labels = pod["metadata"]["labels"]
     selector = {key: labels[key] for key in serving["spec"]["selector"]}
     require(selector.get(NODE) == v["node"] and selector.get(COMPONENT) == labels[COMPONENT],
@@ -377,3 +399,5 @@ def verify_selection(v, attempt):
     replacement.require_candidate_runtime(config, new, {"candidate_runtime": expected["runtime"]})
     require(handoff.ActiveCluster(v).native(new, "--worker-fixed-rotation") == v["active"],
             "selected Front lost fixed rotation")
+    if "probePort" not in config:
+        verify_http(v["address"], config["observation"]["probes"][0]["host"])

@@ -1,9 +1,10 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 18,
+  "generation": 19,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
+    "http01Forwarding": 1,
     "http3WorkerAuthorities": 1,
     "verifiedAltSvc": 1
   },

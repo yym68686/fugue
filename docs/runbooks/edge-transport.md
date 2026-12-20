@@ -74,6 +74,20 @@ To finish a staged rotation, a compatible release may name one exact
 Omit the field for fleet-wide compatibility. Retire the exception once
 that group's previous handoff and drain are verified.
 
+The `http01Forwarding` feature sends port 80 through the selected Worker's
+HTTP listener. It handles certificate challenges before redirecting ordinary
+requests to HTTPS. Before selecting a standby and after the public switch,
+Fleet checks that an unknown challenge receives 404 without a redirect and
+that an ordinary request retains its path and query in the HTTPS redirect.
+The issuer separately verifies the exact live proof before CA acceptance.
+
+A new Front starts with the current physical Worker pins. An existing HTTP/3
+listener may have started on an older generation. In that case Fleet requires
+the same node, group and fixed rotation protocol, a strictly newer activation,
+the Front's native rotation check, fresh listener readiness for that exact
+Worker and matching public H2/H3 proofs. New HTTP/3 installations still take
+the selected Front's exact bootstrap.
+
 The main push through `ci.yml` validates and activates the policy and the
 reconciler together. The five-minute schedule can continue that version.
 The schedule cannot activate changed inputs. Each run inventories all Edge

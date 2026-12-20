@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,6 +102,11 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	}
 	s.Config.CaddyListenAddr = freeAddress()
 	s.Config.CaddyAdminURL = "http://" + freeAddress()
+	s.Config.CaddyHTTPListenAddr = freeAddress()
+	s.Config.CaddyProxyProtocolEnabled = true
+	proxy := httptest.NewServer(http.HandlerFunc(s.handleProxy))
+	defer proxy.Close()
+	s.Config.CaddyProxyListenAddr = proxy.Listener.Addr().String()
 	install := func() {
 		cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-60*24*time.Hour), time.Now().Add(time.Hour))
 		testkit.NoErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage})))
@@ -140,6 +147,7 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	testFrontHTTP01(t, s, freeAddress())
 	certificate := func(name string) ([32]byte, error) {
 		// This isolated fixture deliberately uses self-signed certificates.
 		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", s.Config.CaddyListenAddr, &tls.Config{ServerName: name, InsecureSkipVerify: true})
@@ -158,4 +166,75 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	testkit.Require(t, !(err != nil || after == before), "real Caddy failed to reload shared certificate", err)
 	logs, _ := os.ReadFile(logFile.Name())
 	testkit.NotContainsAny(t, string(logs), "obtaining certificate", "renewing certificate", "renewal info", "registering account")
+}
+
+// An alias without a route or a certificate needs its first proof over plain HTTP.
+func testFrontHTTP01(t *testing.T, s *Service, address string) {
+	t.Helper()
+	const host = "before-enrollment.example.test"
+	const token = "test_HTTP01_proof_123456"
+	const proof = token + ".test-public-authorization"
+	authority := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/acme/http-01/"+host+"/"+token {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, proof)
+	}))
+	defer authority.Close()
+	s.Config.ACMEChallengeAPIURL = authority.URL
+	s.HTTPClient = authority.Client()
+	target := edgegroupfront.SlotTargets{HTTPAddress: s.Config.CaddyHTTPListenAddr}
+	front := edgegroupfront.NewService(edgegroupfront.Config{
+		HTTPMode: edgegroupfront.HTTPModeTCP, HTTPListenAddr: address, ProxyProtocol: true,
+		Slots: map[string]edgegroupfront.SlotTargets{"a": target, "b": target},
+	}, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- front.Run(ctx) }()
+	client := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	defer client.CloseIdleConnections()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", address, 200*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal(err)
+		case <-time.After(20 * time.Millisecond):
+			if time.Now().After(deadline) {
+				t.Fatal("Front failed to listen", err)
+			}
+		}
+	}
+	for _, check := range []struct {
+		path     string
+		status   int
+		location string
+	}{
+		{"/.well-known/acme-challenge/" + token, 200, ""},
+		{"/.well-known/acme-challenge/" + token + "x", 404, ""},
+		{"/ordinary?keep=query", 308, "https://" + host + "/ordinary?keep=query"},
+	} {
+		req := testkit.Must(http.NewRequest(http.MethodGet, "http://"+address+check.path, nil))(t)
+		req.Host = host
+		resp := testkit.Must(client.Do(req))(t)
+		body := testkit.Must(io.ReadAll(resp.Body))(t)
+		resp.Body.Close()
+		if resp.StatusCode != check.status || resp.Header.Get("Location") != check.location ||
+			(check.status == 200 && (string(body) != proof || resp.Header.Get("Cache-Control") != "no-store")) {
+			t.Fatalf("HTTP bootstrap %s returned %d, location %q, body %q", check.path, resp.StatusCode, resp.Header.Get("Location"), body)
+		}
+	}
+	client.CloseIdleConnections()
+	cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatal(err)
+	}
 }

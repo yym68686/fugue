@@ -17,7 +17,8 @@ POLICY = Path("deploy/environments/production/edge-fleet/policy.json")
 # Versioned wire values are shared with the historical Actions reader.
 WIRE = "internal/releasequery/edge_v1.json"
 CONTRACT = json.loads((Path(__file__).resolve().parents[1] / WIRE).read_text())
-FEATURES = {"fixedWorkerRotation": 2, "http3WorkerAuthorities": 1, "verifiedAltSvc": CONTRACT["verifiedAltSvc"]}
+FEATURES = {"fixedWorkerRotation": 2, "http01Forwarding": 1, "http3WorkerAuthorities": 1,
+            "verifiedAltSvc": CONTRACT["verifiedAltSvc"]}
 FIXED = "fugue.worker-transport-fixed/v2"
 ANNOUNCEMENT = CONTRACT["announcement"]
 HOST_WITHDRAWAL = "fugue.io/withdrawn-edge-binding"
@@ -294,6 +295,38 @@ def bounded(pod):
             and "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID" in env)
 
 
+def forwards_http(pod):
+    env = environment(pod, "edge-front")
+    return (env.get("FUGUE_EDGE_FRONT_HTTP_MODE") == "tcp"
+            and env.get("FUGUE_EDGE_FRONT_HTTP_LISTEN_ADDR") == ":80"
+            and env.get("FUGUE_EDGE_FRONT_PROXY_PROTOCOL", "true") == "true")
+
+
+def follows_rotation(view, env):
+    """A new Front pins today's slots. A live QUIC listener can already
+    follow them via the same fixed-rotation journal without a restart.
+    The caller also requires the listener's fresh, exact readiness and
+    matching public H2/H3 proofs before planning a transition.
+    """
+    if not view["binding"]:
+        return False
+    raw = env.get("FUGUE_HTTP3_WORKER_TRANSPORT")
+    if raw == view["binding"]:
+        return True
+    if not raw:
+        return False
+    initial = json.loads(env["FUGUE_HTTP3_ACTIVATION"])
+    binding = json.loads(raw)
+    active = view["active"]
+    # Beyond its initial activation the listener can only become ready by
+    # verifying a sealed fixed-rotation journal for this node and group.
+    if (binding.get("schema") != FIXED or binding.get("node") != view["node"]
+            or binding.get("group") != view["group"] or initial["edge_group_id"] != view["group"]
+            or initial["generation"] >= active["generation"]):
+        return False
+    return handoff.ActiveCluster(view).native(view["tcp"], "--worker-fixed-rotation") == active
+
+
 def capabilities(policy, view, services, endpoints):
     versions, active = view["versions"], view["active"]
     front_ok = bool(view["binding"]) and accepts(policy, "front", versions["front"], group=view["group"]) and bounded(view["tcp"])
@@ -313,10 +346,11 @@ def capabilities(policy, view, services, endpoints):
                     and selected(svc, view["local"], endpoints, require_ready=not view.get("listenerUnready")) == listener,
                     "misdirected readiness Service")
         http3_ok = bool(health) and accepts(policy, "http3", versions["http3"], group=view["group"]) and env.get("FUGUE_HTTP3_AUTHORITIES") == "worker"
-        follows = bool(view["binding"]) and env.get("FUGUE_HTTP3_WORKER_TRANSPORT") == view["binding"]
+        follows = follows_rotation(view, env)
         if not follows and not env.get("FUGUE_HTTP3_WORKER_TRANSPORT"):
             require(json.loads(env["FUGUE_HTTP3_ACTIVATION"]) == active, "listener bootstrap is stale")
-    return {"fixedRotation": front_ok, "workerAuthorities": http3_ok, "followsActivation": follows,
+    return {"fixedRotation": front_ok, "http01Forwarding": forwards_http(view["tcp"]),
+            "workerAuthorities": http3_ok, "followsActivation": follows,
             "discoveryWorker": worker_ok}
 
 
@@ -327,5 +361,6 @@ def observed_features(view, capabilities, witness=None):
         rotation = 1
     authorities = capabilities["workerAuthorities"] and bool(witness)
     announced = authorities and capabilities["discoveryWorker"] and witness["altSvc"] == ANNOUNCEMENT
-    return {"fixedWorkerRotation": rotation, "http3WorkerAuthorities": int(authorities),
+    return {"fixedWorkerRotation": rotation, "http01Forwarding": int(capabilities["http01Forwarding"]),
+            "http3WorkerAuthorities": int(authorities),
             "verifiedAltSvc": int(announced)}

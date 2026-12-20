@@ -138,7 +138,7 @@ def observe(policy, v, caps, old, probe):
         pod = fronts.standby_front(v) if facts["probe"]["follows"] else None
         facts["staticStandby"] = caps["fixedRotation"] and fronts.static_standby(pod)
         if not all(caps.values()) or not facts["probe"]["follows"] or facts["staticStandby"]:
-            if pod and (not caps["fixedRotation"] or facts["staticStandby"]):
+            if pod and (planner.needs_front(caps) or facts["staticStandby"]):
                 facts["standby"] = fronts.candidate(policy, v, pod)
             facts["idleSlot"] = workers.slot_state(policy, v, history=not facts["guard"] and not caps["discoveryWorker"])
     return facts

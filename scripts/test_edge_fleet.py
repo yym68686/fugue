@@ -46,7 +46,8 @@ def view():
 
 
 def capabilities():
-    return {"fixedRotation": True, "workerAuthorities": True, "followsActivation": True, "discoveryWorker": True}
+    return {"fixedRotation": True, "http01Forwarding": True, "workerAuthorities": True,
+            "followsActivation": True, "discoveryWorker": True}
 
 
 class WorkerHealth(unittest.TestCase):
@@ -704,6 +705,102 @@ class FrontRetirement(unittest.TestCase):
 
 
 class FleetTransitions(unittest.TestCase):
+    def test_http_bootstrap_upgrades_only_the_front_and_follows_the_new_selection(self):
+        caps = {**capabilities(), "http01Forwarding": False}
+        facts = {"capabilities": caps, "rolloutDeclared": True, "guard": None, "listenerUnready": False,
+                 "listenerReady": True, "probe": {"follows": True}, "staticStandby": False, "sessions": 0,
+                 "standby": {"compatible": False, "ready": True}, "idleSlot": {"present": True},
+                 "witness": {"altSvc": fleet.ANNOUNCEMENT}}
+        self.assertEqual(loop.planner.plan(facts)["next"], "release_front")
+        facts["standby"]["compatible"] = True
+        facts["admission"] = {"installed": "candidate"}
+        self.assertEqual(loop.planner.plan(facts)["next"], "wait_for_issuer_rotation")
+        facts["admission"] = None
+        self.assertEqual(loop.planner.plan(facts)["next"], "select_front")
+        caps["http01Forwarding"] = True
+        facts["probe"]["follows"] = False
+        self.assertEqual(loop.planner.plan(facts)["next"], "follow_probe")
+        facts["probe"]["follows"] = True
+        facts["observedFeatures"] = fleet.observed_features(view(), caps, facts["witness"])
+        self.assertEqual(loop.planner.plan(facts)["reason"], "verified")
+
+    def test_front_bootstrap_can_advance_only_with_a_verified_fixed_rotation(self):
+        v = view()
+        v["tcp"] = {"metadata": {"name": "selected"}}
+        transport = {"schema": fleet.FIXED, "node": v["node"], "group": v["group"]}
+        v["binding"] = json.dumps({**transport, "bootstrap": v["active"]})
+        initial = {"edge_group_id": v["group"], "generation": 2}
+        env = {"FUGUE_HTTP3_WORKER_TRANSPORT": json.dumps({**transport, "bootstrap": initial}),
+               "FUGUE_HTTP3_ACTIVATION": json.dumps(initial)}
+        with patch.object(loop.handoff, "ActiveCluster") as actor:
+            native = actor.return_value.native
+            native.return_value = v["active"]
+            self.assertTrue(fleet.follows_rotation(v, env))
+            native.assert_called_once_with(v["tcp"], "--worker-fixed-rotation")
+            for change in ({"node": "peer"}, {"group": "other"}, {"schema": "unknown"}):
+                self.assertFalse(fleet.follows_rotation(v, {**env, "FUGUE_HTTP3_WORKER_TRANSPORT":
+                                                           json.dumps({**transport, **change})}))
+            for generation in (3, 4):
+                self.assertFalse(fleet.follows_rotation(v, {**env, "FUGUE_HTTP3_ACTIVATION":
+                                                           json.dumps({**initial, "generation": generation})}))
+            native.return_value = initial
+            self.assertFalse(fleet.follows_rotation(v, env))
+
+    def test_redirect_only_or_foreign_standby_cannot_take_http(self):
+        v = view()
+        v["binding"] = json.dumps({"schema": fleet.FIXED, "node": v["node"], "group": v["group"]})
+        server = {"name": "edge-front"}
+        pod = {"spec": {"containers": [server]}, "status": {}, "metadata": {"uid": "candidate"}}
+        fields = {"FUGUE_EDGE_FRONT_WORKER_TRANSPORT": v["binding"], "FUGUE_EDGE_FRONT_HTTP_LISTEN_ADDR": ":80",
+                  "FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH": "/var/run/fugue-worker-drain/grant.json",
+                  "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID": "candidate", "FUGUE_EDGE_FRONT_HTTP_MODE": "tcp"}
+        with patch.object(loop.fronts, "release_of", return_value=version()), patch.object(loop.handoff, "obj_uid"):
+            for key, value in (("FUGUE_EDGE_FRONT_HTTP_MODE", "redirect"), ("FUGUE_EDGE_FRONT_PROXY_PROTOCOL", "false"),
+                               ("FUGUE_EDGE_FRONT_WORKER_TRANSPORT", json.dumps({"schema": fleet.FIXED, "node": "peer"}))):
+                with self.subTest(key=key):
+                    server["env"] = []
+                    loop.fronts.set_env(server, fields)
+                    self.assertTrue(loop.fronts.candidate(policy(), v, pod)["compatible"])
+                    loop.fronts.set_env(server, {key: value})
+                    self.assertFalse(loop.fronts.candidate(policy(), v, pod)["compatible"])
+
+    def test_unknown_challenge_and_ordinary_redirect_are_both_checked_without_following(self):
+        import http.client
+        import http.server
+        import threading
+        host = "new.example.test"
+        requests = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            challenge = 404
+            def do_GET(self):
+                requests.append((self.headers["Host"], self.path))
+                if self.path.startswith("/.well-known/acme-challenge/"):
+                    self.send_response(self.challenge)
+                else:
+                    self.send_response(308)
+                    self.send_header("Location", "https://" + self.headers["Host"] + self.path)
+                self.end_headers()
+            def log_message(self, *_):
+                pass
+        with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            dial = http.client.HTTPConnection
+            try:
+                with patch.object(http.client, "HTTPConnection", side_effect=lambda address, port, timeout:
+                                  dial(address, server.server_port, timeout=timeout)):
+                    loop.fronts.verify_http("127.0.0.1", host)
+                    self.assertEqual([r[0] for r in requests], [host, host])
+                    self.assertIn("/.well-known/acme-challenge/", requests[0][1])
+                    self.assertIn("/?http-check=", requests[1][1])
+                    for status in (308, 503, 200):
+                        Handler.challenge = status
+                        with self.assertRaisesRegex(ValueError, "expected 404"):
+                            loop.fronts.verify_http("127.0.0.1", host)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_front_requires_edge_independently_of_dns_and_preserves_hostname(self):
         spec = {"nodeSelector": {"kubernetes.io/hostname": "node"}}
         for _ in range(2):
@@ -1088,7 +1185,8 @@ class FleetTransitions(unittest.TestCase):
 class OfflineUpgrade(unittest.TestCase):
     def test_hold_is_replayable_but_legacy_success_is_not_authority(self):
         rows = {"a": {"nodeUID": "a", "reason": "resource_pressure", "next": "wait_for_admission"},
-                "b": {"nodeUID": "b", "reason": "verified", "next": "observe"}}
+                "b": {"nodeUID": "b", "reason": "verified", "next": "observe",
+                      "rolloutDeclared": True, "capabilities": {"fixedRotation": True}}}
         self.assertEqual(loop.planner.replay({"nodes": rows}), {
             "a": {"reason": "resource_pressure", "next": "wait_for_admission"},
             "b": {"reason": "incomplete_snapshot", "next": "check_evidence"}})
@@ -1130,6 +1228,7 @@ class OfflineUpgrade(unittest.TestCase):
         facts["admission"] = None
         step("select_front")
         caps["fixedRotation"] = True
+        caps["http01Forwarding"] = True
         facts["probe"]["follows"] = False
         step("follow_probe")
         facts["probe"]["follows"] = True

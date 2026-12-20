@@ -23,6 +23,10 @@ PROOFS = {
 }
 
 
+def needs_front(caps):
+    return not caps["fixedRotation"] or not caps["http01Forwarding"]
+
+
 def transport_action(caps, probe, standby, slot, guard):
     """Order by the evidence needed by the next writer, not the age of each Pod."""
     if not probe["follows"]:
@@ -47,7 +51,7 @@ def transport_action(caps, probe, standby, slot, guard):
         if not slot.get("drain"):
             return "drain_receipt_missing", "check_worker_history"
         return "worker_outdated" if slot["present"] else "fixed_slot_vacant", "release_worker"
-    if not caps["fixedRotation"]:
+    if needs_front(caps):
         if not slot["present"]:
             return "fixed_slot_missing", "check_worker_topology"
         if not standby:
@@ -213,7 +217,7 @@ def replay(snapshot):
     results = {}
     for uid, row in snapshot["nodes"].items():
         require(uid == row["nodeUID"], "snapshot node UID mismatch")
-        if "rolloutDeclared" not in row:
+        if "rolloutDeclared" not in row or "http01Forwarding" not in row.get("capabilities", {}):
             # Admission and inventory can stop observation before the first
             # release fact. Preserve only the resulting hold, never a write.
             if row.get("next") in ("wait_for_admission", "wait_for_enrollment", "check_evidence"):
