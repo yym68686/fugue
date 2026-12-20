@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-host-fleet/v1",
-  "generation": 45,
+  "generation": 46,
   "transition": {
     "machine": "machine_1791687416_50fd3159d028",
     "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
@@ -11,7 +11,7 @@
     "manifest": "4d307552cb581a4349c3ff1ddd0a120bfa78ea7ba2477a5887acef3b6e05220b",
     "archive": "812659a024a13072cfd8cbb587d471a7cf318e01a68e58d802d738e6074baf7e",
     "role": "edge",
-    "action": "resume-host",
+    "action": "withdraw-host",
     "engine": "haproxy",
     "generation": 10,
     "manager": "92a08de84a7e7bbdaf77c926e556748a4e4c1b8eec991bd07a72185e733bf4b7",
