@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -24,6 +25,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -127,6 +129,50 @@ func TestEventHostWorker(t *testing.T) {
 		}
 		reads[path] = resp.Body
 	}
+	// Neither a wildcard SAN nor a pending refresh grants any other SNI.
+	// Both existing streams must survive additions and withdrawals.
+	wildcard, wildcardKey := testCaddyTLSKeyPair(t, "*.sites.example.test")
+	shared := []byte(wildcard + "\n" + wildcardKey + "\n")
+	first, second := "first.sites.example.test", "second.sites.example.test"
+	other := "absent.sites.example.test"
+	pair := testkit.Must(validHostPair(shared, first, time.Now()))(t)
+	withFirst := map[string][]byte{host: certs[host], first: shared}
+	withSecond := map[string][]byte{host: certs[host], second: shared}
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, certs, withFirst))
+	testkit.NoErr(t, probePair(ctx, addr, first, pair))
+	assertHostSNIAbsent(t, ctx, addr, other, pair)
+	// A bad replacement must not revoke the previously authorized name.
+	if err := p.rotateHostCertificates(ctx, dir, withFirst, map[string][]byte{host: certs[host], "outside.example.test": shared}); err == nil {
+		t.Fatal("accepted an unrelated wildcard")
+	}
+	testkit.NoErr(t, probePair(ctx, addr, first, pair))
+	both := map[string][]byte{host: certs[host], first: shared, second: shared}
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, withFirst, both))
+	testkit.NoErr(t, probePair(ctx, addr, first, pair))
+	testkit.NoErr(t, probePair(ctx, addr, second, pair))
+	assertHostSNIAbsent(t, ctx, addr, other, pair)
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, both, withSecond))
+	assertHostSNIAbsent(t, ctx, addr, first, pair)
+	testkit.NoErr(t, probePair(ctx, addr, second, pair))
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, withSecond, withFirst))
+	assertHostSNIAbsent(t, ctx, addr, second, pair)
+	testkit.NoErr(t, probePair(ctx, addr, first, pair))
+	// Exercise multiple bounded records, crossing the runtime command
+	// size limit in aggregate. Only explicit names may match the SAN.
+	many := map[string][]byte{host: certs[host], first: shared}
+	for i := range 360 {
+		many[fmt.Sprintf("shared%04d.sites.example.test", i)] = shared
+	}
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, withFirst, many))
+	testkit.NoErr(t, probePair(ctx, addr, "shared0359.sites.example.test", pair))
+	assertHostSNIAbsent(t, ctx, addr, other, pair)
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, many, certs))
+	assertHostSNIAbsent(t, ctx, addr, first, pair)
+	select {
+	case path := <-stoppedReads:
+		t.Fatalf("certificate change canceled %s", path)
+	default:
+	}
 	for i, check := range []struct {
 		tr     http.RoundTripper
 		major  int
@@ -174,6 +220,12 @@ func TestEventHostWorker(t *testing.T) {
 	}
 	p.service.hostDrain.Store(true)
 	state, err := p.activity(ctx, dir)
+	// The origin sees cancellation before the final Worker defer retires
+	// the request. Observe its completion before checking the idle sockets.
+	for err == nil && state.Requests > 0 && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+		state, err = p.activity(ctx, dir)
+	}
 	if err != nil || !state.Draining || state.TCP < 1 || state.QUIC < 1 || state.Requests != 0 {
 		t.Fatalf("idle established H2 and H3 must prevent handoff: %+v, %v", state, err)
 	}
@@ -206,6 +258,28 @@ func TestEventHostWorker(t *testing.T) {
 	if err = probePair(ctx, addr, host, testkit.Must(validHostPair(next[host], host, time.Now()))(t)); err != nil {
 		t.Fatalf("bad rotation replaced live credentials: %v", err)
 	}
+	// The last removal must leave an empty, strict listener from
+	// which the very same process can recover.
+	empty := map[string][]byte{}
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, next, empty))
+	rotated := testkit.Must(validHostPair(next[host], host, time.Now()))(t)
+	assertHostSNIAbsent(t, ctx, addr, host, rotated)
+	for _, tr := range []http.RoundTripper{h2, h3} {
+		req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, "https://"+addr.String()+"/revoked", nil))(t)
+		req.Host = host
+		var reusedRevoked atomic.Bool
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(in httptrace.GotConnInfo) { reusedRevoked.Store(in.Reused) }}))
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("revoked %T connection, reused=%t, calls=%d: %v", tr, reusedRevoked.Load(), calls.Load(), err)
+		}
+		resp.Body.Close()
+		if !reusedRevoked.Load() || resp.StatusCode != http.StatusMisdirectedRequest {
+			t.Fatalf("revoked host on established %s returned %d", resp.Proto, resp.StatusCode)
+		}
+	}
+	testkit.NoErr(t, p.rotateHostCertificates(ctx, dir, empty, next))
+	testkit.NoErr(t, probePair(ctx, addr, host, rotated))
 	h2.CloseIdleConnections()
 	_ = h3.Close()
 	cancel()
@@ -214,6 +288,25 @@ func TestEventHostWorker(t *testing.T) {
 	}
 	if calls.Load() != 7 {
 		t.Fatalf("unexpected dispatches %d", calls.Load())
+	}
+}
+
+func assertHostSNIAbsent(t *testing.T, ctx context.Context, addr netip.AddrPort, host string, pair *tls.Certificate) {
+	t.Helper()
+	if err := probeTCP(ctx, addr, host, pair.Leaf); err == nil || ctx.Err() != nil {
+		t.Fatalf("TCP did not reject %s while the listener was live: %v", host, err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(pair.Leaf)
+	deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	conn, err := quic.DialAddr(deadline, addr.String(), &tls.Config{RootCAs: roots, ServerName: host, NextProtos: []string{"h3"}}, nil)
+	if conn != nil {
+		_ = conn.CloseWithError(0, "")
+	}
+	var cause *quic.TransportError
+	if !errors.As(err, &cause) || !cause.Remote || cause.ErrorCode < 0x100 || cause.ErrorCode > 0x1ff {
+		t.Fatalf("QUIC expected a TLS rejection of %s, got %v", host, err)
 	}
 }
 
@@ -255,6 +348,20 @@ func TestEventPublicProbeBindsHostInvocationAndLeaf(t *testing.T) {
 	if p.announcements(now) == "" || p.announcements(now.Add(91*time.Second)) != "" || s.hostListenerDecision("another.example.test", now).reason == discoveryAllowed {
 		t.Fatal("unexpected domain or evidence lifetime")
 	}
+	p.listenerTLS = &s.hostDiscovery.leaves
+	offer, code := p.admit(t.Context(), streamRequest)
+	if code != 200 || offer == "" {
+		t.Fatalf("missing pending offer: %d", code)
+	}
+	table := p.listenerTLS.Swap(&hostLeaves{})
+	if p.claim(offer) != "" || p.announcements(now) != "" {
+		t.Fatal("withdrawal allowed a pending claim or announcement")
+	}
+	p.expireOffer(offer)
+	if _, code := p.admit(t.Context(), streamRequest); code == 200 || p.active[token] == nil {
+		t.Fatal("withdrawal must block new dispatch and retain active requests")
+	}
+	p.listenerTLS.Store(table)
 	next := &eventPlane{service: s, pools: p.pools}
 	p.suspendDirect()
 	if _, code := p.admit(t.Context(), streamRequest); code == 200 || p.announcements(now) != "" || p.active[token] == nil {
@@ -336,6 +443,15 @@ func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
 		}
 	}
 	check("ready")
+	idx := s.currentRouteIndex()
+	if s.appliedHostIndex(idx.bundleVersion) != idx {
+		t.Fatal("complete listener could not prove the current publication")
+	}
+	testkit.NoErr(t, s.hostDiscovery.setLeaves(map[string][]byte{}))
+	check("pending")
+	if s.appliedHostIndex(idx.bundleVersion) != nil {
+		t.Fatal("withdrawn listener still offered serving proof")
+	}
 	s.hostDiscovery.leaves.Store(nil)
 	check("pending")
 	renewed, newKey := testCaddyTLSKeyPair(t, host)

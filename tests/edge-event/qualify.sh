@@ -33,7 +33,7 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   --read-only --tmpfs /tmp:rw,nosuid,nodev --user "$(id -u):$(id -g)" --memory=512m \
   -v "$tmp:/work:ro" -e FUGUE_TEST_HAPROXY_BINARY=/work/haproxy \
   "$image" /work/event.test -test.v=test2json -test.timeout=2m \
-  -test.run '^Test(Event|HostMixedFlowBudgets|ServiceGateway|UploadReleaseTracksFinalReadAndNotResponse|DelayedTransportReadCannotReleaseAnotherStream|EdgeFlowCancelGrantRace)' \
+  -test.run '^Test(Event|HostMixedFlowBudgets|HostPlatformCertificateScope|HostReadinessChecksListenerAndAuthorizedLeaf|ServiceGateway|UploadReleaseTracksFinalReadAndNotResponse|DelayedTransportReadCannotReleaseAnotherStream|EdgeFlowCancelGrantRace)' \
   | go tool test2json -t -p fugue/internal/edge | tee "$report/events.jsonl"
 jq -se 'any(.[]; .Test == "TestEventPlaneLoopback" and .Action == "pass")
   and any(.[]; .Test == "TestEventQUICReturnsCreditWhileResponsesStayOpen" and .Action == "pass")

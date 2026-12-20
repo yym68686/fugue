@@ -48,7 +48,62 @@ type hostDiscovery struct {
 	invocation string
 	current    atomic.Pointer[hostProbe]
 	address    netip.AddrPort
-	leaves     atomic.Pointer[map[string]*x509.Certificate]
+	leaves     atomic.Pointer[hostLeaves]
+	coverage   atomic.Pointer[hostTLSCoverage]
+}
+
+// Both readiness and serving proofs require a complete set. A route
+// publication and the installed leaf table are independently immutable.
+// Reuse a successful scan only while both and every lifetime still match.
+type hostTLSCoverage struct {
+	index          *edgeRouteIndex
+	leaves         *hostLeaves
+	sample         string
+	checked, until time.Time
+}
+
+func (s *Service) coveredHostSample(index *edgeRouteIndex, leaves *hostLeaves, now time.Time) string {
+	if index == nil || index.publication.Candidate || !index.validUntil.After(now) || leaves == nil {
+		return ""
+	}
+	cache := &s.hostDiscovery.coverage
+	if hit := cache.Load(); hit != nil && hit.index == index && hit.leaves == leaves && !now.Before(hit.checked) && now.Before(hit.until) {
+		return hit.sample
+	}
+	check := hostTLSCoverage{index: index, leaves: leaves, checked: now, until: index.validUntil}
+	for name, entries := range index.byHost {
+		for _, item := range entries {
+			if !s.hostTLSAllowed(item.route, index) {
+				continue
+			}
+			leaf := leaves.current(name, now)
+			if leaf == nil || leaf.VerifyHostname(name) != nil {
+				return ""
+			}
+			check.until = minTime(check.until, leaf.NotAfter)
+			if check.sample == "" || name < check.sample {
+				check.sample = name
+			}
+			break
+		}
+	}
+	if check.sample != "" {
+		cache.Store(&check)
+	}
+	return check.sample
+}
+
+type hostLeaves map[string]*x509.Certificate
+
+func (leaves *hostLeaves) current(host string, now time.Time) *x509.Certificate {
+	if leaves == nil {
+		return nil
+	}
+	leaf := (*leaves)[host]
+	if leaf == nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil
+	}
+	return leaf
 }
 
 func (d *hostDiscovery) setLeaves(certs map[string][]byte) error {
@@ -59,12 +114,16 @@ func (d *hostDiscovery) setLeaves(certs map[string][]byte) error {
 	if err != nil {
 		return err
 	}
-	leaves := make(map[string]*x509.Certificate, len(certs))
+	d.leaves.Store(parsed.leaves())
+	return nil
+}
+
+func (parsed workerCertificates) leaves() *hostLeaves {
+	leaves := make(hostLeaves, len(parsed))
 	for domain, pair := range parsed {
 		leaves[domain] = pair.Leaf
 	}
-	d.leaves.Store(&leaves)
-	return nil
+	return &leaves
 }
 
 func (s *Service) observeHostProbe(data []byte, now time.Time) {
@@ -138,7 +197,8 @@ func (s *Service) hostListenerDecision(host string, now time.Time) discoveryDeci
 	}
 	domain, ok := p.Domains[host]
 	idx := s.currentRouteIndex()
-	if !ok || domain.Leaf == "" || (*leaves)[host] == nil || domain.Leaf != eventHash((*leaves)[host].Raw) || idx == nil || idx.publication.Candidate || !idx.validUntil.After(now) {
+	leaf := leaves.current(host, now)
+	if !ok || domain.Leaf == "" || leaf == nil || domain.Leaf != eventHash(leaf.Raw) || idx == nil || idx.publication.Candidate || !idx.validUntil.After(now) {
 		return discoveryDecision{reason: routeUnconfirmed}
 	}
 	match, fallback, owner := idx.match(host, "/")
@@ -146,7 +206,7 @@ func (s *Service) hostListenerDecision(host string, now time.Time) discoveryDeci
 		!s.routeAllowedForThisEdge(match.route) || s.routeExcluded(match.route) {
 		return discoveryDecision{reason: rootUnavailable}
 	}
-	return discoveryDecision{reason: discoveryAllowed, validUntil: p.Until}
+	return discoveryDecision{reason: discoveryAllowed, validUntil: minTime(leaf.NotAfter, p.Until)}
 }
 
 // HAProxy cannot yield on some early responses. Share a short-lived
@@ -200,30 +260,15 @@ func (s *Service) heartbeatTLS(ctx context.Context, status Status) (string, stri
 	if leaves == nil || index == nil || index.publication.Candidate || !index.validUntil.After(now) {
 		return model.EdgeTLSStatusPending, "waiting for current host publication", nil
 	}
-	sample := ""
-	for name, entries := range index.byHost {
-		for _, item := range entries {
-			if !s.hostTLSAllowed(item.route, index) {
-				continue
-			}
-			leaf := (*leaves)[name]
-			if leaf == nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || leaf.VerifyHostname(name) != nil {
-				return model.EdgeTLSStatusPending, "incomplete host certificate coverage", nil
-			}
-			if sample == "" || name < sample {
-				sample = name
-			}
-			break
-		}
-	}
+	sample := s.coveredHostSample(index, leaves, now)
 	if sample == "" {
-		return model.EdgeTLSStatusPending, "no authorized host certificate", nil
+		return model.EdgeTLSStatusPending, "incomplete host certificate coverage", nil
 	}
 	if probeTCP(ctx, d.address, sample, (*leaves)[sample]) != nil {
 		return model.EdgeTLSStatusError, "host TLS listener check failed", nil
 	}
 	at := time.Now().UTC()
-	if index != s.currentRouteIndex() || d.leaves.Load() != leaves || !index.validUntil.After(at) {
+	if index != s.currentRouteIndex() || d.leaves.Load() != leaves || s.coveredHostSample(index, leaves, at) != sample {
 		return model.EdgeTLSStatusPending, "host selection changed during TLS check", nil
 	}
 	return model.EdgeTLSStatusReady, "host TLS listener and certificate coverage verified", &at
@@ -239,12 +284,12 @@ func (s *Service) appliedListener(status Status, version string) bool {
 }
 
 func (s *Service) appliedHostIndex(version string) *edgeRouteIndex {
-	if s.hostDiscovery == nil || s.Config.CaddyEnabled || s.hostDiscovery.leaves.Load() == nil {
+	if s.hostDiscovery == nil || s.Config.CaddyEnabled {
 		return nil
 	}
 	index := s.routeIndex.Load()
 	if version == "" || index == nil || index.bundleVersion != version ||
-		index.publication.Candidate || !index.validUntil.After(time.Now()) {
+		s.coveredHostSample(index, s.hostDiscovery.leaves.Load(), time.Now()) == "" {
 		return nil
 	}
 	return index

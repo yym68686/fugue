@@ -3,7 +3,6 @@ package edge
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -16,18 +15,30 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// Check the actual TCP listener before moving from startup to reporting.
-// Independent public checks are still required for selection and Alt-Svc.
-func (p *eventPlane) watchHostListener(ctx context.Context) {
-	leaf, err := x509.ParseCertificate(p.probeLeaf)
-	if err != nil {
-		return
+// HAProxy can keep an existing connection alive after removing its
+// certificate. Fence new Worker requests and direct claims on that
+// connection as well. Only staged host listeners have this table.
+func (p *eventPlane) acceptsTLS(host string, now time.Time) bool {
+	if p.listenerTLS == nil {
+		return true
 	}
+	return p.listenerTLS.Load().current(host, now) != nil
+}
+
+// Startup can overlap a certificate update. Probe the current listener
+// snapshot, not a name pinned for the lifetime of the process.
+func (p *eventPlane) watchHostListener(ctx context.Context) {
 	wait := 25 * time.Millisecond
 	for ctx.Err() == nil {
-		if probeTCP(ctx, p.listener, p.probeName, leaf) == nil {
-			p.service.startHeartbeatLoop(ctx)
-			return
+		table := p.listenerTLS.Load()
+		if table != nil {
+			for host, leaf := range *table {
+				if probeTCP(ctx, p.listener, host, leaf) == nil && p.listenerTLS.Load() == table {
+					p.service.startHeartbeatLoop(ctx)
+					return
+				}
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -165,6 +176,14 @@ func platformIdentity(root string, now time.Time) (*tls.Certificate, []byte, err
 }
 
 func (s *Service) hostCertificates(ctx context.Context, root string, now time.Time) (map[string][]byte, error) {
+	// A new generation must pass complete cold coverage before handoff.
+	return s.selectHostCertificates(ctx, root, now, nil)
+}
+
+// A running listener can withdraw one unavailable name without exiting.
+// A failed name cannot inherit another SAN, keep an expired credential,
+// or trigger one control-plane request on every synchronization tick.
+func (s *Service) selectHostCertificates(ctx context.Context, root string, now time.Time, pending map[string]time.Time) (map[string][]byte, error) {
 	idx := s.currentRouteIndex()
 	if idx == nil || !idx.validUntil.After(now) || idx.publication.Candidate {
 		return nil, errors.New("expired or unselected host publication")
@@ -172,6 +191,11 @@ func (s *Service) hostCertificates(ctx context.Context, root string, now time.Ti
 	platform, shared, err := platformIdentity(root, now)
 	if err != nil {
 		return nil, err
+	}
+	for host, after := range pending {
+		if len(idx.byHost[host]) == 0 || !now.Before(after) {
+			delete(pending, host)
+		}
 	}
 	certs := make(map[string][]byte, len(idx.byHost))
 	for host, items := range idx.byHost {
@@ -189,15 +213,28 @@ func (s *Service) hostCertificates(ctx context.Context, root string, now time.Ti
 			}
 			// Some platform routes point to an individually verified
 			// hostname outside the shared SANs. They need their own leaf.
+			if _, waiting := pending[host]; waiting {
+				break
+			}
 			data, err := s.authorizedHostPEM(ctx, root, host, now)
 			if err != nil {
-				return nil, fmt.Errorf("obtain authorized certificate for %s: %w", host, err)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if pending == nil {
+					return nil, fmt.Errorf("obtain authorized certificate for %s: %w", host, err)
+				}
+				pending[host] = now.Add(time.Minute)
+				if s.Logger != nil {
+					s.Logger.Printf("host certificate unavailable for %s: %v", host, err)
+				}
+				break
 			}
 			certs[host] = data
 			break
 		}
 	}
-	if len(certs) == 0 {
+	if len(certs) == 0 && pending == nil {
 		return nil, errors.New("empty TLS selection")
 	}
 	return certs, nil

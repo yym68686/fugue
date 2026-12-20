@@ -21,7 +21,7 @@ printf '%s  %s\n' "5c302d2c1f9bb2ca365613b5bba36ca39d587f2cc37626da139f4532f746f
 cc -O2 -Wall -I"$src/include" "$src/src/ncbuf.c" "$(dirname "$0")/quic-reassembly-test.c" -o "$dir/check-reassembly"
 "$dir/check-reassembly"
 (cd "$src" && patch -p1) < "$(dirname "$0")/quic-stream-credit.patch"
-printf '%s  %s\n' "b8185ef7972fc428f1284b61e7408c3d4e3bc29c71c98ad0265096cd9a62db44" "$src/src/mux_quic.c" | sha256sum -c -
+printf '%s  %s\n' "045a698fb120e3fdf804db8b151fc867e2590d76ff0e7e28363eafc15fc9218a" "$src/src/mux_quic.c" | sha256sum -c -
 cp "$(dirname "$0")/fugue_body.c" "$src/src/"
 # This is a standalone PIE. The musl startup relocator cannot initialize
 # a dynamic thread offset for the main executable on every architecture.

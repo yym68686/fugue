@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/controlbootstrap"
 	"fugue/internal/model"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // serveWorker is only reachable from this generation's private HAProxy socket.
@@ -39,7 +37,8 @@ func (p *eventPlane) serveWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { p.mu.Lock(); p.inWorker--; p.mu.Unlock() }()
-	if !p.service.hostRequestAllowed(r, r.Header.Get("X-Fugue-Edge-Route-Host"), time.Now()) {
+	now := time.Now()
+	if !p.acceptsTLS(normalizeRouteHost(r.Host), now) || !p.service.hostRequestAllowed(r, r.Header.Get("X-Fugue-Edge-Route-Host"), now) {
 		w.WriteHeader(421)
 		return
 	}
@@ -277,6 +276,7 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 		}
 		return err
 	}
+	pendingCertificates := make(map[string]time.Time)
 	err = p.run(runCtx, dir, func() error {
 		if err := s.SyncOnce(runCtx); err != nil && runCtx.Err() != nil {
 			return runCtx.Err()
@@ -292,18 +292,12 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 		if err != nil || !p.refresh(next) {
 			p.suspendDirect()
 		}
-		fresh, err := s.hostCertificates(runCtx, root, now)
+		fresh, err := s.selectHostCertificates(runCtx, root, now, pendingCertificates)
 		if err != nil {
 			return err
 		}
 		if !sameCertificates(certs, fresh) {
-			if s.hostDiscovery != nil {
-				s.hostDiscovery.leaves.Store(nil)
-			}
 			if err := p.rotateHostCertificates(runCtx, dir, certs, fresh); err != nil {
-				return err
-			}
-			if err := s.hostDiscovery.setLeaves(fresh); err != nil {
 				return err
 			}
 			certs = fresh
@@ -336,31 +330,26 @@ func (p *eventPlane) stageHost(dir string, listener netip.AddrPort, ca []byte, c
 	if err != nil {
 		return err
 	}
-	var names []string
-	for name := range certs {
-		if len(validation.IsDNS1123Subdomain(name)) != 0 {
-			return errors.New("invalid certificate name")
-		}
-		names = append(names, name)
+	p.listener = listener
+	if d := p.service.hostDiscovery; d != nil {
+		p.listenerTLS = &d.leaves
+	} else {
+		p.listenerTLS = new(atomic.Pointer[hostLeaves])
 	}
-	slices.Sort(names)
-	p.listener, p.probeName = listener, names[0]
-	pair, err := validHostPair(certs[names[0]], names[0], time.Now())
+	parsed, err := parseWorkerCertificates(certs)
 	if err != nil {
 		return err
 	}
-	p.probeLeaf = pair.Certificate[0]
-	var list strings.Builder
-	for _, name := range names {
-		file := name + ".pem"
-		if err := os.WriteFile(filepath.Join(dir, file), certs[name], 0600); err != nil {
+	p.listenerTLS.Store(parsed.leaves())
+	entries := hostCertEntries(certs)
+	for file, entry := range entries {
+		if err := os.WriteFile(filepath.Join(dir, file), entry.pem, 0600); err != nil {
 			return err
 		}
-		fmt.Fprintf(&list, "%s %s\n", file, name)
 	}
 	cfg = strings.ReplaceAll(cfg, " crt tls.pem ", " crt-list certificates.list ")
 	cfg = strings.Replace(cfg, "global\n", "global\n  stats socket unix@admin.sock mode 600 level admin\n", 1)
-	files := map[string][]byte{"haproxy.cfg": []byte(cfg), "certificates.list": []byte(list.String())}
+	files := map[string][]byte{"haproxy.cfg": []byte(cfg), "certificates.list": []byte(entries.list())}
 	if len(p.pools) > 0 {
 		files["meter.lua"], files["ca.pem"] = eventMeter, ca
 	}

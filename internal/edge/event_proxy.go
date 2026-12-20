@@ -23,20 +23,19 @@ import (
 // The private socket belongs to one proxy generation. It carries metadata
 // only. A grant is never a dial address and cannot select an arbitrary pool.
 type eventPlane struct {
-	receipts  *usageJournal
-	receiptMu sync.Mutex
-	listener  netip.AddrPort
-	probeName string
-	probeLeaf []byte
-	inWorker  int
-	host      bool
-	quic      bool
-	service   *Service
-	pools     map[string]*eventPool // immutable, keyed by signed route digest
-	mu        sync.Mutex
-	draining  bool
-	suspended bool
-	active    map[string]*eventStream
+	receipts    *usageJournal
+	receiptMu   sync.Mutex
+	listener    netip.AddrPort
+	listenerTLS *atomic.Pointer[hostLeaves]
+	inWorker    int
+	host        bool
+	quic        bool
+	service     *Service
+	pools       map[string]*eventPool // immutable, keyed by signed route digest
+	mu          sync.Mutex
+	draining    bool
+	suspended   bool
+	active      map[string]*eventStream
 }
 
 type eventStream struct {
@@ -85,7 +84,7 @@ func (p *eventPlane) suspendDirect() {
 func (p *eventPlane) selectPool(host, uri string, now time.Time) (*eventPool, string) {
 	s := p.service
 	index := s.currentRouteIndex()
-	if p.suspended || index == nil {
+	if p.suspended || index == nil || !p.acceptsTLS(host, now) {
 		return nil, ""
 	}
 	match, fallback, owner := index.match(host, uri)

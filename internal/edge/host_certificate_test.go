@@ -60,6 +60,27 @@ func TestHostPlatformCertificateScope(t *testing.T) {
 	if got[excluded.Hostname] != nil || got[missing.Hostname] != nil {
 		t.Fatal("unauthorized name inherited wildcard")
 	}
+	// Losing one custom certificate must not terminate another tenant's
+	// running listener or grant a wildcard outside its platform policy.
+	customPath := filepath.Join(root, "certs", own.Hostname+".pem")
+	mustNoErr(t, os.WriteFile(customPath, []byte("invalid"), 0600))
+	if _, err := s.hostCertificates(t.Context(), root, now); err == nil {
+		t.Fatal("cold check ignored incomplete TLS coverage")
+	}
+	pending := make(map[string]time.Time)
+	live, err := s.selectHostCertificates(t.Context(), root, now, pending)
+	if err != nil || len(live) != len(want)-1 || live[own.Hostname] != nil || !bytes.Equal(live["busy.example.test"], shared) {
+		t.Fatalf("failed certificate affected unrelated names: %d live, %v", len(live), err)
+	}
+	mustNoErr(t, os.WriteFile(customPath, custom, 0600))
+	live, err = s.selectHostCertificates(t.Context(), root, now.Add(time.Second), pending)
+	if err != nil || live[own.Hostname] != nil {
+		t.Fatal("pending certificate bypassed retry interval")
+	}
+	live, err = s.selectHostCertificates(t.Context(), root, now.Add(time.Minute), pending)
+	if err != nil || len(live) != len(want) || !bytes.Equal(live[own.Hostname], custom) || len(pending) != 0 {
+		t.Fatal("certificate coverage did not recover")
+	}
 	if _, err := s.hostCertificates(t.Context(), root, now.Add(2*time.Hour)); err == nil {
 		t.Fatal("expired route was usable")
 	}

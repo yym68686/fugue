@@ -1,22 +1,27 @@
 package edge
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"fugue/internal/lkgcache"
 	"github.com/quic-go/quic-go"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func probeAddress(addr netip.AddrPort) netip.AddrPort {
@@ -133,40 +138,180 @@ func runCertCommand(ctx context.Context, dir, command string, payload []byte) er
 	return err
 }
 
-func (p *eventPlane) rotateHostCertificates(ctx context.Context, dir string, old, next map[string][]byte) error {
-	if len(old) != len(next) {
-		return errors.New("new certificate set needs listener handoff")
+// A crt-list line shares the cost of loading one TLS context across
+// exact SNI filters. An immutable filter set gives cold boot, updates
+// and read-back the same unit of ownership. Never install a bare SAN.
+type hostCertEntry struct {
+	file  string
+	hosts []string
+	pem   []byte
+}
+
+func (e hostCertEntry) line() string {
+	return e.file + " " + strings.Join(e.hosts, " ") + "\n"
+}
+
+type hostCertList map[string]hostCertEntry
+
+func hostCertEntries(certs map[string][]byte) hostCertList {
+	// Only group byte-identical validated pairs. The material digest
+	// stays in memory. Public paths depend solely on authorized names.
+	groups := make(map[[sha256.Size]byte][]string)
+	for host, raw := range certs {
+		digest := sha256.Sum256(raw)
+		groups[digest] = append(groups[digest], host)
 	}
-	for host := range next {
-		if len(validation.IsDNS1123Subdomain(host)) != 0 || old[host] == nil {
-			return errors.New("unrecognized certificate selection")
+	list := make(hostCertList)
+	for _, names := range groups {
+		slices.Sort(names)
+		for len(names) > 0 {
+			// Keep both startup and runtime commands below MAX_CRT_ARGS
+			// (including the path) and leave room for CLI framing.
+			end, size := 1, len(names[0])+1
+			for end < len(names) && end < 2047 {
+				size += len(names[end]) + 1
+				if size > eventBufferBytes/2 {
+					break
+				}
+				end++
+			}
+			chunk := names[:end]
+			file := "sni-" + eventHash([]byte(strings.Join(chunk, " "))) + ".pem"
+			list[file] = hostCertEntry{file, chunk, certs[chunk[0]]}
+			names = names[end:]
 		}
 	}
-	for host, raw := range next {
-		if bytes.Equal(old[host], raw) {
+	return list
+}
+
+func (list hostCertList) list() string {
+	var rows strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(list)) {
+		rows.WriteString(list[name].line())
+	}
+	return rows.String()
+}
+
+// The administrative socket reports structured crt-list data. Do not
+// infer success from command diagnostics. Reject truncation or extras.
+func verifyHostList(r io.Reader, want hostCertList) error {
+	scanner := bufio.NewScanner(r)
+	if !scanner.Scan() || scanner.Text() != "# certificates.list" {
+		return errors.New("missing certificate inventory")
+	}
+	seen := make(map[string]bool, len(want))
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			if len(seen) == len(want) && !scanner.Scan() && scanner.Err() == nil {
+				return nil
+			}
+			break
+		}
+		file, _, _ := strings.Cut(line, " ")
+		entry, ok := want[file]
+		if !ok || seen[file] || line+"\n" != entry.line() {
+			return errors.New("unexpected certificate binding")
+		}
+		seen[file] = true
+	}
+	return errors.New("incomplete certificate inventory")
+}
+
+// The listener is private to this generation. Stage replacements before
+// withdrawing overlapping filters. A regular renewal keeps the binding.
+func (e hostCertEntry) install(ctx context.Context, dir string, add bool, pair *tls.Certificate) error {
+	data, err := certPayload(pair)
+	if err != nil {
+		return err
+	}
+	defer zeroBytes(data)
+	if add {
+		if err := runCertCommand(ctx, dir, "new ssl cert "+e.file, nil); err != nil {
+			return err
+		}
+	}
+	if err := runCertCommand(ctx, dir, "set ssl cert "+e.file+" <<", data); err != nil {
+		return err
+	}
+	if err := runCertCommand(ctx, dir, "commit ssl cert "+e.file, nil); err != nil {
+		return err
+	}
+	if add {
+		return runCertCommand(ctx, dir, "add ssl crt-list certificates.list <<", []byte(e.line()))
+	}
+	return nil
+}
+
+func (p *eventPlane) rotateHostCertificates(ctx context.Context, dir string, old, next map[string][]byte) error {
+	parsed, err := parseWorkerCertificates(next)
+	if err != nil {
+		return err
+	}
+	// Keep unchanged names available throughout the update. Withhold
+	// removals and replacements from dispatch and discovery before the
+	// first change, including on existing H2 and QUIC connections.
+	continuous := make(workerCertificates)
+	for host, pair := range parsed {
+		if bytes.Equal(old[host], next[host]) {
+			continuous[host] = pair
+		}
+	}
+	p.listenerTLS.Store(continuous.leaves())
+	before, after := hostCertEntries(old), hostCertEntries(next)
+	changed := make(hostCertList)
+	for name, entry := range after {
+		prior, exists := before[name]
+		if exists && bytes.Equal(prior.pem, entry.pem) {
 			continue
 		}
-		pair, err := validHostPair(raw, host, time.Now())
-		if err != nil {
-			return err
-		}
-		name := host + ".pem"
-		data, err := certPayload(pair)
-		if err != nil {
-			return err
-		}
-		err = runCertCommand(ctx, dir, "set ssl cert "+name+" <<", data)
-		zeroBytes(data)
-		if err == nil {
-			err = runCertCommand(ctx, dir, "commit ssl cert "+name, nil)
-		}
-		if observed := probePair(ctx, p.listener, host, pair); observed != nil {
+		if err := entry.install(ctx, dir, !exists, parsed[entry.hosts[0]]); err != nil {
 			_ = runCertCommand(ctx, dir, "abort ssl cert "+name, nil)
-			return fmt.Errorf("listener did not confirm %s renewal: %w", host, errors.Join(err, observed))
+			return err
 		}
-		if err = lkgcache.AtomicWriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+		changed[name] = entry
+	}
+	for file := range before {
+		if _, ok := after[file]; ok {
+			continue
+		}
+		if err := runCertCommand(ctx, dir, "del ssl crt-list certificates.list "+file, nil); err != nil {
+			return err
+		}
+		if err := runCertCommand(ctx, dir, "del ssl cert "+file, nil); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(dir, file)); err != nil {
 			return err
 		}
 	}
+	c, err := openHostAdmin(ctx, dir, "show ssl crt-list certificates.list", nil)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := verifyHostList(c, after); err != nil {
+		return err
+	}
+	for file, entry := range changed {
+		// Check both actual TLS transports for new and renewed names.
+		// A regrouped but unchanged set still needs a live witness.
+		for i, host := range entry.hosts {
+			if i > 0 && bytes.Equal(old[host], next[host]) {
+				continue
+			}
+			if err := probePair(ctx, p.listener, host, parsed[host]); err != nil {
+				_ = runCertCommand(ctx, dir, "abort ssl cert "+file, nil)
+				return fmt.Errorf("listener did not confirm %s certificate: %w", host, err)
+			}
+		}
+		if err := lkgcache.AtomicWriteFile(filepath.Join(dir, file), entry.pem, 0600); err != nil {
+			return err
+		}
+	}
+	if err := lkgcache.AtomicWriteFile(filepath.Join(dir, "certificates.list"), []byte(after.list()), 0600); err != nil {
+		return err
+	}
+	p.listenerTLS.Store(parsed.leaves())
 	return nil
 }

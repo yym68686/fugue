@@ -1,25 +1,192 @@
 --- a/src/mux_quic.c
 +++ b/src/mux_quic.c
-@@ -2389,3 +2389,3 @@
+@@ -72,0 +73,27 @@
++/* No HTTP consumer remains. A peer that never confirms a final size
++ * must not pin request buffers or keep a dead connection alive.
++ */
++static void qcs_release_request(struct qcs *qcs)
++{
++	struct qcc *qcc = qcs->qcc;
++	struct qc_stream_rxbuf *b;
++
++	if (qcs->flags & QC_SF_HREQ_RECV) {
++		BUG_ON(!qcc->nb_hreq);
++		--qcc->nb_hreq;
++		qcs->flags &= ~QC_SF_HREQ_RECV;
++	}
++
++	/* Free Rx buffer. */
++	while (!eb_is_empty(&qcs->rx.bufs)) {
++		b = container_of(eb64_first(&qcs->rx.bufs),
++		                 struct qc_stream_rxbuf, off_node);
++		qcs_free_rxbuf(qcs, b);
++	}
++
++	if (b_size(&qcs->rx.app_buf)) {
++		b_free(&qcs->rx.app_buf);
++		offer_buffers(NULL, 1);
++	}
++}
++
+@@ -80 +106,0 @@
+-	struct qc_stream_rxbuf *b;
+@@ -97,4 +123 @@
+-	if (qcs->flags & QC_SF_HREQ_RECV) {
+-		BUG_ON(!qcc->nb_hreq);
+-		--qcc->nb_hreq;
+-	}
++	qcs_release_request(qcs);
+@@ -110,12 +132,0 @@
+-	}
+-
+-	/* Free Rx buffer. */
+-	while (!eb_is_empty(&qcs->rx.bufs)) {
+-		b = container_of(eb64_first(&qcs->rx.bufs),
+-		                 struct qc_stream_rxbuf, off_node);
+-		qcs_free_rxbuf(qcs, b);
+-	}
+-
+-	if (b_size(&qcs->rx.app_buf)) {
+-		b_free(&qcs->rx.app_buf);
+-		offer_buffers(NULL, 1);
+@@ -444,6 +455,2 @@
+-	/* A stream is completed if fully closed and stconn released, or simply
+-	 * detached and everything already sent.
+-	 */
+-	return (qcs->st == QC_SS_CLO && !qcs_sc(qcs)) ||
+-	       (qcs_is_close_local(qcs) && (qcs->flags & QC_SF_DETACH) &&
+-	        !(qcs->flags & QC_SF_TO_STOP_SENDING));
++	/* A response FIN alone says nothing about the request final size. */
++	return qcs->st == QC_SS_CLO && !qcs_sc(qcs);
+@@ -462,13 +468,0 @@
+-
+-	/* Ignore remote closure if QCS is already completed and thus already
+-	 * scheduled for purging. This is possible as a detached QCS may be
+-	 * considered as terminated even if only locally closed. This is
+-	 * mandatory to avoid a double insert in purge list. This approach also
+-	 * preserves QCS state on completion for better diagnostics.
+-	 */
+-	if (qcs_is_completed(qcs)) {
+-		TRACE_STATE("ignore close remote on completed stream", QMUX_EV_QCS_RECV, qcs->qcc->conn, qcs);
+-		COUNT_IF(!(qcs->flags & QC_SF_DETACH), "QCS reported as completed prior remote closure but not detached.");
+-		COUNT_IF(!LIST_INLIST(&qcs->el_send),  "QCS reported as completed not in purge list");
+-		return;
+-	}
+@@ -1270,0 +1265,12 @@
++/* Discard instead of decoding, after the normal stream and connection
++ * limit checks. Count the highest offset only once, including gaps for
++ * which a RESET_STREAM can supply the final size (RFC 9000, 4.4-4.5).
++ */
++static void qcs_discard_unread(struct qcs *qcs)
++{
++	if (qcs->rx.offset_max > qcs->rx.offset) {
++		qcc_account_for_conn_fctl(qcs->qcc, qcs->rx.offset_max - qcs->rx.offset);
++		qcs->rx.offset = qcs->rx.offset_max;
++	}
++}
++
+@@ -1929,0 +1936,10 @@
++	}
++
++	if (qcs->flags & QC_SF_DETACH) {
++		qcs_discard_unread(qcs);
++		if (fin) {
++			qcs->flags |= QC_SF_SIZE_KNOWN;
++			qcs_close_remote(qcs);
++			tasklet_wakeup(qcc->wait_event.tasklet);
++		}
++		goto out;
+@@ -2203,4 +2218,0 @@
+-	/* Wakeup tasklet if QCS inserted in purge list. May happen after remote closure. */
+-	if (qcs_is_completed(qcs))
+-		tasklet_wakeup(qcc->wait_event.tasklet);
+-
+@@ -2222,3 +2233,0 @@
+-	/* Account into conn fctl not-yet-read and extra bytes from final size */
+-	qcc_account_for_conn_fctl(qcc, final_size - qcs->rx.offset);
+-	/* Ensure final size checks coherence for future STREAM frames. */
+@@ -2225,0 +2235,3 @@
++	qcs_discard_unread(qcs);
++	if (qcs_is_completed(qcs))
++		tasklet_wakeup(qcc->wait_event.tasklet);
+@@ -2389,3 +2401,3 @@
 -		++qcc->lfctl.cl_bidi_r;
 -		/* MAX_STREAMS needed if closed streams value more than twice
 -		 * the initial window or reaching the stream ID limit.
 +		/* A long response may keep the other streams open indefinitely.
 +		 * Return one credit per closed stream. Coalesce adjacent updates
 +		 * only while the frame is still owned by the mux (qcc_emit_fctl).
-@@ -2393,2 +2393,3 @@
+@@ -2393,2 +2405,3 @@
 -		if (qcc->lfctl.cl_bidi_r > qcc->lfctl.ms_bidi_init / 2 ||
 -		    qcc->lfctl.cl_bidi_r + qcc->lfctl.ms_bidi == QUIC_MAX_STREAMS_MAX_ID) {
 +		frm = LIST_ISEMPTY(&qcc->lfctl.frms) ? NULL :
 +		      LIST_ELEM(qcc->lfctl.frms.p, struct quic_frame *, list);
 +		if (!frm || frm->type != QUIC_FT_MAX_STREAMS_BIDI) {
-@@ -2402,2 +2402,0 @@
+@@ -2402,2 +2414,0 @@
 -			frm->max_streams_bidi.max_streams = qcc->lfctl.ms_bidi +
 -			                                    qcc->lfctl.cl_bidi_r;
-@@ -2406,4 +2405,2 @@
+@@ -2406,4 +2417,2 @@
 -
 -			qcc->lfctl.ms_bidi += qcc->lfctl.cl_bidi_r;
 -			qcc->lfctl.cl_bidi_r = 0;
 -		}
 +		}
 +		frm->max_streams_bidi.max_streams = ++qcc->lfctl.ms_bidi;
+@@ -2447,12 +2456,2 @@
+-		/* If some data are not yet consumed, account them in conn flow
+-		 * control. On frontend, this may happen when FE stream is
+-		 * released prior to request completion.
+-		 *
+-		 * TODO QCS should not be released if not closed remotely to
+-		 * guarantee the connection flow control consistency
+-		 */
+-		if (!ret && !qcs_is_close_remote(qcs) && qcs->rx.offset_max > qcs->rx.offset) {
+-			COUNT_IF("QCS is released while not remotely closed. "
+-				 "This may cause miscalculation in conn flow control.");
+-			qcc_account_for_conn_fctl(qcc, qcs->rx.offset_max - qcs->rx.offset);
+-		}
++		if (!ret)
++			qcs_discard_unread(qcs);
+@@ -3812,9 +3810,0 @@
+-	/* TODO this BUG_ON_HOT() is not correct as the stconn layer may detach
+-	 * from the stream even if it is not closed remotely at the QUIC layer.
+-	 * This happens for example when a stream must be closed due to a
+-	 * rejected request. To better handle these cases, it will be required
+-	 * to implement shutr/shutw MUX operations. Once this is done, this
+-	 * BUG_ON_HOT() statement can be adjusted.
+-	 */
+-	//BUG_ON_HOT(!qcs_is_close_remote(qcs));
+-
+@@ -3823,8 +3813,24 @@
+-	/* Prevent QCS free if there is remaining data to send. */
+-	if ((!qcs_is_close_local(qcs) || (qcs->flags & QC_SF_TO_STOP_SENDING)) &&
+-	    !(qcc->flags & (QC_CF_ERR_CONN|QC_CF_ERRL))) {
+-		TRACE_STATE("remaining data, detaching qcs", QMUX_EV_STRM_END, qcc->conn, qcs);
+-		qcs->flags |= QC_SF_DETACH;
+-		qcc_refresh_timeout(qcc);
+-		TRACE_LEAVE(QMUX_EV_STRM_END, qcc->conn, qcs);
+-		return;
++	if (!(qcc->flags & (QC_CF_ERR_CONN|QC_CF_ERRL))) {
++		/* A complete early response ends the application request, not
++		 * the peer's send side. Keep its stream slot until FIN or RESET
++		 * so later frames cannot disappear from connection accounting.
++		 */
++		if (!qcs_is_close_remote(qcs)) {
++			LIST_DEL_INIT(&qcs->el_recv);
++			qcs_release_request(qcs);
++			qcs_discard_unread(qcs);
++			if (qcs->flags & QC_SF_SIZE_KNOWN)
++				qcs_close_remote(qcs);
++			else {
++				if (!qcs->err && !(qcs->flags & QC_SF_TO_RESET))
++					qcs->err = H3_ERR_NO_ERROR;
++				qcc_abort_stream_read(qcs);
++			}
++		}
++
++		if (qcs->st != QC_SS_CLO) {
++			qcs->flags |= QC_SF_DETACH;
++			qcc_refresh_timeout(qcc);
++			TRACE_LEAVE(QMUX_EV_STRM_END, qcc->conn, qcs);
++			return;
++		}

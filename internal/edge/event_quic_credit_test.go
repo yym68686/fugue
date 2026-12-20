@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -38,7 +39,7 @@ func TestEventQUICReturnsCreditWhileResponsesStayOpen(t *testing.T) {
 		t.Fatal("invalid test CA")
 	}
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "tls.pem"), []byte(crt+"\n"+key), 0600))
-	var sent atomic.Int32
+	var sent, early atomic.Int32
 	release := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/hold" {
@@ -49,6 +50,12 @@ func TestEventQUICReturnsCreditWhileResponsesStayOpen(t *testing.T) {
 			case <-release:
 			case <-r.Context().Done():
 			}
+			return
+		}
+		if r.URL.Path == "/early" {
+			early.Add(1)
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
 		body, err := io.ReadAll(r.Body)
@@ -74,6 +81,7 @@ defaults
   retries 0
 listen check
   bind quic4@%s ssl crt tls.pem strict-sni alpn h3
+  http-request deny if { path /deny }
   server origin %s
 `, window, addr, origin.Listener.Addr())
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "quic.cfg"), []byte(config), 0600))
@@ -116,6 +124,26 @@ listen check
 			}
 			open = append(open, res)
 		}
+		// Share the final stream slot between local denials, an early
+		// origin response and subsequent accepted uploads. No redial.
+		checkStoppedQUICUpload(t, ctx, client, "https://"+host+"/deny")
+		large := strings.Repeat("x", 1456108)
+		for _, path := range []string{"/deny", "/early", "/deny", "/early"} {
+			req := testkit.Must(http.NewRequestWithContext(ctx, "POST", "https://"+host+path, strings.NewReader(large)))(t)
+			req.GetBody = nil
+			want := http.StatusForbidden
+			dispatched := early.Load()
+			if path == "/early" {
+				want = http.StatusRequestEntityTooLarge
+				dispatched++
+			}
+			res := testkit.Must(client.RoundTrip(req))(t)
+			_, err := io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != want || early.Load() != dispatched {
+				t.Fatalf("%d held, %s returned %d, origin calls %d, expected %d, err %v", held, path, res.StatusCode, early.Load(), dispatched, err)
+			}
+		}
 		before := sent.Load()
 		for i := 1; i <= window+1; i++ {
 			short, stop := context.WithTimeout(ctx, 2*time.Second)
@@ -134,5 +162,36 @@ listen check
 			}
 		}
 		t.Logf("%d long responses stayed open for %d sequential uploads", held, sent.Load()-before)
+	}
+}
+
+// Issue a POST without sending the body or FIN. A complete rejection
+// must stop the upload while preserving the response. Counting only
+// MAX_STREAMS updates misses connection credit lost to discarded bytes.
+func checkStoppedQUICUpload(t *testing.T, ctx context.Context, c *http3.ClientConn, target string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	stream := testkit.Must(c.OpenRequestStream(ctx))(t)
+	defer stream.Close()
+	until, _ := ctx.Deadline()
+	mustNoErr(t, stream.SetDeadline(until))
+	req := testkit.Must(http.NewRequestWithContext(ctx, "POST", target, http.NoBody))(t)
+	req.ContentLength = 1456108
+	mustNoErr(t, stream.SendRequestHeader(req))
+	res := testkit.Must(stream.ReadResponse())(t)
+	defer res.Body.Close()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("early deny returned %d, read err %v", res.StatusCode, err)
+	}
+	select {
+	case <-stream.Context().Done():
+		var stopped *quic.StreamError
+		cause := context.Cause(stream.Context())
+		if !errors.As(cause, &stopped) || !stopped.Remote || stopped.ErrorCode != quic.StreamErrorCode(http3.ErrCodeNoError) {
+			t.Fatalf("request send side ended with %v, want remote H3_NO_ERROR", cause)
+		}
+	case <-ctx.Done():
+		t.Fatal("HTTP/3 rejection left upload running")
 	}
 }

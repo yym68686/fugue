@@ -262,7 +262,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				s.Config.EdgeReleaseEpoch = strings.Repeat("b", 40)
 				s.PlatformTokenFile = ""
 				s.hostDiscovery = &hostDiscovery{invocation: strings.Repeat("c", 32), address: netip.MustParseAddrPort("192.0.2.1:443")}
-				s.hostDiscovery.leaves.Store(&map[string]*x509.Certificate{host: {DNSNames: []string{host}}})
+				s.hostDiscovery.leaves.Store(&hostLeaves{host: {DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}})
 				s.recordCaddyApply("", 0, "", nil)
 			case "cache-missing":
 				os.Remove(cache)

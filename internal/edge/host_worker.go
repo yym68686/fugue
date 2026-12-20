@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // In a service unit the root of the cgroup mount is normally the host,
@@ -55,10 +57,23 @@ type workerCertificates map[string]*tls.Certificate
 
 func parseWorkerCertificates(pems map[string][]byte) (workerCertificates, error) {
 	out := make(workerCertificates, len(pems))
+	shared := make(map[[sha256.Size]byte]*tls.Certificate)
+	now := time.Now()
 	for name, pem := range pems {
-		pair, err := validHostPair(pem, name, time.Now())
-		if err != nil {
-			return nil, fmt.Errorf("invalid certificate for %s", name)
+		if len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return nil, errors.New("invalid certificate name")
+		}
+		key := sha256.Sum256(pem)
+		pair := shared[key]
+		if pair == nil {
+			var err error
+			pair, err = validHostPair(pem, name, now)
+			if err != nil {
+				return nil, fmt.Errorf("invalid certificate for %s", name)
+			}
+			shared[key] = pair
+		} else if pair.Leaf.VerifyHostname(name) != nil {
+			return nil, fmt.Errorf("certificate does not cover %s", name)
 		}
 		out[name] = pair
 	}
@@ -146,6 +161,7 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 		_ = h3.Shutdown(context.Background())
 		<-ended
 	}()
+	pendingCertificates := make(map[string]time.Time)
 	tick := time.NewTicker(s.syncInterval())
 	defer tick.Stop()
 	for {
@@ -160,7 +176,7 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 			if !s.hostPublicationCurrent(now) {
 				continue
 			}
-			next, err := s.hostCertificates(ctx, root, now)
+			next, err := s.selectHostCertificates(ctx, root, now, pendingCertificates)
 			if err != nil {
 				return err
 			}
@@ -173,8 +189,8 @@ func (s *Service) runHostWorker(ctx context.Context, root string, addr netip.Add
 					s.hostDiscovery.leaves.Store(nil)
 				}
 				live.Store(&parsed)
-				if err := s.hostDiscovery.setLeaves(next); err != nil {
-					return err
+				if s.hostDiscovery != nil {
+					s.hostDiscovery.leaves.Store(parsed.leaves())
 				}
 				pems = next
 			}

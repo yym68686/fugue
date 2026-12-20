@@ -150,6 +150,21 @@ host listener. Two paths on one name count once. A DNS-only record
 contributes no listener name. Compare the actual publication and
 listener proof as well.
 
+On a host, stage each byte-identical certificate and key once per bounded
+set of exact authorized names. A wildcard SAN never adds a name. The
+[runtime socket](https://docs.haproxy.org/3.2/management.html) can attach a
+new certificate list entry before retiring an overlapping set. A renewal
+uses the existing binding. Compare the entire list with the desired names
+and check the presented leaf on both TCP and QUIC before admitting new
+dispatch. Existing connections keep their active requests. Withdrawing a
+name also stops new requests and unclaimed reservations on those connections.
+
+Startup needs complete coverage. During refresh, an unavailable individual
+certificate removes that name and holds back listener readiness and serving
+proof until coverage recovers. Retry that name after a minute while serving
+other authorized names. A failed runtime reconciliation cannot certify a
+new inventory. Rebuild from the authorized sources on startup.
+
 Direct dispatch needs a signed publication and an independently signed
 instance grant with a dedicated trust root. Put `endpoint.pub` and `ca.pem`
 in the immutable authority directory. Mount replenished `endpoints.json`
@@ -183,8 +198,18 @@ bidirectional stream credit for each closed stream. With half the stream
 window held open by long responses, waiting for more than half to close
 can stop uploads indefinitely. Adjacent updates still owned by the mux
 share one frame. The initial limit, RFC 9000 section 4.6 ceiling and POST retry
-policy are unchanged. Retire the patch when an upstream release passes the
-single-connection regression with 100 and 199 of 200 streams held open.
+policy are unchanged.
+
+[Early response handling](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.1)
+also needs the peer's final request size. After the HTTP consumer detaches,
+release the request buffers, send STOP_SENDING for an unfinished upload
+and keep the bounded QUIC stream slot through FIN or RESET_STREAM.
+[Connection flow control](https://www.rfc-editor.org/rfc/rfc9000.html#section-4.4)
+charges the final offset once, including bytes discarded after a local
+denial or an early origin response. Without this accounting, subsequent
+headers can stall even with plenty of stream slots available. Retire the
+patch when an upstream release passes the single-connection regression
+including early responses with 100 and 199 of 200 streams held open.
 The [reassembly change](../../tests/edge-event/quic-reassembly.patch)
 allows the contiguous receive prefix to advance when a retransmitted
 frame leaves a hole shorter than the two length fields stored in that
