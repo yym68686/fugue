@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +33,10 @@ type FileEngineStore interface {
 }
 
 type FileEngines struct {
-	Store    FileEngineStore
-	Log      *log.Logger
-	Registry RegistryConfig
+	ServiceSnapshot func(context.Context, model.BackupRun, model.App) ([]model.BackupArtifact, error)
+	Store           FileEngineStore
+	Log             *log.Logger
+	Registry        RegistryConfig
 }
 
 type RegistryConfig struct {
@@ -54,6 +58,24 @@ func (e FileEngines) RunPersistentStorage(ctx context.Context, run model.BackupR
 	if err != nil {
 		return nil, err
 	}
+	target, engine, err := ResolveEngine(run.Target, run.Target.Engine, run.Target.RemoteSnapshotRequired)
+	if err != nil {
+		return nil, err
+	}
+	if engine == model.BackupEngineLonghornSnapshot {
+		if e.ServiceSnapshot == nil || run.Target.Engine != engine {
+			return nil, SnapshotUnsupported()
+		}
+		return e.ServiceSnapshot(ctx, run, app)
+	}
+	if run.TenantID != app.TenantID || run.ProjectID != app.ProjectID || run.AppID != app.ID ||
+		target.AppID != "" && target.AppID != app.ID || target.ProjectID != "" && target.ProjectID != app.ProjectID ||
+		target.TenantID != "" && target.TenantID != app.TenantID {
+		return nil, SourceChanged()
+	}
+	if target.ProtectionRequirement != "" || app.Spec.PersistentStorage.UsesProjectQuota() {
+		return nil, Block("backup_quiescence_unverified", "This directory lacks a verified offline view.", "Verify write isolation and a private staging mount before archiving.")
+	}
 	storage, storageKind := PersistentStorageSpec(app)
 	if storage == nil {
 		return nil, fmt.Errorf("persistent_storage_missing: app has no persistent storage or workspace backup target")
@@ -62,7 +84,7 @@ func (e FileEngines) RunPersistentStorage(ctx context.Context, run model.BackupR
 	if !ok {
 		return nil, fmt.Errorf("persistent_storage_source_unavailable: FUGUE_BACKUP_PERSISTENT_STORAGE_ROOT is not mounted for the file-level worker")
 	}
-	info, err := os.Stat(sourceRoot)
+	info, err := os.Lstat(sourceRoot)
 	if err != nil {
 		return nil, fmt.Errorf("stat persistent storage source: %w", err)
 	}
@@ -79,7 +101,7 @@ func (e FileEngines) RunPersistentStorage(ctx context.Context, run model.BackupR
 	}
 	defer os.RemoveAll(tmpDir)
 	archivePath := filepath.Join(tmpDir, "persistent-storage.tar.gz")
-	files, logicalBytes, err := writeFileArchive(sourceRoot, archivePath)
+	files, logicalBytes, err := writeFileArchive(ctx, sourceRoot, archivePath, serviceArchiveLimits)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +110,6 @@ func (e FileEngines) RunPersistentStorage(ctx context.Context, run model.BackupR
 		return nil, err
 	}
 	version := VersionLabel(run.Version)
-	target := model.NormalizeBackupTarget(run.Target)
 	target.Type = model.BackupTargetPersistentStorage
 	target.TenantID = app.TenantID
 	target.ProjectID = app.ProjectID
@@ -267,7 +288,7 @@ func (e FileEngines) RunRegistry(ctx context.Context, run model.BackupRun) (arti
 	}
 	defer os.RemoveAll(tmpDir)
 	archivePath := filepath.Join(tmpDir, "registry.tar.gz")
-	files, logicalBytes, err := writeFileArchive(sourceRoot, archivePath)
+	files, logicalBytes, err := writeFileArchive(ctx, sourceRoot, archivePath, archiveLimits{})
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +405,11 @@ func PersistentStorageSpec(app model.App) (*model.AppPersistentStorageSpec, stri
 
 func PersistentStorageSourceRoot(app model.App) (string, bool) {
 	root := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_PERSISTENT_STORAGE_ROOT"))
-	if root == "" {
+	// A bare legacy root only belongs to an explicitly bound application.
+	// Resolve app identity by ID. Names alone may be reused across projects.
+	if app.ID == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root ||
+		(!slices.Contains(strings.Split(filepath.ToSlash(root), "/"), "{app_id}") &&
+			strings.TrimSpace(os.Getenv("FUGUE_BACKUP_PERSISTENT_STORAGE_APP_ID")) != app.ID) {
 		return "", false
 	}
 	replacements := map[string]string{
@@ -394,46 +419,130 @@ func PersistentStorageSourceRoot(app model.App) (string, bool) {
 		"{app_name}":   app.Name,
 	}
 	for key, value := range replacements {
+		if !strings.Contains(root, key) {
+			continue
+		}
+		if value == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\{}") {
+			return "", false
+		}
 		root = strings.ReplaceAll(root, key, value)
 	}
-	return filepath.Clean(root), true
+	if root == string(filepath.Separator) || strings.ContainsAny(root, "{}") {
+		return "", false
+	}
+	return root, true
 }
 
-func writeFileArchive(sourceRoot, archivePath string) ([]model.BackupManifestFile, int64, error) {
+// Bound both the compressed scratch file and pre-compression work. The
+// independent registry export retains its existing storage contract.
+type archiveLimits struct {
+	entries                                              int
+	fileBytes, logicalBytes, manifestBytes, scratchBytes int64
+}
+
+var serviceArchiveLimits = archiveLimits{entries: 100000, fileBytes: 8 << 30, logicalBytes: 32 << 30, manifestBytes: 16 << 20, scratchBytes: 4 << 30}
+var errArchiveLimit = errors.New("file archive exceeds the verified size or entry limit")
+
+type scratchWriter struct {
+	io.Writer
+	left int64
+}
+
+func (w *scratchWriter) Write(b []byte) (int, error) {
+	if int64(len(b)) > w.left {
+		return 0, errArchiveLimit
+	}
+	n, err := w.Writer.Write(b)
+	w.left -= int64(n)
+	return n, err
+}
+
+// fs.WalkDir normally reads an entire directory before invoking a callback.
+// Stop one entry beyond the budget even for a single very wide directory.
+type archiveFS struct {
+	fs.FS
+	left int
+}
+
+func (a *archiveFS) ReadDir(dir string) ([]fs.DirEntry, error) {
+	file, err := a.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	reader, ok := file.(fs.ReadDirFile)
+	if !ok {
+		return nil, fs.ErrInvalid
+	}
+	entries, err := reader.ReadDir(a.left + 1)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if len(entries) > a.left {
+		return nil, errArchiveLimit
+	}
+	a.left -= len(entries)
+	slices.SortFunc(entries, func(x, y fs.DirEntry) int { return strings.Compare(x.Name(), y.Name()) })
+	return entries, nil
+}
+
+func writeFileArchive(ctx context.Context, sourceRoot, archivePath string, limits archiveLimits) (_ []model.BackupManifestFile, _ int64, retErr error) {
 	sourceRoot = filepath.Clean(sourceRoot)
-	out, err := os.Create(archivePath)
+	root, err := os.OpenRoot(sourceRoot)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer out.Close()
-	gw := gzip.NewWriter(out)
-	defer gw.Close()
+	defer root.Close()
+	out, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { retErr = errors.Join(retErr, out.Close()) }()
+	var dst io.Writer = out
+	tree := root.FS()
+	if limits.entries > 0 {
+		dst = &scratchWriter{out, limits.scratchBytes}
+		tree = &archiveFS{tree, limits.entries}
+	}
+	gw := gzip.NewWriter(dst)
+	defer func() { retErr = errors.Join(retErr, gw.Close()) }()
 	tw := tar.NewWriter(gw)
-	defer tw.Close()
+	defer func() { retErr = errors.Join(retErr, tw.Close()) }()
 	var files []model.BackupManifestFile
 	var logicalBytes int64
-	err = filepath.WalkDir(sourceRoot, func(current string, entry os.DirEntry, walkErr error) error {
+	var manifestBytes int64
+	err = fs.WalkDir(tree, ".", func(current string, entry os.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
 		}
-		if current == sourceRoot {
+		if current == "." {
 			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(sourceRoot, current)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." || rel == "" {
-			return nil
+		rel := current
+		if limits.entries > 0 {
+			if !fs.ValidPath(rel) || strings.Count(rel, "/") > 128 || info.Size() < 0 || (!info.IsDir() && !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0) {
+				return errors.New("unsupported file type or path in service archive")
+			}
+			if info.Mode().IsRegular() && (info.Size() > limits.fileBytes || info.Size() > limits.logicalBytes-logicalBytes) {
+				return errArchiveLimit
+			}
 		}
 		linkTarget := ""
 		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, _ = os.Readlink(current)
+			linkTarget, err = root.Readlink(current)
+			if err != nil {
+				return err
+			}
+			if limits.entries > 0 && (filepath.IsAbs(linkTarget) || !filepath.IsLocal(filepath.Join(filepath.Dir(current), linkTarget))) {
+				return errors.New("link leaves service archive")
+			}
 		}
 		header, err := tar.FileInfoHeader(info, linkTarget)
 		if err != nil {
@@ -455,9 +564,14 @@ func writeFileArchive(sourceRoot, archivePath string) ([]model.BackupManifestFil
 			manifestFile.Kind = "symlink"
 		case info.Mode().IsRegular():
 			manifestFile.Kind = "file"
-			file, err := os.Open(current)
+			file, err := root.Open(current)
 			if err != nil {
 				return err
+			}
+			actual, statErr := file.Stat()
+			if statErr != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) || actual.Size() != info.Size() {
+				file.Close()
+				return errors.New("source changed while preparing file archive")
 			}
 			hasher := sha256.New()
 			written, copyErr := io.Copy(io.MultiWriter(tw, hasher), file)
@@ -475,6 +589,16 @@ func writeFileArchive(sourceRoot, archivePath string) ([]model.BackupManifestFil
 			manifestFile.SHA256 = hex.EncodeToString(hasher.Sum(nil))
 		default:
 			manifestFile.Kind = "special"
+		}
+		if limits.entries > 0 {
+			encoded, err := json.Marshal(manifestFile)
+			if err != nil {
+				return err
+			}
+			manifestBytes += int64(len(encoded)) + 1
+			if manifestBytes > limits.manifestBytes {
+				return errArchiveLimit
+			}
 		}
 		files = append(files, manifestFile)
 		return nil

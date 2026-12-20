@@ -160,6 +160,39 @@ def retention_advanced(state, epoch, floor):
     return floor < created <= finished <= timestamp(state["observedAt"])
 
 
+def wait_for_scan(provision, primary, current_worker, epoch, observed, after, seconds):
+    deadline = time.monotonic() + seconds
+    while not committed_scan(observed, current_worker, epoch, after):
+        if time.monotonic() >= deadline:
+            raise ProvisionError("the pinned worker Pod did not commit a queue scan")
+        time.sleep(4)
+        if list(provision.find_primary()) != primary:
+            raise ProvisionError("database primary changed during the worker rollout witness")
+        observed = observe(provision, primary)
+        if durable_owner(observed) != epoch:
+            raise ProvisionError("backup execution ownership changed while observing the rollout")
+    return observed
+
+
+def verify_protection(provision, worker, seconds=180):
+    """A combined schema and worker release may also update the API independently."""
+    def template(resource, target):
+        verify_worker_template(resource, target)
+        verify_maintenance_template(resource, target)
+
+    wait_for_worker_drain(provision, worker)
+    current = executor(provision, COMPONENT, worker, template)
+    primary = list(provision.find_primary())
+    state = observe(provision, primary)
+    state = wait_for_scan(provision, primary, current, durable_owner(state), state, None, seconds)
+    if (list(provision.find_primary()) != primary or provision.enabled_state() != "worker"
+            or provision.maintenance_owner(primary) != "worker"
+            or executor(provision, COMPONENT, worker, template) != current):
+        raise ProvisionError("backup ownership, primary or worker changed after the capability upgrade")
+    return {"revision": current["revision"], "executionOwner": state["owner"], "maintenanceOwner": "worker",
+            "scanAt": state["scanAt"], "scanFromCurrentPod": True}
+
+
 def verify(provision, api, worker, previous, before=None, *, seconds=180,
            maintenance_standby=False, maintenance_rollback=False, maintenance_active=False, maintenance_seconds=1020):
     if maintenance_rollback and not maintenance_standby:
@@ -210,16 +243,7 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
             raise ProvisionError("worker rollout changed the ownership epoch or lacks a baseline scan")
         after = timestamp(baseline["scanAt"])
 
-    deadline = time.monotonic() + seconds
-    while not committed_scan(observed, current_worker, epoch, after):
-        if time.monotonic() >= deadline:
-            raise ProvisionError("the pinned worker Pod did not commit a queue scan")
-        time.sleep(4)
-        if list(provision.find_primary()) != primary:
-            raise ProvisionError("database primary changed during the worker rollout witness")
-        observed = observe(provision, primary)
-        if durable_owner(observed) != epoch:
-            raise ProvisionError("backup execution ownership changed while observing the rollout")
+    observed = wait_for_scan(provision, primary, current_worker, epoch, observed, after, seconds)
 
     if maintenance_active and before is not None:
         maintenance_epoch = timestamp(before["maintenance"]["transferredAt"])
@@ -277,13 +301,20 @@ def rollout_inputs(phase, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("before", "after"))
+    parser.add_argument("phase", choices=("before", "after", "protection"))
     phase = parser.parse_args().phase
     try:
-        args = rollout_inputs(phase, os.environ)
         def load(path):
             return json.loads(path.read_text())
 
+        if phase == "protection":
+            receipt = Path(os.environ["RUNNER_TEMP"]) / "fugue-component-artifact" / f"fugue-{COMPONENT}-artifact-receipt.json"
+            worker = artifact(load(receipt), COMPONENT, os.environ["GITHUB_SHA"])
+            provision = ExecutionProvision(load(Path("deploy/releases") / COMPONENT / "database.json"))
+            print(json.dumps(verify_protection(provision, worker), sort_keys=True))
+            return
+
+        args = rollout_inputs(phase, os.environ)
         intent = load(args.intent)
         revision = intent["expectedPreviousOciRevision"]
         previous = predecessor(load(args.predecessor_receipt), load(args.predecessor_receipt.with_name("execution-plan.json")), revision)

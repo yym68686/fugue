@@ -12,7 +12,7 @@ AS $function$
         AND (a.physical_deleted_at IS NULL OR
             (a.kind='longhorn-snapshot' AND COALESCE(a.manifest_json->'metadata'->>'longhorn_cleanup_version','')<>'1'))
         AND NOT EXISTS (SELECT FROM public.fugue_backup_restore_plans p
-            WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled'))
+            WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled') AND p.preview_json IS NULL)
         AND NOT EXISTS (SELECT FROM public.fugue_backup_restore_runs r
             WHERE r.artifact_id=a.id AND r.status NOT IN ('succeeded','failed','canceled'))
 $function$;
@@ -122,7 +122,7 @@ AS $function$
           ON a.kind='longhorn-snapshot' AND a.manifest_json->'metadata'->>'longhorn_backup_url'=original.manifest_json->'metadata'->>'longhorn_backup_url'
         WHERE original.id=p_id AND (
           (a.id<>p_id AND (a.protected OR a.status NOT IN ('deleted','expired')))
-          OR EXISTS (SELECT FROM public.fugue_backup_restore_plans p WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled'))
+          OR EXISTS (SELECT FROM public.fugue_backup_restore_plans p WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled') AND p.preview_json IS NULL)
           OR EXISTS (SELECT FROM public.fugue_backup_restore_runs r WHERE r.artifact_id=a.id AND r.status NOT IN ('succeeded','failed','canceled'))))
     WHERE fugue_backup_execution.owner_v1()='worker'
 $function$;

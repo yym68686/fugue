@@ -38,7 +38,8 @@ func (c ClaimChecks) Check(run model.BackupRun) error {
 // starting any export or upload. Already-running exports are not canceled by a
 // schedule change, and explicit manual runs keep their existing semantics.
 func (c ClaimChecks) ValidateAutomaticPolicy(run model.BackupRun) error {
-	if run.PolicyID == "" || run.Trigger == model.BackupRunTriggerManual {
+	protected := run.Target.ProtectionRequirement != "" || run.Target.SourceRevision != "" || run.Target.Engine == model.BackupEngineLonghornSnapshot
+	if run.PolicyID == "" || run.Trigger == model.BackupRunTriggerManual && !protected {
 		return nil
 	}
 	policy, err := c.GetBackupPolicy(run.PolicyID, "", true)
@@ -47,6 +48,13 @@ func (c ClaimChecks) ValidateAutomaticPolicy(run model.BackupRun) error {
 	}
 	if !policy.Enabled || policy.Status != model.BackupPolicyStatusActive {
 		return ErrPolicyDisabled
+	}
+	if !policy.AuthorizesRun(run) {
+		return SourceChanged()
+	}
+	if protected && (policy.Engine != run.Target.Engine || policy.BackendID != run.BackendID || policy.TenantID != run.TenantID ||
+		policy.ProjectID != run.ProjectID || policy.AppID != run.AppID) {
+		return SourceChanged()
 	}
 	return nil
 }

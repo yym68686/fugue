@@ -1656,6 +1656,7 @@ var postgresSchemaStatements = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_backup_restore_runs_tenant_created ON fugue_backup_restore_runs (tenant_id, created_at DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_backup_restore_runs_plan_created ON fugue_backup_restore_runs (plan_id, created_at DESC)`,
+	schemamigrate.BackupProtectionSQL,
 	`CREATE TABLE IF NOT EXISTS fugue_data_workspaces (
 		id TEXT PRIMARY KEY,
 		tenant_id TEXT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,

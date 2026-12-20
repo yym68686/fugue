@@ -261,6 +261,9 @@ func (s *Service) Run(ctx context.Context) error {
 }
 
 func (s *Service) runActiveLoop(ctx context.Context) error {
+	if stop := s.startRecoveryDrills(ctx); stop != nil {
+		defer stop()
+	}
 	prewarmContext, stopPrewarm := context.WithCancel(ctx)
 	prewarmDone := make(chan struct{})
 	go func() { defer close(prewarmDone); s.runDataPrewarmLoop(prewarmContext) }()

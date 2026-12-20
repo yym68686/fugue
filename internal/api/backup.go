@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/backuprestore"
 	"fugue/internal/backupschedule"
 	"fugue/internal/backupusage"
 	"fugue/internal/backupworker"
@@ -51,6 +52,8 @@ type backupBackendRequest struct {
 }
 
 type backupPolicyRequest struct {
+	RetentionDigest        string                      `json:"retention_digest,omitempty"`
+	ProtectionRequirement  string                      `json:"protection_requirement,omitempty"`
 	ID                     string                      `json:"id,omitempty"`
 	TenantID               string                      `json:"tenant_id,omitempty"`
 	ProjectID              string                      `json:"project_id,omitempty"`
@@ -77,14 +80,20 @@ type backupRunRequest struct {
 }
 
 type backupRestorePlanRequest struct {
-	ArtifactID string             `json:"artifact_id"`
-	Target     model.BackupTarget `json:"target,omitempty"`
-	Mode       string             `json:"mode,omitempty"`
+	AppID            string             `json:"app_id,omitempty"`
+	ExecutionVersion int                `json:"execution_version,omitempty"`
+	ArtifactID       string             `json:"artifact_id"`
+	Target           model.BackupTarget `json:"target,omitempty"`
+	Mode             string             `json:"mode,omitempty"`
 }
 
 type backupRestoreRunRequest struct {
-	PlanID string `json:"plan_id"`
-	Mode   string `json:"mode,omitempty"`
+	AppID            string `json:"app_id,omitempty"`
+	ExecutionVersion int    `json:"execution_version,omitempty"`
+	PlanDigest       string `json:"plan_digest,omitempty"`
+	ConfirmReplace   bool   `json:"confirm_replace,omitempty"`
+	PlanID           string `json:"plan_id"`
+	Mode             string `json:"mode,omitempty"`
 }
 
 func (s *Server) sweepDeletedBackupArtifacts(parent context.Context) {
@@ -235,6 +244,9 @@ func backupRunIsStale(run model.BackupRun, now time.Time) bool {
 
 func (s *Server) handleListBackupBackends(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.read") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.read scope")
 		return
@@ -249,6 +261,9 @@ func (s *Server) handleListBackupBackends(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleCreateBackupBackend(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.write") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.write scope")
 		return
@@ -308,6 +323,9 @@ func (s *Server) handleCreateBackupBackend(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleGetBackupBackend(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.read") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.read scope")
 		return
@@ -322,6 +340,9 @@ func (s *Server) handleGetBackupBackend(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleDeleteBackupBackend(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.write") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.write scope")
 		return
@@ -341,6 +362,9 @@ func (s *Server) handleDeleteBackupBackend(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleTestBackupBackend(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.write") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.write scope")
 		return
@@ -383,7 +407,7 @@ func (s *Server) handleListBackupPolicies(w http.ResponseWriter, r *http.Request
 	}
 	policies, err := s.store.ListBackupPolicies(store.BackupPolicyFilter{
 		TenantID:        principal.TenantID,
-		ProjectID:       strings.TrimSpace(r.URL.Query().Get("project_id")),
+		ProjectID:       backupProjectFilter(principal, r.URL.Query().Get("project_id")),
 		AppID:           strings.TrimSpace(r.URL.Query().Get("app_id")),
 		TargetType:      strings.TrimSpace(r.URL.Query().Get("target_type")),
 		IncludeDisabled: parseBackupBoolQuery(r, "include_disabled"),
@@ -414,7 +438,7 @@ func (s *Server) handleUpsertBackupPolicy(w http.ResponseWriter, r *http.Request
 	}
 	saved, err := s.store.UpsertBackupPolicy(policy)
 	if err != nil {
-		s.writeStoreError(w, err)
+		s.writeBackupError(w, err)
 		return
 	}
 	s.appendAudit(principal, "backup.policy.upsert", "backup_policy", saved.ID, saved.TenantID, map[string]string{
@@ -433,6 +457,10 @@ func (s *Server) handleGetBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	policy, err := s.store.GetBackupPolicy(r.PathValue("id"), principal.TenantID, principal.IsPlatformAdmin())
 	if err != nil {
 		s.writeStoreError(w, err)
+		return
+	}
+	if !backupProjectVisible(principal, policy.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": policy})
@@ -468,7 +496,8 @@ func (s *Server) handlePatchBackupPolicy(w http.ResponseWriter, r *http.Request)
 		httpx.WriteError(w, http.StatusBadRequest, "id is read-only; use the policy PATCH endpoint to update an existing policy")
 		return
 	}
-	if backupPolicyRequestOnlyEnabled(req) {
+	// Enabling a protected volume and recording the verified source are a single write.
+	if backupPolicyRequestOnlyEnabled(req) && !(*req.Enabled && current.Target.Type == model.BackupTargetPersistentStorage && current.Target.ProtectionRequirement != "") {
 		if storedTarget != current.Target {
 			current, err = s.store.UpsertBackupPolicy(current)
 			if err != nil {
@@ -497,14 +526,14 @@ func (s *Server) handlePatchBackupPolicy(w http.ResponseWriter, r *http.Request)
 	policy.CreatedAt = current.CreatedAt
 	saved, err := s.store.UpsertBackupPolicy(policy)
 	if err != nil {
-		s.writeStoreError(w, err)
+		s.writeBackupError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": saved})
 }
 
 func backupPolicyRequestOnlyEnabled(req backupPolicyRequest) bool {
-	return req.Enabled != nil &&
+	return req.Enabled != nil && req.RetentionDigest == "" && req.Retention.Mode == "" && req.ProtectionRequirement == "" && req.Engine == "" && !req.RemoteSnapshotRequired &&
 		strings.TrimSpace(req.ID) == "" &&
 		strings.TrimSpace(req.TenantID) == "" &&
 		strings.TrimSpace(req.ProjectID) == "" &&
@@ -528,7 +557,7 @@ func (s *Server) handleListBackupRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	filter := store.BackupRunFilter{
 		TenantID:      principal.TenantID,
-		ProjectID:     strings.TrimSpace(r.URL.Query().Get("project_id")),
+		ProjectID:     backupProjectFilter(principal, r.URL.Query().Get("project_id")),
 		AppID:         strings.TrimSpace(r.URL.Query().Get("app_id")),
 		PolicyID:      strings.TrimSpace(r.URL.Query().Get("policy_id")),
 		TargetType:    strings.TrimSpace(r.URL.Query().Get("target_type")),
@@ -561,6 +590,9 @@ func (s *Server) handleListBackupRuns(w http.ResponseWriter, r *http.Request) {
 	if hasNext {
 		last := runs[len(runs)-1]
 		pageInfo = buildBackupListPageInfo(pagination, true, last.CreatedAt, last.ID)
+	}
+	for i := range runs {
+		runs[i] = visibleBackupRun(principal, runs[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runs": runs, "page_info": pageInfo})
 }
@@ -676,17 +708,17 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 		}
 		run.BackendID = backendID
 	}
-	created, err := s.store.CreateBackupRun(run)
+	created, err := s.enqueueBackup(r, run)
 	if err != nil {
 		if errors.Is(err, store.ErrManagedPostgresSuspendBackupConflict) {
 			httpx.WriteError(w, http.StatusConflict, store.ManagedPostgresSuspendBackupConflictMessage)
 			return
 		}
-		s.writeStoreError(w, err)
+		s.writeBackupError(w, err)
 		return
 	}
 	if model.BackupRunTerminalStatus(created.Status) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": created})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": visibleBackupRun(principal, created)})
 		return
 	}
 	if req.Wait {
@@ -698,11 +730,11 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 		} else {
 			created = s.waitForBackup(watch, principal, created)
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": created})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": visibleBackupRun(principal, created)})
 		return
 	}
 	s.dispatchEmbeddedBackup(r.Context(), created.ID)
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": created})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": visibleBackupRun(principal, created)})
 }
 
 func (s *Server) waitForBackup(ctx context.Context, principal model.Principal, run model.BackupRun) model.BackupRun {
@@ -758,12 +790,20 @@ func (s *Server) handleGetBackupRun(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	artifacts, _ := s.store.ListBackupArtifacts(store.BackupArtifactFilter{
-		TenantID:      principal.TenantID,
-		RunID:         run.ID,
+	if !backupProjectVisible(principal, run.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
+		return
+	}
+	artifacts, err := s.store.ListBackupArtifacts(store.BackupArtifactFilter{
+		TenantID: principal.TenantID,
+		RunID:    run.ID, ProjectID: backupProjectFilter(principal, run.ProjectID),
 		PlatformAdmin: principal.IsPlatformAdmin(),
 	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": run, "artifacts": artifacts})
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": visibleBackupRun(principal, run), "artifacts": visibleArtifacts(principal, artifacts)})
 }
 
 func (s *Server) handleListBackupArtifacts(w http.ResponseWriter, r *http.Request) {
@@ -774,7 +814,7 @@ func (s *Server) handleListBackupArtifacts(w http.ResponseWriter, r *http.Reques
 	}
 	filter := store.BackupArtifactFilter{
 		TenantID:      principal.TenantID,
-		ProjectID:     strings.TrimSpace(r.URL.Query().Get("project_id")),
+		ProjectID:     backupProjectFilter(principal, r.URL.Query().Get("project_id")),
 		AppID:         strings.TrimSpace(r.URL.Query().Get("app_id")),
 		PolicyID:      strings.TrimSpace(r.URL.Query().Get("policy_id")),
 		RunID:         strings.TrimSpace(r.URL.Query().Get("run_id")),
@@ -810,7 +850,7 @@ func (s *Server) handleListBackupArtifacts(w http.ResponseWriter, r *http.Reques
 		last := artifacts[len(artifacts)-1]
 		pageInfo = buildBackupListPageInfo(pagination, true, last.CreatedAt, last.ID)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifacts": artifacts, "page_info": pageInfo})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifacts": visibleArtifacts(principal, artifacts), "page_info": pageInfo})
 }
 
 func (s *Server) handleGetBackupArtifact(w http.ResponseWriter, r *http.Request) {
@@ -824,7 +864,11 @@ func (s *Server) handleGetBackupArtifact(w http.ResponseWriter, r *http.Request)
 		s.writeStoreError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifact": artifact})
+	if !backupProjectVisible(principal, artifact.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifact": visibleArtifact(principal, artifact)})
 }
 
 func (s *Server) handleDeleteBackupArtifact(w http.ResponseWriter, r *http.Request) {
@@ -832,6 +876,13 @@ func (s *Server) handleDeleteBackupArtifact(w http.ResponseWriter, r *http.Reque
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.write") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.write scope")
 		return
+	}
+	if !principal.IsPlatformAdmin() && principal.ProjectID != "" {
+		a, err := s.store.GetBackupArtifact(r.PathValue("id"), principal.TenantID, false)
+		if err != nil || !backupProjectVisible(principal, a.ProjectID) {
+			s.writeStoreError(w, store.ErrNotFound)
+			return
+		}
 	}
 	artifact, err := s.store.MarkBackupArtifactDeleted(r.PathValue("id"), principal.TenantID, principal.IsPlatformAdmin())
 	if err != nil {
@@ -841,7 +892,7 @@ func (s *Server) handleDeleteBackupArtifact(w http.ResponseWriter, r *http.Reque
 	s.appendAudit(principal, "backup.artifact.delete", "backup_artifact", artifact.ID, artifact.TenantID, map[string]string{
 		"target_type": artifact.Target.Type,
 	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifact": artifact})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"artifact": visibleArtifact(principal, artifact)})
 }
 
 func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Request) {
@@ -858,6 +909,10 @@ func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Re
 	artifact, err := s.store.GetBackupArtifact(req.ArtifactID, principal.TenantID, principal.IsPlatformAdmin())
 	if err != nil {
 		s.writeStoreError(w, err)
+		return
+	}
+	if req.AppID != "" && req.AppID != artifact.AppID || !backupProjectVisible(principal, artifact.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
 		return
 	}
 	if artifact.Status != model.BackupArtifactStatusActive {
@@ -880,6 +935,10 @@ func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Re
 		}
 		target.TenantID = principal.TenantID
 	}
+	if !backupProjectVisible(principal, target.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
+		return
+	}
 	if target.Type != model.NormalizeBackupTarget(artifact.Target).Type {
 		httpx.WriteError(w, http.StatusBadRequest, "backup artifact target type is not compatible with the restore target")
 		return
@@ -887,7 +946,7 @@ func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Re
 	planTenantID := firstNonEmptyString(target.TenantID, artifact.TenantID)
 	planProjectID := firstNonEmptyString(target.ProjectID, artifact.ProjectID)
 	planAppID := firstNonEmptyString(target.AppID, artifact.AppID)
-	plan, err := s.store.CreateBackupRestorePlan(model.BackupRestorePlan{
+	plan := model.BackupRestorePlan{
 		ArtifactID:    req.ArtifactID,
 		TenantID:      planTenantID,
 		ProjectID:     planProjectID,
@@ -897,7 +956,24 @@ func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Re
 		Status:        model.BackupRestoreStatusPlanned,
 		CreatedByType: principal.ActorType,
 		CreatedByID:   principal.ActorID,
-	})
+	}
+	if req.ExecutionVersion != 0 {
+		if req.ExecutionVersion != backuprestore.Version {
+			httpx.WriteError(w, http.StatusBadRequest, "unknown restore protocol")
+			return
+		}
+		if target != artifact.Target || planAppID == "" || planTenantID != artifact.TenantID || planProjectID != artifact.ProjectID || planAppID != artifact.AppID {
+			httpx.WriteError(w, http.StatusForbidden, "isolated restore requires the authorized original service")
+			return
+		}
+		app, appErr := s.store.GetApp(planAppID)
+		if appErr != nil || app.TenantID != planTenantID || app.ProjectID != planProjectID {
+			s.writeStoreError(w, store.ErrNotFound)
+			return
+		}
+		backuprestore.Preview(&plan, artifact, app, backuprestore.EnabledBudget(), time.Now().UTC())
+	}
+	plan, err = s.store.CreateBackupRestorePlan(plan)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -910,7 +986,7 @@ func (s *Server) handleCreateBackupRestorePlan(w http.ResponseWriter, r *http.Re
 }
 
 func backupTargetRequestIsEmpty(target model.BackupTarget) bool {
-	return strings.TrimSpace(target.Type) == "" &&
+	return target.Engine == "" && !target.RemoteSnapshotRequired && target.SourceID == "" && target.SourceRevision == "" && target.PolicyRevision == "" && target.ProtectionRequirement == "" && strings.TrimSpace(target.Type) == "" &&
 		strings.TrimSpace(target.TenantID) == "" &&
 		strings.TrimSpace(target.ProjectID) == "" &&
 		strings.TrimSpace(target.AppID) == "" &&
@@ -928,7 +1004,7 @@ func (s *Server) handleListBackupRestorePlans(w http.ResponseWriter, r *http.Req
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.restore scope")
 		return
 	}
-	plans, err := s.store.ListBackupRestorePlans(principal.TenantID, principal.IsPlatformAdmin(), parseLimitQuery(r, 100))
+	plans, err := s.store.ListBackupRestorePlansForProject(principal.TenantID, backupProjectFilter(principal, ""), principal.IsPlatformAdmin(), parseLimitQuery(r, 100))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -952,7 +1028,19 @@ func (s *Server) handleCreateBackupRestoreRun(w http.ResponseWriter, r *http.Req
 		s.writeStoreError(w, err)
 		return
 	}
+	if req.AppID != "" && req.AppID != plan.AppID || !backupProjectVisible(principal, plan.ProjectID) {
+		s.writeStoreError(w, store.ErrNotFound)
+		return
+	}
 	mode := model.NormalizeBackupRestoreMode(firstNonEmptyString(req.Mode, plan.Mode))
+	if mode != model.NormalizeBackupRestoreMode(plan.Mode) {
+		httpx.WriteError(w, http.StatusConflict, "restore_plan_stale: preview the requested mode first")
+		return
+	}
+	if plan.ExecutionVersion != 0 || req.ExecutionVersion != 0 || req.PlanDigest != "" {
+		s.submitIsolatedRestore(w, r, principal, plan, req)
+		return
+	}
 	phases := append([]model.BackupRestorePhase(nil), plan.Phases...)
 	if mode == model.BackupRestoreModeReplace {
 		protectiveRun, err := s.createProtectiveBackupRunForRestore(principal, plan)
@@ -992,7 +1080,7 @@ func (s *Server) handleListBackupRestoreRuns(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.restore scope")
 		return
 	}
-	runs, err := s.store.ListBackupRestoreRuns(principal.TenantID, principal.IsPlatformAdmin(), parseLimitQuery(r, 100))
+	runs, err := s.store.ListBackupRestoreRunsForProject(principal.TenantID, backupProjectFilter(principal, ""), principal.IsPlatformAdmin(), parseLimitQuery(r, 100))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -1002,6 +1090,9 @@ func (s *Server) handleListBackupRestoreRuns(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleGetBackupUsage(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
+	if !authorizeBackupWorkspace(w, principal) {
+		return
+	}
 	if !principal.IsPlatformAdmin() && !principal.HasScope("backup.read") {
 		httpx.WriteError(w, http.StatusForbidden, "missing backup.read scope")
 		return
@@ -1055,7 +1146,7 @@ func (s *Server) handleGetAppBackupStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	policies, err := s.store.ListBackupPolicies(store.BackupPolicyFilter{
-		TenantID:        principal.TenantID,
+		TenantID: app.TenantID, ProjectID: app.ProjectID,
 		AppID:           app.ID,
 		IncludeDisabled: true,
 		PlatformAdmin:   principal.IsPlatformAdmin(),
@@ -1065,7 +1156,7 @@ func (s *Server) handleGetAppBackupStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	artifacts, err := s.store.ListBackupArtifacts(store.BackupArtifactFilter{
-		TenantID:      principal.TenantID,
+		TenantID: app.TenantID, ProjectID: app.ProjectID,
 		AppID:         app.ID,
 		ActiveOnly:    true,
 		PlatformAdmin: principal.IsPlatformAdmin(),
@@ -1075,6 +1166,16 @@ func (s *Server) handleGetAppBackupStatus(w http.ResponseWriter, r *http.Request
 		s.writeStoreError(w, err)
 		return
 	}
+	selected := backupPostureTargets(policies)
+	evidence, err := s.store.AppBackupEvidence(r.Context(), app, selected)
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	posture := s.appBackupPosture(app, selected, evidence)
+	for i := range posture {
+		addBackupActions(principal, &posture[i])
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		// Backup status is diagnostic output. Unlike the regular app view, it
 		// must never return raw application configuration values because the
@@ -1082,8 +1183,8 @@ func (s *Server) handleGetAppBackupStatus(w http.ResponseWriter, r *http.Request
 		// commonly persisted in logs or evidence files.
 		"app":       redactAppForDebugBundle(app),
 		"policies":  policies,
-		"artifacts": artifacts,
-		"posture":   s.appBackupPosture(app, policies, artifacts),
+		"artifacts": visibleArtifacts(principal, artifacts),
+		"posture":   posture,
 	})
 }
 
@@ -1134,7 +1235,7 @@ func (s *Server) handleCreateAppBackupPolicy(w http.ResponseWriter, r *http.Requ
 	}
 	saved, err := s.store.UpsertBackupPolicy(policy)
 	if err != nil {
-		s.writeStoreError(w, err)
+		s.writeBackupError(w, err)
 		return
 	}
 	s.appendAudit(principal, "app.backup.policy.upsert", "backup_policy", saved.ID, app.TenantID, map[string]string{
@@ -1266,7 +1367,7 @@ func (s *Server) handleCreateAppBackupRun(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	run, err := s.store.CreateBackupRun(model.BackupRun{
+	run, err := s.enqueueBackup(r, model.BackupRun{
 		PolicyID:        policy.ID,
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -1284,11 +1385,11 @@ func (s *Server) handleCreateAppBackupRun(w http.ResponseWriter, r *http.Request
 			httpx.WriteError(w, http.StatusConflict, store.ManagedPostgresSuspendBackupConflictMessage)
 			return
 		}
-		s.writeStoreError(w, err)
+		s.writeBackupError(w, err)
 		return
 	}
 	s.dispatchEmbeddedBackup(r.Context(), run.ID)
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": run})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": visibleBackupRun(principal, run)})
 }
 
 func (s *Server) backupPolicyUpsertFromRequest(w http.ResponseWriter, principal model.Principal, req backupPolicyRequest) (model.BackupPolicy, bool) {
@@ -1423,22 +1524,45 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 	if req.BackendID != "" || current == nil {
 		policy.BackendID = strings.TrimSpace(req.BackendID)
 	}
-	if req.Engine != "" || current == nil {
-		policy.Engine = strings.TrimSpace(req.Engine)
-		policy.Target.Engine = strings.TrimSpace(req.Engine)
+	if req.Target.SourceID != "" || req.Target.SourceRevision != "" || req.Target.PolicyRevision != "" {
+		httpx.WriteError(w, http.StatusBadRequest, "backup source identity is set by the server")
+		return model.BackupPolicy{}, false
 	}
-	if req.RemoteSnapshotRequired || current == nil {
-		policy.RemoteSnapshotRequired = req.RemoteSnapshotRequired
-		policy.Target.RemoteSnapshotRequired = req.RemoteSnapshotRequired
+	if req.Engine != "" && req.Target.Engine != "" && req.Engine != req.Target.Engine || req.ProtectionRequirement != "" && req.Target.ProtectionRequirement != "" && req.ProtectionRequirement != req.Target.ProtectionRequirement {
+		httpx.WriteError(w, http.StatusBadRequest, "conflicting backup settings")
+		return model.BackupPolicy{}, false
 	}
-	resolvedTarget, resolvedEngine, err := backupworker.ResolveDatabaseEngine(policy.Target, policy.Engine, policy.RemoteSnapshotRequired)
+	requirement := firstNonEmptyString(req.ProtectionRequirement, req.Target.ProtectionRequirement)
+	if current != nil && current.Target.ProtectionRequirement != "" && req.Target.Type != "" && requirement == "" {
+		httpx.WriteError(w, http.StatusConflict, "preserve the current protection requirement")
+		return model.BackupPolicy{}, false
+	}
+	if current != nil {
+		// Carry the server-read revision across a target replacement. The store
+		// compares it again after locking the row and before assigning a new one.
+		policy.Target.PolicyRevision = current.Target.PolicyRevision
+	}
+	if current != nil && current.Target.SourceID != "" {
+		policy.Target.SourceID, policy.Target.SourceRevision = current.Target.SourceID, current.Target.SourceRevision
+		if current.Target.Type != policy.Target.Type || current.BackendID != policy.BackendID || current.AppID != policy.AppID {
+			httpx.WriteError(w, http.StatusConflict, "create a separate policy for a different protected source")
+			return model.BackupPolicy{}, false
+		}
+	}
+	policy.Target.ProtectionRequirement = firstNonEmptyString(requirement, policy.ProtectionRequirement)
+	engine := firstNonEmptyString(req.Engine, req.Target.Engine, policy.Engine)
+	if req.Target.Type == model.BackupTargetPersistentStorage && (req.Engine == model.BackupEngineLogicalPGDump || req.Target.Engine == model.BackupEngineLogicalPGDump) && (current == nil || current.Engine != model.BackupEngineFileArchive) {
+		httpx.WriteError(w, http.StatusBadRequest, "a database dump cannot protect an application volume")
+		return model.BackupPolicy{}, false
+	}
+	resolved, engine, err := backupworker.ResolveEngine(policy.Target, engine, req.RemoteSnapshotRequired || req.Target.RemoteSnapshotRequired || policy.RemoteSnapshotRequired)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return model.BackupPolicy{}, false
 	}
-	policy.Target = resolvedTarget
-	policy.Engine = resolvedEngine
-	policy.RemoteSnapshotRequired = resolvedTarget.RemoteSnapshotRequired
+	policy.Target, policy.Engine = resolved, engine
+	policy.ProtectionRequirement = resolved.ProtectionRequirement
+	policy.RemoteSnapshotRequired = resolved.RemoteSnapshotRequired
 	if req.Enabled != nil {
 		policy.Enabled = *req.Enabled
 	} else if current == nil {
@@ -1456,18 +1580,16 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 			return model.BackupPolicy{}, false
 		}
 	}
-	if req.RetainCount > 0 || current == nil {
-		policy.RetainCount = req.RetainCount
+	if policy.Target.Type == model.BackupTargetControlPlaneDatabase && req.Retention.Mode != "" {
+		httpx.WriteError(w, http.StatusBadRequest, "control plane retention is managed separately")
+		return model.BackupPolicy{}, false
 	}
-	if policy.RetainCount <= 0 {
-		policy.RetainCount = model.BackupDefaultRetainCount
+	retention, err := model.ResolveRetention(current, req.RetainCount, req.Retention)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return model.BackupPolicy{}, false
 	}
-	if req.Retention.RetainCount > 0 || req.Retention.RetainDays > 0 || req.Retention.ProtectLatest > 0 {
-		policy.Retention = req.Retention
-	}
-	if policy.Retention.RetainCount <= 0 {
-		policy.Retention.RetainCount = policy.RetainCount
-	}
+	policy.Retention, policy.RetainCount, policy.RetentionDigest = retention, retention.RetainCount, req.RetentionDigest
 	if req.Version != "" || current == nil {
 		policy.Version = strings.TrimSpace(req.Version)
 	}
@@ -1488,6 +1610,10 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 		}
 		policy = rebound
 	}
+	if policy.Target.Type == model.BackupTargetPersistentStorage && policy.Target.ProtectionRequirement != "" {
+		policy.AppID = firstNonEmptyString(policy.AppID, policy.Target.AppID)
+		policy.ProjectID = firstNonEmptyString(policy.ProjectID, policy.Target.ProjectID)
+	}
 	if err := s.authorizeTenantBackupPolicy(principal, policy); err != nil {
 		s.writeBackupTargetAuthorizationError(w, err, "backup target is not available to this tenant")
 		return model.BackupPolicy{}, false
@@ -1507,6 +1633,13 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 		policy.DisabledReason = ""
 	} else {
 		policy.Status = model.BackupPolicyStatusDisabled
+	}
+	if policy.Enabled && policy.Target.Type == model.BackupTargetPersistentStorage && policy.Target.ProtectionRequirement != "" {
+		policy.Target, err = s.protectedVolume(policy.Target, policy.TenantID, policy.ProjectID, policy.AppID, policy.BackendID)
+		if err != nil {
+			s.writeBackupError(w, err)
+			return model.BackupPolicy{}, false
+		}
 	}
 	policy.Scope = model.NormalizeBackupScope(policy.Scope, policy.Target)
 	policy.CreatedBy = firstNonEmptyString(policy.CreatedBy, principal.ActorID)
@@ -1534,7 +1667,7 @@ func (s *Server) authorizeTenantBackupPolicy(principal model.Principal, policy m
 		return nil
 	}
 	tenantID := strings.TrimSpace(principal.TenantID)
-	if tenantID == "" || strings.TrimSpace(policy.TenantID) != tenantID {
+	if tenantID == "" || strings.TrimSpace(policy.TenantID) != tenantID || !backupProjectVisible(principal, firstNonEmptyString(policy.ProjectID, policy.Target.ProjectID)) {
 		return backupworker.ErrTargetNotAuthorized
 	}
 	return s.validateTenantBackupTarget(tenantID, policy.ProjectID, policy.AppID, policy.Target)
@@ -1671,7 +1804,7 @@ func (s *Server) describeControlPlaneBackup(manifest *model.BackupManifest) {
 }
 
 func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
-	return (backupworker.FileEngines{Store: s.store, Log: s.log}).RunPersistentStorage(ctx, run)
+	return (backupworker.FileEngines{Store: s.store, Log: s.log, ServiceSnapshot: s.backupLonghornEngine().RunService}).RunPersistentStorage(ctx, run)
 }
 
 func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
@@ -2139,54 +2272,115 @@ func (s *Server) persistentStoragePostureMessage(app model.App) (string, bool) {
 	if runtimeType != "" && !model.RuntimeSupportsPersistentWorkspace(runtimeType) {
 		return fmt.Sprintf("%s backup blocked: runtime %s does not support persistent workspaces", kind, runtimeType), true
 	}
-	strategy := "file-archive"
-	if backupworker.CSIVolumeSnapshotSupported() {
-		strategy = "csi-snapshot"
-	} else if backupworker.StorageSupportsPVCClone(*storage) {
-		strategy = "pvc-clone-or-file-archive"
+	if storage.AccountStorage() || storage.UsesProjectQuota() {
+		return "Shared directories require a verified offline copy.", true
 	}
-	workerRoot := "not-mounted"
-	if _, ok := backupworker.PersistentStorageSourceRoot(app); ok {
-		workerRoot = "mounted"
+	root, ok := backupworker.PersistentStorageSourceRoot(app)
+	if ok {
+		stat, err := os.Lstat(root)
+		if err == nil && stat.IsDir() {
+			return fmt.Sprintf("%s file archive, consistency unknown", kind), false
+		}
 	}
-	return fmt.Sprintf("%s backup strategy=%s csi_snapshot=%t pvc_clone=%t file_worker=%s", kind, strategy, backupworker.CSIVolumeSnapshotSupported(), backupworker.StorageSupportsPVCClone(*storage), workerRoot), false
+	return "No verified file archive mount is available.", true
 }
 
-func (s *Server) appBackupPosture(app model.App, policies []model.BackupPolicy, artifacts []model.BackupArtifact) []model.BackupPosture {
-	targets := []model.BackupTarget{
-		{Type: model.BackupTargetAppDatabase, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name},
-		{Type: model.BackupTargetPersistentStorage, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name},
+// Preserve the two original target positions for existing clients. A
+// database can also have concurrent logical and physical policies.
+func backupPostureTargets(policies []model.BackupPolicy) []model.BackupPolicy {
+	selected := make([]model.BackupPolicy, 0, 2)
+	for _, kind := range []string{model.BackupTargetAppDatabase, model.BackupTargetPersistentStorage} {
+		p, _ := preferredBackupPolicyForTarget(policies, kind)
+		p.Target.Type = kind
+		selected = append(selected, p)
 	}
+	for _, p := range policies {
+		if p.Target.Type == model.BackupTargetAppDatabase && p.Enabled && p.ID != "" && p.ID != selected[0].ID {
+			selected = append(selected, p)
+		}
+	}
+	return selected
+}
+
+func (s *Server) appBackupPosture(app model.App, targets []model.BackupPolicy, evidence map[string]model.BackupPosture) []model.BackupPosture {
 	out := make([]model.BackupPosture, 0, len(targets))
-	for _, target := range targets {
-		posture := model.BackupPosture{Target: target, Status: "disabled", Message: "backup is disabled by default"}
-		if policy, ok := preferredBackupPolicyForTarget(policies, target.Type); ok {
-			posture.PolicyID = policy.ID
-			posture.Status = policy.Status
-			posture.Message = policy.DisabledReason
+	for i, policy := range targets {
+		kind := policy.Target.Type
+		p := evidence[firstNonEmptyString(policy.ID, kind)]
+		if i >= 2 {
+			p.MeteringScope, p.BillableBytes = "", 0
+		}
+		p.Target = model.BackupTarget{Type: kind, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name}
+		p.Status, p.ProtectionState, p.Message = "disabled", "disabled", "backup is disabled by default"
+		p.SourceScope = "database"
+		if kind == model.BackupTargetPersistentStorage {
+			p.SourceScope = "service_volume"
+		}
+		ok := policy.ID != ""
+		if ok {
+			p.PolicyID = policy.ID
+			p.LastSuccessfulRunID, p.LastSuccessfulAt = policy.LastSuccessfulRunID, policy.LastSuccessfulAt
+			p.EffectiveEngine = policy.Engine
+			p.Status, p.Message = policy.Status, policy.DisabledReason
 			if !policy.Enabled {
-				posture.Status = "disabled"
-			}
-			if policy.Enabled && policy.Status == model.BackupPolicyStatusActive {
-				posture.Message = ""
-			}
-			posture.LastSuccessfulRunID = policy.LastSuccessfulRunID
-			posture.LastSuccessfulAt = policy.LastSuccessfulAt
-		}
-		for _, artifact := range artifacts {
-			if artifact.Target.Type == target.Type {
-				posture.BillableBytes += artifact.SizeBytes
-			}
-		}
-		if target.Type == model.BackupTargetPersistentStorage {
-			storageMessage, blocked := s.persistentStoragePostureMessage(app)
-			posture.Message = firstNonEmptyString(posture.Message, storageMessage)
-			if blocked && posture.PolicyID != "" && posture.Status == model.BackupPolicyStatusActive {
-				posture.Status = "blocked"
-				posture.Message = storageMessage
+				p.Status = "disabled"
+			} else if policy.Status != model.BackupPolicyStatusActive {
+				p.ProtectionState = "blocked"
+			} else {
+				p.ProtectionState, p.Message = "waiting", ""
+				if p.LastSuccessfulAt != nil {
+					p.ProtectionState = "unknown"
+				}
+				if p.RemoteVerifiedAt != nil && p.RecoveryPointAt != nil {
+					p.ProtectionState = "stale"
+					next, err := backupschedule.Next(policy.Schedule, *p.RecoveryPointAt)
+					if err == nil && next.After(time.Now()) && !p.RemoteVerifiedAt.Before(*p.RecoveryPointAt) && !p.RemoteVerifiedAt.After(time.Now().Add(time.Minute)) && p.LatestErrorCode == "" {
+						p.ProtectionState = "protected"
+					}
+				}
 			}
 		}
-		out = append(out, posture)
+		if kind == model.BackupTargetPersistentStorage {
+			var issue error
+			switch {
+			case policy.Engine == model.BackupEngineLonghornSnapshot || !ok && backupworker.ServiceSnapshotCandidate(app):
+				t := policy.Target
+				if !ok {
+					t = p.Target
+					t.Engine = model.BackupEngineLonghornSnapshot
+					t.ProtectionRequirement = model.BackupOnlineSnapshot
+				}
+				backend := policy.BackendID
+				if !ok && s.store != nil {
+					backend = s.store.DefaultBackupBackendID()
+				}
+				_, issue = s.protectedVolume(t, app.TenantID, app.ProjectID, app.ID, backend)
+				if issue == nil {
+					p.Capabilities = append(p.Capabilities, model.BackupOnlineSnapshot)
+					p.ApprovedBackendID = backend
+				}
+			default:
+				message, blocked := s.persistentStoragePostureMessage(app)
+				if blocked {
+					issue = backupworker.Block("backup_source_unverified", message, "Verify an authorized file source or select a dedicated volume.")
+				} else {
+					p.Capabilities = append(p.Capabilities, model.BackupEngineFileArchive)
+					if p.Status == model.BackupPolicyStatusActive {
+						p.Message = message
+					}
+				}
+			}
+			var b *backupworker.ProtectionError
+			if errors.As(issue, &b) {
+				p.Blocker = &b.Reason
+				if p.Status == model.BackupPolicyStatusActive {
+					p.Status, p.ProtectionState, p.Message = "blocked", "blocked", b.Reason.Message
+				}
+			}
+		} else if policy.Engine == model.BackupEngineLonghornSnapshot && !backupworker.LonghornBackupEnabled() && policy.Enabled {
+			p.Status, p.ProtectionState, p.Message = "blocked", "blocked", "Database snapshots are unavailable."
+		}
+		out = append(out, p)
 	}
 	return out
 }

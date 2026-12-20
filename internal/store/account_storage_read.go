@@ -136,8 +136,27 @@ func (s *Store) AccountStorageCapacity(ctx context.Context, tenant string) (sc.A
 		return sc.AccountCapacity{}, err
 	}
 	defer tx.Rollback()
-	_, capacity, err := accountView(ctx, tx, tenant)
-	return capacity, err
+	a, capacity, err := accountView(ctx, tx, tenant)
+	if err != nil {
+		return sc.AccountCapacity{}, err
+	}
+	capacity.UsageScope = "ordinary_applications"
+	if a.id == "" || a.change != "" {
+		return capacity, nil
+	}
+	bill, err := s.pgGetTenantBillingRecordTx(ctx, tx, tenant, false)
+	if err != nil {
+		return sc.AccountCapacity{}, err
+	}
+	state, err := s.pgLoadTenantBillingStateTx(ctx, tx, tenant)
+	if err != nil {
+		return sc.AccountCapacity{}, err
+	}
+	budget, _ := storageTotals(state, bill)
+	if other := budget.Authorized - a.confirmed; other >= 0 {
+		capacity.IndependentCommitments = &other
+	}
+	return capacity, nil
 }
 
 func addAccountLedger(ctx context.Context, q sqlQueryer, r *sc.TenantCapacity, used *int64) error {

@@ -121,7 +121,7 @@ func TestPGUpsertBackupPolicySchedulesSixHourPolicy(t *testing.T) {
 	args[16] = policy.Schedule
 	args[24] = backupSixHourTimeArgument{}
 	args[28] = backupSixHourTimeArgument{}
-	mock.ExpectQuery(backupPolicyUpsertQueryPattern()).WithArgs(args...).WillReturnRows(backupSchedulePolicyRows(returned))
+	expectPolicySave(mock, returned, args)
 	saved := testkit.Must(s.UpsertBackupPolicy(policy))(t)
 	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected non-null six-hour next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
@@ -140,7 +140,9 @@ func TestPGUpsertBackupPolicyScheduleChangeUsesFreshNextRun(t *testing.T) {
 	args[16] = policy.Schedule
 	args[24] = oldNext
 	args[28] = backupSixHourTimeArgument{}
-	mock.ExpectQuery(backupPolicyUpsertQueryPattern()).WithArgs(args...).WillReturnRows(backupSchedulePolicyRows(returned))
+	previous := policy
+	previous.Schedule = "0 * * * *"
+	expectPolicySave(mock, returned, args, previous)
 	saved := testkit.Must(s.UpsertBackupPolicy(policy))(t)
 	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected changed schedule to use fresh next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
@@ -492,7 +494,7 @@ func TestPGSetBackupPolicyEnabledInvalidScheduleKillSwitch(t *testing.T) {
 		args[16] = policy.Schedule
 		args[24] = nil
 		args[28] = nil
-		mock.ExpectQuery(backupPolicyUpsertQueryPattern()).WithArgs(args...).WillReturnRows(backupSchedulePolicyRows(returned))
+		expectPolicySave(mock, returned, args, policy)
 		saved := testkit.Must(s.SetBackupPolicyEnabled(policy.ID, "", true, false, returned.DisabledReason))(t)
 		testkit.Requiref(t, !(saved.Enabled || saved.Status != model.BackupPolicyStatusDisabled || saved.NextRunAt != nil), "expected disabled invalid policy, got %+v", saved)
 		assertBackupSchedulePGExpectations(t, mock)
@@ -665,8 +667,13 @@ func expectPGDatabaseMutationForBackup(mock sqlmock.Sqlmock, appID, serviceName,
 	mock.ExpectQuery(`(?s)SELECT operation.type.*FROM fugue_operations AS operation.*operation.type IN \(\$2, \$3, \$4, 'database-image-migrate'\).*operation.status IN \(\$5, \$6, \$7\).*LIMIT 1`).WithArgs(appID, model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, model.OperationTypeDatabaseResize, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent, serviceName).WillReturnRows(rows)
 }
 
-func backupPolicyUpsertQueryPattern() string {
-	return `(?s)INSERT INTO fugue_backup_policies .*next_run_at = CASE.*schedule IS DISTINCT FROM EXCLUDED.schedule THEN \$29.*RETURNING`
+func expectPolicySave(mock sqlmock.Sqlmock, saved model.BackupPolicy, args []driver.Value, current ...model.BackupPolicy) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(backupPolicySelectSQL() + ` WHERE id=$1 FOR UPDATE`)).
+		WithArgs(saved.ID).WillReturnRows(backupSchedulePolicyRows(current...))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_backup_policies .*next_run_at = CASE.*schedule IS DISTINCT FROM EXCLUDED.schedule THEN \$29.*RETURNING`).
+		WithArgs(args...).WillReturnRows(backupSchedulePolicyRows(saved))
+	mock.ExpectCommit()
 }
 
 func backupScheduleAnyArgs(count int) []driver.Value {

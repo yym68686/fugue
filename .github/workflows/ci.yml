@@ -5973,6 +5973,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Verify the backup worker predecessor and provision capabilities
+        id: backup_capabilities
         run: bash scripts/ci_steps.sh deploy_backup_execution_predecessor
       - name: Select a declared independent backup execution rollout
         id: backup_execution_rollout
@@ -6002,6 +6003,9 @@ jobs:
         run: python3 -B -m scripts.verify_backup_execution_rollout before > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify the active backup worker scan and owners after the capability upgrade
+        if: steps.backup_capabilities.outputs.protection_upgraded == 'true'
+        run: python3 -B -m scripts.verify_backup_execution_rollout protection
       - name: Verify the new worker commits a scan under the same ownership epoch
         if: steps.backup_execution_rollout.outputs.selected == 'true'
         env:
@@ -6521,9 +6525,10 @@ jobs:
 
   deploy_api:
     # New API operation types must not reach an older controller during a
-    # mixed-version rollout. Controller-only and API-only releases still work.
-    needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || (needs.deploy_schema.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema'))) && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }}
+    # mixed-version rollout. Publish new backup writers and their restricted
+    # SQL before the API accepts their policies. Single-component releases still work.
+    needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller, deploy_backup_execution_worker]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || (needs.deploy_schema.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema'))) && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && (needs.deploy_backup_execution_worker.result == 'success' || (needs.deploy_backup_execution_worker.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker'))) && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }}
     # Allow the bounded Guardian wait and authority reconciliation, plus the
     # before/after worker checks (one full storage audit interval) and uploads.
     timeout-minutes: 45

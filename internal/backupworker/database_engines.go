@@ -88,7 +88,7 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 	user := strings.TrimSpace(postgres.User)
 	password := strings.TrimSpace(postgres.Password)
 	runtimeID := firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID, run.Target.RuntimeID)
-	if serviceName == "" || database == "" || user == "" || password == "" && e.AppPostgresPassword == nil {
+	if serviceName == "" || database == "" {
 		return nil, fmt.Errorf("managed_postgres_incomplete: service, database, user, and password are required")
 	}
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
@@ -113,10 +113,13 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 			return nil, fmt.Errorf("backup_policy_unavailable: %w", policyErr)
 		}
 		policy = model.NormalizeBackupPolicy(policy)
+		if policyEngine != "" && policy.Engine != policyEngine || remoteSnapshotRequired && !policy.RemoteSnapshotRequired {
+			return nil, SourceChanged()
+		}
 		policyEngine = policy.Engine
 		remoteSnapshotRequired = policy.RemoteSnapshotRequired
 	}
-	resolvedTarget, resolvedEngine, err := ResolveDatabaseEngine(run.Target, policyEngine, remoteSnapshotRequired)
+	resolvedTarget, resolvedEngine, err := ResolveEngine(run.Target, policyEngine, remoteSnapshotRequired)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +129,9 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 			return nil, fmt.Errorf("backup_engine_unavailable: %s", resolvedEngine)
 		}
 		return e.AppSnapshot(ctx, run, app, backend)
+	}
+	if user == "" || password == "" && e.AppPostgresPassword == nil {
+		return nil, fmt.Errorf("managed_postgres_incomplete: service, database, user, and password are required")
 	}
 	if e.AppPostgresPassword != nil {
 		password, err = e.AppPostgresPassword(ctx, run)

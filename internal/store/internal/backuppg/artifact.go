@@ -45,8 +45,17 @@ func manifestDigest(manifest model.BackupManifest) string {
 }
 
 func ValidateRecoveredArtifact(a model.BackupArtifact, run model.BackupRun) error {
-	if a.RunID != run.ID || a.BackendID != run.BackendID || a.PolicyID != run.PolicyID || a.Kind != model.BackupArtifactKindLonghornSnapshot || a.Status != model.BackupArtifactStatusActive || a.Manifest.Metadata["repository_verification"] != "referenced_objects_present" {
+	if a.RunID != run.ID || a.BackendID != run.BackendID || a.PolicyID != run.PolicyID || a.Kind != model.BackupArtifactKindLonghornSnapshot || a.Status != model.BackupArtifactStatusActive || a.Manifest.Metadata["repository_verification"] != "referenced_objects_present" && !(a.Target.Type == model.BackupTargetPersistentStorage && a.Manifest.Metadata["repository_verification"] == "config_verified") {
 		return contract.ErrInvalidInput
+	}
+	if a.Target.Type == model.BackupTargetPersistentStorage {
+		if run.Target.Type != a.Target.Type || a.Target.SourceRevision == "" || a.Target.SourceRevision != run.Target.SourceRevision ||
+			a.Target.SourceID == "" || a.Target.SourceID != run.Target.SourceID || a.AppID != run.AppID || a.ProjectID != run.ProjectID ||
+			a.TenantID != run.TenantID || a.Manifest.Metadata["manifest_version"] != "2" || a.Manifest.Metadata["config_sha256"] == "" ||
+			a.ManifestObjectKey == "" || a.ID == "" || a.ID != a.Manifest.ArtifactID {
+			return contract.ErrInvalidInput
+		}
+		return nil
 	}
 	if a.Target.Type != run.Target.Type || (a.Target.Type != model.BackupTargetControlPlaneDatabase && a.Target.Type != model.BackupTargetAppDatabase) {
 		return contract.ErrInvalidInput

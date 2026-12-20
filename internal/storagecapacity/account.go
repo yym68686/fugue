@@ -17,20 +17,22 @@ const (
 )
 
 type AccountCapacity struct {
-	State     string     `json:"state"`
-	Revision  int64      `json:"revision"`
-	Runtime   string     `json:"runtime_id,omitempty"`
-	Capacity  int64      `json:"capacity_bytes,string"`
-	Used      *int64     `json:"used_bytes,string,omitempty"`
-	Remaining *int64     `json:"remaining_bytes,string,omitempty"`
-	FileLimit int64      `json:"file_limit,string,omitempty"`
-	FilesUsed *int64     `json:"files_used,string,omitempty"`
-	Pending   *int64     `json:"pending_capacity_bytes,string,omitempty"`
-	Observed  *time.Time `json:"observed_at,omitempty"`
-	CanJoin   bool       `json:"can_join"`
-	Default   bool       `json:"default_for_new"`
-	Change    string     `json:"change_id,omitempty"`
-	Blocker   *Blocker   `json:"blocker,omitempty"`
+	UsageScope             string     `json:"usage_scope,omitempty"`
+	IndependentCommitments *int64     `json:"independent_commitments_bytes,string,omitempty"`
+	State                  string     `json:"state"`
+	Revision               int64      `json:"revision"`
+	Runtime                string     `json:"runtime_id,omitempty"`
+	Capacity               int64      `json:"capacity_bytes,string"`
+	Used                   *int64     `json:"used_bytes,string,omitempty"`
+	Remaining              *int64     `json:"remaining_bytes,string,omitempty"`
+	FileLimit              int64      `json:"file_limit,string,omitempty"`
+	FilesUsed              *int64     `json:"files_used,string,omitempty"`
+	Pending                *int64     `json:"pending_capacity_bytes,string,omitempty"`
+	Observed               *time.Time `json:"observed_at,omitempty"`
+	CanJoin                bool       `json:"can_join"`
+	Default                bool       `json:"default_for_new"`
+	Change                 string     `json:"change_id,omitempty"`
+	Blocker                *Blocker   `json:"blocker,omitempty"`
 }
 
 type AccountRequest struct {

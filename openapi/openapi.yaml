@@ -14927,7 +14927,7 @@ paths:
     get:
       operationId: listBackupBackends
       summary: List Backup Backends
-      description: Tenant callers receive their tenant-owned backends and shared platform backends. Shared platform backends are read-only to tenant callers.
+      description: Workspace scope is required. Project credentials cannot manage or inspect repositories. Tenant callers receive their tenant-owned backends and shared platform backends. Shared platform backends are read-only to tenant callers.
       tags: [Backups]
       x-fugue-handler: handleListBackupBackends
       security:
@@ -14944,7 +14944,7 @@ paths:
     post:
       operationId: createBackupBackend
       summary: Create Backup Backend
-      description: Creates a tenant-owned backend or, when rotate_only is true, rotates credentials for a backend owned by the caller's tenant. Creating or rotating a shared platform backend requires platform administrator access.
+      description: Workspace scope is required. Project credentials cannot manage or inspect repositories. Creates a tenant-owned backend or, when rotate_only is true, rotates credentials for a backend owned by the caller's tenant. Creating or rotating a shared platform backend requires platform administrator access.
       tags: [Backups]
       x-fugue-handler: handleCreateBackupBackend
       security:
@@ -14968,7 +14968,7 @@ paths:
     get:
       operationId: getBackupBackend
       summary: Get Backup Backend
-      description: Tenant callers can read backends owned by their tenant and shared platform backends. Shared platform backends are read-only to tenant callers.
+      description: Workspace scope is required. Project credentials cannot manage or inspect repositories. Tenant callers can read backends owned by their tenant and shared platform backends. Shared platform backends are read-only to tenant callers.
       tags: [Backups]
       x-fugue-handler: handleGetBackupBackend
       security:
@@ -14987,7 +14987,7 @@ paths:
     delete:
       operationId: deleteBackupBackend
       summary: Delete Backup Backend
-      description: Tenant callers may delete only backends owned by their tenant; deleting shared platform backends requires platform administrator access.
+      description: Workspace scope is required. Project credentials cannot manage or inspect repositories. Tenant callers may delete only backends owned by their tenant; deleting shared platform backends requires platform administrator access.
       tags: [Backups]
       x-fugue-handler: handleDeleteBackupBackend
       security:
@@ -15007,7 +15007,7 @@ paths:
     post:
       operationId: testBackupBackend
       summary: Test Backup Backend
-      description: Tests a tenant-owned backend and records the result. Testing shared platform backends requires platform administrator access because it mutates backend health metadata.
+      description: Workspace scope is required. Project credentials cannot manage or inspect repositories. Tests a tenant-owned backend and records the result. Testing shared platform backends requires platform administrator access because it mutates backend health metadata.
       tags: [Backups]
       x-fugue-handler: handleTestBackupBackend
       security:
@@ -15147,6 +15147,32 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/backups/policies/{id}/retention-preview:
+    post:
+      operationId: previewBackupRetention
+      summary: Preview earlier expiration of existing recovery points
+      description: Requires backup.write. Compare a proposed explicit retention boundary with the current policy without writing any data. Review the result before sending its digest on the policy update.
+      tags: [Backups]
+      x-fugue-handler: handlePreviewBackupRetention
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupRetentionPolicy"
+      responses:
+        '200':
+          description: Recovery points which become eligible for expiry now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupRetentionReview"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/backups/runs:
     get:
       operationId: listBackupRuns
@@ -15208,6 +15234,8 @@ paths:
       x-fugue-handler: handleCreateBackupRun
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
       requestBody:
         required: false
         content:
@@ -15455,6 +15483,8 @@ paths:
       x-fugue-handler: handleCreateBackupRestoreRun
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
       requestBody:
         required: true
         content:
@@ -15470,9 +15500,29 @@ paths:
                 $ref: "#/components/schemas/BackupRestoreRunResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/backups/restore-runs/{id}:
+    get:
+      operationId: getBackupRestoreRun
+      summary: Read an authorized restore run and its verification phases
+      tags: [Backups]
+      x-fugue-handler: handleGetBackupRestoreRun
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      responses:
+        '200':
+          description: Current restore progress. Acceptance does not prove successful recovery.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupRestoreRunResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/backups/usage:
     get:
       operationId: getBackupUsage
+      description: Workspace scope is required to read backup usage across projects.
       summary: Get Backup Usage
       tags: [Backups]
       x-fugue-handler: handleGetBackupUsage
@@ -15558,6 +15608,7 @@ paths:
         - BearerAuth: []
       parameters:
         - $ref: "#/components/parameters/IdPathParam"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
       requestBody:
         required: false
         content:
@@ -18659,15 +18710,39 @@ components:
           description: For app-database targets, Fugue persists the current managed PostgreSQL database name rather than a stale caller-supplied value.
         component:
           type: string
+        protection_requirement: { type: string, enum: [online_snapshot, offline_files] }
+        source_id: { type: string, readOnly: true, description: Opaque identity of an authorized logical volume. }
+        source_revision: { type: string, readOnly: true, description: Opaque enrolled source incarnation. }
+        policy_revision: { type: string, readOnly: true, description: Server-owned protection authorization. A policy edit invalidates queued tasks from earlier revisions. }
         engine:
           type: string
-          enum: [logical-pgdump, longhorn-snapshot]
+          enum: [logical-pgdump, longhorn-snapshot, file-archive]
         remote_snapshot_required:
           type: boolean
+    BackupRetentionReview:
+      type: object
+      additionalProperties: false
+      required: [policy_id, retention, newly_expiring, artifact_ids, retention_digest, billing_effect]
+      properties:
+        policy_id: { type: string }
+        retention:
+          $ref: "#/components/schemas/BackupRetentionPolicy"
+        newly_expiring: { type: integer, minimum: 0 }
+        artifact_ids:
+          description: First 25 newly expiring artifact identifiers in descending creation order. The digest covers the full set.
+          type: array
+          maxItems: 25
+          items: { type: string }
+        retention_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        billing_effect: { type: string, enum: [unchanged_until_verified_cleanup] }
     BackupRetentionPolicy:
       type: object
       additionalProperties: false
       properties:
+        mode:
+          type: string
+          enum: [days, count]
+          description: Choose exactly one positive retention boundary. Omission preserves legacy combined limits.
         retain_count:
           type: integer
         retain_days:
@@ -18697,10 +18772,11 @@ components:
           $ref: "#/components/schemas/BackupTarget"
         backend_id:
           type: string
+        protection_requirement: { type: string, enum: [online_snapshot, offline_files] }
         engine:
           type: string
-          enum: [logical-pgdump, longhorn-snapshot]
-          description: Database backup engine. longhorn-snapshot requires a Longhorn CSI volume and configured remote R2 backup target; it fails closed and never falls back to pg_dump.
+          enum: [logical-pgdump, longhorn-snapshot, file-archive]
+          description: Resolved backup engine. Longhorn requires an authorized dedicated volume and the configured R2 target. No fallback is performed.
         remote_snapshot_required:
           type: boolean
           description: Require a remote storage snapshot and reject local staging or logical dump fallback.
@@ -18745,6 +18821,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        retention_digest:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Required for explicit retention changes that make existing recovery points eligible for immediate expiration.
         id:
           type: string
           description: Existing policy id to update. The id must already be visible and authorized to the caller; omit it to create or upsert by the scope-local slug.
@@ -18760,9 +18840,10 @@ components:
           $ref: "#/components/schemas/BackupTarget"
         backend_id:
           type: string
+        protection_requirement: { type: string, enum: [online_snapshot, offline_files] }
         engine:
           type: string
-          enum: [logical-pgdump, longhorn-snapshot]
+          enum: [logical-pgdump, longhorn-snapshot, file-archive]
         remote_snapshot_required:
           type: boolean
         enabled:
@@ -18843,6 +18924,10 @@ components:
       type: object
       additionalProperties: true
       properties:
+        uploaded_bytes: { type: integer, format: int64, minimum: 0, description: Bytes newly uploaded. Missing when unknown. }
+        recovery_point_at: { type: string, format: date-time }
+        remote_verified_at: { type: string, format: date-time }
+        consistency: { type: string }
         id:
           type: string
         run_id:
@@ -18891,6 +18976,15 @@ components:
       type: object
       additionalProperties: true
       properties:
+        execution_version: { type: integer }
+        plan_digest: { type: string }
+        expires_at: { type: string, format: date-time }
+        executable: { type: boolean }
+        expected_revision: { type: string }
+        temporary_bytes: { type: string, pattern: '^[0-9]+$' }
+        blockers:
+          type: array
+          items: { $ref: "#/components/schemas/BackupBlocker" }
         id:
           type: string
         artifact_id:
@@ -18921,6 +19015,8 @@ components:
       additionalProperties: false
       required: [artifact_id]
       properties:
+        app_id: { type: string, description: Expected service for this recovery point. }
+        execution_version: { type: integer, enum: [2], description: Preview the isolated restore protocol. Omit to retain the legacy planning behavior. }
         artifact_id:
           type: string
         target:
@@ -18931,6 +19027,12 @@ components:
       type: object
       additionalProperties: true
       properties:
+        execution_version: { type: integer }
+        app_id: { type: string }
+        project_id: { type: string }
+        stage: { type: string }
+        verified_at: { type: string, format: date-time }
+        verification: { type: string }
         id:
           type: string
         plan_id:
@@ -18961,6 +19063,10 @@ components:
       additionalProperties: false
       required: [plan_id]
       properties:
+        execution_version: { type: integer, enum: [2], description: Requires an Idempotency-Key and the digest of a current executable plan. Older requests only record intent. }
+        app_id: { type: string, description: Expected service for the isolated drill. }
+        plan_digest: { type: string, minLength: 64, maxLength: 64 }
+        confirm_replace: { type: boolean, description: Explicit consent is mandatory for replacement and never changes the mode of a plan. }
         plan_id:
           type: string
         mode:
@@ -19134,10 +19240,39 @@ components:
           format: date-time
         reconciliation:
           $ref: "#/components/schemas/BackupUsageReconciliation"
+    BackupBlocker:
+      type: object
+      required: [code, message, next_step]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        next_step: { type: string }
+        observed_at: { type: string, format: date-time }
     BackupPosture:
       type: object
       additionalProperties: true
       properties:
+        approved_backend_id: { type: string, description: Authorized destination for this service when online snapshots are available. }
+        effective_engine: { type: string }
+        recovery_artifact_id: { type: string }
+        metering_scope: { type: string, enum: [exclusive_objects, shared_repository] }
+        recovery_logical_bytes: { type: string, pattern: '^[0-9]+$', description: Logical bytes in this recovery point. }
+        recovery_uploaded_bytes: { type: string, pattern: '^[0-9]+$', description: Bytes uploaded for this recovery point. An absent value is unknown. }
+        actions:
+          type: array
+          items: { type: string, enum: [backup, preview_clone, execute_clone, replace, configure] }
+        protection_state: { type: string, enum: [disabled, waiting, protected, stale, blocked, unknown] }
+        source_scope: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+        blocker: { $ref: "#/components/schemas/BackupBlocker" }
+        recovery_point_at: { type: string, format: date-time }
+        remote_verified_at: { type: string, format: date-time }
+        drill_artifact_id: { type: string }
+        drill_at: { type: string, format: date-time }
+        consistency: { type: string }
+        latest_error_code: { type: string }
         target:
           $ref: "#/components/schemas/BackupTarget"
         status:
@@ -19353,6 +19488,7 @@ components:
           items:
             $ref: "#/components/schemas/BackupArtifact"
         posture:
+          description: The preferred database and file policies come first. Additional enabled database policies have separate rows identified by policy_id. Metering is reported once per target.
           type: array
           items:
             $ref: "#/components/schemas/BackupPosture"
@@ -26113,6 +26249,8 @@ components:
       additionalProperties: false
       required: [state, revision, capacity_bytes, can_join, default_for_new]
       properties:
+        usage_scope: { type: string, description: Resource coverage of the delivered application capacity. }
+        independent_commitments_bytes: { $ref: "#/components/schemas/AccountByteCount" }
         state: { type: string, enum: [unconfigured, provisioning, ready, full, files_full, stale, unavailable, verifying] }
         revision: { type: integer, format: int64, minimum: 0 }
         runtime_id: { type: string }

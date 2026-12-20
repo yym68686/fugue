@@ -67,6 +67,9 @@ const (
 	BackupDefaultSchedule    = "0 * * * *"
 	BackupDefaultRetainCount = 3
 
+	BackupEngineFileArchive      = "file-archive"
+	BackupOnlineSnapshot         = "online_snapshot"
+	BackupOfflineFiles           = "offline_files"
 	BackupEngineLogicalPGDump    = "logical-pgdump"
 	BackupEngineLonghornSnapshot = "longhorn-snapshot"
 
@@ -109,6 +112,10 @@ type BackupBackendSecret struct {
 }
 
 type BackupTarget struct {
+	ProtectionRequirement  string `json:"protection_requirement,omitempty"`
+	SourceID               string `json:"source_id,omitempty"`
+	SourceRevision         string `json:"source_revision,omitempty"`
+	PolicyRevision         string `json:"policy_revision,omitempty"`
 	Type                   string `json:"type"`
 	TenantID               string `json:"tenant_id,omitempty"`
 	ProjectID              string `json:"project_id,omitempty"`
@@ -124,12 +131,16 @@ type BackupTarget struct {
 }
 
 type BackupRetentionPolicy struct {
-	RetainCount   int `json:"retain_count,omitempty"`
-	RetainDays    int `json:"retain_days,omitempty"`
-	ProtectLatest int `json:"protect_latest,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	RetainCount   int    `json:"retain_count,omitempty"`
+	RetainDays    int    `json:"retain_days,omitempty"`
+	ProtectLatest int    `json:"protect_latest,omitempty"`
 }
 
 type BackupPolicy struct {
+	// Input for the write transaction only. Never persist an approval.
+	RetentionDigest        string                `json:"-"`
+	ProtectionRequirement  string                `json:"protection_requirement,omitempty"`
 	ID                     string                `json:"id"`
 	TenantID               string                `json:"tenant_id,omitempty"`
 	ProjectID              string                `json:"project_id,omitempty"`
@@ -159,6 +170,8 @@ type BackupPolicy struct {
 }
 
 type BackupRun struct {
+	RequestKey      string       `json:"-"`
+	RequestHash     string       `json:"-"`
 	ID              string       `json:"id"`
 	PolicyID        string       `json:"policy_id,omitempty"`
 	TenantID        string       `json:"tenant_id,omitempty"`
@@ -226,6 +239,10 @@ type BackupManifest struct {
 }
 
 type BackupArtifact struct {
+	UploadedBytes     *int64         `json:"uploaded_bytes,omitempty"`
+	RecoveryPointAt   *time.Time     `json:"recovery_point_at,omitempty"`
+	RemoteVerifiedAt  *time.Time     `json:"remote_verified_at,omitempty"`
+	Consistency       string         `json:"consistency,omitempty"`
 	ID                string         `json:"id"`
 	RunID             string         `json:"run_id,omitempty"`
 	PolicyID          string         `json:"policy_id,omitempty"`
@@ -259,7 +276,18 @@ type BackupRestorePhase struct {
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
+type BackupRestorePreview struct {
+	ExecutionVersion int             `json:"execution_version,omitempty"`
+	PlanDigest       string          `json:"plan_digest,omitempty"`
+	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
+	Executable       *bool           `json:"executable,omitempty"`
+	ExpectedRevision string          `json:"expected_revision,omitempty"`
+	TemporaryBytes   string          `json:"temporary_bytes,omitempty"`
+	Blockers         []BackupBlocker `json:"blockers,omitempty"`
+}
+
 type BackupRestorePlan struct {
+	BackupRestorePreview
 	ID            string               `json:"id"`
 	TenantID      string               `json:"tenant_id,omitempty"`
 	ProjectID     string               `json:"project_id,omitempty"`
@@ -277,23 +305,30 @@ type BackupRestorePlan struct {
 }
 
 type BackupRestoreRun struct {
-	ID              string               `json:"id"`
-	PlanID          string               `json:"plan_id"`
-	TenantID        string               `json:"tenant_id,omitempty"`
-	ProjectID       string               `json:"project_id,omitempty"`
-	AppID           string               `json:"app_id,omitempty"`
-	ArtifactID      string               `json:"artifact_id"`
-	Mode            string               `json:"mode"`
-	Status          string               `json:"status"`
-	Phases          []BackupRestorePhase `json:"phases,omitempty"`
-	ErrorCode       string               `json:"error_code,omitempty"`
-	ErrorMessage    string               `json:"error_message,omitempty"`
-	RequestedByType string               `json:"requested_by_type,omitempty"`
-	RequestedByID   string               `json:"requested_by_id,omitempty"`
-	CreatedAt       time.Time            `json:"created_at"`
-	UpdatedAt       time.Time            `json:"updated_at"`
-	StartedAt       *time.Time           `json:"started_at,omitempty"`
-	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
+	RequestKey       string               `json:"-"`
+	PlanDigest       string               `json:"-"`
+	BudgetBytes      int64                `json:"-"`
+	ExecutionVersion int                  `json:"execution_version,omitempty"`
+	Stage            string               `json:"stage,omitempty"`
+	VerifiedAt       *time.Time           `json:"verified_at,omitempty"`
+	Verification     string               `json:"verification,omitempty"`
+	ID               string               `json:"id"`
+	PlanID           string               `json:"plan_id"`
+	TenantID         string               `json:"tenant_id,omitempty"`
+	ProjectID        string               `json:"project_id,omitempty"`
+	AppID            string               `json:"app_id,omitempty"`
+	ArtifactID       string               `json:"artifact_id"`
+	Mode             string               `json:"mode"`
+	Status           string               `json:"status"`
+	Phases           []BackupRestorePhase `json:"phases,omitempty"`
+	ErrorCode        string               `json:"error_code,omitempty"`
+	ErrorMessage     string               `json:"error_message,omitempty"`
+	RequestedByType  string               `json:"requested_by_type,omitempty"`
+	RequestedByID    string               `json:"requested_by_id,omitempty"`
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+	StartedAt        *time.Time           `json:"started_at,omitempty"`
+	FinishedAt       *time.Time           `json:"finished_at,omitempty"`
 }
 
 type BackupUsage struct {
@@ -308,18 +343,42 @@ type BackupUsage struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
+type BackupBlocker struct {
+	Code       string    `json:"code"`
+	Message    string    `json:"message"`
+	NextStep   string    `json:"next_step"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 type BackupPosture struct {
-	Target               BackupTarget `json:"target"`
-	Status               string       `json:"status"`
-	Message              string       `json:"message,omitempty"`
-	PolicyID             string       `json:"policy_id,omitempty"`
-	LastSuccessfulRunID  string       `json:"last_successful_run_id,omitempty"`
-	LastSuccessfulAt     *time.Time   `json:"last_successful_at,omitempty"`
-	BillableBytes        int64        `json:"billable_bytes,omitempty"`
-	Externalized         bool         `json:"externalized,omitempty"`
-	ExternallyBackedUp   bool         `json:"externally_backed_up,omitempty"`
-	CNPGBackupIntegrated bool         `json:"cnpg_backup_integrated,omitempty"`
-	RestoreDrillStatus   string       `json:"restore_drill_status,omitempty"`
+	ApprovedBackendID     string         `json:"approved_backend_id,omitempty"`
+	RecoveryArtifactID    string         `json:"recovery_artifact_id,omitempty"`
+	MeteringScope         string         `json:"metering_scope,omitempty"`
+	RecoveryLogicalBytes  string         `json:"recovery_logical_bytes,omitempty"`
+	RecoveryUploadedBytes string         `json:"recovery_uploaded_bytes,omitempty"`
+	Actions               []string       `json:"actions,omitempty"`
+	EffectiveEngine       string         `json:"effective_engine,omitempty"`
+	ProtectionState       string         `json:"protection_state,omitempty"`
+	SourceScope           string         `json:"source_scope,omitempty"`
+	Capabilities          []string       `json:"capabilities,omitempty"`
+	Blocker               *BackupBlocker `json:"blocker,omitempty"`
+	RecoveryPointAt       *time.Time     `json:"recovery_point_at,omitempty"`
+	RemoteVerifiedAt      *time.Time     `json:"remote_verified_at,omitempty"`
+	DrillArtifactID       string         `json:"drill_artifact_id,omitempty"`
+	DrillAt               *time.Time     `json:"drill_at,omitempty"`
+	Consistency           string         `json:"consistency,omitempty"`
+	LatestErrorCode       string         `json:"latest_error_code,omitempty"`
+	Target                BackupTarget   `json:"target"`
+	Status                string         `json:"status"`
+	Message               string         `json:"message,omitempty"`
+	PolicyID              string         `json:"policy_id,omitempty"`
+	LastSuccessfulRunID   string         `json:"last_successful_run_id,omitempty"`
+	LastSuccessfulAt      *time.Time     `json:"last_successful_at,omitempty"`
+	BillableBytes         int64          `json:"billable_bytes,omitempty"`
+	Externalized          bool           `json:"externalized,omitempty"`
+	ExternallyBackedUp    bool           `json:"externally_backed_up,omitempty"`
+	CNPGBackupIntegrated  bool           `json:"cnpg_backup_integrated,omitempty"`
+	RestoreDrillStatus    string         `json:"restore_drill_status,omitempty"`
 }
 
 func NormalizeBackupTarget(target BackupTarget) BackupTarget {
@@ -474,6 +533,15 @@ func NormalizeBackupPolicy(policy BackupPolicy) BackupPolicy {
 	if policy.Engine == "" {
 		policy.Engine = policy.Target.Engine
 	}
+	if policy.ProtectionRequirement == "" {
+		policy.ProtectionRequirement = policy.Target.ProtectionRequirement
+	}
+	policy.Target.ProtectionRequirement = policy.ProtectionRequirement
+	// Historical persistent-storage rows carried the PG default in target_json.
+	// Their worker has always archived files. Never turn them into snapshot jobs.
+	if policy.Target.Type == BackupTargetPersistentStorage && (policy.Engine == "" || policy.Engine == BackupEngineLogicalPGDump) {
+		policy.Engine = BackupEngineFileArchive
+	}
 	if policy.Engine == "" {
 		policy.Engine = BackupEngineLogicalPGDump
 	}
@@ -614,6 +682,7 @@ func NormalizeBackupArtifact(artifact BackupArtifact) BackupArtifact {
 	artifact.BillingClass = strings.TrimSpace(artifact.BillingClass)
 	artifact.ManifestDigest = strings.TrimSpace(strings.ToLower(artifact.ManifestDigest))
 	artifact.Manifest = NormalizeBackupManifest(artifact.Manifest)
+	artifact.readProtectionEvidence()
 	return artifact
 }
 

@@ -285,7 +285,7 @@ func newBackupExecution(db *backupexecutionpg.BackupExecutionWorker, kube *backu
 		Store: db, Log: logger, AppPostgresPassword: db.BackupAppPostgresPassword, AppSnapshot: longhorn.RunApp,
 		ControlPlaneSource: func() string { return sourceDSN }, DescribeControlPlane: describe,
 	}
-	files := backupworker.FileEngines{Store: db, Log: logger, Registry: backupworker.RegistryConfig{
+	files := backupworker.FileEngines{Store: db, ServiceSnapshot: longhorn.RunService, Log: logger, Registry: backupworker.RegistryConfig{
 		PushBase: os.Getenv("FUGUE_REGISTRY_PUSH_BASE"), PullBase: os.Getenv("FUGUE_REGISTRY_PULL_BASE"),
 		Mirror: os.Getenv("FUGUE_CLUSTER_JOIN_REGISTRY_ENDPOINT"), GCLeaseName: os.Getenv("FUGUE_REGISTRY_GC_LEASE_NAME"),
 	}}

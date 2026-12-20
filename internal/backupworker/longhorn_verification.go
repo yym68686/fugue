@@ -2,17 +2,20 @@ package backupworker
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path"
 	"regexp"
 	"strconv"
 	"time"
 
+	"fugue/internal/backuprestore"
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
@@ -43,6 +46,14 @@ func VerifyLonghornRemote(ctx context.Context, open func() (LonghornClient, erro
 	spec, _ := remote["spec"].(map[string]any)
 	if meta["deletionTimestamp"] != nil || longhornStringValue(labels["fugue.pro/backup-run"]) != runID || longhornStringValue(status["state"]) != "Completed" || longhornStringValue(status["error"]) != "" || longhornStringValue(status["volumeName"]) != volume || longhornStringValue(status["url"]) != m.Metadata["longhorn_backup_url"] || longhornStringValue(spec["snapshotName"]) != m.Metadata["snapshot_name"] {
 		return errors.New("Longhorn backup is not a matching completed remote snapshot")
+	}
+	if m.Target.Type == model.BackupTargetPersistentStorage {
+		if _, err := recordedServiceSource(m.Target, volume, remote); err != nil {
+			return err
+		}
+		if spec["backupMode"] != "incremental" || status["snapshotName"] != m.Metadata["snapshot_name"] || status["backupTargetName"] != targetName || LonghornSizeBytes(longhornStringValue(status["volumeSize"])) != m.LogicalBytes {
+			return sourceUnverified()
+		}
 	}
 	target, err := GetLonghornObject(ctx, client, ns, "backuptargets", targetName)
 	if err != nil {
@@ -101,9 +112,9 @@ func ValidateLonghornConfig(data []byte, m model.BackupManifest) (int, error) {
 	if err != nil || snapErr != nil || snapshot.After(created) || created.After(m.CreatedAt.Add(time.Minute)) {
 		return 0, errors.New("Longhorn repository timestamps are invalid")
 	}
-	blockSize, err := strconv.ParseInt(config.Parameters["backup-block-size"], 10, 64)
-	if err != nil || blockSize < 4096 || blockSize > 64*1024*1024 || blockSize&(blockSize-1) != 0 {
-		return 0, errors.New("unsupported Longhorn repository block size")
+	blockSize, err := backuprestore.RepositoryBlockSize(config.Parameters)
+	if err != nil {
+		return 0, err
 	}
 	dataSize, err := strconv.ParseInt(config.Size, 10, 64)
 	if err != nil || dataSize != int64(len(config.Blocks))*blockSize || dataSize > m.LogicalBytes {
@@ -117,4 +128,78 @@ func ValidateLonghornConfig(data []byte, m model.BackupManifest) (int, error) {
 		previous = block.Offset
 	}
 	return len(config.Blocks), nil
+}
+
+func readRemoteConfig(ctx context.Context, objects *objectstorage.S3Backend, m model.BackupManifest) ([]byte, error) {
+	key, err := LonghornConfigKey(objects, m)
+	if err != nil {
+		return nil, err
+	}
+	r, _, err := objects.GetObject(ctx, key)
+	if err != nil {
+		return nil, errors.New("remote backup configuration unavailable")
+	}
+	const limit = 16 << 20
+	data, readErr := io.ReadAll(io.LimitReader(r, limit+1))
+	if err = errors.Join(readErr, r.Close()); err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errors.New("remote backup configuration exceeds limit")
+	}
+	if _, err = ValidateLonghornConfig(data, m); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// VerifyRemoteConfig records the actual snapshot time, not upload completion.
+// File content is verified separately, after restoring an isolated volume.
+func VerifyRemoteConfig(ctx context.Context, objects *objectstorage.S3Backend, m *model.BackupManifest) error {
+	data, err := readRemoteConfig(ctx, objects, *m)
+	if err != nil {
+		return err
+	}
+	var stamp struct{ SnapshotCreatedAt string }
+	if err = json.Unmarshal(data, &stamp); err != nil {
+		return err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if old := m.Metadata["config_sha256"]; old != "" && old != digest {
+		return errors.New("remote backup configuration changed")
+	}
+	m.Metadata["config_sha256"] = digest
+	m.Metadata["recovery_point_at"] = stamp.SnapshotCreatedAt
+	m.Metadata["remote_verified_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	return nil
+}
+
+// RecoveryConfig verifies both persisted documents against the immutable
+// catalog before any allocation. No original cluster object is read.
+func RecoveryConfig(ctx context.Context, backend model.BackupBackend, a model.BackupArtifact) ([]byte, error) {
+	m := a.Manifest
+	if backend.ID != a.BackendID || backend.TenantID != "" && backend.TenantID != a.TenantID ||
+		!matchesServiceRepository(backend, m.Metadata["backup_target_url"]) || a.Target.SourceRevision == "" ||
+		a.ManifestObjectKey != path.Join("apps", a.TenantID, a.ProjectID, a.AppID, a.RunID, "persistent-storage", "manifest.json") ||
+		m.ArtifactID != a.ID || m.ManifestObjectKey != a.ManifestObjectKey || m.RunID != a.RunID || m.Target != a.Target ||
+		m.Metadata["manifest_version"] != "2" {
+		return nil, sourceUnverified()
+	}
+	objects, err := objectstorage.NewS3Backend(model.BackupBackendAsDataBackend(backend))
+	if err != nil {
+		return nil, RepositoryUnavailable()
+	}
+	canonical, err := json.Marshal(model.NormalizeBackupManifest(m))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(canonical)) != a.ManifestDigest {
+		return nil, sourceUnverified()
+	}
+	encoded, err := json.MarshalIndent(m, "", "  ")
+	if err != nil || objects.VerifySHA256(ctx, a.ManifestObjectKey, int64(len(encoded)), fmt.Sprintf("%x", sha256.Sum256(encoded))) != nil {
+		return nil, sourceUnverified()
+	}
+	data, err := readRemoteConfig(ctx, objects, m)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != m.Metadata["config_sha256"] {
+		return nil, sourceUnverified()
+	}
+	return data, nil
 }

@@ -801,11 +801,14 @@ func TestAppBackupPosturePrefersOperationalPolicyAndUsesPolicyMessage(t *testing
 		{ID: "active-without-success", Name: "a-active", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Enabled: true, Status: model.BackupPolicyStatusActive, DisabledReason: "stale message"},
 		{ID: "active", Name: "z-active", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Enabled: true, Status: model.BackupPolicyStatusActive, LastSuccessfulAt: &recentSuccess},
 	}
-	posture := server.appBackupPosture(app, policies, nil)
+	posture := server.appBackupPosture(app, backupPostureTargets(policies), nil)
+	if len(posture) != 4 || posture[1].Target.Type != model.BackupTargetPersistentStorage || posture[2].PolicyID != "blocked" || posture[3].PolicyID != "active-without-success" {
+		t.Fatalf("missing parallel policy status: %+v", posture)
+	}
 	if got := posture[0]; got.PolicyID != "active" || got.Status != model.BackupPolicyStatusActive || got.Message != "" {
 		t.Fatalf("expected active policy to win and clear disabled messaging, got %+v", got)
 	}
-	posture = server.appBackupPosture(app, policies[:2], nil)
+	posture = server.appBackupPosture(app, backupPostureTargets(policies[:2]), nil)
 	if got := posture[0]; got.PolicyID != "blocked" || got.Status != model.BackupPolicyStatusBlockedNoBackend || got.Message != "backup backend is not configured" {
 		t.Fatalf("expected blocked policy reason, got %+v", got)
 	}
@@ -818,7 +821,7 @@ func TestPersistentStoragePostureDoesNotReportUnsupportedRuntimeActive(t *testin
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "external", model.RuntimeTypeExternalOwned, "", nil))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	app := model.App{ID: "app_a", TenantID: tenant.ID, Spec: model.AppSpec{RuntimeID: runtime.ID, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}}}
-	posture := server.appBackupPosture(app, []model.BackupPolicy{{ID: "storage", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}, Enabled: true, Status: model.BackupPolicyStatusActive}}, nil)
+	posture := server.appBackupPosture(app, backupPostureTargets([]model.BackupPolicy{{ID: "storage", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}, Enabled: true, Status: model.BackupPolicyStatusActive}}), nil)
 	if got := posture[1]; got.Status != "blocked" || !strings.Contains(got.Message, "does not support persistent workspaces") {
 		t.Fatalf("expected unsupported runtime storage policy to be blocked, got %+v", got)
 	}
@@ -1042,6 +1045,7 @@ func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "tenant-owned", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "files-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: "fugue-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}))(t)
+	t.Setenv("FUGUE_BACKUP_PERSISTENT_STORAGE_APP_ID", app.ID)
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{TenantID: tenant.ID, Name: "tenant-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: s3URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Name: "persistent-storage", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive}))(t)
 	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: policy.Target, BackendID: backend.ID, Status: model.BackupRunStatusPending}))(t)

@@ -6,6 +6,8 @@ Fugue 是一个面向 k3s 的多租户应用控制平面。它把 OpenAPI-first 
 
 ## 当前状态
 
+[服务备份与隔离恢复](docs/storage/service-backup.md)介绍策略兼容、保留期预览、恢复点证据、独立演练环境和本地验收。
+
 - `fugue-api` 和 `fugue-controller` 已拆分为独立控制面组件，并可以独立扩缩。常规控制面部署路径使用 PostgreSQL 作为权威状态存储，新的 operation 会通过 `LISTEN/NOTIFY` 唤醒 controller。
 - HTTP API 已切到 OpenAPI-first 工作流。`openapi/openapi.yaml` 是单一事实来源，生成路由由它派生，服务端会直接提供 `/openapi.yaml`、`/openapi.json` 和 `/docs`。
 - CLI 已经是主操作入口：支持本地源码部署、GitHub 仓库导入、镜像直部署，以及 app / runtime / service / operation 的日常运维。

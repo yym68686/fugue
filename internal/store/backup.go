@@ -770,7 +770,7 @@ func (s *Store) CreateBackupRestorePlan(plan model.BackupRestorePlan) (model.Bac
 }
 
 func (s *Store) ListBackupRestorePlans(tenantID string, platformAdmin bool, limit int) ([]model.BackupRestorePlan, error) {
-	return s.pgListBackupRestorePlans(tenantID, platformAdmin, limit)
+	return s.ListBackupRestorePlansForProject(tenantID, "", platformAdmin, limit)
 }
 
 func (s *Store) GetBackupRestorePlan(id string, tenantID string, platformAdmin bool) (model.BackupRestorePlan, error) {
@@ -863,7 +863,7 @@ func reconcileBackupRestorePlanTargetScope(plan *model.BackupRestorePlan) error 
 }
 
 func (s *Store) ListBackupRestoreRuns(tenantID string, platformAdmin bool, limit int) ([]model.BackupRestoreRun, error) {
-	return s.pgListBackupRestoreRuns(tenantID, platformAdmin, limit)
+	return s.ListBackupRestoreRunsForProject(tenantID, "", platformAdmin, limit)
 }
 
 // ListBackupUsageArtifacts returns the complete, unpaginated artifact
@@ -1238,8 +1238,8 @@ func scanBackupUsageArtifact(scanner sqlRowScanner) (BackupUsageArtifact, error)
 func scanBackupRestorePlan(scanner sqlRowScanner) (model.BackupRestorePlan, error) {
 	var plan model.BackupRestorePlan
 	var tenantID, projectID, appID sql.NullString
-	var targetRaw, warningsRaw, phasesRaw []byte
-	if err := scanner.Scan(&plan.ID, &tenantID, &projectID, &appID, &plan.ArtifactID, &targetRaw, &plan.Mode, &plan.Status, &warningsRaw, &phasesRaw, &plan.CreatedByType, &plan.CreatedByID, &plan.CreatedAt, &plan.UpdatedAt); err != nil {
+	var targetRaw, warningsRaw, phasesRaw, previewRaw []byte
+	if err := scanner.Scan(&plan.ID, &tenantID, &projectID, &appID, &plan.ArtifactID, &targetRaw, &plan.Mode, &plan.Status, &warningsRaw, &phasesRaw, &plan.CreatedByType, &plan.CreatedByID, &plan.CreatedAt, &plan.UpdatedAt, &previewRaw); err != nil {
 		return model.BackupRestorePlan{}, mapDBErr(err)
 	}
 	if tenantID.Valid {
@@ -1263,6 +1263,11 @@ func scanBackupRestorePlan(scanner sqlRowScanner) (model.BackupRestorePlan, erro
 	if err != nil {
 		return model.BackupRestorePlan{}, err
 	}
+	if len(previewRaw) > 0 {
+		if plan.BackupRestorePreview, err = decodeJSONValue[model.BackupRestorePreview](previewRaw); err != nil {
+			return model.BackupRestorePlan{}, err
+		}
+	}
 	plan.Target = target
 	plan.Warnings = warnings
 	plan.Phases = phases
@@ -1274,7 +1279,7 @@ func scanBackupRestoreRun(scanner sqlRowScanner) (model.BackupRestoreRun, error)
 	var tenantID, projectID, appID sql.NullString
 	var phasesRaw []byte
 	var startedAt, finishedAt sql.NullTime
-	if err := scanner.Scan(&run.ID, &run.PlanID, &tenantID, &projectID, &appID, &run.ArtifactID, &run.Mode, &run.Status, &phasesRaw, &run.ErrorCode, &run.ErrorMessage, &run.RequestedByType, &run.RequestedByID, &run.CreatedAt, &run.UpdatedAt, &startedAt, &finishedAt); err != nil {
+	if err := scanner.Scan(&run.ID, &run.PlanID, &tenantID, &projectID, &appID, &run.ArtifactID, &run.Mode, &run.Status, &phasesRaw, &run.ErrorCode, &run.ErrorMessage, &run.RequestedByType, &run.RequestedByID, &run.CreatedAt, &run.UpdatedAt, &startedAt, &finishedAt, &run.ExecutionVersion, &run.Stage, &run.VerifiedAt, &run.Verification); err != nil {
 		return model.BackupRestoreRun{}, mapDBErr(err)
 	}
 	if tenantID.Valid {
@@ -1892,6 +1897,18 @@ func (s *Store) pgUpsertBackupPolicy(policy model.BackupPolicy) (model.BackupPol
 			return model.BackupPolicy{}, fmt.Errorf("%w: invalid backup schedule: %v", ErrInvalidInput, scheduleErr)
 		}
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.BackupPolicy{}, err
+	}
+	defer tx.Rollback()
+	if policy.ID != "" {
+		if err = verifyPolicyChange(ctx, tx, policy); err != nil {
+			return model.BackupPolicy{}, err
+		}
+	} else if policy.RetentionDigest != "" {
+		return model.BackupPolicy{}, ErrRetentionReview
+	}
 	if policy.ID == "" {
 		policy.ID = model.NewID("backup_policy")
 	}
@@ -1905,6 +1922,9 @@ func (s *Store) pgUpsertBackupPolicy(policy model.BackupPolicy) (model.BackupPol
 	} else if !policy.Enabled {
 		policy.NextRunAt = nil
 	}
+	if policy.Target.ProtectionRequirement != "" {
+		policy.Target.PolicyRevision = model.NewID("backup_revision")
+	}
 	targetJSON, err := marshalJSON(policy.Target)
 	if err != nil {
 		return model.BackupPolicy{}, err
@@ -1913,7 +1933,7 @@ func (s *Store) pgUpsertBackupPolicy(policy model.BackupPolicy) (model.BackupPol
 	if err != nil {
 		return model.BackupPolicy{}, err
 	}
-	return backuppg.ScanPolicy(s.db.QueryRowContext(ctx, `
+	saved, err := backuppg.ScanPolicy(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_backup_policies (id, tenant_id, project_id, app_id, name, slug, scope, target_type, target_tenant_id, target_project_id, target_app_id, target_json, backend_id, enabled, status, disabled_reason, schedule, retain_count, retention_json, version, last_run_id, last_successful_run_id, last_run_at, last_successful_at, next_run_at, created_by, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
 ON CONFLICT (id) DO UPDATE SET
@@ -1943,6 +1963,10 @@ ON CONFLICT (id) DO UPDATE SET
 	END,
 	updated_at = EXCLUDED.updated_at
 RETURNING `+backuppg.PolicyColumns(), policy.ID, nullIfEmpty(policy.TenantID), nullIfEmpty(policy.ProjectID), nullIfEmpty(policy.AppID), policy.Name, policy.Slug, policy.Scope, policy.Target.Type, nullIfEmpty(policy.Target.TenantID), nullIfEmpty(policy.Target.ProjectID), nullIfEmpty(policy.Target.AppID), targetJSON, policy.BackendID, policy.Enabled, policy.Status, policy.DisabledReason, policy.Schedule, policy.RetainCount, retentionJSON, policy.Version, policy.LastRunID, policy.LastSuccessfulRunID, policy.LastRunAt, policy.LastSuccessfulAt, policy.NextRunAt, policy.CreatedBy, policy.CreatedAt, policy.UpdatedAt, freshNextRunAt))
+	if err != nil {
+		return model.BackupPolicy{}, err
+	}
+	return saved, mapDBErr(tx.Commit())
 }
 
 func (s *Store) pgSetBackupPolicyEnabled(idOrName, tenantID string, platformAdmin bool, enabled bool, reason string) (model.BackupPolicy, error) {
@@ -2032,6 +2056,18 @@ func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string, scheduler
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
+	if run.RequestKey != "" {
+		if run.ID == "" {
+			run.ID = model.NewID("backup_run")
+		}
+		existing, err := bindBackupRequest(ctx, tx, run.RequestKey, run.RequestHash, run.ID)
+		if err != nil {
+			return model.BackupRun{}, err
+		}
+		if existing != "" {
+			return backuppg.ScanRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+` WHERE id=$1 AND requested_by_type=$2 AND requested_by_id=$3`, existing, run.RequestedByType, run.RequestedByID))
+		}
+	}
 	if scheduler {
 		if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 			return model.BackupRun{}, err
@@ -2066,6 +2102,9 @@ func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string, scheduler
 		}
 		if run.BackendID == "" {
 			run.BackendID = policy.BackendID
+		}
+		if !policy.AuthorizesRun(run) {
+			return model.BackupRun{}, ErrConflict
 		}
 		run.Target, policyTargetChanged = backuppg.TargetForPolicy(policy, run)
 		if run.Version == "" {
@@ -2534,6 +2573,19 @@ func createBackupArtifactTransaction(parent context.Context, db backupTransactio
 		}
 	}
 	if leaseOwner != "" {
+		if artifact.Target.Type == model.BackupTargetPersistentStorage && artifact.Target.Engine == model.BackupEngineLonghornSnapshot {
+			run, err := backuppg.ScanRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+` WHERE id=$1 FOR UPDATE`, artifact.RunID))
+			if err != nil {
+				return model.BackupArtifact{}, err
+			}
+			if run.LeaseOwner != leaseOwner || run.Target.SourceRevision == "" || run.Target.SourceRevision != artifact.Target.SourceRevision ||
+				run.Target.SourceID != artifact.Target.SourceID || run.BackendID != artifact.BackendID || run.TenantID != artifact.TenantID ||
+				run.ProjectID != artifact.ProjectID || run.AppID != artifact.AppID || run.PolicyID != artifact.PolicyID ||
+				artifact.Kind != model.BackupArtifactKindLonghornSnapshot || len(artifact.Manifest.Metadata["config_sha256"]) != 64 ||
+				artifact.Manifest.Metadata["manifest_version"] != "2" {
+				return model.BackupArtifact{}, ErrConflict
+			}
+		}
 		if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 			return model.BackupArtifact{}, err
 		}
@@ -2682,7 +2734,7 @@ func (s *Store) pgMarkBackupArtifactDeleted(id, tenantID string, platformAdmin b
 	if err := tx.QueryRowContext(ctx, `
 SELECT EXISTS (
 	SELECT 1 FROM fugue_backup_restore_plans p
-	WHERE p.artifact_id = $1 AND p.status NOT IN ('succeeded', 'failed', 'canceled')
+	WHERE p.artifact_id = $1 AND p.status NOT IN ('succeeded', 'failed', 'canceled') AND p.preview_json IS NULL
 	UNION ALL
 	SELECT 1 FROM fugue_backup_restore_runs rr
 	WHERE rr.artifact_id = $1 AND rr.status NOT IN ('succeeded', 'failed', 'canceled')
@@ -2813,7 +2865,7 @@ func (s *Store) pgListBackupArtifactCleanupCandidates(filter BackupArtifactClean
 		AND NOT EXISTS (
 			SELECT 1 FROM fugue_backup_restore_plans p
 			WHERE p.artifact_id = fugue_backup_artifacts.id
-			  AND p.status NOT IN ('succeeded', 'failed', 'canceled')
+			  AND p.status NOT IN ('succeeded', 'failed', 'canceled') AND p.preview_json IS NULL
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM fugue_backup_restore_runs rr
@@ -2939,10 +2991,20 @@ func (s *Store) pgCreateBackupRestorePlan(plan model.BackupRestorePlan) (model.B
 	if err != nil {
 		return model.BackupRestorePlan{}, err
 	}
+	var preview any
+	if plan.ExecutionVersion != 0 {
+		if plan.ExecutionVersion != 2 || plan.ExpiresAt == nil || plan.PlanDigest == "" {
+			return model.BackupRestorePlan{}, ErrInvalidInput
+		}
+		preview, err = marshalJSON(plan.BackupRestorePreview)
+		if err != nil {
+			return model.BackupRestorePlan{}, err
+		}
+	}
 	created, err := scanBackupRestorePlan(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_backup_restore_plans (id, tenant_id, project_id, app_id, artifact_id, target_type, target_json, mode, status, warnings_json, phases_json, created_by_type, created_by_id, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-RETURNING `+backupRestorePlanReturningColumns(), plan.ID, nullIfEmpty(plan.TenantID), nullIfEmpty(plan.ProjectID), nullIfEmpty(plan.AppID), plan.ArtifactID, plan.Target.Type, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt))
+INSERT INTO fugue_backup_restore_plans (id, tenant_id, project_id, app_id, artifact_id, target_type, target_json, mode, status, warnings_json, phases_json, created_by_type, created_by_id, created_at, updated_at,preview_json,expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,$16,$17)
+RETURNING `+backupRestorePlanReturningColumns(), plan.ID, nullIfEmpty(plan.TenantID), nullIfEmpty(plan.ProjectID), nullIfEmpty(plan.AppID), plan.ArtifactID, plan.Target.Type, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt, preview, plan.ExpiresAt))
 	if err != nil {
 		return model.BackupRestorePlan{}, mapDBErr(err)
 	}
@@ -2952,7 +3014,7 @@ RETURNING `+backupRestorePlanReturningColumns(), plan.ID, nullIfEmpty(plan.Tenan
 	return created, nil
 }
 
-func (s *Store) pgListBackupRestorePlans(tenantID string, platformAdmin bool, limit int) ([]model.BackupRestorePlan, error) {
+func (s *Store) ListBackupRestorePlansForProject(tenantID, projectID string, platformAdmin bool, limit int) ([]model.BackupRestorePlan, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	query := backupRestorePlanSelectSQL()
@@ -2960,6 +3022,10 @@ func (s *Store) pgListBackupRestorePlans(tenantID string, platformAdmin bool, li
 	if !platformAdmin {
 		args = append(args, tenantID)
 		query += ` WHERE tenant_id = $1`
+		if projectID != "" {
+			args = append(args, projectID)
+			query += ` AND project_id = $2`
+		}
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit <= 0 {
@@ -3014,7 +3080,24 @@ func (s *Store) pgCreateBackupRestoreRun(run model.BackupRestoreRun) (model.Back
 	if err != nil {
 		return model.BackupRestoreRun{}, err
 	}
-	if run.AppID != "" {
+	var temporaryBytes, executionVersion, stage any
+	if plan.ExecutionVersion != 0 || run.ExecutionVersion != 0 {
+		if run.ExecutionVersion != 2 || plan.ExecutionVersion != 2 || run.Mode != plan.Mode || run.PlanDigest != plan.PlanDigest || plan.CreatedByID != run.RequestedByID || plan.CreatedByType != run.RequestedByType {
+			return model.BackupRestoreRun{}, ErrRestorePlanStale
+		}
+		existing, err := bindBackupRequest(ctx, tx, run.RequestKey, run.PlanDigest, run.ID)
+		if err != nil {
+			return model.BackupRestoreRun{}, err
+		}
+		if existing != "" {
+			return scanBackupRestoreRun(tx.QueryRowContext(ctx, backupRestoreRunSelectSQL()+` WHERE id=$1 AND plan_id=$2`, existing, plan.ID))
+		}
+		temporaryBytes, err = s.admitDrill(ctx, tx, plan, &run)
+		if err != nil {
+			return model.BackupRestoreRun{}, err
+		}
+		executionVersion, stage = run.ExecutionVersion, run.Stage
+	} else if run.AppID != "" {
 		app, err := s.pgGetAppTx(ctx, tx, run.AppID, true)
 		if err != nil {
 			return model.BackupRestoreRun{}, mapDBErr(err)
@@ -3035,9 +3118,9 @@ func (s *Store) pgCreateBackupRestoreRun(run model.BackupRestoreRun) (model.Back
 		return model.BackupRestoreRun{}, err
 	}
 	created, err := scanBackupRestoreRun(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_backup_restore_runs (id, plan_id, tenant_id, project_id, app_id, artifact_id, mode, status, phases_json, error_code, error_message, requested_by_type, requested_by_id, created_at, updated_at, started_at, finished_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-RETURNING `+backupRestoreRunReturningColumns(), run.ID, run.PlanID, nullIfEmpty(run.TenantID), nullIfEmpty(run.ProjectID), nullIfEmpty(run.AppID), run.ArtifactID, run.Mode, run.Status, phasesJSON, run.ErrorCode, run.ErrorMessage, run.RequestedByType, run.RequestedByID, run.CreatedAt, run.UpdatedAt, run.StartedAt, run.FinishedAt))
+INSERT INTO fugue_backup_restore_runs (id, plan_id, tenant_id, project_id, app_id, artifact_id, mode, status, phases_json, error_code, error_message, requested_by_type, requested_by_id, created_at, updated_at, started_at, finished_at,execution_version,stage,temporary_bytes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,$18,$19,$20)
+RETURNING `+backupRestoreRunReturningColumns(), run.ID, run.PlanID, nullIfEmpty(run.TenantID), nullIfEmpty(run.ProjectID), nullIfEmpty(run.AppID), run.ArtifactID, run.Mode, run.Status, phasesJSON, run.ErrorCode, run.ErrorMessage, run.RequestedByType, run.RequestedByID, run.CreatedAt, run.UpdatedAt, run.StartedAt, run.FinishedAt, executionVersion, stage, temporaryBytes))
 	if err != nil {
 		return model.BackupRestoreRun{}, mapDBErr(err)
 	}
@@ -3054,7 +3137,7 @@ WHERE id = $1
 	return created, nil
 }
 
-func (s *Store) pgListBackupRestoreRuns(tenantID string, platformAdmin bool, limit int) ([]model.BackupRestoreRun, error) {
+func (s *Store) ListBackupRestoreRunsForProject(tenantID, projectID string, platformAdmin bool, limit int) ([]model.BackupRestoreRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	query := backupRestoreRunSelectSQL()
@@ -3062,6 +3145,10 @@ func (s *Store) pgListBackupRestoreRuns(tenantID string, platformAdmin bool, lim
 	if !platformAdmin {
 		args = append(args, tenantID)
 		query += ` WHERE tenant_id = $1`
+		if projectID != "" {
+			args = append(args, projectID)
+			query += ` AND project_id = $2`
+		}
 	}
 	query += ` ORDER BY created_at DESC`
 	if limit <= 0 {
@@ -3160,7 +3247,7 @@ func backupRestorePlanSelectSQL() string {
 }
 
 func backupRestorePlanReturningColumns() string {
-	return `id, tenant_id, project_id, app_id, artifact_id, target_json, mode, status, warnings_json, phases_json, created_by_type, created_by_id, created_at, updated_at`
+	return `id, tenant_id, project_id, app_id, artifact_id, target_json, mode, status, warnings_json, phases_json, created_by_type, created_by_id, created_at, updated_at, preview_json`
 }
 
 func backupRestoreRunSelectSQL() string {
@@ -3168,7 +3255,7 @@ func backupRestoreRunSelectSQL() string {
 }
 
 func backupRestoreRunReturningColumns() string {
-	return `id, plan_id, tenant_id, project_id, app_id, artifact_id, mode, status, phases_json, error_code, error_message, requested_by_type, requested_by_id, created_at, updated_at, started_at, finished_at`
+	return `id, plan_id, tenant_id, project_id, app_id, artifact_id, mode, status, phases_json, error_code, error_message, requested_by_type, requested_by_id, created_at, updated_at, started_at, finished_at, COALESCE(execution_version,0), COALESCE(stage,''), verified_at, COALESCE(verification,'')`
 }
 
 func backupPolicyFilterClauses(filter BackupPolicyFilter) ([]string, []any) {

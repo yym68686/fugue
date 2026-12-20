@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"fugue/internal/backuprestore"
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/controller"
@@ -25,6 +26,12 @@ import (
 func main() {
 	if handled, err := inputhistory.WriteCapabilities(os.Args[1:], "store", os.Stdout); handled {
 		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--verify-recovery-blocks" {
+		if err := backuprestore.VerifyDevice(os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
 		return

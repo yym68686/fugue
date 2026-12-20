@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/appmanageddb"
+	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	runtimepkg "fugue/internal/runtime"
@@ -87,6 +88,22 @@ func (e LonghornEngine) RunControlPlane(ctx context.Context, run model.BackupRun
 // volume and upload the snapshot blocks to its configured R2 backup target.
 // It deliberately does not read the live PVC and never falls back to pg_dump.
 func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app model.App, backend model.BackupBackend) ([]model.BackupArtifact, error) {
+	return e.snapshot(ctx, run, app, backend, false)
+}
+
+func (e LonghornEngine) RunService(ctx context.Context, run model.BackupRun, app model.App) ([]model.BackupArtifact, error) {
+	if run.Target.Type != model.BackupTargetPersistentStorage || run.Target.Engine != model.BackupEngineLonghornSnapshot ||
+		run.Target.SourceID == "" || run.Target.SourceRevision == "" || run.AppID != app.ID || run.TenantID != app.TenantID || run.ProjectID != app.ProjectID || !run.Target.RemoteSnapshotRequired {
+		return nil, sourceUnverified()
+	}
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, app.TenantID, false)
+	if err != nil {
+		return nil, err
+	}
+	return e.snapshot(ctx, run, app, backend, true)
+}
+
+func (e LonghornEngine) snapshot(ctx context.Context, run model.BackupRun, app model.App, backend model.BackupBackend, service bool) ([]model.BackupArtifact, error) {
 	if !LonghornBackupEnabled() {
 		return nil, fmt.Errorf("%w: %s is not enabled", errLonghornBackupUnavailable, LonghornBackupEnabledEnv)
 	}
@@ -98,18 +115,36 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 		return nil, fmt.Errorf("%w: kubernetes client: %v", errLonghornBackupUnavailable, err)
 	}
 	defer client.CloseIdleConnections()
-	postgres := appmanageddb.OwnedPostgresSpec(app)
-	if postgres == nil {
-		return nil, fmt.Errorf("managed_postgres_missing: app has no Fugue-managed PostgreSQL database")
-	}
-	serviceName := firstNonEmptyString(postgres.ServiceName, run.Target.ServiceName)
+	var svc serviceSource
+	var primary postgresSource
+	var volumeName, serviceName, database, storageClass string
+	controlPlane := !service && app.ID == "control-plane-postgres"
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
-	if app.ID == "control-plane-postgres" {
-		namespace = firstNonEmptyString(strings.TrimSpace(e.ControlPlaneNamespace), "fugue-system")
-	}
-	pvc, volumeName, err := longhornPostgresVolume(ctx, client, namespace, serviceName)
-	if err != nil {
-		return nil, err
+	if service {
+		svc, err = serviceSourceFor(ctx, client, app, run.Target)
+		if err != nil {
+			return nil, err
+		}
+		volumeName, storageClass = svc.volume, app.Spec.PersistentStorage.StorageClassName
+	} else {
+		postgres := appmanageddb.OwnedPostgresSpec(app)
+		if postgres == nil {
+			return nil, fmt.Errorf("managed_postgres_missing: app has no Fugue-managed PostgreSQL database")
+		}
+		serviceName = firstNonEmptyString(postgres.ServiceName, run.Target.ServiceName)
+		database = postgres.Database
+		if controlPlane {
+			namespace = firstNonEmptyString(strings.TrimSpace(e.ControlPlaneNamespace), "fugue-system")
+			var pvc map[string]any
+			pvc, volumeName, err = longhornPostgresVolume(ctx, client, namespace, serviceName)
+			storageClass = longhornPVCStorageClass(pvc)
+		} else {
+			primary, err = postgresVolume(ctx, client, namespace, serviceName)
+			volumeName, storageClass = primary.volume, primary.class
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	longhornNS := firstNonEmptyString(strings.TrimSpace(getenv(LonghornBackupNamespaceEnv)), "longhorn-system")
 	targetName := firstNonEmptyString(strings.TrimSpace(getenv(longhornBackupTargetEnv)), "default")
@@ -135,6 +170,12 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 		return nil, fmt.Errorf("%w: backup target %s is not an S3/R2 target", errLonghornBackupUnavailable, targetName)
 	}
 
+	if service && !matchesServiceRepository(backend, backupTargetURL) {
+		return nil, RepositoryUnavailable()
+	}
+	if !controlPlane && !service && !MatchesBackupRepository(backend, backupTargetURL) {
+		return nil, ErrBackendNotAuthorized
+	}
 	snapshotName, backupName, err := EnsureLonghornBackupSource(ctx, client, longhornNS, run.ID, volumeName)
 	if err != nil {
 		return nil, err
@@ -146,11 +187,24 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 		if err := waitForLonghornSnapshot(ctx, client, longhornNS, snapshotName); err != nil {
 			return nil, err
 		}
+		if service {
+			if _, err = serviceSourceFor(ctx, client, app, run.Target); err != nil {
+				return nil, err
+			}
+		}
+		if !service && !controlPlane {
+			if err := primary.stable(ctx, client, namespace, serviceName); err != nil {
+				return nil, err
+			}
+		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		backup := map[string]any{
 			"apiVersion": "longhorn.io/v1beta2", "kind": "Backup",
 			"metadata": map[string]any{"name": LonghornRunObjectName(run.ID), "namespace": longhornNS, "labels": map[string]string{"fugue.pro/backup-run": run.ID}},
 			"spec":     map[string]any{"snapshotName": snapshotName, "backupMode": "incremental", "syncRequestedAt": now},
+		}
+		if service {
+			backup["metadata"].(map[string]any)["annotations"] = svc.annotations()
 		}
 		var created map[string]any
 		if err := longhornCreate(ctx, client, longhornNS, "backups", backup, &created); err != nil {
@@ -172,11 +226,13 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 	}
 	version := VersionLabel(run.Version)
 	target := model.NormalizeBackupTarget(run.Target)
-	controlPlane := app.ID == "control-plane-postgres"
 	if !controlPlane {
-		target.Type, target.TenantID, target.ProjectID, target.AppID = model.BackupTargetAppDatabase, app.TenantID, app.ProjectID, app.ID
+		target.TenantID, target.ProjectID, target.AppID = app.TenantID, app.ProjectID, app.ID
+		if !service {
+			target.Type = model.BackupTargetAppDatabase
+		}
 	}
-	target.Name, target.ServiceName, target.Database = app.Name, serviceName, postgres.Database
+	target.Name, target.ServiceName, target.Database = app.Name, serviceName, database
 	baseKey := path.Join("apps", app.TenantID, app.ProjectID, app.ID, run.ID)
 	artifactAppID := app.ID
 	artifactTenantID := app.TenantID
@@ -187,11 +243,18 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 		baseKey = path.Join("control-plane", run.ID)
 		artifactAppID, artifactTenantID, artifactProjectID = "", "", ""
 	}
+	if service {
+		baseKey = path.Join(baseKey, "persistent-storage")
+	}
 	manifestKey := baseKey + "/manifest.json"
 	logicalBytes := LonghornSizeBytes(status.VolumeSize)
 	sizeBytes := LonghornSizeBytes(status.NewlyUploadBytes)
-	if sizeBytes == 0 {
-		sizeBytes = logicalBytes
+	uploaded, parseErr := strconv.ParseInt(strings.TrimSpace(status.NewlyUploadBytes), 10, 64)
+	if parseErr != nil || uploaded < 0 {
+		sizeBytes = 0
+		if !service {
+			sizeBytes = logicalBytes
+		}
 	}
 	if logicalBytes < 0 {
 		logicalBytes = 0
@@ -204,11 +267,46 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 			"backup_engine": "longhorn-snapshot", "backup_source": "longhorn-volume", "volume_name": volumeName,
 			"snapshot_name": snapshotName, "longhorn_backup_name": backupName, "longhorn_backup_url": status.URL,
 			"longhorn_namespace": longhornNS,
-			"backup_target_name": targetName, "storage_class": longhornPVCStorageClass(pvc),
+			"backup_target_name": targetName, "storage_class": storageClass,
 			"backup_target_url": backupTargetURL,
 			"local_staging":     "false", "database_replica": "false", "pg_dump": "false", "wal_required": "true",
 		}, CreatedAt: time.Now().UTC(),
 	})
+	if parseErr == nil && uploaded >= 0 {
+		manifest.Metadata["uploaded_bytes"] = strconv.FormatInt(uploaded, 10)
+	}
+	if !service && !controlPlane {
+		manifest.ArtifactID = "backup_artifact_" + identity(run.ID, primary.clusterUID, primary.claimUID, primary.pvUID)[:28]
+		if err := primary.stable(ctx, client, namespace, serviceName); err != nil {
+			return nil, err
+		}
+		manifest.Metadata["consistency"] = "crash_consistent"
+		manifest.Metadata["source_scope"] = "managed_postgres"
+		manifest.Metadata["cnpg_cluster_uid"] = primary.clusterUID
+		manifest.Metadata["cnpg_primary"] = primary.instance
+		manifest.Metadata["source_pvc_uid"] = primary.claimUID
+		manifest.Metadata["source_pv_uid"] = primary.pvUID
+	}
+	if service {
+		svc.bindManifest(&manifest)
+	}
+	if !controlPlane {
+		if status.Error != "" || status.VolumeName != volumeName || status.BackupTargetName != targetName || status.SnapshotName != snapshotName || logicalBytes <= 0 {
+			return nil, sourceUnverified()
+		}
+		if service {
+			if _, err = serviceSourceFor(ctx, client, app, run.Target); err != nil {
+				return nil, err
+			}
+		}
+		if err = VerifyLonghornRemote(ctx, e.NewClient, longhornNS, run.ID, manifest); err != nil {
+			return nil, err
+		}
+		manifest.Metadata["repository_verification"] = "config_verified"
+		if err = VerifyRemoteConfig(ctx, backendObject, &manifest); err != nil {
+			return nil, err
+		}
+	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return nil, err
@@ -216,7 +314,14 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 	if err := backendObject.PutObject(ctx, manifestKey, strings.NewReader(string(manifestBytes)), int64(len(manifestBytes))); err != nil {
 		return nil, fmt.Errorf("upload Longhorn backup manifest: %w", err)
 	}
+	if !controlPlane {
+		sum := sha256.Sum256(manifestBytes)
+		if err = backendObject.VerifySHA256(ctx, manifestKey, int64(len(manifestBytes)), fmt.Sprintf("%x", sum)); err != nil {
+			return nil, err
+		}
+	}
 	artifact, err := e.Store.CreateBackupArtifactForRun(model.BackupArtifact{
+		ID:    manifest.ArtifactID,
 		RunID: run.ID, PolicyID: run.PolicyID, TenantID: artifactTenantID, ProjectID: artifactProjectID, AppID: artifactAppID,
 		Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Version: version,
 		ObjectKey: "", ManifestObjectKey: manifestKey, SizeBytes: sizeBytes, LogicalBytes: logicalBytes,
@@ -364,7 +469,10 @@ func waitForLonghornBackup(ctx context.Context, client LonghornClient, namespace
 		}
 		statusRaw, _ := obj["status"].(map[string]any)
 		b, _ := json.Marshal(statusRaw)
-		_ = json.Unmarshal(b, &latest)
+		latest = longhornBackupStatus{}
+		if err := json.Unmarshal(b, &latest); err != nil {
+			return false, fmt.Errorf("invalid Longhorn backup status: %w", err)
+		}
 		if latest.BackupTargetName != "" && latest.BackupTargetName != target {
 			return false, fmt.Errorf("Longhorn backup target mismatch: got %q want %q", latest.BackupTargetName, target)
 		}
@@ -489,4 +597,16 @@ func EnsureLonghornBackupSource(ctx context.Context, client LonghornClient, name
 		return "", "", fmt.Errorf("existing Longhorn snapshot volume or removal state differs")
 	}
 	return LonghornObjectName(snapshot), "", nil
+}
+
+// Longhorn writes through the cluster's target. A tenant backend with a
+// matching bucket name does not establish ownership of that repository.
+func matchesServiceRepository(b model.BackupBackend, target string) bool {
+	return b.ID != "" && b.TenantID == "" && b.FugueManaged && MatchesBackupRepository(b, target)
+}
+
+func MatchesBackupRepository(b model.BackupBackend, target string) bool {
+	a := model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Manifest: model.BackupManifest{Metadata: map[string]string{"backup_target_url": target}}}
+	return model.NormalizeDataBackendProvider(b.Provider) == model.DataBackendProviderCloudflareR2 &&
+		inventoryscan.RepositoryPrefix(a, model.BackupBackendAsDataBackend(b)) != ""
 }

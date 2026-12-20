@@ -302,6 +302,7 @@ func backupBackendRequestMap(name string, opts backupBackendCreateOptions) map[s
 func (c *CLI) newBackupPolicyCommand() *cobra.Command {
 	return newGroupCmd("policy", "Manage backup policies", nil, c.newBackupPolicyListCommand(),
 		c.newBackupPolicyShowCommand(),
+		c.newRetentionReviewCommand(),
 		c.newBackupPolicyEnableCommand(),
 		c.newBackupPolicyDisableCommand())
 }
@@ -360,6 +361,10 @@ func (c *CLI) newBackupPolicyEnableCommand() *cobra.Command {
 		Use:   "enable",
 		Short: "Enable or update a backup policy",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+			opts.ExplicitCount = cmd.Flags().Changed("retain-count") || cmd.Flags().Changed("retain")
+			if cmd.Flags().Changed("retain-days") && opts.RetainDays < 1 {
+				return fmt.Errorf("--retain-days must be positive")
+			}
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -391,6 +396,10 @@ func (c *CLI) newBackupPolicyDisableCommand() *cobra.Command {
 }
 
 type backupPolicyOptions struct {
+	RetentionDigest        string
+	Requirement            string
+	RetainDays             int
+	ExplicitCount          bool
 	Name                   string
 	TargetType             string
 	BackendID              string
@@ -408,11 +417,16 @@ func addBackupPolicyFlags(cmd *cobra.Command, opts *backupPolicyOptions) {
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Policy name")
 	cmd.Flags().StringVar(&opts.TargetType, "target", opts.TargetType, "Target: control-plane-db, app-database, persistent-storage, data-workspace, registry")
 	cmd.Flags().StringVar(&opts.BackendID, "backend", "", "Backup backend id/name")
-	cmd.Flags().StringVar(&opts.Engine, "engine", "", "Backup engine: logical-pgdump or longhorn-snapshot")
+	cmd.Flags().StringVar(&opts.Engine, "engine", "", "Backup engine: logical-pgdump, file-archive or longhorn-snapshot")
 	cmd.Flags().BoolVar(&opts.RemoteSnapshotRequired, "remote-snapshot-required", false, "Require a remote storage snapshot and fail closed when unavailable")
 	cmd.Flags().StringVar(&opts.Schedule, "schedule", opts.Schedule, "Numeric five-field UTC cron schedule (or @hourly)")
+	cmd.Flags().StringVar(&opts.Requirement, "protection-requirement", "", "Required online_snapshot or offline_files capability")
+	cmd.Flags().StringVar(&opts.RetentionDigest, "retention-digest", "", "Confirm a reviewed change that expires recovery points earlier")
+	cmd.Flags().IntVar(&opts.RetainDays, "retain-days", 0, "Retain all successful points for this number of days")
 	cmd.Flags().IntVar(&opts.RetainCount, "retain-count", opts.RetainCount, "Number of successful artifacts to retain")
 	cmd.Flags().IntVar(&opts.RetainCount, "retain", opts.RetainCount, "Alias for --retain-count")
+	cmd.MarkFlagsMutuallyExclusive("retain-days", "retain-count")
+	cmd.MarkFlagsMutuallyExclusive("retain-days", "retain")
 	cmd.Flags().StringVar(&opts.Version, "version", "", "Version label for manual/user backups")
 	cmd.Flags().StringVar(&opts.AppID, "app-id", "", "App id target")
 	cmd.Flags().StringVar(&opts.ProjectID, "project-id", "", "Project id target")
@@ -439,6 +453,33 @@ func backupPolicyRequestMap(opts backupPolicyOptions, enabled bool) (map[string]
 		"schedule":                 strings.TrimSpace(opts.Schedule),
 		"retain_count":             opts.RetainCount,
 		"version":                  strings.TrimSpace(opts.Version),
+	}
+	if opts.RetentionDigest != "" {
+		if !validPlanDigest(opts.RetentionDigest) || opts.RetainDays < 1 && !opts.ExplicitCount {
+			return nil, fmt.Errorf("--retention-digest requires the reviewed retention unit and a valid digest")
+		}
+		req["retention_digest"] = opts.RetentionDigest
+	}
+	if opts.Requirement != "" {
+		req["protection_requirement"] = opts.Requirement
+	}
+	if opts.RetainDays > 0 || opts.ExplicitCount && opts.TargetType != model.BackupTargetControlPlaneDatabase {
+		if opts.TargetType == model.BackupTargetControlPlaneDatabase {
+			return nil, fmt.Errorf("control-plane retention uses its existing count policy")
+		}
+		unit := model.BackupRetentionPolicy{Mode: "count", RetainCount: opts.RetainCount}
+		if opts.RetainDays > 0 {
+			if opts.ExplicitCount {
+				return nil, fmt.Errorf("select only one retention unit")
+			}
+			unit = model.BackupRetentionPolicy{Mode: "days", RetainDays: opts.RetainDays}
+		}
+		normalized, err := model.ResolveRetention(nil, 0, unit)
+		if err != nil {
+			return nil, err
+		}
+		req["retention"] = normalized
+		delete(req, "retain_count")
 	}
 	return req, nil
 }
@@ -500,7 +541,11 @@ func (c *CLI) newBackupRunStartCommand() *cobra.Command {
 		Aliases: []string{"create", "run"},
 		Short:   "Start a backup run",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, client.CreateBackupRun)
+			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, func(req map[string]any) (backupRunEnvelope, error) {
+				var response backupRunEnvelope
+				err := sendBackupRequest(client, opCreateBackupRun, req, opts.Key, &response)
+				return response, err
+			})
 			if err != nil {
 				return err
 			}
@@ -533,6 +578,7 @@ func (c *CLI) newBackupRunShowCommand() *cobra.Command {
 }
 
 type backupRunOptions struct {
+	Key        string
 	PolicyID   string
 	TargetType string
 	BackendID  string
@@ -541,6 +587,7 @@ type backupRunOptions struct {
 }
 
 func addBackupRunFlags(cmd *cobra.Command, opts *backupRunOptions) {
+	idempotencyFlag(cmd, &opts.Key)
 	cmd.Flags().StringVar(&opts.PolicyID, "policy", "", "Policy id/name")
 	cmd.Flags().StringVar(&opts.TargetType, "target", opts.TargetType, "Target type")
 	cmd.Flags().StringVar(&opts.BackendID, "backend", "", "Backend id/name override")
@@ -691,18 +738,19 @@ func (c *CLI) newBackupArtifactDeleteCommand() *cobra.Command {
 func (c *CLI) newBackupRestoreCommand() *cobra.Command {
 	return newGroupCmd("restore", "Create and inspect backup restore plans", nil, c.newBackupRestorePlanCommand(),
 		c.newBackupRestoreRunCommand(),
-		c.newBackupRestoreListCommand(),
+		c.newBackupRestoreListCommand(), c.newRestoreStatusCommand(),
 		c.newBackupRestoreOfflineControlPlaneCommand())
 }
 
 func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
+	var drill drillOptions
 	mode := model.BackupRestoreModePlanOnly
 	cmd := &cobra.Command{
 		Use:   "plan <artifact>",
 		Short: "Create a restore plan from a backup artifact",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			plan, err := client.CreateBackupRestorePlan(map[string]any{"artifact_id": args[0], "mode": mode})
+			plan, err := drill.preview(client, args[0], mode)
 			if err != nil {
 				return err
 			}
@@ -710,22 +758,26 @@ func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&mode, "mode", mode, "Restore mode: plan-only, clone, replace, offline-control-plane")
+	drill.flags(cmd, false)
 	return cmd
 }
 
 func (c *CLI) newBackupRestoreRunCommand() *cobra.Command {
-	return &cobra.Command{
+	var drill drillOptions
+	cmd := &cobra.Command{
 		Use:   "run <plan>",
 		Short: "Create a restore run from a plan",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			run, err := client.CreateBackupRestoreRun(map[string]any{"plan_id": args[0]})
+			run, err := drill.submit(client, args[0], "", false)
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"run": run}, func() error { return renderBackupRestoreRun(c.stdout, run, true) })
 		}),
 	}
+	drill.flags(cmd, true)
+	return cmd
 }
 
 func (c *CLI) newBackupRestoreListCommand() *cobra.Command {
@@ -789,6 +841,10 @@ func (c *CLI) newAdminBackupEnableCommand() *cobra.Command {
 		Use:   "enable",
 		Short: "Enable or update the default control-plane backup policy",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+			opts.ExplicitCount = cmd.Flags().Changed("retain-count") || cmd.Flags().Changed("retain")
+			if cmd.Flags().Changed("retain-days") && opts.RetainDays < 1 {
+				return fmt.Errorf("--retain-days must be positive")
+			}
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -881,6 +937,10 @@ func (c *CLI) newAppBackupEnableCommand() *cobra.Command {
 		Short: "Enable an app backup policy",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
+			opts.ExplicitCount = cmd.Flags().Changed("retain-count") || cmd.Flags().Changed("retain")
+			if cmd.Flags().Changed("retain-days") && opts.RetainDays < 1 {
+				return fmt.Errorf("--retain-days must be positive")
+			}
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -904,7 +964,9 @@ func (c *CLI) newAppBackupRunCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, func(req map[string]any) (backupRunEnvelope, error) {
-				return doOpenAPI[backupRunEnvelope](client, opCreateAppBackupRun, req, app.ID)
+				var response backupRunEnvelope
+				err := sendBackupRequest(client, opCreateAppBackupRun, req, opts.Key, &response, app.ID)
+				return response, err
 			})
 			if err != nil {
 				return err
@@ -987,6 +1049,7 @@ func (c *CLI) newAppRestoreCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
+	var drill drillOptions
 	opts := struct {
 		ArtifactID string
 		Mode       string
@@ -1006,7 +1069,7 @@ func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
 				return fmt.Errorf("backup artifact %s does not belong to app %s", artifact.ID, app.Name)
 			}
 			mode := appRestoreMode(opts.Mode, opts.Clone, opts.Replace)
-			plan, err := client.CreateBackupRestorePlan(map[string]any{"artifact_id": artifact.ID, "mode": mode, "target": artifact.Target})
+			plan, err := drill.preview(client, artifact.ID, mode)
 			if err != nil {
 				return err
 			}
@@ -1018,6 +1081,7 @@ func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Clone, "clone", false, "Plan a clone restore")
 	cmd.Flags().BoolVar(&opts.Replace, "replace", false, "Plan a destructive replace restore")
 	_ = cmd.MarkFlagRequired("from")
+	drill.flags(cmd, false)
 	return cmd
 }
 
@@ -1041,9 +1105,9 @@ func (c *CLI) newAppRestoreVerifyCommand() *cobra.Command {
 					return fmt.Errorf("backup artifact %s does not belong to app %s", artifact.ID, app.Name)
 				}
 				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"artifact": artifact, "verified": true})
+					return c.writeJSON(map[string]any{"artifact": artifact, "belongs_to_app": true, "remote_verified_at": artifact.RemoteVerifiedAt})
 				}
-				_, _ = fmt.Fprintf(c.stdout, "verified artifact=%s app=%s target=%s checksum=%s\n", artifact.ID, app.Name, artifact.Target.Type, blankDash(artifact.SHA256))
+				_, _ = fmt.Fprintf(c.stdout, "belongs_to_app=true artifact=%s app=%s target=%s remote_verified_at=%s\n", artifact.ID, app.Name, artifact.Target.Type, formatBackupTime(artifact.RemoteVerifiedAt))
 				return nil
 			case strings.TrimSpace(opts.PlanID) != "":
 				plan, err := findBackupRestorePlan(client, opts.PlanID)
@@ -1054,9 +1118,9 @@ func (c *CLI) newAppRestoreVerifyCommand() *cobra.Command {
 					return fmt.Errorf("restore plan %s does not belong to app %s", plan.ID, app.Name)
 				}
 				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"plan": plan, "verified": true})
+					return c.writeJSON(map[string]any{"plan": plan, "belongs_to_app": true})
 				}
-				_, _ = fmt.Fprintf(c.stdout, "verified restore_plan=%s app=%s mode=%s status=%s\n", plan.ID, app.Name, plan.Mode, plan.Status)
+				_, _ = fmt.Fprintf(c.stdout, "belongs_to_app=true restore_plan=%s app=%s mode=%s status=%s\n", plan.ID, app.Name, plan.Mode, plan.Status)
 				return nil
 			default:
 				return fmt.Errorf("one of --from or --plan is required")
@@ -1069,6 +1133,7 @@ func (c *CLI) newAppRestoreVerifyCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
+	var drill drillOptions
 	opts := struct {
 		PlanID  string
 		Mode    string
@@ -1089,10 +1154,18 @@ func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
 				return fmt.Errorf("restore plan %s does not belong to app %s", plan.ID, app.Name)
 			}
 			mode := appRestoreMode(firstNonEmptyTrimmed(opts.Mode, plan.Mode), opts.Clone, opts.Replace)
+			if mode != model.NormalizeBackupRestoreMode(plan.Mode) {
+				return fmt.Errorf("mode changed, create a new preview")
+			}
 			if mode == model.BackupRestoreModeReplace && !opts.Confirm {
 				return fmt.Errorf("--confirm-destructive-restore is required for replace mode")
 			}
-			run, err := client.CreateBackupRestoreRun(map[string]any{"plan_id": plan.ID, "mode": mode})
+			if drill.Version != plan.ExecutionVersion || (plan.ExecutionVersion == 2 &&
+				(plan.PlanDigest != drill.Digest || plan.ExpiresAt == nil || !plan.ExpiresAt.After(time.Now()) ||
+					plan.Executable == nil || !*plan.Executable || len(plan.Blockers) != 0)) {
+				return fmt.Errorf("review the current executable preview and supply its protocol and digest")
+			}
+			run, err := drill.submit(client, plan.ID, mode, opts.Confirm)
 			if err != nil {
 				return err
 			}
@@ -1105,6 +1178,7 @@ func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Replace, "replace", false, "Run as destructive replace restore")
 	cmd.Flags().BoolVar(&opts.Confirm, "confirm-destructive-restore", false, "Confirm destructive replacement")
 	_ = cmd.MarkFlagRequired("plan")
+	drill.flags(cmd, true)
 	return cmd
 }
 
@@ -1184,7 +1258,7 @@ func renderBackupPolicies(w io.Writer, policies []model.BackupPolicy, showIDs bo
 		if showIDs {
 			name += " (" + policy.ID + ")"
 		}
-		_, _ = fmt.Fprintf(w, "%s\ttarget=%s\tstatus=%s\tschedule=%s\tretain=%d\tbackend=%s\n", name, policy.Target.Type, policy.Status, blankDash(policy.Schedule), policy.RetainCount, blankDash(policy.BackendID))
+		_, _ = fmt.Fprintf(w, "%s\ttarget=%s\tstatus=%s\tschedule=%s\tretain=%s\tbackend=%s\n", name, policy.Target.Type, policy.Status, blankDash(policy.Schedule), policyRetention(policy), blankDash(policy.BackendID))
 	}
 	return nil
 }
@@ -1194,8 +1268,8 @@ func renderBackupPolicy(w io.Writer, policy model.BackupPolicy, showID bool) err
 	if showID {
 		_, _ = fmt.Fprintf(w, "id: %s\n", policy.ID)
 	}
-	_, _ = fmt.Fprintf(w, "target: %s\nstatus: %s\nschedule: %s\nretain_count: %d\nbackend: %s\nnext_run_at: %s\nlast_success: %s\n",
-		policy.Target.Type, policy.Status, blankDash(policy.Schedule), policy.RetainCount, blankDash(policy.BackendID), formatBackupTime(policy.NextRunAt), formatBackupTime(policy.LastSuccessfulAt))
+	_, _ = fmt.Fprintf(w, "target: %s\nstatus: %s\nschedule: %s\nretention: %s\nbackend: %s\nnext_run_at: %s\nlast_success: %s\n",
+		policy.Target.Type, policy.Status, blankDash(policy.Schedule), policyRetention(policy), blankDash(policy.BackendID), formatBackupTime(policy.NextRunAt), formatBackupTime(policy.LastSuccessfulAt))
 	if policy.DisabledReason != "" {
 		_, _ = fmt.Fprintf(w, "disabled_reason: %s\n", policy.DisabledReason)
 	}
@@ -1266,6 +1340,15 @@ func renderBackupRestorePlans(w io.Writer, plans []model.BackupRestorePlan, show
 
 func renderBackupRestorePlan(w io.Writer, plan model.BackupRestorePlan, showID bool) error {
 	_, _ = fmt.Fprintf(w, "restore_plan: %s\nartifact: %s\nmode: %s\nstatus: %s\n", plan.ID, plan.ArtifactID, plan.Mode, plan.Status)
+	if plan.ExecutionVersion != 0 {
+		fmt.Fprintf(w, "protocol=%d digest=%s expires=%s temporary_bytes=%s executable=%t\n", plan.ExecutionVersion, plan.PlanDigest, formatBackupTime(plan.ExpiresAt), plan.TemporaryBytes, plan.Executable != nil && *plan.Executable)
+		for _, warning := range plan.Warnings {
+			fmt.Fprintln(w, warning)
+		}
+		for _, block := range plan.Blockers {
+			fmt.Fprintln(w, block.Code, block.Message, block.NextStep)
+		}
+	}
 	for _, phase := range plan.Phases {
 		_, _ = fmt.Fprintf(w, "- %s: %s %s\n", phase.Name, phase.Status, phase.Message)
 	}
@@ -1274,6 +1357,9 @@ func renderBackupRestorePlan(w io.Writer, plan model.BackupRestorePlan, showID b
 
 func renderBackupRestoreRun(w io.Writer, run model.BackupRestoreRun, showID bool) error {
 	_, _ = fmt.Fprintf(w, "restore_run: %s\nplan: %s\nmode: %s\nstatus: %s\n", run.ID, run.PlanID, run.Mode, run.Status)
+	if run.ExecutionVersion != 0 {
+		fmt.Fprintf(w, "stage=%s verification=%s verified_at=%s error=%s traffic_switched=false\n", run.Stage, blankDash(run.Verification), formatBackupTime(run.VerifiedAt), blankDash(run.ErrorCode))
+	}
 	return nil
 }
 
@@ -1335,7 +1421,7 @@ func renderAdminBackupStatus(w io.Writer, status adminBackupStatusResponse, show
 func renderAppBackupStatus(w io.Writer, status appBackupStatusResponse, showIDs bool) error {
 	_, _ = fmt.Fprintf(w, "app: %s\n", status.App.Name)
 	for _, posture := range status.Posture {
-		_, _ = fmt.Fprintf(w, "- target=%s status=%s last_success=%s %s\n", posture.Target.Type, posture.Status, formatBackupTime(posture.LastSuccessfulAt), posture.Message)
+		_, _ = fmt.Fprintf(w, "- target=%s status=%s last_success=%s engine=%s protection=%s point=%s remote_verified=%s drill=%s drill_at=%s %s\n", posture.Target.Type, posture.Status, formatBackupTime(posture.LastSuccessfulAt), blankDash(posture.EffectiveEngine), blankDash(posture.ProtectionState), formatBackupTime(posture.RecoveryPointAt), formatBackupTime(posture.RemoteVerifiedAt), blankDash(posture.RestoreDrillStatus), formatBackupTime(posture.DrillAt), posture.Message)
 	}
 	return renderBackupPolicies(w, status.Policies, showIDs)
 }

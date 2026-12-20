@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS fugue_storage_holds (
 ` + nodeStorageSQL + accountStorageSQL
 
 func MigrateStorageCapacity(ctx context.Context, databaseURL string) error {
+	return applyStorageSchema(ctx, databaseURL, "storage capacity", StorageCapacitySQL)
+}
+
+func applyStorageSchema(ctx context.Context, databaseURL, label, ddl string) error {
 	dsn, err := normalizeDatabaseURL(databaseURL)
 	if err != nil {
 		return err
@@ -73,8 +77,8 @@ func MigrateStorageCapacity(ctx context.Context, databaseURL string) error {
 	if _, err = tx.ExecContext(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, StorageCapacitySQL); err != nil {
-		return fmt.Errorf("migrate storage capacity: %w", err)
+	if _, err = tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("migrate %s: %w", label, err)
 	}
 	return tx.Commit()
 }

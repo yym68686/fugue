@@ -273,7 +273,6 @@ deploy_backup_execution_predecessor() {
       python3 -B -m scripts.provision_backup_execution_source "$directory/database.json"
     else
       test "$live_mode" = enabled
-      python3 -B -m scripts.provision_backup_execution "$directory/database.json" --verify-enabled
       # New schemas and new object owners are not covered by older per-schema
       # default grants. Reconcile the bound login before restarting any Pod.
       kubectl -n fugue-system get deployment fugue-backup-execution-worker -o json |
@@ -285,6 +284,15 @@ deploy_backup_execution_predecessor() {
           $t.metadata.annotations["fugue.pro/oci-revision"] == $i.expectedPreviousOciRevision and
           [$t.spec.containers[] | select(.name == "backup-execution-worker").image] ==
             ["ghcr.io/yym68686/fugue-backup-execution-worker@" + $i.expectedPreviousImageDigest]' >/dev/null
+      prior_revision=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$directory/intent.json")
+      git cat-file -e "$prior_revision^{commit}"
+      if [[ "$maintenance" == true ]] && ! git diff --quiet "$prior_revision" HEAD -- \
+          internal/schemamigrate/{backup_execution_worker,backup_execution_cleanup_worker,backup_maintenance_worker}.sql; then
+        python3 -B -m scripts.provision_backup_execution "$directory/database.json" --upgrade-protection
+        echo 'protection_upgraded=true' >> "$GITHUB_OUTPUT"
+      else
+        python3 -B -m scripts.provision_backup_execution "$directory/database.json" --verify-enabled
+      fi
       python3 -B -m scripts.provision_backup_execution_source "$directory/database.json" --existing
     fi
     if [[ "$maintenance" == true ]]; then

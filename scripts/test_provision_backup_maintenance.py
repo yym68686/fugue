@@ -2,9 +2,13 @@ import hashlib
 import os
 import subprocess
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from scripts import apply_backup_maintenance_handoff as handoff
+from scripts import provision_backup_execution as executor
 from scripts.verify_backup_execution_rollout import observe_maintenance, retention_advanced, timestamp
 from scripts.provision_backup_execution import (
     MAINTENANCE_INSTALLER, MAINTENANCE_MARKER_FUNCTION, ROLE, SCHEMA, SECRET,
@@ -38,7 +42,7 @@ class LocalPrimary(ExecutionProvision):
 
 
 class BackupMaintenanceProvision(unittest.TestCase):
-    def test_installation_is_additive_idempotent_and_refuses_drift(self):
+    def setUp(self):
         dsn = os.environ.get("FUGUE_BACKUP_MAINTENANCE_TEST_DSN")
         if not dsn:
             self.skipTest("requires a dedicated initialized local PostgreSQL fixture")
@@ -47,7 +51,48 @@ class BackupMaintenanceProvision(unittest.TestCase):
         self.assertEqual(endpoint.path, "/fugue_test_backup_maintenance")
         command = ["psql", dsn, "-XAtqw", "-v", "ON_ERROR_STOP=1"]
         system_id = subprocess.check_output([*command, "-c", "SELECT system_identifier FROM pg_control_system()"], text=True, timeout=10).strip()
-        provision = LocalPrimary(command, system_id, endpoint.path[1:])
+        self.provision = LocalPrimary(command, system_id, endpoint.path[1:])
+
+    def test_live_worker_upgrade_checks_all_three_predecessors_and_preserves_ownership(self):
+        provision = self.provision
+        sql = lambda body: provision.sql("test-db-1", body)
+        sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
+        previous = "ff527c48b1de416091b5496a82047a0e84a48da3"
+        with tempfile.TemporaryDirectory() as directory:
+            fixtures = {}
+            for key, digest in zip(("INSTALLER", "CLEANUP_INSTALLER", "MAINTENANCE_INSTALLER"),
+                                   executor.PRE_PROTECTION_DIGESTS, strict=True):
+                name = getattr(executor, key).name
+                path = Path(directory) / name
+                path.write_bytes(subprocess.check_output(["git", "show", f"{previous}:internal/schemamigrate/{name}"]))
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+                fixtures[key] = path
+            with patch.multiple(executor, **fixtures):
+                sql(provision.role_sql(provision.uid, scram_verifier(provision.password)))
+            self.addCleanup(sql, f"DELETE FROM public.fugue_meta WHERE key IN ('{handoff.EXECUTION_OWNER}','{handoff.OWNER}');"
+                              f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")
+            with patch.multiple(executor, **fixtures):
+                provision.install_cleanup()
+                sql(f"INSERT INTO public.fugue_meta(key,value) VALUES ('{handoff.EXECUTION_OWNER}','worker');")
+                self.assertEqual(provision.install_maintenance(), "api")
+            with self.assertRaisesRegex(ProvisionError, "active worker owners"):
+                provision.upgrade_protection()
+            sql(f"INSERT INTO public.fugue_meta(key,value) VALUES ('{handoff.OWNER}','worker');")
+            sql(f"COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS 'foreign';")
+            with self.assertRaisesRegex(ProvisionError, "unknown backup capability"):
+                provision.upgrade_protection()
+            sql(f"COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS '{SCHEMA}:maintenance:{executor.PRE_PROTECTION_DIGESTS[2]}';")
+            identity = f"SELECT oid FROM pg_roles WHERE rolname='{ROLE}';"
+            before = sql(identity)
+            self.assertEqual(provision.upgrade_protection(), "execution=worker maintenance=worker")
+            self.assertEqual(provision.upgrade_protection(), "execution=worker maintenance=worker")
+            self.assertEqual(sql(identity), before)
+            self.assertEqual(sql("SELECT position('capacity_scope' in pg_get_functiondef("
+                                 "'fugue_backup_execution.app_v1(text)'::regprocedure))>0;"), "t")
+            self.assertEqual(sql(f"SELECT has_table_privilege('{ROLE}','public.fugue_backup_runs','SELECT');"), "f")
+
+    def test_installation_is_additive_idempotent_and_refuses_drift(self):
+        provision = self.provision
         sql = lambda body: provision.sql("test-db-1", body)
         sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
         sql(provision.role_sql(provision.uid, scram_verifier(provision.password)))
@@ -78,7 +123,7 @@ class BackupMaintenanceProvision(unittest.TestCase):
             sql(f"COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS '{marker}';")
             # Hold each conflicting gate in a separate PostgreSQL session.
             for lock in (handoff.LEGACY_LOCK, handoff.OWNER, handoff.EXECUTION_OWNER):
-                with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as locker:
+                with subprocess.Popen(provision.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as locker:
                     locker.stdin.write(f"DO $$ BEGIN PERFORM pg_advisory_lock(hashtextextended('{lock}',0)); END $$;\n")
                     locker.stdin.write("SELECT 'locked';\n")
                     locker.stdin.flush()

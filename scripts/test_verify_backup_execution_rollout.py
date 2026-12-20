@@ -97,6 +97,30 @@ class BackupExecutionRolloutTest(unittest.TestCase):
         self.assertEqual(result["state"], self.new_state)
         self.assertEqual(result["worker"], self.new_worker)
 
+    def test_capability_upgrade_requires_both_owners_and_a_scan_from_the_new_pod(self):
+        self.provision.maintenance_owner.return_value = "worker"
+        with patch.object(rollout, "wait_for_worker_drain"), patch.object(rollout.time, "sleep") as sleep, \
+                patch.object(rollout, "executor", return_value=self.new_worker) as executor, \
+                patch.object(rollout, "observe", side_effect=[self.old_state, self.new_state]) as observe:
+            result = rollout.verify_protection(self.provision, self.worker)
+            sleep.assert_called_once()
+            self.assertEqual(result, dict(revision=self.worker["revision"], executionOwner="worker",
+                                         maintenanceOwner="worker", scanAt=self.new_state["scanAt"],
+                                         scanFromCurrentPod=True))
+            observe.side_effect = [self.old_state]
+            with self.assertRaisesRegex(ProvisionError, "did not commit"):
+                rollout.verify_protection(self.provision, self.worker, seconds=0)
+            observe.side_effect = [dict(self.new_state, owner="api"), self.new_state, self.new_state]
+            with self.assertRaisesRegex(ProvisionError, "not assigned"):
+                rollout.verify_protection(self.provision, self.worker)
+            self.provision.maintenance_owner.return_value = "api"
+            with self.assertRaisesRegex(ProvisionError, "ownership"):
+                rollout.verify_protection(self.provision, self.worker)
+            self.provision.maintenance_owner.return_value = "worker"
+            executor.side_effect = [self.new_worker, self.old_worker]
+            with self.assertRaisesRegex(ProvisionError, "worker changed"):
+                rollout.verify_protection(self.provision, self.worker)
+
     def test_rejects_another_api_restart_owner_epoch_or_worker_rollback(self):
         wrong_api = {**self.live_api, "pods": [["api-2", "restarted"]]}
         wrong_image = {**self.new_worker, "rollback": [self.previous["revision"], "different image"]}

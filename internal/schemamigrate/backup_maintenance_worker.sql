@@ -151,7 +151,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog
 AS $function$
     SELECT a.status='active' AND NOT a.protected
         AND NOT EXISTS (SELECT FROM public.fugue_backup_restore_plans p
-            WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled'))
+            WHERE p.artifact_id=a.id AND p.status NOT IN ('succeeded','failed','canceled') AND p.preview_json IS NULL)
         AND NOT EXISTS (SELECT FROM public.fugue_backup_restore_runs r
             WHERE r.artifact_id=a.id AND r.status NOT IN ('succeeded','failed','canceled'))
 $function$;
@@ -248,7 +248,10 @@ AS $function$
         AND (r.locked_until IS NULL OR r.locked_until<=statement_timestamp())
         AND COALESCE(r.finished_at,r.updated_at)<=statement_timestamp()-interval '30 minutes'
         AND lower(btrim(r.target_json->>'engine'))='longhorn-snapshot'
-        AND r.target_type IN ('control-plane-db','app-database')
+        AND (r.target_type IN ('control-plane-db','app-database') OR
+            (r.target_type='persistent-storage' AND r.target_json->>'protection_requirement'='online_snapshot'
+            AND length(r.target_json->>'source_revision')=64 AND length(r.target_json->>'source_id')=64
+            AND r.app_id IS NOT NULL AND r.tenant_id IS NOT NULL AND r.project_id IS NOT NULL))
         AND NOT EXISTS (SELECT FROM public.fugue_backup_artifacts a WHERE a.run_id=r.id)
 $function$;
 
@@ -295,7 +298,8 @@ BEGIN
        OR NOT fugue_backup_execution.maintenance_lock_held_v1('fugue-backup-failed-run-object-gc-v1')
        OR COALESCE(backup_url,'')='' OR p_artifact->>'kind' IS DISTINCT FROM 'longhorn-snapshot'
        OR p_artifact->>'status' IS DISTINCT FROM 'active'
-       OR manifest->'metadata'->>'repository_verification' IS DISTINCT FROM 'referenced_objects_present'
+       OR (manifest->'metadata'->>'repository_verification' IS DISTINCT FROM 'referenced_objects_present'
+           AND (target->>'type' IS DISTINCT FROM 'persistent-storage' OR manifest->'metadata'->>'repository_verification' IS DISTINCT FROM 'config_verified'))
        OR manifest->>'artifact_id' IS DISTINCT FROM p_artifact->>'id'
        OR manifest->>'run_id' IS DISTINCT FROM p_artifact->>'run_id'
        OR manifest->'target' IS DISTINCT FROM target
@@ -309,13 +313,19 @@ BEGIN
        OR (p_artifact->>'policy_id') IS DISTINCT FROM source.policy_id
        OR (target->>'type') IS DISTINCT FROM source.target_type
        OR (target->>'engine') IS DISTINCT FROM 'longhorn-snapshot'
+       OR (source.target_type='persistent-storage' AND (
+            target->>'source_revision' IS DISTINCT FROM source.target_json->>'source_revision'
+            OR target->>'source_id' IS DISTINCT FROM source.target_json->>'source_id'
+            OR manifest->'metadata'->>'manifest_version' IS DISTINCT FROM '2'
+            OR COALESCE(length(manifest->'metadata'->>'config_sha256'),0)<>64
+            OR p_artifact->>'manifest_object_key' IS DISTINCT FROM concat_ws('/','apps',source.tenant_id,source.project_id,source.app_id,source.id,'persistent-storage','manifest.json')))
        OR source.artifact_count<>0 OR source.bytes_written<>0 OR source.logical_bytes<>0
-       OR (p_artifact->>'tenant_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN source.tenant_id END)
-       OR (p_artifact->>'project_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN source.project_id END)
-       OR (p_artifact->>'app_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN source.app_id END)
-       OR (target->>'tenant_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN NULLIF(source.target_json->>'tenant_id','') END)
-       OR (target->>'project_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN NULLIF(source.target_json->>'project_id','') END)
-       OR (target->>'app_id') IS DISTINCT FROM (CASE WHEN source.target_type='app-database' THEN NULLIF(source.target_json->>'app_id','') END)
+       OR (p_artifact->>'tenant_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN source.tenant_id END)
+       OR (p_artifact->>'project_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN source.project_id END)
+       OR (p_artifact->>'app_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN source.app_id END)
+       OR (target->>'tenant_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN NULLIF(source.target_json->>'tenant_id','') END)
+       OR (target->>'project_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN NULLIF(source.target_json->>'project_id','') END)
+       OR (target->>'app_id') IS DISTINCT FROM (CASE WHEN source.target_type IN ('app-database','persistent-storage') THEN NULLIF(source.target_json->>'app_id','') END)
        OR EXISTS (SELECT FROM public.fugue_backup_artifacts a WHERE a.kind='longhorn-snapshot'
             AND a.manifest_json->'metadata'->>'longhorn_backup_url'=backup_url) THEN
         RETURN;

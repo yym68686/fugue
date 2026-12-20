@@ -218,7 +218,7 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 		expectPGResizeRestorePlanForUpdate(mock, plan)
 		expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0)
 		expectPGManagedPostgresExclusiveMutation(mock, appID, "", false)
-		mock.ExpectQuery(`(?s)INSERT INTO fugue_backup_restore_runs.*RETURNING`).WithArgs(input.ID, plan.ID, tenantID, projectID, appID, plan.ArtifactID, plan.Mode, model.BackupRestoreStatusPlanned, sqlmock.AnyArg(), "", "", input.RequestedByType, input.RequestedByID, createdAt, sqlmock.AnyArg(), nil, nil).WillReturnRows(pgResizeRestoreRunRows(returned))
+		mock.ExpectQuery(`(?s)INSERT INTO fugue_backup_restore_runs.*RETURNING`).WithArgs(input.ID, plan.ID, tenantID, projectID, appID, plan.ArtifactID, plan.Mode, model.BackupRestoreStatusPlanned, sqlmock.AnyArg(), "", "", input.RequestedByType, input.RequestedByID, createdAt, sqlmock.AnyArg(), nil, nil, nil, nil, nil).WillReturnRows(pgResizeRestoreRunRows(returned))
 		mock.ExpectExec(`(?s)UPDATE fugue_backup_restore_plans.*SET status = \$2, updated_at = \$3.*WHERE id = \$1`).WithArgs(plan.ID, model.BackupRestoreStatusRunning, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 		created := testkit.Must(s.CreateBackupRestoreRun(input))(t)
@@ -254,14 +254,14 @@ func expectPGResizeRestorePlanForUpdate(mock sqlmock.Sqlmock, plan model.BackupR
 	warningsJSON, _ := json.Marshal(plan.Warnings)
 	phasesJSON, _ := json.Marshal(plan.Phases)
 	mock.ExpectQuery(`(?s)FROM fugue_backup_restore_plans.*WHERE id = \$1 FOR UPDATE`).WithArgs(plan.ID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "app_id", "artifact_id", "target_json", "mode", "status", "warnings_json", "phases_json", "created_by_type", "created_by_id", "created_at", "updated_at"}).AddRow(plan.ID, plan.TenantID, plan.ProjectID, plan.AppID, plan.ArtifactID, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "app_id", "artifact_id", "target_json", "mode", "status", "warnings_json", "phases_json", "created_by_type", "created_by_id", "created_at", "updated_at", "preview_json"}).AddRow(plan.ID, plan.TenantID, plan.ProjectID, plan.AppID, plan.ArtifactID, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt, nil))
 }
 
 func pgResizeRestoreRunRows(run model.BackupRestoreRun) *sqlmock.Rows {
 	phasesJSON, _ := json.Marshal(run.Phases)
-	return sqlmock.NewRows([]string{"id", "plan_id", "tenant_id", "project_id", "app_id", "artifact_id", "mode", "status", "phases_json", "error_code", "error_message", "requested_by_type", "requested_by_id", "created_at", "updated_at", "started_at", "finished_at"}).AddRow(
+	return sqlmock.NewRows([]string{"id", "plan_id", "tenant_id", "project_id", "app_id", "artifact_id", "mode", "status", "phases_json", "error_code", "error_message", "requested_by_type", "requested_by_id", "created_at", "updated_at", "started_at", "finished_at", "execution_version", "stage", "verified_at", "verification"}).AddRow(
 		run.ID, run.PlanID, run.TenantID, run.ProjectID, run.AppID, run.ArtifactID, run.Mode, run.Status, phasesJSON,
-		run.ErrorCode, run.ErrorMessage, run.RequestedByType, run.RequestedByID, run.CreatedAt, run.UpdatedAt, run.StartedAt, run.FinishedAt,
+		run.ErrorCode, run.ErrorMessage, run.RequestedByType, run.RequestedByID, run.CreatedAt, run.UpdatedAt, run.StartedAt, run.FinishedAt, run.ExecutionVersion, run.Stage, run.VerifiedAt, run.Verification,
 	)
 }
 

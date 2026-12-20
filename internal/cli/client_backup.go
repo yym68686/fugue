@@ -84,7 +84,7 @@ func (c *Client) ListBackupRestorePlans() ([]model.BackupRestorePlan, error) {
 }
 
 func (c *Client) CreateBackupRestoreRun(req map[string]any) (model.BackupRestoreRun, error) {
-	return doOpenAPI[model.BackupRestoreRun](c, opCreateBackupRestoreRun, req)
+	return doOpenAPIQueryField[model.BackupRestoreRun](c, opCreateBackupRestoreRun, nil, req, "run")
 }
 
 func (c *Client) GetBackupUsage() (backupusagecontract.Usage, error) {

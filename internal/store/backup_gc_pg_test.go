@@ -163,7 +163,7 @@ func backupGCRestorePlanRows(plans ...model.BackupRestorePlan) *sqlmock.Rows {
 		targetJSON, _ := json.Marshal(plan.Target)
 		warningsJSON, _ := json.Marshal(plan.Warnings)
 		phasesJSON, _ := json.Marshal(plan.Phases)
-		rows.AddRow(plan.ID, backupScheduleNullableString(plan.TenantID), backupScheduleNullableString(plan.ProjectID), backupScheduleNullableString(plan.AppID), plan.ArtifactID, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt)
+		rows.AddRow(plan.ID, backupScheduleNullableString(plan.TenantID), backupScheduleNullableString(plan.ProjectID), backupScheduleNullableString(plan.AppID), plan.ArtifactID, targetJSON, plan.Mode, plan.Status, warningsJSON, phasesJSON, plan.CreatedByType, plan.CreatedByID, plan.CreatedAt, plan.UpdatedAt, nil)
 	}
 	return rows
 }

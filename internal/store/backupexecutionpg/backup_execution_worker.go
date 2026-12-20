@@ -421,6 +421,9 @@ func (w *BackupExecutionWorker) enqueue(run model.BackupRun, retryOf string) (mo
 	if run.ID == "" {
 		run.ID = model.NewID("backup_run")
 	}
+	if !policy.AuthorizesRun(run) {
+		return model.BackupRun{}, contract.ErrConflict
+	}
 	target, _ := backuppg.TargetForPolicy(policy, run)
 	raw, err := json.Marshal(target)
 	if err != nil {

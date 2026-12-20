@@ -315,6 +315,16 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		artifact := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{PolicyID: policy.ID, Target: policy.Target, Kind: model.BackupArtifactKindControlPlanePGDump, Status: model.BackupArtifactStatusActive, Protected: i == 3, CreatedAt: time.Now().Add(-time.Duration(i+10) * 24 * time.Hour)}))(t)
 		artifactIDs[i] = artifact.ID
 	}
+	days := testkit.Must(s.UpsertBackupPolicy(model.BackupPolicy{Name: "seven-days", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}, Retention: model.BackupRetentionPolicy{Mode: "days", RetainDays: 7, ProtectLatest: 1}}))(t)
+	var oldest string
+	for _, hours := range []int{2, 26, 50, 74, 98, 122, 146, 170} {
+		a := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{PolicyID: days.ID, Target: days.Target, Kind: model.BackupArtifactKindFileArchive, CreatedAt: time.Now().UTC().Add(-time.Duration(hours) * time.Hour)}))(t)
+		oldest = a.ID
+	}
+	candidates := testkit.Must(s.PreviewBackupRetention(days.ID))(t)
+	if !slices.Equal(candidates, []string{oldest}) {
+		t.Fatalf("days preview: %v", candidates)
+	}
 	preview, err := s.PreviewBackupRetention(policy.ID)
 	testkit.Requiref(t, !(err != nil || !slices.Equal(preview, artifactIDs[1:3])), "legacy preview did not select the intended fixture artifacts: %v, %v", preview, err)
 	backend, err := s.CreateBackupBackend(model.BackupBackend{Name: "maintenance-recovery", Provider: model.DataBackendProviderS3, Bucket: "backups", Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"}})
@@ -352,6 +362,9 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		testkit.ErrIs(t, testkit.Err(queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "data-gc", Execute: true})), ErrConflict, "queue accepted scheduling workspace GC")
 		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err != nil {
 			return err
+		}
+		if got, err := queue.PreviewBackupRetention(days.ID); err != nil || !slices.Equal(got, candidates) {
+			t.Fatalf("worker days preview %v vs %v: %v", got, candidates, err)
 		}
 		gotPreview, err := queue.PreviewBackupRetention(policy.ID)
 		testkit.Requiref(t, !(err != nil || !slices.Equal(gotPreview, preview)), "worker preview differs from legacy preview: %v, %v", gotPreview, err)

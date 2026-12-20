@@ -477,10 +477,12 @@ var (
 	opUpsertBackupPolicy                         = openAPIEndpoint{Method: "POST", Path: "/v1/backups/policies", Field: "policy"}
 	opGetBackupPolicy                            = openAPIEndpoint{Method: "GET", Path: "/v1/backups/policies/{id}", Field: "policy"}
 	opPatchBackupPolicy                          = openAPIEndpoint{Method: "PATCH", Path: "/v1/backups/policies/{id}", Field: "policy"}
+	opPreviewBackupRetention                     = openAPIEndpoint{Method: "POST", Path: "/v1/backups/policies/{id}/retention-preview", Field: ""}
 	opListBackupRestorePlans                     = openAPIEndpoint{Method: "GET", Path: "/v1/backups/restore-plans", Field: "plans"}
 	opCreateBackupRestorePlan                    = openAPIEndpoint{Method: "POST", Path: "/v1/backups/restore-plans", Field: "plan"}
 	opListBackupRestoreRuns                      = openAPIEndpoint{Method: "GET", Path: "/v1/backups/restore-runs", Field: "runs"}
 	opCreateBackupRestoreRun                     = openAPIEndpoint{Method: "POST", Path: "/v1/backups/restore-runs", Field: ""}
+	opGetBackupRestoreRun                        = openAPIEndpoint{Method: "GET", Path: "/v1/backups/restore-runs/{id}", Field: "run"}
 	opListBackupRuns                             = openAPIEndpoint{Method: "GET", Path: "/v1/backups/runs", Field: ""}
 	opCreateBackupRun                            = openAPIEndpoint{Method: "POST", Path: "/v1/backups/runs", Field: ""}
 	opGetBackupRun                               = openAPIEndpoint{Method: "GET", Path: "/v1/backups/runs/{id}", Field: ""}

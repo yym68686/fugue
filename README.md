@@ -6,6 +6,8 @@ Fugue is a multi-tenant application control plane for k3s. It combines an OpenAP
 
 ## Current status
 
+[Service backups and isolated recovery](docs/storage/service-backup.md) covers policy compatibility, retention reviews, evidence, opt-in execution and local rehearsals.
+
 - `fugue-api` and `fugue-controller` now run as separate control-plane components and scale independently. The normal control-plane deployment path uses PostgreSQL as the authoritative store, and the controller is woken by `LISTEN/NOTIFY` when new operations arrive.
 - The HTTP surface is OpenAPI-first. `openapi/openapi.yaml` is the source of truth, generated routes are derived from it, and the server publishes `/openapi.yaml`, `/openapi.json`, and `/docs`.
 - The CLI is the main operator interface. It supports deploys from local source, GitHub repositories, and container images, plus day-to-day app, runtime, service, and operation workflows.

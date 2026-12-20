@@ -116,6 +116,7 @@ AS $function$
     JOIN public.fugue_backup_runs r ON r.id=p.last_run_id AND r.policy_id=p.id
     WHERE fugue_backup_execution.owner_v1()='worker' AND p.enabled AND p.status='active'
       AND fugue_backup_execution.retryable_v1(r)
+      AND r.target_json->>'policy_revision' IS NOT DISTINCT FROM p.target_json->>'policy_revision'
     ORDER BY r.finished_at,r.id
     LIMIT greatest(0,least(COALESCE(p_limit,0),500))
 $function$;
@@ -151,6 +152,9 @@ BEGIN
        policy.updated_at IS DISTINCT FROM p_updated OR p_next IS NULL OR p_next<=now_at THEN
         RETURN;
     END IF;
+    IF policy.target_json->>'policy_revision' IS DISTINCT FROM p_target->>'policy_revision' THEN
+        RETURN;
+    END IF;
     backend := policy.backend_id;
     queued_version := policy.version;
     IF p_trigger='scheduled' THEN
@@ -160,7 +164,8 @@ BEGIN
     ELSE
         SELECT f.* INTO failed FROM public.fugue_backup_runs f
         WHERE f.id=p_retry_of AND f.id=policy.last_run_id AND f.policy_id=policy.id AND fugue_backup_execution.retryable_v1(f);
-        IF NOT FOUND OR p_retry_at IS NULL THEN
+        IF NOT FOUND OR p_retry_at IS NULL OR
+           failed.target_json->>'policy_revision' IS DISTINCT FROM policy.target_json->>'policy_revision' THEN
             RETURN;
         END IF;
         attempts := failed.attempt+1;
@@ -512,11 +517,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
     SELECT jsonb_build_object('id',a.id,'tenant_id',a.tenant_id,'project_id',a.project_id,'name',a.name,
         'spec',jsonb_strip_nulls(jsonb_build_object(
-            'runtime_id',a.spec_json->'runtime_id','replicas',a.spec_json->'replicas',
+            'runtime_id',a.spec_json->'runtime_id','replicas',a.spec_json->'replicas','workload_generation',a.spec_json->'workload_generation',
+            'volume_replication',CASE WHEN jsonb_typeof(a.spec_json->'volume_replication')='object' THEN
+                jsonb_build_object('mode',a.spec_json->'volume_replication'->'mode') END,
+            'failover',CASE WHEN jsonb_typeof(a.spec_json->'failover')='object' THEN '{}'::jsonb END,
             'postgres',fugue_backup_execution.postgres_metadata_v1(a.spec_json->'postgres'),
             'persistent_storage',CASE WHEN jsonb_typeof(a.spec_json->'persistent_storage')='object' THEN
                 jsonb_build_object('mode',a.spec_json->'persistent_storage'->'mode',
                     'storage_class_name',a.spec_json->'persistent_storage'->'storage_class_name',
+                    'capacity_scope',a.spec_json->'persistent_storage'->'capacity_scope',
+                    'storage_reservation',a.spec_json->'persistent_storage'->'storage_reservation',
+                    'writer_policy',a.spec_json->'persistent_storage'->'writer_policy',
+                    'shared_sub_path',a.spec_json->'persistent_storage'->'shared_sub_path',
                     'claim_name',a.spec_json->'persistent_storage'->'claim_name') END,
             'workspace',CASE WHEN jsonb_typeof(a.spec_json->'workspace')='object' THEN
                 jsonb_build_object('mount_path',a.spec_json->'workspace'->'mount_path',
@@ -664,6 +676,16 @@ BEGIN
        (p_artifact->>'backend_id') IS DISTINCT FROM claim.backend_id OR
        (p_artifact->>'policy_id') IS DISTINCT FROM claim.policy_id OR
        (target->>'type') IS DISTINCT FROM claim.target_type OR
+       (claim.target_type='persistent-storage' AND claim.target_json->>'engine'='longhorn-snapshot' AND (
+          target->>'policy_revision' IS DISTINCT FROM claim.target_json->>'policy_revision' OR
+          target->>'source_revision' IS DISTINCT FROM claim.target_json->>'source_revision' OR
+          target->>'source_id' IS DISTINCT FROM claim.target_json->>'source_id' OR
+          COALESCE(length(target->>'source_revision'),0)<>64 OR
+          p_artifact->>'kind' IS DISTINCT FROM 'longhorn-snapshot' OR
+          p_artifact->'manifest'->'target' IS DISTINCT FROM target OR
+          p_artifact->'manifest'->'metadata'->>'manifest_version' IS DISTINCT FROM '2' OR
+          COALESCE(length(p_artifact->'manifest'->'metadata'->>'config_sha256'),0)<>64 OR
+          p_artifact->>'manifest_object_key' IS DISTINCT FROM concat_ws('/','apps',claim.tenant_id,claim.project_id,claim.app_id,claim.id,'persistent-storage','manifest.json'))) OR
        (claim.tenant_id IS NOT NULL AND (p_artifact->>'tenant_id') IS DISTINCT FROM claim.tenant_id) OR
        (claim.project_id IS NOT NULL AND (p_artifact->>'project_id') IS DISTINCT FROM claim.project_id) OR
        (claim.app_id IS NOT NULL AND (p_artifact->>'app_id') IS DISTINCT FROM claim.app_id) THEN

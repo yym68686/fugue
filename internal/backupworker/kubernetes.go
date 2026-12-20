@@ -34,6 +34,19 @@ func NewKubernetes() (*Kubernetes, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newKubernetes(config)
+}
+
+// Recovery uses an explicit, independently provisioned API identity. Never
+// fall back to the controller's in-cluster client.
+func NewDrillClient(host, caFile, tokenFile string) (*Kubernetes, error) {
+	if !strings.HasPrefix(host, "https://") || caFile == "" || tokenFile == "" {
+		return nil, errors.New("isolated Kubernetes target required")
+	}
+	return newKubernetes(&rest.Config{Host: host, BearerTokenFile: tokenFile, TLSClientConfig: rest.TLSClientConfig{CAFile: caFile}})
+}
+
+func newKubernetes(config *rest.Config) (*Kubernetes, error) {
 	config.Timeout = 20 * time.Second
 	client, err := rest.HTTPClientFor(config)
 	if err != nil {

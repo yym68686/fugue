@@ -2,6 +2,7 @@ package backupworker
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,6 +135,21 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 			blocked[id] = "volume size unavailable"
 			continue
 		}
+		service := run.Target.Type == model.BackupTargetPersistentStorage
+		if service {
+			src, e := recordedServiceSource(run.Target, m.Metadata["volume_name"], remote)
+			if e != nil || run.TenantID == "" || run.AppID == "" || run.ProjectID == "" || run.TenantID != run.Target.TenantID || run.AppID != run.Target.AppID || run.ProjectID != run.Target.ProjectID ||
+				!matchesServiceRepository(backend, m.Metadata["backup_target_url"]) {
+				blocked[id] = "unverified service volume"
+				continue
+			}
+			src.bindManifest(&m)
+			m.SizeBytes = 0
+			if n, parseErr := strconv.ParseInt(longhornStringValue(status["newlyUploadDataSize"]), 10, 64); parseErr == nil && n >= 0 {
+				m.SizeBytes = n
+				m.Metadata["uploaded_bytes"] = strconv.FormatInt(n, 10)
+			}
+		}
 		configKey, err := LonghornConfigKey(objects, m)
 		if err != nil {
 			blocked[id] = err.Error()
@@ -160,8 +177,8 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 			continue
 		}
 		var config struct {
-			CreatedTime string
-			Blocks      []struct{ BlockChecksum string }
+			CreatedTime, SnapshotCreatedAt string
+			Blocks                         []struct{ BlockChecksum string }
 		}
 		if err := json.Unmarshal(data, &config); err != nil {
 			return result, err
@@ -241,6 +258,13 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 					a.Target.ProjectID = ""
 					a.Target.AppID = ""
 				}
+				if service {
+					if e := recoverServiceManifest(ctx, objects, &a, config.SnapshotCreatedAt, data); e != nil {
+						return e
+					}
+					_, e = r.Store.RecoverCompletedBackupArtifact(a, run)
+					return e
+				}
 				// Reuse an existing canonical manifest if it matches this exact backup.
 				keys := []string{path.Join("control-plane", id, "manifest.json"), path.Join("apps", run.TenantID, run.ProjectID, run.AppID, id, "manifest.json")}
 				if run.Target.Type == model.BackupTargetControlPlaneDatabase {
@@ -315,4 +339,60 @@ func waitLonghornRegistrationLock(ctx context.Context, db LonghornRecoveryStore,
 		case <-timer.C:
 		}
 	}
+}
+
+// A completed remote object can outlive the attempt that uploaded it. Reuse
+// its original manifest byte-for-byte, or publish the missing document only
+// after validating every referenced block and the original source evidence.
+func recoverServiceManifest(ctx context.Context, objects *objectstorage.S3Backend, a *model.BackupArtifact, stamp string, data []byte) error {
+	key := path.Join("apps", a.TenantID, a.ProjectID, a.AppID, a.RunID, "persistent-storage", "manifest.json")
+	a.ID = a.Manifest.ArtifactID
+	a.ManifestObjectKey = key
+	a.Manifest.ManifestObjectKey = key
+	a.Manifest.Version = a.Version
+	a.Manifest.Metadata["recovery_point_at"] = stamp
+	a.Manifest.Metadata["remote_verified_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	a.Manifest.Metadata["config_sha256"] = digest
+	a.Manifest = model.NormalizeBackupManifest(a.Manifest)
+	info, exists, err := objects.HeadObjectInfo(ctx, key)
+	if err != nil {
+		return err
+	}
+	if exists {
+		if info.Size > 1<<20 || info.Size <= 0 {
+			return sourceUnverified()
+		}
+		r, _, err := objects.GetObject(ctx, key)
+		if err != nil {
+			return err
+		}
+		raw, err := io.ReadAll(io.LimitReader(r, 1<<20+1))
+		if err = errors.Join(err, r.Close()); err != nil {
+			return err
+		}
+		var m model.BackupManifest
+		if json.Unmarshal(raw, &m) != nil || m.ArtifactID != a.ID || m.Target.SourceRevision != a.Target.SourceRevision ||
+			m.Target.SourceID != a.Target.SourceID || m.Target.AppID != a.AppID || m.Target.ProjectID != a.ProjectID ||
+			m.Target.TenantID != a.TenantID || m.RunID != a.RunID || m.PolicyID != a.PolicyID || m.ManifestObjectKey != key ||
+			m.Kind != a.Kind || m.LogicalBytes != a.LogicalBytes || m.Metadata["config_sha256"] != digest ||
+			m.Metadata["longhorn_backup_url"] != a.Manifest.Metadata["longhorn_backup_url"] || m.Metadata["recovery_point_at"] != stamp ||
+			m.Metadata["repository_verification"] != "config_verified" && m.Metadata["repository_verification"] != "referenced_objects_present" {
+			return sourceUnverified()
+		}
+		a.Manifest = m
+		a.SizeBytes = m.SizeBytes
+		a.Target = m.Target
+		a.Version = m.Version
+	}
+	raw, err := json.MarshalIndent(a.Manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := objects.PutObject(ctx, key, strings.NewReader(string(raw)), int64(len(raw))); err != nil {
+			return err
+		}
+	}
+	return objects.VerifySHA256(ctx, key, int64(len(raw)), fmt.Sprintf("%x", sha256.Sum256(raw)))
 }
