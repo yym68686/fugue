@@ -28,10 +28,34 @@ The caller needs `app.read` or `backup.read` for service status, `backup.write` 
 Both service-volume snapshots and isolated execution default off. Keep them off in production until a separate test environment passes the volume, data, isolation, resource and cleanup checks. Use the existing declarative release workflow for the schema, restricted backup functions, worker, controller and API. The worker upgrade accepts a known predecessor or the same installed generation, checks the existing login binding and both writer owners, and changes the function sets in one transaction. A predecessor mismatch needs a new observation before any roll forward. Never recreate the login or reset a marker to force a match.
 
 1. In the lab only, set `FUGUE_BACKUP_LONGHORN_ENABLED=true` and `FUGUE_BACKUP_SERVICE_SNAPSHOTS=true` on the API and the selected executor. Match `FUGUE_BACKUP_LONGHORN_NAMESPACE` and `FUGUE_BACKUP_LONGHORN_TARGET_NAME` to an approved, dedicated test repository. Keep the worker's restricted identity and existing lease. The API needs read access to the source evidence. The backup writer needs the existing snapshot and backup permissions. Give no backup worker permissions to switch workloads.
-2. Provide a separate drill cluster with its own storage budget, encryption and repository access. Configure the same Longhorn target name in `longhorn-system` with read access to the isolated destination. Pre-create a dedicated namespace labeled `fugue.pro/isolated-restore=true`. Its only NetworkPolicy must deny ingress and egress for all Pods. Verify CNI enforcement separately. Disable injection and deny all other writers in that namespace.
+2. Provide a separate drill cluster with its own storage budget, encryption and repository access. Configure the same Longhorn target name in `longhorn-system`. Qualify the repository permissions below with the exact engine before admitting work. Pre-create a dedicated namespace labeled `fugue.pro/isolated-restore=true`. Its only NetworkPolicy must deny ingress and egress for all Pods. Verify CNI enforcement separately. Disable injection and deny all other writers in that namespace.
 3. Set controller-only `FUGUE_BACKUP_DRILL_API` to the isolated HTTPS API, `FUGUE_BACKUP_DRILL_CA_FILE` and `FUGUE_BACKUP_DRILL_TOKEN_FILE` to its mounted credentials, `FUGUE_BACKUP_DRILL_NAMESPACE` and `FUGUE_BACKUP_DRILL_NAMESPACE_UID` to the verified namespace, and `FUGUE_BACKUP_DRILL_IMAGE` to a matching digest-pinned controller image. Restrict the independent identity to reading the namespace and policies and reading, creating and retiring its drill volumes, PVs, PVCs and Jobs. Never point this client at a production API. Confirm support for CSI raw block read-only access before admission.
 4. Enable `FUGUE_BACKUP_ISOLATED_RESTORE=true` with a positive `FUGUE_BACKUP_DRILL_BUDGET_BYTES` on the controller and API only after readiness is verified. The transaction reserves logical copy bytes. Operators must allow for replica, snapshot, IO and filesystem overhead separately. A configured budget alone proves no physical capacity or isolation.
 5. To stop admission, disable the API switches first. Drain accepted work, observe cleanup and keep reader credentials and the working controller available until all in-flight references clear. Disabling the controller switch defers ready jobs and continues reconciling running jobs. An ambiguous remote response, changed UID or lost lease requires reconciliation of that same run. Never manually clear a pin, overwrite a volume, delete shared blocks or downgrade past a format still in use.
+
+### Repository permissions during a drill
+
+Keep the catalog reader, block verifier and storage engine separate. The reader
+fetches the manifest and backup configuration. The verifier only reads the
+restored block device. Neither needs permission to change backup data.
+
+Longhorn [acquires a restore lock](https://github.com/longhorn/backupstore/blob/e5f4ddc47e4d/deltablock.go#L749-L765)
+before reading the volume. Its [lock lifecycle](https://github.com/longhorn/backupstore/blob/e5f4ddc47e4d/lock.go#L86-L207)
+requires listing, creating, refreshing and removing lock objects. A completely
+read-only repository can pass metadata verification and still fail to restore.
+In a disposable test target, keep data blocks, backup configurations and
+manifests read-only during recovery. Allow the engine to maintain only the
+authorized volume's `locks/*.lck` entries. Confirm both an exact restored
+image and zero remaining drill locks. If those permissions cannot be scoped,
+use a separately authorized isolated repository copy or leave admission closed.
+Never grant the verifier deletion privileges or remove a live lock by hand.
+
+Record the manager image, default engine digest and each tested volume's
+engine identity separately. The default can change while existing volumes
+continue on an earlier engine. Verify a retained incremental point after
+retiring earlier points with the matching engine. Count completed backup
+identities and verified manifests. The engine may write an in-progress
+configuration and a final configuration to the same key.
 
 ## Isolated operator exercise
 

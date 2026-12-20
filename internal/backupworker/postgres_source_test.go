@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/model"
 	"fugue/internal/runtime"
 )
 
@@ -58,5 +59,63 @@ func TestManagedPostgresSnapshotBoundary(t *testing.T) {
 	client.role, client.primary = "replica", "db-two"
 	if err := source.stable(t.Context(), client, "tenant", "database"); err == nil {
 		t.Fatal("role change was not fenced")
+	}
+}
+
+type databaseSnapshotFixture struct {
+	*snapshotLab
+	policy model.BackupPolicy
+}
+
+func (f databaseSnapshotFixture) GetBackupPolicy(string, string, bool) (model.BackupPolicy, error) {
+	return f.policy, nil
+}
+func (f databaseSnapshotFixture) BackupArtifactExistsForRun(string) (bool, error) {
+	return f.recorded != 0, nil
+}
+
+func TestManagedSnapshotNeverRequestsExportCredentials(t *testing.T) {
+	f := &databaseSnapshotFixture{snapshotLab: newSnapshotLab(t)}
+	f.app.Spec.Postgres = &model.AppPostgresSpec{ServiceName: "database", Database: "records"}
+	target, engine, err := ResolveEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: f.app.ID, TenantID: f.app.TenantID, ProjectID: f.app.ProjectID}, model.BackupEngineLonghornSnapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.policy = model.BackupPolicy{ID: "database-policy", Target: target, Engine: engine, RemoteSnapshotRequired: true, Status: model.BackupPolicyStatusActive, Enabled: true}
+	run := model.BackupRun{ID: "database-run", PolicyID: f.policy.ID, Target: target, AppID: f.app.ID, BackendID: f.backend.ID}
+	snapshotErr := errors.New("snapshot not available")
+	snapshots := 0
+	db := DatabaseEngines{Store: f,
+		AppSnapshot: func(_ context.Context, r model.BackupRun, app model.App, b model.BackupBackend) ([]model.BackupArtifact, error) {
+			snapshots++
+			if r.Target.Engine != model.BackupEngineLonghornSnapshot || !r.Target.RemoteSnapshotRequired || app.ID != f.app.ID || b.ID != f.backend.ID {
+				t.Fatal("wrong snapshot target")
+			}
+			return nil, snapshotErr
+		},
+		AppPostgresPassword: func(context.Context, model.BackupRun) (string, error) {
+			t.Fatal("snapshot requested a logical export credential")
+			return "", errors.New("unexpected export")
+		},
+	}
+	check := func(want error) {
+		t.Helper()
+		if out, err := db.RunApp(t.Context(), run); len(out) != 0 || !errors.Is(err, want) {
+			t.Fatalf("artifacts %d, error %v, want %v", len(out), err, want)
+		}
+	}
+	check(snapshotErr)
+	f.app.Spec.Postgres.Suspended = true
+	check(ErrManagedPostgresSuspended)
+	f.app.Spec.Postgres.Suspended = false
+	f.policy.Engine = model.BackupEngineLogicalPGDump
+	f.policy.Target.Engine = model.BackupEngineLogicalPGDump
+	f.policy.RemoteSnapshotRequired = false
+	f.policy.Target.RemoteSnapshotRequired = false
+	if _, err = db.RunApp(t.Context(), run); err == nil {
+		t.Fatal("queued snapshot followed a changed export policy")
+	}
+	if snapshots != 1 || f.recorded != 0 {
+		t.Fatalf("got %d attempts and %d records", snapshots, f.recorded)
 	}
 }
