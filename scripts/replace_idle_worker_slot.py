@@ -72,7 +72,12 @@ def validate(c):
         require(not retired and "slot" in c, "drain evidence requires one explicit, still installed slot")
         proof = c["drainedHandoff"]
         isolated = "installation" in proof
-        handoff.fields(proof, "journalDigest archiveUID drainUID resultUID" + (" installation" if isolated else ""))
+        changed = "drainFrontUID" in proof
+        handoff.fields(proof, "journalDigest archiveUID drainUID resultUID" + (" installation" if isolated else "")
+                       + (" drainFrontUID" if changed else ""))
+        if changed:
+            require(isolated and handoff.matches(handoff.UID, proof["drainFrontUID"])
+                    and proof["drainFrontUID"] != c["front"]["podUID"], "distinct original drain Front required")
         validate_history(proof)
         if isolated:
             handoff.fields(proof["installation"], "component declarationDigest source imageDigest releasePlanDigest")
@@ -278,6 +283,30 @@ def verify_static_pair(c, cluster, journal):
                 "fixed Worker ports changed")
 
 
+def verify_front_rotation(c, journal, activation):
+    # A fixed Front can rotate after the Worker drain. Both processes must
+    # still serve the exact archived activation on the same physical port.
+    # Neither Service selection nor equal generation alone proves this.
+    live = handoff.ActiveCluster(c)
+    pods = live.pods(node=c["node"])
+    fronts = [p for p in pods if p["metadata"]["labels"].get("fugue.io/edge-group-id") == c["group"]
+              and any(i["name"] == "edge-front" for i in p["spec"]["containers"])]
+    previous = journal["recipient"]["pod_uid"]
+    current = c["front"]["podUID"]
+    require(journal.get("fixed_rotation") is True and previous != current and len(fronts) == 2
+            and {handoff.obj_uid(p) for p in fronts} == {previous, current}, "retained Front pair changed")
+    target = socket_target(c["front"]["address"], slot_ports(activation["active_slot"])[1])
+    for pod in fronts:
+        require(handoff.process(pod, "edge-front")["ready"], "retained Front is not ready")
+        if handoff.obj_uid(pod) == previous:
+            require(front.node_worker_recipient(c, pod) == journal["recipient"], "original drain recipient changed")
+        else:
+            handoff.pin_image(pod, "edge-front", c["front"]["source"], c["front"]["imageDigest"])
+        require(front.state(live.profile, pod) == activation
+                and handoff.peer_serving_identity(c["namespace"], pod, physical=True).get("https_target") == target,
+                "retained Front activation or physical destination changed")
+
+
 def verify_drained_handoff(c, ds, cluster, pod, active_process):
     # A completed handoff proves a past drain, never current idleness. Both
     # processes must still match it, then the live socket checks must pass.
@@ -288,8 +317,13 @@ def verify_drained_handoff(c, ds, cluster, pod, active_process):
     pinned = "installation" in c["drainedHandoff"] and not journal.get("fixed_rotation")
     if pinned:
         verify_static_pair(c, cluster, journal)
+    proof = c["drainedHandoff"]
+    if "drainFrontUID" in proof:
+        require(proof["drainFrontUID"] == journal["recipient"]["pod_uid"], "drain Front differs from archive")
+        verify_front_rotation(c, journal, activation)
     require(journal.get("fixed_transport") is True and (journal.get("fixed_rotation") is True or pinned)
-            and not journal.get("overlap_predecessor") and journal["recipient"]["pod_uid"] == c["front"]["podUID"]
+            and not journal.get("overlap_predecessor")
+            and journal["recipient"]["pod_uid"] == proof.get("drainFrontUID", c["front"]["podUID"])
             and activation["active_slot"] == ("b" if c["slot"] == "a" else "a")
             and journal["candidate_process"] == active_process, "serving process changed since the fixed handoff")
     if pod is None:

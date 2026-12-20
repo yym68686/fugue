@@ -105,9 +105,13 @@ def head(v, cluster):
     cfg = ingress(v)
     journal, activation = idle.drained_records(cfg, cluster, ids)
     require(activation == v["active"] and journal["candidate_worker_uid"] == handoff.obj_uid(v["worker"])
-            and journal["candidate_process"] == handoff.worker_process(v["worker"])
-            and journal["recipient"]["pod_uid"] == handoff.obj_uid(v["tcp"]),
+            and journal["candidate_process"] == handoff.worker_process(v["worker"]),
             "drain proof does not bind this serving process")
+    selected = handoff.obj_uid(v["tcp"])
+    if journal["recipient"]["pod_uid"] != selected:
+        cfg["front"]["podUID"] = selected
+        idle.verify_front_rotation(cfg, journal, activation)
+        ids["drainFrontUID"] = journal["recipient"]["pod_uid"]
     return ids, journal
 
 

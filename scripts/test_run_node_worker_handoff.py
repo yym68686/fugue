@@ -294,6 +294,28 @@ class IdleSlotPreparationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 idle.require_handoff_history(c, ds, None, proof)
 
+    def test_rotated_front_requires_original_incarnation_and_both_physical_targets(self):
+        c = dict(namespace="deployment", node="node", group="group",
+                 front=dict(podUID="new", address="192.0.2.3", source="source", imageDigest="image"))
+        journal = dict(fixed_rotation=True, recipient=dict(pod_uid="old", incarnation="recipient"))
+        activation = dict(active_slot="a", generation=9, bundle_generation="bundle")
+        pods = [dict(metadata=dict(uid=uid, labels={"fugue.io/edge-group-id": "group"}),
+                     spec=dict(containers=[dict(name="edge-front")])) for uid in ("new", "old")]
+        with (patch.object(driver.ActiveCluster, "pods", return_value=pods) as roster,
+              patch.object(driver, "process", return_value=dict(ready=True)),
+              patch.object(driver, "pin_image") as pin,
+              patch.object(idle.front, "state", return_value=activation) as state,
+              patch.object(idle.front, "node_worker_recipient", return_value=journal["recipient"]) as old,
+              patch.object(driver, "peer_serving_identity", return_value={"https_target":"192.0.2.3:18443"}) as target):
+            idle.verify_front_rotation(c, journal, activation)
+            pin.assert_called_once_with(pods[0], "edge-front", "source", "image")
+            self.assertEqual(state.call_count, 2)
+            for check, change in [(roster, pods[:1]), (old, dict(pod_uid="old", incarnation="restarted")),
+                                  (state, dict(activation, bundle_generation="changed")),
+                                  (target, {"https_target": "192.0.2.3:28443"})]:
+                with self.subTest(change=change), patch.object(check, "return_value", change), self.assertRaises(ValueError):
+                    idle.verify_front_rotation(c, journal, activation)
+
     def test_installed_slot_needs_both_original_processes_and_successful_drain(self):
         c = dict(group="group", front={"podUID": "front"}, slot="b", drainedHandoff={})
         journal = dict(fixed_transport=True, fixed_rotation=True, recipient=dict(pod_uid="front"),
