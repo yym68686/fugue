@@ -187,6 +187,54 @@ func TestPolicyChangeFencesOldIssuer(t *testing.T) {
 	testkit.Require(t, b.publishes == 0, "stale issuer published")
 }
 
+func TestVerifiedCNAMEProfileRequiresDedicatedNamespaceAndPublicEntries(t *testing.T) {
+	p := fixtureBackend().p
+	p.Domains = []DomainPolicy{}
+	p.VerifiedExternalCNAME = &ExternalCNAMEPolicy{TargetBase: "dns.example.test", ValidationTargets: []string{"192.0.2.8", "2001:db8::1"}}
+	testkit.NoErr(t, p.Validate())
+	for _, invalid := range []ExternalCNAMEPolicy{
+		{TargetBase: "dns.example.test"},
+		{TargetBase: "*.example.test", ValidationTargets: []string{"192.0.2.8"}},
+		{TargetBase: "dns.example.test", ValidationTargets: []string{"127.0.0.1"}},
+		{TargetBase: "dns.example.test", ValidationTargets: []string{"10.0.0.1"}},
+		{TargetBase: "dns.example.test", ValidationTargets: []string{"192.0.2.8:443"}},
+	} {
+		p.VerifiedExternalCNAME = &invalid
+		testkit.WantErr(t, p.Validate(), "invalid external CNAME policy accepted")
+	}
+}
+
+func TestMembershipChangesFenceOnlyTheAffectedOrder(t *testing.T) {
+	for _, change := range []string{"removed", "app changed", "tenant changed", "different hostname added"} {
+		t.Run(change, func(t *testing.T) {
+			b := fixtureBackend()
+			e := &Engine{Backend: b, Owner: "worker", Issue: func(context.Context, Policy, DomainPolicy, string) (Certificate, error) {
+				switch change {
+				case "removed":
+					b.p.Domains = nil
+				case "app changed":
+					b.p.Domains[0].AppID = "other-app"
+				case "tenant changed":
+					b.p.Domains[0].TenantID = "other-tenant"
+				case "different hostname added":
+					other := b.p.Domains[0]
+					other.Hostname = "another.example.test"
+					b.p.Domains = append(b.p.Domains, other)
+				}
+				return Certificate{SHA256: "new"}, nil
+			}}
+			err := e.Reconcile(t.Context())
+			if change == "different hostname added" {
+				testkit.NoErr(t, err)
+				testkit.Equal(t, b.publishes, 1)
+				return
+			}
+			testkit.ErrIs(t, err, ErrLeaseLost)
+			testkit.Equal(t, b.publishes, 0)
+		})
+	}
+}
+
 func TestRetryAfterHTTPDateIsNotCapped(t *testing.T) {
 	now := time.Now().UTC()
 	until := now.Add(7 * 24 * time.Hour).Truncate(time.Second)

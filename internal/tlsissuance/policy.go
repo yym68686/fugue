@@ -12,15 +12,21 @@ import (
 )
 
 type Policy struct {
-	Schema           string         `json:"schema"`
-	Generation       int64          `json:"generation"`
-	Enabled          bool           `json:"enabled"`
-	DirectoryURL     string         `json:"directory_url"`
-	IssuerID         string         `json:"issuer_id"`
-	Contact          string         `json:"contact"`
-	RenewBeforeHours int            `json:"renew_before_hours"`
-	RetryBaseSeconds int            `json:"retry_base_seconds"`
-	Domains          []DomainPolicy `json:"domains"`
+	Schema                string               `json:"schema"`
+	Generation            int64                `json:"generation"`
+	Enabled               bool                 `json:"enabled"`
+	DirectoryURL          string               `json:"directory_url"`
+	IssuerID              string               `json:"issuer_id"`
+	Contact               string               `json:"contact"`
+	RenewBeforeHours      int                  `json:"renew_before_hours"`
+	RetryBaseSeconds      int                  `json:"retry_base_seconds"`
+	Domains               []DomainPolicy       `json:"domains"`
+	VerifiedExternalCNAME *ExternalCNAMEPolicy `json:"verified_external_cname,omitempty"`
+}
+
+type ExternalCNAMEPolicy struct {
+	TargetBase        string   `json:"target_base"`
+	ValidationTargets []string `json:"validation_targets"`
 }
 
 type DomainPolicy struct {
@@ -59,9 +65,23 @@ func (p Policy) Validate() error {
 		p.RenewBeforeHours < 168 || p.RenewBeforeHours > 1440 || p.RetryBaseSeconds < 3600 || p.RetryBaseSeconds > 86400 || len(p.Domains) > 10000 {
 		return errors.New("invalid certificate issuance policy")
 	}
+	if profile := p.VerifiedExternalCNAME; profile != nil {
+		if !ValidHostname(profile.TargetBase) || len(profile.TargetBase)+23 > 253 {
+			return errors.New("invalid dedicated CNAME target base")
+		}
+		if err := validateTargets("http-01", profile.ValidationTargets); err != nil {
+			return err
+		}
+		for _, target := range profile.ValidationTargets {
+			ip := net.ParseIP(target)
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				return errors.New("automatic HTTP-01 requires public entry addresses")
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, d := range p.Domains {
-		if !ValidHostname(d.Hostname) || d.AppID == "" || d.TenantID == "" || seen[d.Hostname] || len(d.ValidationTargets) > 32 {
+		if !ValidHostname(d.Hostname) || d.AppID == "" || d.TenantID == "" || seen[d.Hostname] {
 			return errors.New("invalid or duplicate certificate owner")
 		}
 		seen[d.Hostname] = true
@@ -71,28 +91,35 @@ func (p Policy) Validate() error {
 				return errors.New("external issuer cannot configure local challenges")
 			}
 		case "http-01", "dns-01":
-			if len(d.ValidationTargets) == 0 {
-				return errors.New("all validation entries must be explicitly declared")
-			}
 			if d.Mode == "dns-01" && (!ValidHostname(d.DNSZone) || d.Hostname != d.DNSZone && !strings.HasSuffix(d.Hostname, "."+d.DNSZone)) {
 				return errors.New("DNS challenge zone does not own hostname")
 			}
-			for _, target := range d.ValidationTargets {
-				host := target
-				if d.Mode == "dns-01" {
-					var port string
-					host, port, err = net.SplitHostPort(target)
-					if err != nil || port != "53" {
-						return errors.New("authoritative DNS target must use port 53")
-					}
-				}
-				ip := net.ParseIP(host)
-				if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-					return errors.New("invalid explicit challenge target")
-				}
+			if err := validateTargets(d.Mode, d.ValidationTargets); err != nil {
+				return err
 			}
 		default:
 			return errors.New("unsupported certificate challenge mode")
+		}
+	}
+	return nil
+}
+
+func validateTargets(mode string, targets []string) error {
+	if len(targets) == 0 || len(targets) > 32 {
+		return errors.New("declare between 1 and 32 validation entries")
+	}
+	for _, target := range targets {
+		host := target
+		if mode == "dns-01" {
+			name, port, err := net.SplitHostPort(target)
+			if err != nil || port != "53" {
+				return errors.New("authoritative DNS target must use port 53")
+			}
+			host = name
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			return errors.New("invalid explicit challenge target")
 		}
 	}
 	return nil
@@ -105,6 +132,17 @@ func (p Policy) Domain(host string) (DomainPolicy, bool) {
 		}
 	}
 	return DomainPolicy{}, false
+}
+
+// Admits checks the policy generation and the current owner. A transfer can
+// change a single hostname without changing the declaration generation.
+func (p Policy) Admits(start Policy, d DomainPolicy) bool {
+	if !p.Enabled || p.Generation != start.Generation || p.IssuerID != start.IssuerID || p.DirectoryURL != start.DirectoryURL {
+		return false
+	}
+	current, found := p.Domain(d.Hostname)
+	return found && current.AppID == d.AppID && current.TenantID == d.TenantID &&
+		current.Mode == d.Mode && current.DNSZone == d.DNSZone
 }
 
 // State is private issuance state, never a serving-authority artifact. The

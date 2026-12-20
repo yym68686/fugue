@@ -5704,7 +5704,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.tls_issuer_recovery.outputs.run }}
-          name: fugue-tls-issuer-artifact-${{ steps.tls_issuer_recovery.outputs.revision }}
+          name: fugue-tls-issuer-execution-${{ steps.tls_issuer_recovery.outputs.run }}-1
           path: ${{ runner.temp }}/tls-issuer-recovery-predecessor
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: steps.tls_issuer_recovery.outputs.selected == 'true'
@@ -5735,7 +5735,7 @@ jobs:
           python3 -B -m unittest scripts.test_verify_tls_issuer_worker_rollout
           python3 -B -m scripts.verify_tls_issuer_worker_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/tls-issuer-recovery-handoff/fugue-tls-issuer-transfer-result.json" \
-            "$RUNNER_TEMP/tls-issuer-recovery-predecessor/fugue-tls-issuer-artifact-receipt.json" "$PREVIOUS_REVISION" \
+            "$RUNNER_TEMP/tls-issuer-recovery-predecessor/artifact-receipt.json" "$PREVIOUS_REVISION" \
             "${predecessor[@]}" \
             > "$RUNNER_TEMP/fugue-tls-issuer-before-worker-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component

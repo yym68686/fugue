@@ -187,7 +187,7 @@ func (e *Engine) fence(ctx context.Context, p Policy, d DomainPolicy) error {
 	if err != nil {
 		return err
 	}
-	if !current.Enabled || current.Generation != p.Generation || current.IssuerID != p.IssuerID || current.DirectoryURL != p.DirectoryURL {
+	if !current.Admits(p, d) {
 		return ErrLeaseLost
 	}
 	state, err := e.Backend.ReadState(ctx, p, d.Hostname)
@@ -384,7 +384,7 @@ func (e *Engine) RecoverOrder(ctx context.Context, host, orderURI string) error 
 	if err != nil {
 		return err
 	}
-	if current.Generation != p.Generation {
+	if !current.Admits(p, domain) {
 		return ErrLeaseLost
 	}
 	return e.Backend.UpdateState(ctx, p, host, func(saved *State) error {
