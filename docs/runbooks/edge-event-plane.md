@@ -613,6 +613,18 @@ cluster Caddy listener. An incomplete serving observation logs the stage,
 publication fence, failed route and TLS counts, and acknowledged negative
 reports. These counts do not change serving state.
 
+During a global pool expansion, check the public record on both
+authorities over UDP and TCP. Compare the retained and pending stages of
+a captured decision and match their observation IDs to the serving and
+retained sweep logs. A new address cannot supply quorum before activation.
+If neither publication has quorum and the shared paths are split between
+two exact live releases, the retained sweep rechecks lagging paths within
+its original deadline. Paths also used by a record outside this split keep
+their original schedule. A later exact observation can complete a pending
+record only after the assignment recheck. Missing or stale evidence,
+changed authority or a still split pool cannot promote a publication or
+extend an existing lease.
+
 A confirmed host can request a shadow observation when it has no serving
 assignment. The API verifies the registered boot, invocation and updater
 receipt and returns the complete route and TLS pair. The shadow credential

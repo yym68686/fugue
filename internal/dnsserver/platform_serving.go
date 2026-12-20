@@ -62,10 +62,11 @@ type DNSServingStatus struct {
 }
 
 type dnsReleaseBridge struct {
-	parent    model.PlatformArtifact
-	candidate dnsPlatformCandidate
-	payload   dnsServingPayload
-	routeID   string
+	splitExpansionPaths map[string]bool // only on the retained sweep of a verified transition
+	parent              model.PlatformArtifact
+	candidate           dnsPlatformCandidate
+	payload             dnsServingPayload
+	routeID             string
 }
 
 func checkpointMAC(c dnsServingCheckpoint, key string) string {
@@ -556,7 +557,9 @@ func (s *Service) syncPlatformDNSServingOnce(ctx context.Context, probe dnsReadi
 			s.platformServing.publish(st, dnsServingWriterReadinessIncomplete)
 			_ = s.reportDNSServingState(ctx, client, id, st, false)
 		} else if hosts := dnsLiveTransitionRecords(old, bridge, now); len(hosts) > 0 {
-			retained, err := s.refreshedDNSServingFacts(ctx, old, probe, fallbackReason, bridge, observations, retainedReader)
+			refresh := *bridge
+			refresh.splitExpansionPaths = dnsSplitExpansionPaths(old, bridge, hosts, observations, now)
+			retained, err := s.refreshedDNSServingFacts(ctx, old, probe, fallbackReason, &refresh, observations, retainedReader)
 			if err != nil {
 				return err
 			}
@@ -844,6 +847,11 @@ func collectRetainedDNSReadinessFacts(ctx context.Context, old *dnsServingState,
 		fact, found := byID[requirement.ID]
 		usable := !fact.Ready || dnsFactMatchesRelease(fact, old.record.Parent, old.record.Candidate, old.routeID, old.payload) ||
 			bridgeAllowed[requirement.ID] && dnsFactMatchesRelease(fact, bridge.parent, bridge.candidate, bridge.routeID, bridge.payload)
+		if bridge.splitExpansionPaths[requirement.ID] {
+			// Keep the newer observation for the normal retained-release
+			// mismatch check below. Re-probe the lagging path in its place.
+			usable = dnsFactMatchesRelease(fact, bridge.parent, bridge.candidate, bridge.routeID, bridge.payload)
+		}
 		// A skipped probe is not a negative observation. The bounded retained
 		// scan must still try it before the old serving proof expires.
 		// Plans decoded or compiled separately may reference distinct copies

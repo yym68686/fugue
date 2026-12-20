@@ -228,10 +228,6 @@ func dnsReadinessFailureSummary(plan *platformconfig.DNSReadinessPlan, policy *p
 			counts["missing_fact"]++
 		}
 	}
-	lookup := func(id string) (string, *model.TrafficReleaseBinding, bool) {
-		fact, ok := valid[id]
-		return fact.Proof.GroupID, fact.Proof.TrafficRelease, ok
-	}
 	for _, record := range plan.Records {
 		for _, target := range record.Targets {
 			if !target.RequireSinglePublication || len(target.ProbeIDs) == 0 {
@@ -244,13 +240,11 @@ func dnsReadinessFailureSummary(plan *platformconfig.DNSReadinessPlan, policy *p
 					break
 				}
 			}
-			if complete && !platformconfig.DNSReadinessTargetReady(target, lookup) {
+			if complete && !dnsTargetReady(target, valid) {
 				counts["target_publication_incoherent"]++
 			}
 		}
-		if !platformconfig.DNSReadinessQuorum(record, func(target platformconfig.DNSReadinessTarget) bool {
-			return platformconfig.DNSReadinessTargetReady(target, lookup)
-		}) {
+		if !dnsRecordQuorum(record, valid) {
 			counts["record_quorum_unavailable"]++
 		}
 	}
@@ -273,25 +267,31 @@ func dnsServingReadinessFailureSummary(st *dnsServingState, now time.Time) strin
 	return summary
 }
 
+func dnsTargetReady(target platformconfig.DNSReadinessTarget, validFacts map[string]dnsReadinessFact) bool {
+	return platformconfig.DNSReadinessTargetReady(target, func(id string) (string, *model.TrafficReleaseBinding, bool) {
+		fact, ok := validFacts[id]
+		return fact.Proof.GroupID, fact.Proof.TrafficRelease, ok
+	})
+}
+
+func dnsRecordQuorum(record platformconfig.DNSReadinessRecord, validFacts map[string]dnsReadinessFact) bool {
+	return platformconfig.DNSReadinessQuorum(record, func(target platformconfig.DNSReadinessTarget) bool {
+		return dnsTargetReady(target, validFacts)
+	})
+}
+
 func summarizeDNSReadiness(plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, facts []dnsReadinessFact, digest string, checkedAt, now time.Time) DNSReadinessStatus {
 	status := DNSReadinessStatus{PlanDigest: digest, Probes: len(plan.Probes), Records: len(plan.Records), CheckedAt: checkedAt}
 	validFacts := validDNSReadinessFacts(plan, policy, facts, now)
-	valid := map[string]bool{}
-	for id, fact := range validFacts {
-		valid[id] = true
+	for _, fact := range validFacts {
 		if status.FreshUntil.IsZero() || fact.Proof.ValidUntil.Before(status.FreshUntil) {
 			status.FreshUntil = fact.Proof.ValidUntil
 		}
 	}
-	status.ReadyProbes = len(valid)
+	status.ReadyProbes = len(validFacts)
 	status.FailedProbes = status.Probes - status.ReadyProbes
 	for _, record := range plan.Records {
-		if platformconfig.DNSReadinessQuorum(record, func(target platformconfig.DNSReadinessTarget) bool {
-			return platformconfig.DNSReadinessTargetReady(target, func(id string) (string, *model.TrafficReleaseBinding, bool) {
-				fact, ok := validFacts[id]
-				return fact.Proof.GroupID, fact.Proof.TrafficRelease, ok
-			})
-		}) {
+		if dnsRecordQuorum(record, validFacts) {
 			status.ReadyRecords++
 		}
 	}

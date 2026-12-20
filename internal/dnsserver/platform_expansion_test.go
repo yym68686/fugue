@@ -1,14 +1,20 @@
 package dnsserver
 
 import (
+	"bytes"
+	"context"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
 )
@@ -167,5 +173,176 @@ func TestDNSExpandedPoolWaitsForExactSuccessorRecovery(t *testing.T) {
 		} else if len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != "9.9.9.9" {
 			t.Fatal("recovered shared endpoint did not resume", got)
 		}
+	}
+}
+
+func TestDNSExpansionRechecksOnlyTheLaggingSharedEdge(t *testing.T) {
+	for _, outcome := range []string{"advanced", "still serving previous", "wrong release", "transport failure", "older successor observation", "advanced in reverse order"} {
+		t.Run(outcome, func(t *testing.T) {
+			old, bridge, observed, _ := expandedDNSFixture(t)
+			now := time.Now().UTC()
+			host := old.payload.Plan.Records[0].Hostname
+			hosts := dnsLiveTransitionRecords(old, bridge, now)
+			if !hosts[host] {
+				t.Fatal("fixture must permit a per-record transition")
+			}
+			bridge.routeID = old.routeID
+			previous := &model.TrafficReleaseBinding{ReleaseID: old.record.Candidate.Release.ID, RouteArtifactID: old.routeID}
+			successor := &model.TrafficReleaseBinding{ReleaseID: bridge.candidate.Release.ID, RouteArtifactID: bridge.routeID}
+			lagging := "edge-b"
+			if outcome == "advanced in reverse order" {
+				lagging = "edge-a"
+			}
+			previous.ScopeKey = old.record.Candidate.Assignment.ScopeKey
+			successor.ScopeKey = bridge.candidate.Assignment.ScopeKey
+			// Each shared edge has two required paths. One edge has already
+			// changed publication. The newly added edge cannot fill either quorum.
+			for i := range observed {
+				f := &observed[i]
+				f.Proof.TrafficRelease = successor
+				f.ObservationID = "later"
+				if f.Proof.EdgeID == lagging {
+					f.Proof.TrafficRelease = previous
+					f.ObservationID = "earlier"
+					f.Proof.CheckedAt = f.Proof.CheckedAt.Add(-10 * time.Second)
+					f.Proof.ValidUntil = f.Proof.ValidUntil.Add(-10 * time.Second)
+				}
+			}
+			before := mustDNSJSON(t, observed)
+			var polls atomic.Int32
+			probe := func(ctx context.Context, name, path, address, state string, limit time.Duration) (routeprobe.Proof, error) {
+				polls.Add(1)
+				deadline, ok := ctx.Deadline()
+				if !ok || deadline.After(now.Add(31*time.Second)) {
+					t.Error("probe escaped the existing sweep deadline")
+				}
+				for i, req := range old.payload.Plan.Probes {
+					if name != req.Hostname || address != req.Address || path != req.Path {
+						continue
+					}
+					if req.EdgeID != lagging {
+						t.Errorf("unexpected repeat probe of %s", req.EdgeID)
+					}
+					result := observed[i].Proof
+					result.CheckedAt = time.Now().UTC()
+					switch outcome {
+					case "advanced", "advanced in reverse order":
+						result.TrafficRelease = successor
+					case "older successor observation":
+						result.TrafficRelease = successor
+						result.CheckedAt = now
+					case "wrong release":
+						result.TrafficRelease = &model.TrafficReleaseBinding{ReleaseID: "unrelated"}
+					case "transport failure":
+						return routeprobe.Proof{}, routeprobe.ErrUnavailable
+					}
+					return result, nil
+				}
+				t.Error("unplanned endpoint")
+				return routeprobe.Proof{}, routeprobe.ErrUnavailable
+			}
+			service := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", CachePath: filepath.Join(t.TempDir(), "dns")}, nil)
+			onCandidate := slices.Clone(observed)
+			for i, f := range onCandidate {
+				if !dnsFactMatchesRelease(f, bridge.parent, bridge.candidate, bridge.routeID, bridge.payload) {
+					onCandidate[i].Ready = false
+					onCandidate[i].Reason = "traffic_release_mismatch"
+				}
+			}
+			pending := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Candidate: bridge.candidate, AppliedAt: old.record.AppliedAt}, bridge.payload, bridge.routeID, "dns-a", "edge-group-a", onCandidate, now))(t)
+			bridge.splitExpansionPaths = dnsSplitExpansionPaths(old, bridge, hosts, observed, now)
+			retained := testkit.Must(service.refreshedDNSServingFacts(t.Context(), old, probe, "candidate_rejected", bridge, observed))(t)
+			if polls.Load() != 2 {
+				t.Fatalf("expected one check per lagging path, got %d", polls.Load())
+			}
+			if !bytes.Equal(before, mustDNSJSON(t, observed)) || retained.record.AppliedAt != old.record.AppliedAt {
+				t.Fatal("rewrote an observation or extended the retained lease")
+			}
+			at := time.Now().UTC()
+			facts, changed := dnsSupplementTransitionFacts(pending, retained, at, nil)
+			advanced := outcome == "advanced" || outcome == "advanced in reverse order"
+			if changed != advanced {
+				t.Fatalf("unexpected supplementation for %s", outcome)
+			}
+			fresh := testkit.Must(buildDNSServingState(pending.record, bridge.payload, bridge.routeID, "dns-a", "edge-group-a", facts, at))(t)
+			retained.transition = newDNSRecordTransition(retained, fresh, hosts)
+			q := new(dns.Msg)
+			q.SetQuestion(dns.Fqdn(host), dns.TypeA)
+			got := retained.answer(q, "", at)
+			if !advanced {
+				if got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 {
+					t.Fatal("mixed different proof sources or admitted the new address", got)
+				}
+				return
+			}
+			if got.Rcode != dns.RcodeSuccess || len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != "9.9.9.9" {
+				t.Fatal("did not serve a proven shared endpoint", got)
+			}
+			receipt := captureDecision(t, retained, q, "", at)
+			replay, err := ReplayDNSDecision(receipt)
+			if err != nil || !replay.Matched || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != bridge.candidate.Artifact.ID {
+				t.Fatal("transition provenance lost", err)
+			}
+		})
+	}
+}
+
+func TestDNSExpansionKeepsRegularSweepOutsideAnExactSplit(t *testing.T) {
+	for _, scenario := range []string{"sufficient predecessor", "sufficient successor", "lower quorum", "unauthorized record", "duplicate path", "failed path", "expired path", "foreign publication", "nonpositive checkpoint", "different authority", "unrelated alias", "unbound path", "missing path"} {
+		t.Run(scenario, func(t *testing.T) {
+			old, bridge, observed, _ := expandedDNSFixture(t)
+			bridge.routeID = old.routeID
+			now := time.Now().UTC()
+			for i := range observed {
+				f := &observed[i]
+				release := bridge.candidate.Release.ID
+				if f.Proof.EdgeID == "edge-b" {
+					release = old.record.Candidate.Release.ID
+				}
+				f.Proof.TrafficRelease = &model.TrafficReleaseBinding{ReleaseID: release, RouteArtifactID: old.routeID, ScopeKey: old.record.Candidate.Assignment.ScopeKey}
+			}
+			switch scenario {
+			case "sufficient predecessor":
+				for i := range observed[:4] {
+					observed[i].Proof.TrafficRelease.ReleaseID = old.record.Candidate.Release.ID
+				}
+			case "sufficient successor":
+				for i := range observed[:4] {
+					observed[i].Proof.TrafficRelease.ReleaseID = bridge.candidate.Release.ID
+				}
+			case "lower quorum":
+				old.payload.Plan.Records[0].MinimumHealthyEdges = 1
+				bridge.payload.Plan.Records[0].MinimumHealthyEdges = 1
+			case "unauthorized record":
+				bridge.payload.Records[0].TenantID = "another-tenant"
+			case "duplicate path":
+				observed = append(observed, observed[0])
+			case "failed path":
+				observed[0].Ready = false
+				observed[0].Reason = "route_state_mismatch"
+			case "expired path":
+				observed[0].Proof.ValidUntil = now
+			case "foreign publication":
+				observed[0].Proof.TrafficRelease.ReleaseID = "unrelated"
+			case "nonpositive checkpoint":
+				old.record.Positive = false
+			case "different authority":
+				bridge.payload.Policy.PublicationRole = platformconfig.PublicationRoleCellDNS
+			case "unrelated alias":
+				alias := old.payload.Plan.Records[0]
+				alias.Hostname = "alias.example.test"
+				old.payload.Plan.Records = append(old.payload.Plan.Records, alias)
+			case "unbound path":
+				observed[0].Proof.TrafficRelease = nil
+			case "missing path":
+				observed = observed[1:]
+			}
+			before := mustDNSJSON(t, observed)
+			hosts := dnsLiveTransitionRecords(old, bridge, now)
+			split := dnsSplitExpansionPaths(old, bridge, hosts, observed, now)
+			if len(split) != 0 || !bytes.Equal(before, mustDNSJSON(t, observed)) {
+				t.Fatal("regular retained probe schedule was altered")
+			}
+		})
 	}
 }

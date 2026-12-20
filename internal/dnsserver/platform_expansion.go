@@ -2,6 +2,7 @@ package dnsserver
 
 import (
 	"slices"
+	"time"
 
 	"fugue/internal/platformconfig"
 )
@@ -92,4 +93,84 @@ func newDNSRecordTransition(old, next *dnsServingState, hosts map[string]bool) *
 		}
 	}
 	return &dnsRecordTransition{state: next, hosts: hosts}
+}
+
+// A candidate sweep can straddle an Edge rollout. Normally we reuse old
+// observations and probe changed paths again. When an expanded pool's
+// shared targets are split, that schedule misses the only endpoints
+// which can still advance. Identify those records after authorization.
+// This only schedules work. The normal publication filter, sweep deadline,
+// assignment recheck and exact successor validation remain authoritative.
+func dnsSplitExpansionPaths(old *dnsServingState, bridge *dnsReleaseBridge, hosts map[string]bool, observed []dnsReadinessFact, now time.Time) map[string]bool {
+	if !old.record.Positive || len(hosts) == 0 || old.payload.Policy.PublicationRole != "" || bridge.payload.Policy.PublicationRole != "" ||
+		old.payload.CellDNSSource != nil || bridge.payload.CellDNSSource != nil || old.payload.routeSources != nil || bridge.payload.routeSources != nil {
+		return nil
+	}
+	after := make(map[string]platformconfig.DNSReadinessRecord)
+	for _, record := range bridge.payload.Plan.Records {
+		if hosts[record.Hostname] {
+			after[record.Hostname] = record
+		}
+	}
+	var expanded []platformconfig.DNSReadinessRecord
+	for _, r := range old.payload.Plan.Records {
+		if len(dnsExpansionAddresses(r, after[r.Hostname])) > 0 {
+			expanded = append(expanded, r)
+		}
+	}
+	if len(expanded) == 0 {
+		return nil
+	}
+
+	prior := map[string]dnsReadinessFact{}
+	next := map[string]dnsReadinessFact{}
+	for id, f := range validDNSReadinessFacts(old.payload.Plan, old.payload.Policy.DNSReadiness, observed, now) {
+		if f.Proof.TrafficRelease == nil {
+			continue
+		}
+		if dnsFactMatchesRelease(f, old.record.Parent, old.record.Candidate, old.routeID, old.payload) {
+			prior[id] = f
+		} else if dnsFactMatchesRelease(f, bridge.parent, bridge.candidate, bridge.routeID, bridge.payload) {
+			next[id] = f
+		}
+	}
+	if len(prior) == 0 || len(next) == 0 {
+		return nil
+	}
+
+	split := map[string]bool{}
+	paths := map[string]bool{}
+record:
+	for _, r := range expanded {
+		if dnsRecordQuorum(r, prior) || dnsRecordQuorum(r, next) {
+			continue
+		}
+		// A partial, duplicate or negative path keeps the regular schedule.
+		for _, t := range r.Targets {
+			for _, id := range t.ProbeIDs {
+				if !prior[id].Ready && !next[id].Ready {
+					continue record
+				}
+			}
+		}
+		split[r.Hostname] = true
+		for _, t := range r.Targets {
+			for _, id := range t.ProbeIDs {
+				paths[id] = true
+			}
+		}
+	}
+	// A path may also serve an unrelated alias. Never change its refresh
+	// decision unless every record using it needs the same intervention.
+	for _, r := range old.payload.Plan.Records {
+		if split[r.Hostname] {
+			continue
+		}
+		for _, t := range r.Targets {
+			for _, id := range t.ProbeIDs {
+				delete(paths, id)
+			}
+		}
+	}
+	return paths
 }
