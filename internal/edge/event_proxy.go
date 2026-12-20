@@ -40,6 +40,7 @@ type eventPlane struct {
 }
 
 type eventStream struct {
+	offer                                  *time.Timer // non-nil until the proxy claims dispatch authority under p.mu
 	flow                                   *edgeFlow
 	pool                                   *eventPool
 	start                                  time.Time
@@ -188,31 +189,75 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		return "", 503
 	}
 	p.mu.Lock()
-	// Queuing must not authorize a retired endpoint or an old release.
-	current, version := p.selectPool(host, uri, time.Now())
-	// Leave time for the local socket reply. A timed out policy request
-	// must not retain active capacity for an undispatched transaction.
-	if current == nil || current.name != pool.name || version != bundle || ctx.Err() != nil || time.Since(now) >= 2*time.Second || p.draining {
+	// A completed socket write does not mean Lua received the token.
+	// Reserve capacity without giving the proxy a dispatchable pool.
+	remaining := offerLifetime - time.Since(now)
+	if ctx.Err() != nil || remaining <= 0 || p.draining {
 		p.mu.Unlock()
 		p.logAdmission(token, "withdrawn", now, reserveAt, reserved)
-		_ = p.saveUsage([]eventUsage{p.usage(stream, token, "withdrawn", 0, 0)})
-		f.finish()
+		p.withdrawOffer(stream, token)
 		return "", 503
 	}
-	stream.pool = current
+	stream.offer = time.AfterFunc(remaining, func() { p.expireOffer(token) })
 	p.active[token] = stream
 	atomic.AddInt64(&s.activeProxyRequests, 1)
 	p.mu.Unlock()
 	if time.Since(now) >= 250*time.Millisecond {
 		p.logAdmission(token, "slow", now, reserveAt, reserved)
 	}
-	return token + " " + pool.name, 200
+	return token, 200
+}
+
+// Match the proxy's initial policy RPC timeout. This limit applies only
+// before the proxy owns the token, never to a dispatched request.
+const offerLifetime = 3 * time.Second
+
+func (p *eventPlane) claim(token string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.active[token]
+	if st == nil || st.offer == nil || p.draining || time.Since(st.start) >= offerLifetime {
+		return ""
+	}
+	// Check the current authorization after all waiting, including fsync
+	// and the handoff to the proxy. Only a lease renewal may keep the pool.
+	current, version := p.selectPool(st.pool.route.Hostname, st.path, time.Now())
+	if current == nil || current.name != st.pool.name || version != st.bundle || !st.offer.Stop() {
+		return ""
+	}
+	st.offer = nil
+	return current.name
+}
+
+func (p *eventPlane) expireOffer(token string) {
+	p.mu.Lock()
+	st := p.active[token]
+	if st == nil || st.offer == nil {
+		p.mu.Unlock()
+		return
+	}
+	delete(p.active, token)
+	p.mu.Unlock()
+	defer atomic.AddInt64(&p.service.activeProxyRequests, -1)
+	p.withdrawOffer(st, token)
+}
+
+func (p *eventPlane) withdrawOffer(st *eventStream, token string) {
+	defer st.flow.finish()
+	// No pool was issued. On I/O failure the durable pending row remains
+	// unresolved. It cannot be used as proof of dispatch or delivery.
+	if err := p.saveUsage([]eventUsage{p.usage(st, token, "withdrawn", 0, 0)}); err != nil && p.service.Logger != nil {
+		p.service.Logger.Printf("edge reservation withdrawal transaction=%s: %v", token, err)
+	}
 }
 
 func (p *eventPlane) logAdmission(token, outcome string, began, queued, persisted time.Time) {
 	if logger := p.service.Logger; logger != nil {
-		logger.Printf("edge admission transaction=%s outcome=%s acquire_ms=%d journal_ms=%d recheck_ms=%d",
-			token, outcome, queued.Sub(began).Milliseconds(), persisted.Sub(queued).Milliseconds(), time.Since(persisted).Milliseconds())
+		writeEdgeStructuredLog(logger.Writer(), map[string]any{
+			"event_type": "edge_transfer_admission", "transaction": token, "outcome": outcome,
+			"acquire_ms": queued.Sub(began).Milliseconds(), "journal_ms": persisted.Sub(queued).Milliseconds(),
+			"recheck_ms": time.Since(persisted).Milliseconds(), "observed_at": time.Now().UTC(),
+		})
 	}
 }
 
@@ -236,6 +281,7 @@ func (p *eventPlane) receipt(body string) bool {
 		stream   *eventStream
 		next     eventStream
 		stage    string
+		terminal bool
 		up, down int64
 	}
 	changes := map[string]*change{}
@@ -254,6 +300,16 @@ func (p *eventPlane) receipt(body string) bool {
 		if update == nil {
 			p.mu.Lock()
 			st := p.active[key]
+			if st != nil && st.offer != nil {
+				// A canceled proxy may report before its claim reaches us.
+				// Fence the delayed claim before releasing the lock for I/O.
+				if stage != "withdrawn" || up != 0 || down != 0 {
+					p.mu.Unlock()
+					return false
+				}
+				st.offer.Stop()
+				st.offer = nil
+			}
 			p.mu.Unlock()
 			if st == nil {
 				continue
@@ -261,11 +317,16 @@ func (p *eventPlane) receipt(body string) bool {
 			update = &change{stream: st, next: *st}
 			changes[key] = update
 		}
-		if update.stage == "ok" || update.stage == "abort" {
+		if update.terminal {
 			continue
 		}
 		st := &update.next
 		switch stage {
+		case "withdrawn":
+			if up != 0 || down != 0 || st.sequence != 1 || st.uploaded || st.status != 0 || st.progressUp != 0 || st.progressDown != 0 {
+				return false
+			}
+			update.stage, update.terminal = stage, true
 		case "headers":
 			if up < 200 || up > 599 || down != 0 {
 				return false
@@ -298,6 +359,7 @@ func (p *eventPlane) receipt(body string) bool {
 				return false
 			}
 			update.stage, update.up, update.down = stage, up, down
+			update.terminal = true
 		default:
 			return false
 		}
@@ -324,7 +386,7 @@ func (p *eventPlane) receipt(body string) bool {
 			st.uploaded = true
 			st.flow.uploadDone()
 		}
-		if c.stage == "ok" || c.stage == "abort" {
+		if c.terminal {
 			p.finishStream(st, token, c.stage, c.up, c.down)
 		}
 	}
@@ -338,6 +400,9 @@ func (p *eventPlane) finishStream(st *eventStream, token, stage string, up, down
 	s := p.service
 	defer atomic.AddInt64(&s.activeProxyRequests, -1)
 	defer st.flow.finish()
+	if stage == "withdrawn" {
+		return
+	}
 	obs := st.observation(token)
 	obs.DispatchWait = st.flow.wait
 	obs.RequestBodyReadBytes, obs.ResponseBytes = up, down
@@ -373,6 +438,13 @@ func (p *eventPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out, code := p.admit(r.Context(), string(raw))
 		w.WriteHeader(code)
 		_, _ = io.WriteString(w, out)
+	case "/claim":
+		pool := p.claim(string(raw))
+		if pool == "" {
+			w.WriteHeader(503)
+			return
+		}
+		_, _ = io.WriteString(w, pool)
 	case "/announcements":
 		_, _ = io.WriteString(w, p.announcements(time.Now()))
 	case "/receipt":

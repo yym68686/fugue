@@ -773,7 +773,7 @@ func BuildHostPlan(registry Registry, baseSHA, headSHA string, changedPaths []st
 	}
 	host := &HostPackagePlan{HostPublication: after}
 	for _, name := range changedPaths {
-		if compiled[name] && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+		if compiled[name] && !strings.HasSuffix(name, "_test.go") {
 			host.ChangedPaths = append(host.ChangedPaths, name)
 		}
 	}

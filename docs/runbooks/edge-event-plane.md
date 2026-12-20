@@ -94,6 +94,12 @@ existing authorized receiver. The mTLS receiver checks peer identity and the
 current route, tenant, decision and release before opening the last hop.
 Never promote a Service IP to a verified instance pool.
 
+If there are no signed instance pools, HAProxy sends requests to the local
+Worker after checking SNI and authority. No transfer filters, Lua script or
+policy socket participate in that generation. The Worker still checks every
+route, applies admission and records traffic. Adding pools requires a fresh
+generation. Revoking a pool does not convert it to a Worker fallback.
+
 The host can multiplex reads on the private Worker socket and on the
 authenticated gateway hop. The local socket accepts HTTP/2 with prior
 knowledge and HTTP/1.1. Only GET and HEAD without upload framing or
@@ -157,6 +163,12 @@ and root route. Local listener readiness cannot replace that proof.
 
 The native filter counts forwarded body bytes. A private journal reserves
 each direct transaction before dispatch and checkpoints cumulative progress.
+The private socket first returns a transaction ID without a pool. HAProxy
+stores it on the stream and claims the pool once. Policy rechecks the
+route, lease and drain state at that handoff. An unclaimed reservation
+expires after three seconds. A lost claim reply denies the request, and
+the filter reports a withdrawal using the saved ID. A claimed stream
+has no reservation timeout. Never clear a missing terminal receipt by age.
 Only receipts can be replayed. `POST /v1/edge/transfer-receipts` requires
 the matching node and group and acknowledges a digest of the complete
 batch. An interrupted or conflicting record needs reconciliation. Unknown
@@ -181,6 +193,14 @@ waiting for the other. Only the leading hole can block in-order delivery.
 Its two lengths fit in eight extra bytes per receive buffer. The proxy
 retains the existing flow-control windows and conflicting-data checks.
 
+On shutdown, the host closes admission and waits for dispatches and
+receipts before sending SIGUSR1. [The soft-stop change](../../tests/edge-event/soft-stop.patch)
+keeps HAProxy's normal listener shutdown and watchdog. It leaves shared
+pool cleanup to process deinitialization after the poll loop. Sweeping
+the pools in the signal handler can otherwise consume a full watchdog
+interval after a large burst of connection closures. Normal allocation,
+memory pressure recovery and thread-local caching are unchanged.
+
 The offline build verifies the upstream archive and patched source
 digests, then runs the [reassembly test](../../tests/edge-event/quic-reassembly-test.c)
 against that source. Remove the change when upstream handles the split
@@ -189,6 +209,9 @@ filter, OpenSSL and Lua. A stock HAProxy binary cannot supply the required measu
 The published `edge-event-qualification-RUN-ATTEMPT` contains the source
 revision, checksums, toolchain, test events, manager results and archive.
 The following optional capacity experiment runs only on isolated loopback.
+Its JSON report lists rejected requests, missing or mismatched receipts,
+request count discrepancies and shutdown failures independently. An overload
+run can reject work and still expose a separate abnormal process exit.
 
 ```sh
 bash tests/edge-event/qualify.sh /tmp/edge-result

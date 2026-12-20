@@ -37,7 +37,14 @@ def reconcile(directory):
                     raise ValueError("invalid journal checksum")
                 for item in json.loads(data):
                     observe(item)
+    # No pool was used when the private handoff was withdrawn. Require
+    # an explicit, zero-byte terminal. Missing counters are not zeroes.
+    withdrawn = {key for key, row in latest.items()
+                 if row["phase"] == "withdrawn" and row["sequence"] == 2
+                 and row.get("request_forwarded") == row.get("response_forwarded") == 0
+                 and row.get("http_status", 0) == 0}
     facts = set()
+    journal_failures = set()
     rejected = 0
     mismatched = 0
     with gzip.open(directory / "edge.gz", "rt") as stream:
@@ -45,6 +52,9 @@ def reconcile(directory):
             if not line.startswith("{"):
                 continue
             obj = json.loads(line)
+            if obj.get("event_type") == "edge_transfer_admission" and obj["outcome"] == "journal_failed":
+                journal_failures.add(obj["transaction"])
+                continue
             if obj.get("event_type") != "request_fact":
                 continue
             if obj["status_code"] == 503:
@@ -60,12 +70,32 @@ def reconcile(directory):
                 mismatched += 1
     result = json.loads((directory / "input/result").read_text())
     stats = (directory / "final").read_text().splitlines()
-    check = {"transactions": len(facts), "phases": Counter(u["phase"] for u in latest.values()),
+    # Even a fully accounted rejection fails the load objective. A failed
+    # journal write may leave a pending row, which still needs reconciliation.
+    rejected += len(withdrawn) + len(journal_failures)
+    gap = result["n"] + result["post"] - len(facts) - rejected
+    check = {"withdrawn": len(withdrawn), "journalFailures": len(journal_failures), "countGap": gap,
+             "transactions": len(facts), "phases": Counter(u["phase"] for u in latest.values()),
              "rejected": rejected, "mismatched": mismatched, "peakBytes": int(stats[-3])}
-    print(json.dumps({"accounting": check, "client": result}, sort_keys=True))
-    if (mismatched or rejected or facts != set(latest) or len(facts) != result["n"] + result["post"]
-            or stats[-1] != "false 0 false" or "oom_kill 0" not in stats):
-        raise ValueError("unconfirmed transactions, rejected requests or unhealthy shutdown")
+    running, code, killed = stats[-1].split()
+    events = dict(line.split() for line in stats[:-3])
+    if running not in ("true", "false") or killed not in ("true", "false"):
+        raise ValueError("invalid container exit state")
+    shutdown = {"running": running == "true", "exitCode": int(code), "oomKilled": killed == "true",
+                "oomKills": int(events["oom_kill"])}
+    failures = []
+    if mismatched or facts != set(latest) - withdrawn or journal_failures.intersection(latest):
+        failures.append("receipts")
+    if gap:
+        failures.append("request_count")
+    if rejected:
+        failures.append("rejected")
+    if shutdown["running"] or shutdown["exitCode"] or shutdown["oomKilled"] or shutdown["oomKills"]:
+        failures.append("shutdown")
+    print(json.dumps({"accounting": check, "client": result, "shutdown": shutdown,
+                      "failures": failures}, sort_keys=True))
+    if failures:
+        raise ValueError("failed capacity checks " + ", ".join(failures))
 
 
 if __name__ == "__main__":

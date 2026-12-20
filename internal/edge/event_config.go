@@ -179,13 +179,19 @@ func (p *eventPlane) render(listener netip.AddrPort) (string, error) {
 	// HAProxy's QUIC default, 100 long responses prevent even the next
 	// request headers from reaching admission on that connection.
 	const requestStreams = 200
+	direct := len(p.pools) != 0
+	if !direct && !p.host {
+		return "", errors.New("listener requires a Worker or signed instance pools")
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `global
-  nbthread 1
-  httpclient.retries 0
+	b.WriteString("global\n  nbthread 1\n")
+	if direct {
+		b.WriteString(`  httpclient.retries 0
   tune.lua.bool-sample-conversion normal
   lua-load meter.lua
-  tune.bufsize %d
+`)
+	}
+	fmt.Fprintf(&b, `  tune.bufsize %d
   tune.ssl.cachesize 512
   tune.h2.be.max-concurrent-streams 200
   tune.h2.fe.max-concurrent-streams %d
@@ -200,31 +206,46 @@ defaults
   timeout queue 5s
 frontend event
   %s
-  filter fugue-body
-  filter lua.meter
-  http-request deny unless { req.hdr_cnt(host) eq 1 }
+`, eventBufferBytes, requestStreams, requestStreams, bind)
+	if direct {
+		b.WriteString("  filter fugue-body\n  filter lua.meter\n")
+	}
+	b.WriteString(`  http-request deny unless { req.hdr_cnt(host) eq 1 }
   http-request deny if { req.hdr(early-data) -m found }
   http-request deny if { req.hdr_cnt(content-length) gt 1 }
-  http-request lua.admission
+  http-request set-var(txn.authority) req.fhdr(host),lower,regsub(:443$,)
+  http-request deny deny_status 503 unless { ssl_fc_sni,lower,strcmp(txn.authority) eq 0 }
+`)
+	if direct {
+		b.WriteString(`  http-request lua.admission
   http-request deny deny_status 503 unless { var(txn.pool) -m found }
-  http-request del-header forwarded
+`)
+	} else {
+		// Pool membership cannot change during this generation. The Worker
+		// already performs full route authorization, admission and metering.
+		b.WriteString("  http-request set-var(txn.pool) str(worker)\n")
+	}
+	b.WriteString(`  http-request del-header forwarded
   http-request del-header x-forwarded-port
   http-request del-header x-real-ip
-  http-request set-header x-forwarded-for %%[src]
+  http-request set-header x-forwarded-for %[src]
   http-request set-header x-forwarded-proto https
-  http-request set-header x-forwarded-host %%[req.hdr(host)]
-  http-request set-header x-fugue-edge-route-host %%[ssl_fc_sni]
-  http-request set-header x-fugue-edge-client-remote-addr %%[src]:%%[src_port]
+  http-request set-header x-forwarded-host %[req.hdr(host)]
+  http-request set-header x-fugue-edge-route-host %[ssl_fc_sni]
+  http-request set-header x-fugue-edge-client-remote-addr %[src]:%[src_port]
   http-request set-header x-fugue-edge-client-protocol HTTP/1.1
   http-request set-header x-fugue-edge-client-protocol HTTP/2.0 if { ssl_fc_alpn -m str h2 }
   http-request set-header x-fugue-edge-client-protocol HTTP/3.0 if { ssl_fc_alpn -m str h3 }
-  http-request set-header x-fugue-edge-request-id %%[var(txn.token)] if { var(txn.token) -m found }
-  http-request set-header x-fugue-trace-id %%[var(txn.token)] if { var(txn.token) -m found }
+`)
+	if direct {
+		b.WriteString(`  http-request set-header x-fugue-edge-request-id %[var(txn.token)] if { var(txn.token) -m found }
+  http-request set-header x-fugue-trace-id %[var(txn.token)] if { var(txn.token) -m found }
   http-response del-header alt-svc unless { var(txn.pool) -m str worker }
   http-response lua.origin
-  http-response set-header x-fugue-edge-request-id %%[var(txn.token)] if { var(txn.token) -m found }
-  http-response set-header x-fugue-trace-id %%[var(txn.token)] if { var(txn.token) -m found }
-`, eventBufferBytes, requestStreams, requestStreams, bind)
+  http-response set-header x-fugue-edge-request-id %[var(txn.token)] if { var(txn.token) -m found }
+  http-response set-header x-fugue-trace-id %[var(txn.token)] if { var(txn.token) -m found }
+`)
+	}
 	if p.host {
 		// Share only the private read hop. Uploads and protocol switches
 		// retain separate sockets. No retry or fallback after dispatch.

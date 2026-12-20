@@ -98,6 +98,13 @@ func TestEventHostWorker(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	// A host with no signed instance pools needs no transfer-filter RPC.
+	// An unavailable direct policy socket must not reject Worker SSE.
+	for _, name := range []string{"policy.sock", "progress.sock", "meter.lua"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("Worker-only generation depends on %s", name)
+		}
+	}
 	if status, message, at := p.service.heartbeatTLS(ctx, Status{}); status != "ready" || at == nil {
 		t.Fatalf("TCP listener without a QUIC grant should be ready: %s %s", status, message)
 	}
@@ -129,6 +136,8 @@ func TestEventHostWorker(t *testing.T) {
 	}{
 		{h2, 2, host, "application/json", 200}, {h3, 3, host, "text/event-stream", 200},
 		{h2, 2, host, "text/event-stream", 200}, {h3, 3, "other.example.test", "application/json", 503},
+		{h3, 3, strings.ToUpper(host) + ":443", "text/event-stream", 200},
+		{h3, 3, host + ":8443", "text/event-stream", 503},
 	} {
 		advertisement := ""
 		if i == 1 {
@@ -203,7 +212,7 @@ func TestEventHostWorker(t *testing.T) {
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("drain: %v", err)
 	}
-	if calls.Load() != 6 {
+	if calls.Load() != 7 {
 		t.Fatalf("unexpected dispatches %d", calls.Load())
 	}
 }
@@ -236,11 +245,7 @@ func TestEventPublicProbeBindsHostInvocationAndLeaf(t *testing.T) {
 	host := "app.example.test"
 	cert, key := testCaddyTLSKeyPair(t, host)
 	proof := fixturePublicProbe(t, s, host, map[string][]byte{host: []byte(cert + "\n" + key)})
-	grant, code := p.admit(t.Context(), streamRequest)
-	if code != 200 {
-		t.Fatal(code)
-	}
-	token := strings.Fields(grant)[0]
+	token := claimTestStream(t, p)
 	defer p.receipt(token + " abort 0 0")
 	now := time.Now()
 	if p.announcements(now) != "" {

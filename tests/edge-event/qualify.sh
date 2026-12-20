@@ -4,6 +4,7 @@
 set -euo pipefail
 report=${1:?supply a new evidence directory}
 mkdir "$report"
+python3 -B tests/edge-event/test_reconcile.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git rev-parse HEAD > "$report/revision"

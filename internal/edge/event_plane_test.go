@@ -73,14 +73,19 @@ func fixtureEventPlane(t *testing.T) (*eventPlane, eventGrant, ed25519.PrivateKe
 
 const streamRequest = "app.example.test\napp.example.test\nPOST\n/v1/tasks\n256\n192.0.2.1\nh2"
 
+func claimTestStream(t *testing.T, p *eventPlane) string {
+	t.Helper()
+	token, code := p.admit(t.Context(), streamRequest)
+	if code != 200 || p.claim(token) == "" {
+		t.Fatalf("failed to claim direct stream, admission returned %d", code)
+	}
+	return token
+}
+
 func TestEventStreamReceiptsOnlyReleaseOnce(t *testing.T) {
 	p, _, _ := fixtureEventPlane(t)
 	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
-	result, code := p.admit(context.Background(), streamRequest)
-	if code != 200 {
-		t.Fatalf("grant = %v", code)
-	}
-	token := strings.Fields(result)[0]
+	token := claimTestStream(t, p)
 	f := &p.service.flows
 	if f.activeBytes != 2*eventBufferBytes || f.dispatching != 1 {
 		t.Fatal("missing upload reservation")
@@ -106,11 +111,7 @@ func TestEventLateReceiptsCannotSettleAnotherStream(t *testing.T) {
 	s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 	admit := func() string {
 		t.Helper()
-		grant, code := p.admit(t.Context(), streamRequest)
-		if code != 200 {
-			t.Fatalf("expected admission, got %d", code)
-		}
-		return strings.Fields(grant)[0]
+		return claimTestStream(t, p)
 	}
 	first := admit()
 	if !p.receipt(first + " abort 41 0") {
@@ -215,11 +216,7 @@ func TestEventAdmissionRechecksPublishedRoute(t *testing.T) {
 			t.Fatal("accepted untrusted route metadata")
 		}
 	}
-	grant, status := p.admit(context.Background(), streamRequest)
-	if status != 200 {
-		t.Fatalf("grant %d", status)
-	}
-	token := strings.Fields(grant)[0]
+	token := claimTestStream(t, p)
 	previous, _ := s.Bundle()
 	bundle := previous
 	bundle.Version = "release-b"

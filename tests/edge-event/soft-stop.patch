@@ -1,0 +1,8 @@
+--- a/src/haproxy.c
++++ b/src/haproxy.c
+@@ -779 +779,4 @@ static void sig_soft_stop(struct sig_handler *sh)
+-	pool_gc(NULL);
++	/* The dedicated process exits after draining. Its regular deinit
++	 * destroys the pools. A synchronous sweep here would stop the
++	 * event loop, including delivery to remaining connections.
++	 */

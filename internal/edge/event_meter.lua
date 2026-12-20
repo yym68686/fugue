@@ -31,7 +31,7 @@ function meter:start_analyze(txn,chn)
 end
 function meter:http_end(txn,msg)
     local key = txn:get_var("txn.token")
-    if key and not self.uploaded and txn:get_var("txn.fugue_up_eom") == 1 then
+    if key and txn:get_var("txn.pool") and not self.uploaded and txn:get_var("txn.fugue_up_eom") == 1 then
         self.uploaded = true
         updates:push(key .. " upload " .. txn:get_var("txn.fugue_up") .. " 0")
     end
@@ -39,6 +39,11 @@ end
 function meter:end_analyze(txn,chn)
     local key = txn:get_var("txn.token")
     if not key or self.ended then return end
+    if not txn:get_var("txn.pool") then
+        self.ended = true
+        updates:push(key .. " withdrawn 0 0")
+        return
+    end
     local up = txn:get_var("txn.fugue_up")
     local down = txn:get_var("txn.fugue_down")
     if up == nil or down == nil then return end
@@ -53,9 +58,9 @@ end
 core.register_filter("meter", meter, function(f,args) return f end)
 core.register_action("admission", {"http-req"}, function(txn)
     local f = txn.sf
-    local host = f:req_hdr("host") or ""
-    local sni = f:ssl_fc_sni() or ""
-    if sni == "" or sni:lower() ~= host:lower():gsub(":443$", "") then return end
+    local host = txn:get_var("txn.authority")
+    local sni = f:ssl_fc_sni()
+    if not host or not sni then return end
     local headers = txn.http:req_get_headers()
     local direct = f:req_hdr("accept") == "text/event-stream" and
         not headers["upgrade"] and not headers["transfer-encoding"] and not headers["expect"]
@@ -69,19 +74,22 @@ core.register_action("admission", {"http-req"}, function(txn)
         if os.getenv("FUGUE_COMPAT") == "1" then txn:set_var("txn.pool","worker") end
         return
     end
-    local payload = table.concat({sni, host, f:method(), f:path() or "", length, f:src(), f:ssl_fc_alpn() or "http/1.1"}, "\n")
+    local payload = table.concat({sni:lower(), host, f:method(), f:path() or "", length, f:src(), f:ssl_fc_alpn() or "http/1.1"}, "\n")
     local grant = post("grant", payload)
     if grant == "worker" then txn:set_var("txn.pool","worker"); return end
     if not grant then return end
-    local key, pool = grant:match("^(%w+) (%w+)$")
-    if not key then return end
-    txn:set_var("txn.token",key)
-    txn:set_var("txn.pool",pool)
+    -- Persist the transaction on the stream before requesting a pool.
+    -- Even a lost claim reply can now produce a terminal withdrawal.
+    if #grant ~= 32 or not grant:match("^[a-f0-9]+$") then return end
+    txn:set_var("txn.token",grant)
+    if txn:get_var("txn.token") ~= grant then return end
+    local pool = post("claim", grant)
+    if pool and #pool == 65 and pool:match("^p[a-f0-9]+$") then txn:set_var("txn.pool",pool) end
 end)
 core.register_action("origin", {"http-res"}, function(txn)
     local key = txn:get_var("txn.token")
     local status = tonumber(txn.sf:status())
-    if key and status and status >= 200 then
+    if key and txn:get_var("txn.pool") and status and status >= 200 then
         updates:push(key .. " headers " .. status .. " 0")
         local until_sec = announcements[txn:get_var("txn.pool")]
         if until_sec and core.now().sec < until_sec and txn.sf:ssl_fc_alpn() ~= "h3" then

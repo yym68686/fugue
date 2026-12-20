@@ -24,11 +24,11 @@ func productionPlan(registry declarativerelease.Registry, base, head string, cha
 			return declarativerelease.Plan{}, err
 		}
 	}
-	// Use the actual Linux build, even for a planner running on another OS.
+	// Use the Linux build and its non-test go:embed inputs on every planner OS.
 	// A package directory prefix would also select unrelated subpackages,
 	// build-tagged files, manifests, or a cluster-only command.
 	files, err := boundedExternal(context.Background(), nil, 4<<20, "env", "GOOS=linux", "CGO_ENABLED=0", "GOARCH="+intents[1].Arch,
-		"go", "list", "-deps", "-f", `{{if and .Module .Module.Main}}{{$dir := .Dir}}{{range .GoFiles}}{{printf "%s/%s\n" $dir .}}{{end}}{{end}}`,
+		"go", "list", "-deps", "-f", `{{if and .Module .Module.Main}}{{$dir := .Dir}}{{range .GoFiles}}{{printf "%s/%s\n" $dir .}}{{end}}{{range .EmbedFiles}}{{printf "%s/%s\n" $dir .}}{{end}}{{end}}`,
 		"./cmd/fugue-edge", "./cmd/fugue-edge-host", "./cmd/fugue-dns")
 	if err != nil {
 		return declarativerelease.Plan{}, fmt.Errorf("list host package sources: %w", err)

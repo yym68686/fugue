@@ -69,23 +69,26 @@ func (s *Service) loadEventSnapshot(root string, key ed25519.PublicKey, ca []byt
 }
 
 func (p *eventPlane) run(ctx context.Context, dir string, refresh func() error) error {
-	path := filepath.Join(dir, "policy.sock")
-	sock, err := net.Listen("unix", path)
-	if err != nil {
-		return err
-	}
-	defer sock.Close()
-	if err = os.Chmod(path, 0600); err != nil {
-		return err
-	}
-	srv := &http.Server{Handler: p, ReadTimeout: 4 * time.Second, WriteTimeout: 4 * time.Second,
-		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096}
-	defer srv.Close()
 	stopped := make(chan error, 2)
-	go func() { stopped <- srv.Serve(sock) }()
 	proxy := exec.Command("haproxy", "-db", "-f", "haproxy.cfg")
 	proxy.Dir = dir
-	proxy.Env = []string{"FUGUE_POLICY_SOCKET=" + path}
+	proxy.Env = []string{}
+	if len(p.pools) > 0 {
+		path := filepath.Join(dir, "policy.sock")
+		sock, err := net.Listen("unix", path)
+		if err != nil {
+			return err
+		}
+		defer sock.Close()
+		if err = os.Chmod(path, 0600); err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: p, ReadTimeout: 4 * time.Second, WriteTimeout: 4 * time.Second,
+			IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096}
+		defer srv.Close()
+		go func() { stopped <- srv.Serve(sock) }()
+		proxy.Env = append(proxy.Env, "FUGUE_POLICY_SOCKET="+path)
+	}
 	if p.host && len(p.pools) > 0 {
 		progressPath := filepath.Join(dir, "progress.sock")
 		progress, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: progressPath, Net: "unixgram"})
@@ -93,7 +96,7 @@ func (p *eventPlane) run(ctx context.Context, dir string, refresh func() error) 
 			return err
 		}
 		defer progress.Close()
-		if err = os.Chmod(progressPath, 0600); err != nil {
+		if err := os.Chmod(progressPath, 0600); err != nil {
 			return err
 		}
 		proxy.Env = append(proxy.Env, "FUGUE_PROGRESS_SOCKET="+progressPath)
@@ -123,9 +126,11 @@ func (p *eventPlane) run(ctx context.Context, dir string, refresh func() error) 
 				stopped <- e
 			}
 		}()
-		proxy.Env = append(proxy.Env, "FUGUE_COMPAT=1")
-		if p.service.hostDiscovery != nil {
-			proxy.Env = append(proxy.Env, "FUGUE_PUBLIC_PROBE=1")
+		if len(p.pools) > 0 {
+			proxy.Env = append(proxy.Env, "FUGUE_COMPAT=1")
+			if p.service.hostDiscovery != nil {
+				proxy.Env = append(proxy.Env, "FUGUE_PUBLIC_PROBE=1")
+			}
 		}
 	}
 	proxy.Stderr = os.Stderr

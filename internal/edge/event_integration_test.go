@@ -25,6 +25,15 @@ import (
 // Opt in with the pinned HAProxy build from tests/edge-event. All traffic stays
 // on loopback. Exercise the shipped config, filters, TLS and drain together.
 func TestEventPlaneLoopback(t *testing.T) {
+	testEventPlaneLoopback(t, false)
+}
+
+func TestEventLostClaimReply(t *testing.T) {
+	testEventPlaneLoopback(t, true)
+}
+
+func testEventPlaneLoopback(t *testing.T, loseClaim bool) {
+	t.Helper()
 	bin := os.Getenv("FUGUE_TEST_HAPROXY_BINARY")
 	if bin == "" {
 		t.Skip("set FUGUE_TEST_HAPROXY_BINARY to exercise HAProxy")
@@ -100,6 +109,22 @@ func TestEventPlaneLoopback(t *testing.T) {
 	if err := p.stage(dir, listener, ca, []byte(cert+"\n"+k+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	if loseClaim {
+		// Only the fault-injection run discards the successful socket response.
+		// Use the real HAProxy rules, denied request and end-of-stream filter.
+		if err := p.setReceipts(filepath.Join(dir, "receipts")); err != nil {
+			t.Fatal(err)
+		}
+		original := "if response and response.status == 200 then return response.body end"
+		drop := `if path == "claim" and response and response.status == 200 then return nil end`
+		script := strings.Replace(string(eventMeter), original, drop+"\n    "+original, 1)
+		if script == string(eventMeter) {
+			t.Fatal("could not inject lost reply")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "meter.lua"), []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	ended := make(chan error, 1)
@@ -159,6 +184,27 @@ func TestEventPlaneLoopback(t *testing.T) {
 	client := &http.Client{Transport: transport}
 	resp := send(client, "")
 	defer resp.Body.Close()
+	if loseClaim {
+		resp.Body.Close()
+		if resp.StatusCode != 503 {
+			t.Fatalf("lost claim reply got %d", resp.StatusCode)
+		}
+		cancel()
+		select {
+		case e := <-ended:
+			if !errors.Is(e, context.Canceled) {
+				t.Fatal(e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing withdrawal pinned the proxy after a lost claim reply")
+		}
+		journal, err := os.ReadFile(p.receipts.path)
+		if err != nil || !bytes.Contains(journal, []byte(`"phase":"withdrawn"`)) || calls.Load() != 0 {
+			t.Fatalf("expected durable withdrawal and no dispatch, err=%v calls=%d journal=%s", err, calls.Load(), journal)
+		}
+		checkFlowDrained(t, &s.flows)
+		return
+	}
 	if resp.StatusCode != 200 || resp.ProtoMajor != 2 || resp.Header.Get("Alt-Svc") != "" {
 		t.Fatalf("unexpected response %d %s or unverified announcement", resp.StatusCode, resp.Proto)
 	}

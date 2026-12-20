@@ -360,7 +360,11 @@ func (p *eventPlane) stageHost(dir string, listener netip.AddrPort, ca []byte, c
 	}
 	cfg = strings.ReplaceAll(cfg, " crt tls.pem ", " crt-list certificates.list ")
 	cfg = strings.Replace(cfg, "global\n", "global\n  stats socket unix@admin.sock mode 600 level admin\n", 1)
-	for name, data := range map[string][]byte{"meter.lua": eventMeter, "haproxy.cfg": []byte(cfg), "ca.pem": ca, "certificates.list": []byte(list.String())} {
+	files := map[string][]byte{"haproxy.cfg": []byte(cfg), "certificates.list": []byte(list.String())}
+	if len(p.pools) > 0 {
+		files["meter.lua"], files["ca.pem"] = eventMeter, ca
+	}
+	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			return err
 		}

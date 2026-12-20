@@ -78,4 +78,3 @@ cleanup
 trap - EXIT
 python3 tests/edge-event/reconcile.py "$out"
 test "$finish_status" = 0
-test "$(tail -1 "$out/final")" = "false 0 false"

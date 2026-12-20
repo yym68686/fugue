@@ -14,10 +14,98 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"fugue/internal/testkit"
 )
+
+func TestEventLostGrantCannotPinDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := fixtureEventPlane(t)
+		p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+		if err := p.setReceipts(filepath.Join(t.TempDir(), "receipts")); err != nil {
+			t.Fatal(err)
+		}
+		// A successful Write doesn't prove the proxy consumed the response.
+		// Drop it completely, without delivering a cancellation to the handler.
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, httptest.NewRequest("POST", "/grant", strings.NewReader(streamRequest)))
+		if w.Code != 200 || p.stopAdmission() != 1 {
+			t.Fatal("missing reserved request during drain")
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if n := p.stopAdmission(); n != 0 {
+			t.Fatalf("lost grant reply pinned %d request(s) during drain", n)
+		}
+		checkFlowDrained(t, &p.service.flows)
+		if p.service.metrics.proxyObservations != 0 {
+			t.Fatal("undispatched reservation generated an origin observation")
+		}
+		rows := testkit.Must(os.ReadFile(p.receipts.path))(t)
+		if strings.Count(string(rows), "\n") != 2 || !strings.Contains(string(rows), `"phase":"withdrawn"`) {
+			t.Fatalf("expected pending then withdrawn, got %s", rows)
+		}
+	})
+}
+
+func TestEventClaimOwnership(t *testing.T) {
+	for _, outcome := range []string{"cancel-before-claim", "revoked", "expired", "drain", "lost-claim-reply", "long-stream"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, _, _ := fixtureEventPlane(t)
+				p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+				token, status := p.admit(t.Context(), streamRequest)
+				if status != 200 || !relayValidID(token) {
+					t.Fatal("reservation must return only a transaction identifier")
+				}
+				withdraw := token + " withdrawn 0 0"
+				switch outcome {
+				case "cancel-before-claim":
+					if !p.receipt(withdraw) {
+						t.Fatal("lost withdrawal before delayed claim")
+					}
+				case "revoked":
+					p.suspendDirect()
+				case "expired":
+					time.Sleep(offerLifetime)
+				case "drain":
+					p.stopAdmission()
+				case "lost-claim-reply", "long-stream":
+					if p.claim(token) == "" {
+						t.Fatal("current offer could not be claimed")
+					}
+					if p.claim(token) != "" {
+						t.Fatal("claim replayed")
+					}
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					if p.stopAdmission() != 1 {
+						t.Fatal("reservation timeout released an owned stream")
+					}
+					if outcome == "long-stream" {
+						if !p.receipt(token+" upload 256 0") || p.receipt(withdraw) || !p.receipt(token+" abort 256 42") {
+							t.Fatal("a used grant must require actual transfer counters")
+						}
+						checkFlowDrained(t, &p.service.flows)
+						return
+					}
+				}
+				if p.claim(token) != "" {
+					t.Fatal("invalid offer authorized a new dispatch")
+				}
+				if !p.receipt(withdraw) || !p.receipt(withdraw) || p.stopAdmission() != 0 {
+					t.Fatal("withdrawal must settle exactly once")
+				}
+				checkFlowDrained(t, &p.service.flows)
+				if p.service.metrics.proxyObservations != 0 {
+					t.Fatal("unused offer counted as an origin attempt")
+				}
+			})
+		})
+	}
+}
 
 func TestEventDurableReceipts(t *testing.T) {
 	p, _, _ := fixtureEventPlane(t)
@@ -27,11 +115,7 @@ func TestEventDurableReceipts(t *testing.T) {
 	if err := p.setReceipts(dir); err != nil {
 		t.Fatal(err)
 	}
-	grant, code := p.admit(t.Context(), streamRequest)
-	if code != 200 {
-		t.Fatal(code)
-	}
-	key := strings.Fields(grant)[0]
+	key := claimTestStream(t, p)
 	read := func() eventUsage {
 		t.Helper()
 		var u eventUsage
@@ -100,11 +184,7 @@ func TestHostMixedFlowBudgets(t *testing.T) {
 	if flows.activeBytes != edgeLargeUploadBytes+eventBufferBytes {
 		t.Fatalf("Worker upload must also reserve the proxy buffer, got %d bytes", flows.activeBytes)
 	}
-	grant, code := p.admit(t.Context(), streamRequest)
-	if code != 200 {
-		t.Fatalf("admission: %d", code)
-	}
-	token := strings.Fields(grant)[0]
+	token := claimTestStream(t, p)
 	normal.uploadDone()
 	if !p.receipt(token + " upload 256 0") {
 		t.Fatal("direct upload completion")
@@ -158,11 +238,7 @@ func TestEventOutboxReplayAckLossAndInterruptedWrite(t *testing.T) {
 	if s.Config.EdgeGroupID == "" {
 		s.Config.EdgeGroupID = "group"
 	}
-	grant, status := p.admit(t.Context(), streamRequest)
-	if status != 200 {
-		t.Fatal(status)
-	}
-	token := strings.Fields(grant)[0]
+	token := claimTestStream(t, p)
 	if !p.receipt(token + " upload 256 0\n" + token + " headers 200 0\n" + token + " ok 256 321") {
 		t.Fatal("terminal batch rejected")
 	}
