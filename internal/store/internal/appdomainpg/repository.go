@@ -13,15 +13,16 @@ import (
 )
 
 type Repository struct {
-	db            *sql.DB
-	lockActiveApp func(context.Context, *sql.Tx, string) (string, error)
-	mapError      func(error) error
+	db              *sql.DB
+	lockActiveApp   func(context.Context, *sql.Tx, string) (string, error)
+	mapError        func(error) error
+	refreshIssuance func(context.Context, *sql.Tx) error
 }
 
 // New receives the active-app lookup used by the claim transaction. The lookup
 // must hold the app row until the caller finishes that transaction.
-func New(db *sql.DB, lockActiveApp func(context.Context, *sql.Tx, string) (string, error), mapError func(error) error) Repository {
-	return Repository{db: db, lockActiveApp: lockActiveApp, mapError: mapError}
+func New(db *sql.DB, lockActiveApp func(context.Context, *sql.Tx, string) (string, error), mapError func(error) error, refreshIssuance func(context.Context, *sql.Tx) error) Repository {
+	return Repository{db: db, lockActiveApp: lockActiveApp, mapError: mapError, refreshIssuance: refreshIssuance}
 }
 
 func (s Repository) ListAppDomains(appID string) ([]model.AppDomain, error) {
@@ -348,6 +349,14 @@ FOR UPDATE
 		}
 	}
 
+	// A TLS report or a new check timestamp does not change membership.
+	if existing.Status != domain.Status || existing.DNSMode != domain.DNSMode ||
+		existing.DNSStatus != domain.DNSStatus || existing.DNSRecordKind != domain.DNSRecordKind ||
+		existing.RouteTarget != domain.RouteTarget || existing.TenantID != domain.TenantID {
+		if err := s.refreshIssuance(ctx, tx); err != nil {
+			return model.AppDomain{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return model.AppDomain{}, fmt.Errorf("commit put app domain transaction: %w", err)
 	}
@@ -382,6 +391,9 @@ FOR UPDATE
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_app_domains WHERE lower(hostname) = lower($1)`, hostname); err != nil {
 		return model.AppDomain{}, fmt.Errorf("delete app domain %s: %w", hostname, err)
 	}
+	if err := s.refreshIssuance(ctx, tx); err != nil {
+		return model.AppDomain{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return model.AppDomain{}, fmt.Errorf("commit delete app domain transaction: %w", err)
 	}
@@ -392,10 +404,15 @@ func (s Repository) DeleteByAppTx(ctx context.Context, tx *sql.Tx, appID string)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_edge_tls_certificates WHERE app_id = $1 OR hostname IN (SELECT hostname FROM fugue_app_domains WHERE app_id = $1)`, appID); err != nil {
 		return fmt.Errorf("delete edge TLS certificates for app %s: %w", appID, err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_app_domains WHERE app_id = $1`, appID); err != nil {
+	result, err := tx.ExecContext(ctx, `DELETE FROM fugue_app_domains WHERE app_id = $1`, appID)
+	if err != nil {
 		return fmt.Errorf("delete app domains for %s: %w", appID, err)
 	}
-	return nil
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return s.refreshIssuance(ctx, tx)
 }
 
 func Scan(scanner interface{ Scan(...any) error }) (model.AppDomain, error) {

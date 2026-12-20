@@ -191,4 +191,31 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	policy.Generation++
 	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
 	testkit.ErrIs(t, testkit.Err(replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)), tlsissuance.ErrLeaseLost, "old policy published a proof")
+
+	// A verified CNAME enters the same capability boundary as a static entry.
+	// No new SQL grants or API-side certificate writer are needed.
+	const base = "dns.platform.test"
+	alias := model.AppDomain{Hostname: "new.customer.test", TenantID: tenant, AppID: app, Status: model.AppDomainStatusVerified,
+		DNSMode: model.AppDomainDNSModeExternal, DNSStatus: model.AppDomainDNSStatusReady, DNSRecordKind: model.AppDomainDNSRecordKindCNAME,
+		RouteTarget: model.CustomDomainTargetLabel(tenant, app) + "." + base}
+	testkit.NoErr(t, testkit.Err(api.PutAppDomain(alias)))
+	policy.Generation++
+	policy.VerifiedExternalCNAME = &tlsissuance.ExternalCNAMEPolicy{TargetBase: base, ValidationTargets: []string{"192.0.2.1"}}
+	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
+	effective := testkit.Must(replacement.ReadTLSIssuancePolicy(ctx))(t)
+	member, found := effective.Domain(alias.Hostname)
+	testkit.Require(t, found && member.Mode == "http-01" && member.AppID == app && member.TenantID == tenant, "verified owner missing from worker policy")
+	testkit.Equal(t, testkit.Must(replacement.ReadTLSIssuanceProject(ctx, member))(t), project)
+	testkit.NoErr(t, replacement.UpdateTLSIssuanceStateForWriter(ctx, tlsissuance.WorkerWriter, policy.IssuerID, policy.DirectoryURL, alias.Hostname, func(state *tlsissuance.State) error {
+		state.Owner, state.LeaseUntil = "http-attempt", time.Now().Add(time.Minute)
+		return nil
+	}))
+	httpEffect := tlsissuance.Effect{Writer: tlsissuance.WorkerWriter, Policy: effective, Domain: member, Attempt: "http-attempt"}
+	cert.Hostname = alias.Hostname
+	testkit.NoErr(t, testkit.Err(replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "", httpEffect)))
+	testkit.Equal(t, testkit.Must(api.GetEdgeTLSCertificate(alias.Hostname))(t).CertificateSHA256, cert.CertificateSHA256)
+	alias.DNSStatus = model.AppDomainDNSStatusPending
+	testkit.NoErr(t, testkit.Err(api.PutAppDomain(alias)))
+	testkit.ErrIs(t, testkit.Err(replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "", httpEffect)), store.ErrConflict, "withdrawn DNS proof still admitted")
+	testkit.NoErr(t, testkit.Err(api.GetEdgeTLSCertificate(alias.Hostname)), "withdrawal deleted a serving certificate")
 }

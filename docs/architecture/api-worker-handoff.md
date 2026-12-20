@@ -628,6 +628,28 @@ same transfer record. The verified API rollback image retains the database
 fence around its legacy issuer. The worker continues to use the persisted
 lease and order state when its Pod is replaced.
 
+### Verified external CNAMEs
+
+The optional `verified_external_cname` policy enables HTTP-01 issuance
+and renewal for external CNAMEs. The binding must be verified, DNS must be
+ready, and its target must match the tenant and application's dedicated
+label under the configured `target_base`. Explicit entries take precedence.
+Importing a certificate removes the binding from automatic issuance.
+
+The API stores the declaration and the resulting domain list together.
+Policy publication includes existing bindings. Subsequent claim, DNS,
+import and deletion transactions update membership without advancing the
+admin generation. The admin GET returns the declaration for comparison
+with Git. The restricted issuer and its database checks use the concrete
+list and verify current ownership before publishing a certificate.
+
+Before enabling the policy, verify that port 80 forwards HTTP-01 requests
+for hosts awaiting their first certificate. An unknown token should return
+404. The issuer checks the actual proof on every configured entry and
+every public address resolved for the hostname before contacting the CA
+to validate it. Verify the certificate and the application over HTTPS
+after the edge has consumed the route.
+
 ### Backup inventory compatibility
 
 The API writes a backup-specific copy of each storage credential in the same

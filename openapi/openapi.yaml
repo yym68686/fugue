@@ -33838,6 +33838,22 @@ components:
         contact: {type: string}
         renew_before_hours: {type: integer, minimum: 168, maximum: 1440}
         retry_base_seconds: {type: integer, minimum: 3600, maximum: 86400}
+        verified_external_cname:
+          type: object
+          additionalProperties: false
+          description: |
+            Opt into HTTP-01 issuance and renewal for verified, DNS-ready external CNAMEs
+            pointing to the owner's dedicated target under target_base. Explicit domains
+            take precedence, including external issuers. GET returns the declaration.
+          required: [target_base, validation_targets]
+          properties:
+            target_base: {type: string, format: hostname}
+            validation_targets:
+              type: array
+              minItems: 1
+              maxItems: 32
+              description: Public entry IPs required in addition to every resolved address.
+              items: {type: string}
         domains:
           type: array
           maxItems: 10000

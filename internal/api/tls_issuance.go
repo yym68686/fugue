@@ -13,7 +13,7 @@ func (s *Server) handleGetTLSIssuancePolicy(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
 		return
 	}
-	p, err := s.store.ReadTLSIssuancePolicy(r.Context())
+	p, err := s.store.ReadTLSIssuanceDeclaration(r.Context())
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -37,6 +37,10 @@ func (s *Server) handlePutTLSIssuancePolicy(w http.ResponseWriter, r *http.Reque
 	}
 	if err := p.Validate(); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if profile := p.VerifiedExternalCNAME; profile != nil && profile.TargetBase != normalizeExternalAppDomain(s.legacyApplicationDomains().CustomDomainBaseDomain) {
+		httpx.WriteError(w, http.StatusBadRequest, "target_base must match the configured custom domain namespace")
 		return
 	}
 	for _, d := range p.Domains {
@@ -88,6 +92,10 @@ func (s *Server) handleHTTP01Challenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if state.Token != token || state.KeyAuthorization == "" || !state.ChallengeExpires.After(time.Now()) {
+		http.NotFound(w, r)
+		return
+	}
+	if order := state.Order; order != nil && (order.AppID != d.AppID || order.TenantID != d.TenantID) {
 		http.NotFound(w, r)
 		return
 	}

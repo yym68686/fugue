@@ -21,7 +21,7 @@ func TestHostnameWriteChecksTenantWhileHoldingTheAppLock(t *testing.T) {
 		err := tx.QueryRowContext(ctx, `SELECT tenant_id FROM fugue_apps WHERE id = $1 FOR UPDATE`, appID).Scan(&tenant)
 		locked = err == nil
 		return tenant, err
-	}, func(err error) error { return err })
+	}, func(err error) error { return err }, nil)
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT tenant_id FROM fugue_apps WHERE id = \$1 FOR UPDATE`).WithArgs("app-a").WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
 	mock.ExpectRollback()

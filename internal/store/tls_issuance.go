@@ -38,31 +38,6 @@ func (s *Store) ReadTLSIssuancePolicy(ctx context.Context) (tlsissuance.Policy, 
 	return p, err
 }
 
-func (s *Store) PutTLSIssuancePolicy(ctx context.Context, p tlsissuance.Policy) error {
-	if err := p.Validate(); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
-	}
-	return s.updateTLSIssuanceRecord(ctx, tlsIssuancePolicyKey, func(raw []byte) ([]byte, error) {
-		var old tlsissuance.Policy
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &old); err != nil {
-				return nil, err
-			}
-		}
-		next, _ := json.Marshal(p)
-		if p.Generation == old.Generation {
-			previous, _ := json.Marshal(old)
-			if string(previous) == string(next) {
-				return nil, nil
-			}
-		}
-		if p.Generation != old.Generation+1 {
-			return nil, ErrConflict
-		}
-		return next, nil
-	})
-}
-
 func tlsIssuanceStateKey(_ string, directory, host string) string {
 	// Changing issuer ownership must not reset a CA/domain retry barrier or
 	// create another account. The authority generation fences ownership.
@@ -86,7 +61,7 @@ func (s *Store) UpdateTLSIssuanceStateForWriter(ctx context.Context, writer TLSI
 	if writer != TLSIssuanceAPIWriter && writer != TLSIssuanceWorkerWriter {
 		return ErrInvalidInput
 	}
-	return s.updateTLSIssuanceRecordForWriter(ctx, tlsIssuanceStateKey(issuer, directory, host), writer, func(raw []byte) ([]byte, error) {
+	return s.updateTLSIssuanceRecord(ctx, tlsIssuanceStateKey(issuer, directory, host), writer, func(_ *sql.Tx, raw []byte) ([]byte, error) {
 		var state tlsissuance.State
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &state); err != nil {
@@ -111,11 +86,7 @@ func (s *Store) readTLSIssuanceRecord(ctx context.Context, key string) ([]byte, 
 	return []byte(value), err
 }
 
-func (s *Store) updateTLSIssuanceRecord(ctx context.Context, key string, fn func([]byte) ([]byte, error)) error {
-	return s.updateTLSIssuanceRecordForWriter(ctx, key, "", fn)
-}
-
-func (s *Store) updateTLSIssuanceRecordForWriter(ctx context.Context, key string, writer TLSIssuanceWriter, fn func([]byte) ([]byte, error)) error {
+func (s *Store) updateTLSIssuanceRecord(ctx context.Context, key string, writer TLSIssuanceWriter, fn func(*sql.Tx, []byte) ([]byte, error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -124,24 +95,31 @@ func (s *Store) updateTLSIssuanceRecordForWriter(ctx context.Context, key string
 		return err
 	}
 	defer tx.Rollback()
-	var locked bool
 	if writer != "" {
 		if err = admitTLSIssuanceWriter(ctx, tx, writer); err != nil {
 			return err
 		}
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, key).Scan(&locked); err != nil {
+	if err := updateTLSIssuanceRecordTx(ctx, tx, key, fn); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func updateTLSIssuanceRecordTx(ctx context.Context, tx *sql.Tx, key string, fn func(*sql.Tx, []byte) ([]byte, error)) error {
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, key).Scan(&locked); err != nil {
 		return err
 	}
 	if !locked {
 		return ErrConflict
 	}
 	var value string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, key).Scan(&value)
+	err := tx.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, key).Scan(&value)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	next, err := fn([]byte(value))
+	next, err := fn(tx, []byte(value))
 	if err != nil {
 		return err
 	}
@@ -154,7 +132,7 @@ func (s *Store) updateTLSIssuanceRecordForWriter(ctx context.Context, key string
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func admitTLSIssuanceWriter(ctx context.Context, tx *sql.Tx, writer TLSIssuanceWriter) error {
@@ -210,11 +188,7 @@ WHERE p.key=$1 AND s.key=$2`, tlsIssuancePolicyKey, stateKey).Scan(&policy, &sta
 	if err = json.Unmarshal(state, &lease); err != nil {
 		return err
 	}
-	domain, found := current.Domain(e.Domain.Hostname)
-	if !current.Enabled || current.Generation != e.Policy.Generation || current.IssuerID != e.Policy.IssuerID ||
-		current.DirectoryURL != e.Policy.DirectoryURL || !found || domain.AppID != e.Domain.AppID ||
-		domain.TenantID != e.Domain.TenantID || domain.Mode != e.Domain.Mode || domain.DNSZone != e.Domain.DNSZone ||
-		e.Attempt == "" || lease.Owner != e.Attempt || !lease.LeaseUntil.After(now) {
+	if !current.Admits(e.Policy, e.Domain) || e.Attempt == "" || lease.Owner != e.Attempt || !lease.LeaseUntil.After(now) {
 		return tlsissuance.ErrLeaseLost
 	}
 	return nil

@@ -508,7 +508,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 func TestPrimaryCustomDomainTargetDefaultsToDNSNamespace(t *testing.T) {
 	t.Parallel()
 	_, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	expectedLabel := stableCustomDomainTargetLabel(app)
+	expectedLabel := model.CustomDomainTargetLabel(app.TenantID, app.ID)
 	expectedTarget := expectedLabel + ".dns.fugue.pro"
 	testkit.Equal(t, server.primaryCustomDomainTarget(app), expectedTarget)
 }

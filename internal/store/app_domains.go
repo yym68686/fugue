@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Store) appDomains() appdomainpg.Repository {
-	return appdomainpg.New(s.db, s.lockActiveAppForHostname, mapDBErr)
+	return appdomainpg.New(s.db, s.lockActiveAppForHostname, mapDBErr, refreshTLSIssuanceMembership)
 }
 
 func (s *Store) lockActiveAppForHostname(ctx context.Context, tx *sql.Tx, appID string) (string, error) {

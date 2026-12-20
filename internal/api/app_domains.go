@@ -1025,21 +1025,11 @@ func (cfg applicationDomainConfig) dedicatedCustomDomainTarget(app model.App) st
 	if base == "" {
 		return ""
 	}
-	label := stableCustomDomainTargetLabel(app)
+	label := model.CustomDomainTargetLabel(app.TenantID, app.ID)
 	if label == "" {
 		return ""
 	}
 	return label + "." + base
-}
-
-func stableCustomDomainTargetLabel(app model.App) string {
-	appID := strings.TrimSpace(strings.ToLower(app.ID))
-	tenantID := strings.TrimSpace(strings.ToLower(app.TenantID))
-	if appID == "" || tenantID == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(tenantID + ":" + appID))
-	return "d-" + hex.EncodeToString(sum[:10])
 }
 
 func normalizeExternalAppDomain(raw string) string {

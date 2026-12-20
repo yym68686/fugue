@@ -81,6 +81,11 @@ RETURNING ` + columns
 	if err != nil {
 		return model.EdgeTLSCertificate{}, mapDBErr(err)
 	}
+	if effect == nil {
+		if err := refreshTLSIssuanceMembership(ctx, tx); err != nil {
+			return model.EdgeTLSCertificate{}, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return model.EdgeTLSCertificate{}, err
 	}
