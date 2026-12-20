@@ -1,7 +1,23 @@
 {
   "schema": "fugue.edge-cluster-ssh/v1",
-  "generation": 0,
-  "action": "disabled",
-  "hostRevision": "",
-  "deployments": []
+  "generation": 1,
+  "action": "suspend",
+  "hostRevision": "7a68c87b5e47419adf8c376a990552a53f455d50",
+  "deployments": [
+    {
+      "name": "ssh-front-01ac958544d7c26a7164ca13",
+      "uid": "7a235b53-9ea2-4e2a-84ac-b244a85ebe8e",
+      "spec": "17ffe88c8dbb1d47a96787577d5d02ec7a3111c88cbdcadc8057abbd7d0b0f41"
+    },
+    {
+      "name": "ssh-front-2c2de78b0c560af950eae14f",
+      "uid": "b08c67f3-44d8-4191-ae12-fa8b65e5afa8",
+      "spec": "827c9ccf35df9892319d86a0f52bc7c22590948eb005cb547e361abadd5b6cb6"
+    },
+    {
+      "name": "ssh-front-aaca06441e481156760fe777",
+      "uid": "1ee43f6f-bb7d-47e8-98a3-5920ce8b01d1",
+      "spec": "fb9044c7beea9a8fb18387534216f099861c2de5ea7a72fbd3d55207b118d6a5"
+    }
+  ]
 }
