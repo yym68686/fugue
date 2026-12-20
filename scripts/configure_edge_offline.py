@@ -345,8 +345,8 @@ def publication_baseline(config, api):
     if pre["operation"] != "edge_maintenance_recovery":
         return wait_verified_baseline(config, api)
 
-    # Recovery is bound to the original full, including its producer, even
-    # while the next policy is waiting for its first capable reader.
+    # Pin the live verified full. The store checks the original activation
+    # and any intervening failed gray and verified rollback in its transaction.
     full = selected(api, "global", "full", "release_set")
     if authority_identity(full) != pre["serving_full"]:
         raise ValueError("maintenance recovery baseline changed")

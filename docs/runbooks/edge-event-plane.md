@@ -594,12 +594,17 @@ If the selected receiver supports shadow observation, check both staged
 records for that receiver and the exact shadow. If maintenance must be
 restored before an upgrade, `edge_maintenance_recovery` in the normal offline
 lane is limited to the immediate successor of that full's producer. Pin the
-pending policy, unchanged full and evidence hash with `baseline_mode` set to
-`declared`. Reissue the verified DNS source with only a fresh generation.
-Any newer gray, changed custody, different hold, stale evidence or additional
-producer blocks this recovery. Both activation keys and both generations of
-policy inputs are checked again during hosted address inheritance. Verify a
-new full with the original membership before proceeding with maintenance.
+pending policy, current verified full and evidence hash with `baseline_mode`
+set to `declared`. Reissue the verified DNS source with only a fresh generation.
+
+The original full can remain in place. If a gray failed, wait for the producer
+to roll back to that exact artifact at the next full fence and for the rollback
+to earn its own verified LKG. The removal must still match its original
+activation. The store checks the single failed gray, signed candidate, rollback
+message and both full releases again when inheriting hosted reservations.
+A newer gray at activation, changed custody, different hold, stale evidence
+or additional producer prevents recovery. Confirm a new full with the original
+membership before proceeding with maintenance.
 
 ### Recovering an interrupted transition
 

@@ -395,7 +395,7 @@ func (s *Store) pgProducerReconfiguration(ctx context.Context, tx *sql.Tx, a mod
 		if err != nil {
 			return err
 		}
-		if err := pgLoadHostedFleetHandoff(ctx, tx, state, r.ServingFull.ArtifactID, active); err != nil {
+		if err := pgLoadHostedFleetHandoff(ctx, tx, state, r.ServingFull.ReleaseID, active); err != nil {
 			return err
 		}
 		prior, err := read.artifact(r.ServingFull.ArtifactID)

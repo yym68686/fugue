@@ -19,12 +19,13 @@ import (
 )
 
 type dnsRouteSourceReader struct {
-	artifact        func(string) (model.PlatformArtifact, error)
-	encodedArtifact func(string) (model.PlatformArtifact, int, error)
-	release         func(string) (model.PlatformArtifactRelease, error)
-	releaseAtFence  func(string, int64) (model.PlatformArtifactRelease, error)
-	lane            func(string) (model.PlatformReleaseLane, error)
-	lkg             func(string) (*model.PlatformLKGSnapshot, error)
+	maintenanceRollback func(pending, full model.PlatformArtifactRelease) (maintenanceRollback, error)
+	artifact            func(string) (model.PlatformArtifact, error)
+	encodedArtifact     func(string) (model.PlatformArtifact, int, error)
+	release             func(string) (model.PlatformArtifactRelease, error)
+	releaseAtFence      func(string, int64) (model.PlatformArtifactRelease, error)
+	lane                func(string) (model.PlatformReleaseLane, error)
+	lkg                 func(string) (*model.PlatformLKGSnapshot, error)
 }
 
 // ObserveDNSRouteSources reads only the selected lanes and current LKG in
@@ -251,6 +252,9 @@ func observeDNSRouteSources(ctx context.Context, child model.PlatformArtifact, r
 
 func pgDNSRouteSourceReader(ctx context.Context, tx *sql.Tx) dnsRouteSourceReader {
 	return dnsRouteSourceReader{
+		maintenanceRollback: func(pending, full model.PlatformArtifactRelease) (maintenanceRollback, error) {
+			return pgMaintenanceRollback(ctx, tx, pending, full)
+		},
 		artifact: func(id string) (model.PlatformArtifact, error) {
 			return pgGetPlatformArtifactForUpdate(ctx, tx, id, false)
 		},
@@ -278,6 +282,12 @@ func pgDNSRouteSourceReader(ctx context.Context, tx *sql.Tx) dnsRouteSourceReade
 
 func stateDNSRouteSourceReader(state *storeProjection) dnsRouteSourceReader {
 	return dnsRouteSourceReader{
+		maintenanceRollback: func(_, _ model.PlatformArtifactRelease) (maintenanceRollback, error) {
+			if state.maintenanceRollback == nil {
+				return maintenanceRollback{}, ErrNotFound
+			}
+			return *state.maintenanceRollback, nil
+		},
 		artifact: func(id string) (model.PlatformArtifact, error) {
 			i := platformArtifactIndex(state.PlatformArtifacts, id)
 			if i < 0 {

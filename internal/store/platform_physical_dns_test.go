@@ -40,6 +40,12 @@ func physicalDNSFixtureWithQuery(t *testing.T, edit func(map[string]any)) reconf
 
 func physicalDNSFixtureWithInput(t *testing.T, edit func(map[string]any), holds []platformproducer.OfflineEdge) reconfigurationFixture {
 	t.Helper()
+	f, _ := physicalDNSFixtureWithServing(t, edit, holds)
+	return f
+}
+
+func physicalDNSFixtureWithServing(t *testing.T, edit func(map[string]any), holds []platformproducer.OfflineEdge) (reconfigurationFixture, servingFixture) {
+	t.Helper()
 	serving := newServingFixture(t, false)
 	source, err := serving.s.GetPlatformArtifact(serving.policy.DNSPolicyArtifactID)
 	mustNoErr(t, err)
@@ -65,7 +71,9 @@ func physicalDNSFixtureWithInput(t *testing.T, edit func(map[string]any), holds 
 	parent := serving.compileCandidate(t, len(holds) > 0)
 	now := time.Now().UTC()
 	full := model.PlatformArtifactRelease{ID: "physical-baseline-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: "full", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1, LaneKey: platformsafety.ReleaseLaneKey(parent.ArtifactKind, parent.ScopeKey, "full"), ReleasedAt: now, ReleasedByType: model.ActorTypeBootstrap, ReleasedByID: platformproducer.Actor, VerificationState: model.PlatformArtifactVerificationStateVerified, VerifiedLKGGeneration: parent.Generation}
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "physical-baseline-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: full.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, serving.s.platformArtifactSigningKeyring())
+	verified := model.PlatformArtifactVerifyLKGRequest{Reason: "initial verification"}
+	full.VerifiedAt, full.VerificationEvidence = &now, platformsafety.VerificationEvidenceMap(verified)
+	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "physical-baseline-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: full.ID, VerificationEvidenceHash: platformsafety.VerificationEvidenceHash(verified), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, serving.s.platformArtifactSigningKeyring())
 	mustNoErr(t, err)
 	{
 		ctx := context.Background()
@@ -97,7 +105,7 @@ func physicalDNSFixtureWithInput(t *testing.T, edit func(map[string]any), holds 
 	f.next = savePhysicalDNSTestArtifact(t, serving.s, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, nextPolicy.Generation, nextPolicy)
 	f.request = model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", ProducerReconfiguration: &model.PlatformProducerReconfiguration{Operation: "physical_dns", PreviousPolicy: model.PlatformPublicationPrecondition{ArtifactID: old.ID, ContentHash: old.ContentHash, ReleaseID: serving.authority.ID, FencingToken: serving.authority.FencingToken}, ServingFull: model.PlatformPublicationPrecondition{ArtifactID: parent.ID, ContentHash: parent.ContentHash, ReleaseID: full.ID, FencingToken: full.FencingToken}, VerificationEvidenceHash: lkg.VerificationEvidenceHash}}
 	f.bindKey(t)
-	return f
+	return f, serving
 }
 
 func disposablePhysicalDNSDatabase(t *testing.T) string {

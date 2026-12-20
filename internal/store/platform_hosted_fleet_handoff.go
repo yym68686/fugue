@@ -13,8 +13,14 @@ import (
 	"fugue/internal/platformsafety"
 )
 
-func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProjection, baselineID string, active model.PlatformArtifactRelease) error {
-	i := platformArtifactIndex(state.PlatformArtifacts, baselineID)
+func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProjection, baselineReleaseID string, active model.PlatformArtifactRelease) error {
+	// The last known good release is superseded between full activation
+	// and verification. Resolve its exact release ID even in that interval.
+	full, err := stateDNSRouteSourceReader(state).release(baselineReleaseID)
+	if err != nil {
+		return err
+	}
+	i := platformArtifactIndex(state.PlatformArtifacts, full.ArtifactID)
 	if i < 0 {
 		return ErrConflict
 	}
@@ -25,6 +31,7 @@ func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProje
 	}
 	state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, previous)
 	ids := []string{previous.ArtifactID, prior.Metadata[platformproducer.DNSPolicyIDMetadata]}
+	removal := active
 	if active.FencingToken == previous.FencingToken+2 {
 		pending, err := pgReleaseAtFence(ctx, tx, previous.LaneKey, previous.FencingToken+1)
 		if err != nil {
@@ -41,6 +48,14 @@ func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProje
 		state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, pending)
 		state.PlatformArtifacts = append(state.PlatformArtifacts, policy)
 		ids = append(ids, removed.DNSPolicyArtifactID)
+		removal = pending
+	}
+	if full.ReleasedAt.After(removal.ReleasedAt) {
+		h, err := pgMaintenanceRollback(ctx, tx, removal, full)
+		if err != nil {
+			return err
+		}
+		state.maintenanceRollback = &h
 	}
 	for _, id := range ids {
 		old, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, true)

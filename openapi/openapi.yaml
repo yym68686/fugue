@@ -100,12 +100,17 @@ x-fugue-business-exploration:
 x-fugue-edge-offline:
   semantics: >-
     edge_offline is an independently fenced global producer reconfiguration.
-    edge_maintenance_recovery retracts only its immediate, unserved removal
-    of one plain maintenance hold. It requires the exact original producer,
-    the intervening activation bound to the same verified full and LKG,
-    no newer gray publication, and identical signed source content except
-    for advancing generations. Both producer transitions are checked again
-    when inheriting hosted address reservations. Recovery can neither
+    edge_maintenance_recovery restores one plain maintenance hold removed by
+    the immediately preceding producer transition. The removal must have left
+    its verified full untouched or reached only a failed gray followed by an
+    independently verified rollback of that identical full artifact at the
+    next full fence. The latter requires the failed gray's producer and
+    recovery references, the rollback ledger entry and the original verified
+    release. The removal remains bound to the original evidence hash. The
+    restore pins the current verified full and LKG. No newer gray is allowed
+    at activation. The signed source content must be identical except for
+    advancing generations. Hosted address inheritance rechecks both
+    activations and the same historical evidence. Recovery can neither
     admit a receiver nor change live traffic or its verification evidence.
     Only one offline_edges entry and input/producer generations may change.
     All other constraints, immutable static intent and serving controls remain

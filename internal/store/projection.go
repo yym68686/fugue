@@ -50,6 +50,7 @@ type storeProjection struct {
 	PlatformArtifacts         []model.PlatformArtifact
 	PlatformQualityEvidence   []model.PlatformQualityEvidence
 	PlatformArtifactReleases  []model.PlatformArtifactRelease
+	maintenanceRollback       *maintenanceRollback
 	PlatformReleaseLanes      []model.PlatformReleaseLane
 	PlatformReleaseMessages   []model.PlatformReleaseMessage
 	PlatformShadowConsumers   []model.PlatformConsumerInstance

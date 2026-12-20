@@ -162,7 +162,7 @@ func ValidateOfflineEdgeUpdate(previous, next Policy, static, oldDNS, newDNS mod
 
 // ValidateMaintenanceRecovery checks the same immutable inputs during
 // activation and both phases of the hosted address handoff. A second change
-// cannot be smuggled in while the first has no serving publication.
+// cannot be smuggled in while the verified baseline still excludes the host.
 func ValidateMaintenanceRecovery(before, pending, restore Policy, static, originalDNS, pendingDNS, restoredDNS, prior model.PlatformArtifact, candidate *model.PlatformArtifact) ([]OfflineEdge, error) {
 	if err := ValidateOfflineEdgeUpdate(before, pending, static, originalDNS, pendingDNS); err != nil {
 		return nil, err
@@ -192,7 +192,7 @@ func ValidateMaintenanceRecovery(before, pending, restore Policy, static, origin
 	}
 	removed, added, err := singleOfflineChange(original.OfflineEdges, proposed.OfflineEdges)
 	if err != nil || removed.Reason != "maintenance" || removed.Recovery != nil || added.EdgeID != "" {
-		return nil, fmt.Errorf("recovery requires one unserved maintenance removal")
+		return nil, fmt.Errorf("recovery requires the removal of one plain maintenance hold")
 	}
 	held, err := PublicationOfflineHolds(prior, original.OfflineEdges)
 	if err != nil || !slices.ContainsFunc(held, func(h OfflineEdge) bool { return sameOfflineEdge(h, removed) }) {

@@ -6,6 +6,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -57,14 +58,63 @@ func TestOfflineConfigurationIsFencedAndPreservesServingLKG(t *testing.T) {
 	}
 }
 
-func TestMaintenanceRecoveryRequiresExactUnservedRemoval(t *testing.T) {
-	for _, scenario := range []string{"restored", "other IP", "other reason", "quota instead", "wrong operation", "stale LKG", "competing producer", "frozen lane", "changed producer", "different fence"} {
+// Exercise the same three durable facts that a failed promotion leaves in
+// PostgreSQL. Each release uses its own fence, message and verification.
+func installVerifiedGrayRollback(t *testing.T, f *reconfigurationFixture, serving servingFixture, pending model.PlatformArtifactRelease) {
+	t.Helper()
+	ctx := t.Context()
+	serving.authority = pending
+	serving.policy = testkit.Must(platformproducer.Decode(f.next))(t)
+	attempt := serving.compileCandidate(t, true)
+	parent := testkit.Must(f.s.GetPlatformArtifact(f.lkg.ArtifactID))(t)
+	tx := testkit.Must(f.s.db.BeginTx(ctx, nil))(t)
+	defer tx.Rollback()
+	entry := func(a model.PlatformArtifact, channel, kind string) platformArtifactReleaseLedgerEntry {
+		t.Helper()
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		lane := testkit.Must(pgNextPlatformReleaseLane(ctx, tx, a.ArtifactKind, a.ScopeKey, channel, at))(t)
+		return buildPlatformArtifactReleaseLedgerEntry(a, channel, parent.Generation, "", "fixture", "", kind, "", nil, nil,
+			model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor}, lane, at)
+	}
+	gray := entry(attempt, "gray", model.PlatformReleaseMessageTypeRelease)
+	rollback := entry(parent, "full", model.PlatformReleaseMessageTypeRollback)
+	gray.Release.VerificationState = model.PlatformArtifactVerificationStateFailed
+	gray.Release.VerificationEvidence = map[string]string{
+		"producer_policy_release_id": pending.ID, "recovered_by_release_id": rollback.Release.ID,
+		"failed_source_digest": attempt.Metadata[platformproducer.SourceDigestMetadata],
+	}
+	now := time.Now().UTC()
+	rollback.Release.VerificationState = model.PlatformArtifactVerificationStateVerified
+	rollback.Release.VerifiedAt = &now
+	verified := model.PlatformArtifactVerifyLKGRequest{Reason: "rechecked after rollback"}
+	rollback.Release.VerificationEvidence = platformsafety.VerificationEvidenceMap(verified)
+	for _, e := range []platformArtifactReleaseLedgerEntry{gray, rollback} {
+		r := e.Release
+		mustNoErr(t, pgSupersedePlatformReleases(ctx, tx, r.ArtifactKind, r.ScopeKey, r.ReleaseChannel, r.ReleasedAt))
+		testkit.Must(pgInsertPlatformArtifactRelease(ctx, tx, r))(t)
+		testkit.Must(pgInsertPlatformReleaseMessage(ctx, tx, e.Message))(t)
+		mustNoErr(t, pgSetPlatformReleaseLaneActive(ctx, tx, r.LaneKey, r.ID, r.FencingToken, r.ReleasedAt))
+	}
+	f.lkg.ID = "verified-rollback"
+	f.lkg.VerifiedByReleaseID = rollback.Release.ID
+	f.lkg.VerificationEvidenceHash = platformsafety.VerificationEvidenceHash(verified)
+	f.lkg.CreatedAt, f.lkg.UpdatedAt = now, now
+	f.lkg = testkit.Must(platformsafety.SignPlatformLKGSnapshot(f.lkg, f.s.platformArtifactSigningKeyring()))(t)
+	f.lkg = testkit.Must(pgUpsertPlatformLKGSnapshot(ctx, tx, f.lkg))(t)
+	mustNoErr(t, tx.Commit())
+	guard := f.request.ProducerReconfiguration
+	guard.ServingFull = publicationPin(parent, rollback.Release)
+	guard.VerificationEvidenceHash = f.lkg.VerificationEvidenceHash
+}
+
+func TestMaintenanceRecoveryRequiresExactRemoval(t *testing.T) {
+	for _, scenario := range []string{"restored", "verified rollback", "other IP", "other reason", "quota instead", "wrong operation", "stale LKG", "competing producer", "frozen lane", "changed producer", "different fence"} {
 		t.Run(scenario, func(t *testing.T) {
 			hold := platformproducer.OfflineEdge{EdgeID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Reason: "maintenance"}
 			if scenario == "quota instead" {
 				hold.Reason = "quota_exhausted"
 			}
-			f := physicalDNSFixtureWithInput(t, nil, []platformproducer.OfflineEdge{hold})
+			f, serving := physicalDNSFixtureWithServing(t, nil, []platformproducer.OfflineEdge{hold})
 			original := testkit.Must(platformproducer.Decode(f.old))(t)
 			source := testkit.Must(f.s.GetPlatformArtifact(original.DNSPolicyArtifactID))(t)
 			proposal := func(generation string) model.PlatformArtifact {
@@ -94,6 +144,8 @@ func TestMaintenanceRecoveryRequiresExactUnservedRemoval(t *testing.T) {
 			guard.PreviousPolicy = publicationPin(f.next, removed)
 			guard.Operation = maintenanceRecovery
 			switch scenario {
+			case "verified rollback":
+				installVerifiedGrayRollback(t, &f, serving, removed)
 			case "other IP":
 				hold.PublicIPv4 = "1.1.1.1"
 			case "other reason":
@@ -115,7 +167,7 @@ func TestMaintenanceRecoveryRequiresExactUnservedRemoval(t *testing.T) {
 			f.next = proposal("restore")
 			f.bindKey(t)
 			_, next, _, _, err := f.s.ReleasePlatformArtifact(f.next.ID, f.request, testPlatformPrincipal())
-			if scenario != "restored" {
+			if scenario != "restored" && scenario != "verified rollback" {
 				if err == nil {
 					t.Fatal("unverified maintenance recovery advanced the producer")
 				}
@@ -155,9 +207,56 @@ func TestMaintenanceRecoveryRequiresExactUnservedRemoval(t *testing.T) {
 			for _, id := range []string{policy.StaticIntentArtifactID, policy.DNSPolicyArtifactID, dnsID} {
 				state.PlatformArtifacts = append(state.PlatformArtifacts, testkit.Must(read.artifact(id))(t))
 			}
-			mustNoErr(t, pgLoadHostedFleetHandoff(ctx, tx, state, baseline.ID, next))
+			mustNoErr(t, pgLoadHostedFleetHandoff(ctx, tx, state, full.ID, next))
 			locked := stateDNSRouteSourceReader(state)
 			mustNoErr(t, validateHostedFleetHandoff(locked, next.ID, baseline, full, *lkg, keys, &baseline))
+			if scenario == "verified rollback" {
+				if state.maintenanceRollback == nil {
+					t.Fatal("locked handoff did not load the recovery ledger")
+				}
+				original := *state.maintenanceRollback
+				for _, tc := range []struct {
+					name string
+					edit func(*maintenanceRollback)
+				}{
+					{"missing message", func(h *maintenanceRollback) { h.message.ID = "" }},
+					{"wrong message", func(h *maintenanceRollback) { h.message.ReleaseID = "other" }},
+					{"unverified predecessor", func(h *maintenanceRollback) { h.original.VerifiedAt = nil }},
+					{"changed artifact", func(h *maintenanceRollback) { h.original.ArtifactID = "other" }},
+					{"stale fence", func(h *maintenanceRollback) { h.original.FencingToken++ }},
+					{"changed evidence", func(h *maintenanceRollback) { h.original.VerificationEvidence = full.VerificationEvidence }},
+					{"gray not failed", func(h *maintenanceRollback) {
+						h.gray.VerificationState = model.PlatformArtifactVerificationStateServingUnverified
+					}},
+					{"wrong recovery", func(h *maintenanceRollback) { h.gray.VerificationEvidence["recovered_by_release_id"] = "other" }},
+					{"wrong producer", func(h *maintenanceRollback) { h.gray.VerificationEvidence["producer_policy_release_id"] = "other" }},
+					{"wrong source", func(h *maintenanceRollback) { h.gray.VerificationEvidence["failed_source_digest"] = "wrong" }},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						changed := original
+						changed.gray.VerificationEvidence = maps.Clone(original.gray.VerificationEvidence)
+						tc.edit(&changed)
+						state.maintenanceRollback = &changed
+						if validateHostedFleetHandoff(locked, next.ID, baseline, full, *lkg, keys, &baseline) == nil {
+							t.Fatal("changed recovery ledger accepted")
+						}
+					})
+				}
+				state.maintenanceRollback = &original
+				mustNoErr(t, pgSupersedePlatformReleases(ctx, tx, baseline.ArtifactKind, baseline.ScopeKey, "gray", time.Now()))
+				mustNoErr(t, validateHostedFleetHandoff(read, next.ID, baseline, full, *lkg, keys, &baseline))
+				// A successor full has replaced the rollback. Until that full is
+				// verified the positive LKG still belongs to the rollback.
+				mustNoErr(t, pgSupersedePlatformReleases(ctx, tx, baseline.ArtifactKind, baseline.ScopeKey, "full", time.Now()))
+				prior := testkit.Must(read.release(full.ID))(t)
+				if validateHostedFleetHandoff(read, next.ID, baseline, prior, *lkg, keys, nil) == nil {
+					t.Fatal("superseded rollback allowed a new capture")
+				}
+				state.maintenanceRollback = nil
+				state.PlatformArtifactReleases = []model.PlatformArtifactRelease{prior, next}
+				mustNoErr(t, pgLoadHostedFleetHandoff(ctx, tx, state, prior.ID, next))
+				mustNoErr(t, validateHostedFleetHandoff(locked, next.ID, baseline, prior, *lkg, keys, &baseline))
+			}
 			state.PlatformArtifactReleases = state.PlatformArtifactReleases[:len(state.PlatformArtifactReleases)-1]
 			if validateHostedFleetHandoff(locked, next.ID, baseline, full, *lkg, keys, &baseline) == nil {
 				t.Fatal("handoff accepted a missing intermediate fence")
