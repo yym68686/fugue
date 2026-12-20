@@ -107,6 +107,122 @@ func TestEventClaimOwnership(t *testing.T) {
 	}
 }
 
+func TestEventDrainCountsWorkerRequestOnce(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	p.host = true
+	clear(p.pools)
+	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	var active int
+	p.service.proxyBase = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		active = p.stopAdmission()
+		return &http.Response{StatusCode: 204, Header: http.Header{}, Body: http.NoBody}, nil
+	})
+	r := httptest.NewRequest("GET", "/v1/tasks", nil)
+	r.Host = "app.example.test"
+	r.Header.Set("X-Fugue-Edge-Route-Host", r.Host)
+	r.Header.Set("X-Forwarded-For", "192.0.2.1")
+	r.Header.Set(edgeClientRemoteAddrHeader, "192.0.2.1:12345")
+	r.Header.Set(edgeClientProtocolHeader, "HTTP/2.0")
+	w := httptest.NewRecorder()
+	p.serveWorker(w, r)
+	if left := p.stopAdmission(); w.Code != 204 || active != 1 || left != 0 {
+		t.Fatalf("status %d, counted %d during dispatch and %d after completion", w.Code, active, left)
+	}
+}
+
+func TestEventExpirySettlesBeforeWithdrawalReplay(t *testing.T) {
+	p, _, _ := fixtureEventPlane(t)
+	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	testkit.NoErr(t, p.setReceipts(filepath.Join(t.TempDir(), "receipts")))
+	key, code := p.admit(t.Context(), streamRequest)
+	if code != http.StatusOK {
+		t.Fatal("expected a pending offer")
+	}
+	// Hold the journal across exactly the point where a lost offer expires.
+	// The proxy must not receive a successful replay while the write is pending.
+	p.receipts.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.expireOffer(key)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	pending := false
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		st := p.active[key]
+		pending = st != nil && st.canceled
+		p.mu.Unlock()
+		if pending || st == nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !pending || p.stopAdmission() != 1 {
+		t.Error("a blocked withdrawal disappeared from the drain observation")
+	}
+	if p.receiptMu.TryLock() {
+		p.receiptMu.Unlock()
+		t.Error("a concurrent proxy receipt can overtake expiry")
+	}
+	p.receipts.mu.Unlock()
+	<-done
+	if !p.receipt(key+" withdrawn 0 0") || p.stopAdmission() != 0 {
+		t.Fatal("a settled cancellation did not replay cleanly")
+	}
+	checkFlowDrained(t, &p.service.flows)
+	raw := testkit.Must(os.ReadFile(p.receipts.path))(t)
+	if strings.Count(string(raw), `"phase":"withdrawn"`) != 1 {
+		t.Fatal("lost or duplicated terminal receipt")
+	}
+}
+
+func TestEventUnclaimedWithdrawalSurvivesReceiptFailure(t *testing.T) {
+	for _, failure := range []string{"invalid-batch", "disk-full"} {
+		t.Run(failure, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, _, _ := fixtureEventPlane(t)
+				p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+				testkit.NoErr(t, p.setReceipts(filepath.Join(t.TempDir(), "receipts")))
+				key, code := p.admit(t.Context(), streamRequest)
+				if code != http.StatusOK {
+					t.Fatal("expected a pending offer")
+				}
+				msg := key + " withdrawn 0 0"
+				used := p.receipts.used
+				if failure == "invalid-batch" {
+					msg += "\nmalformed"
+				} else {
+					p.receipts.used = journalLimit
+				}
+				if p.receipt(msg) {
+					t.Fatal("acknowledged an invalid or uncommitted receipt")
+				}
+				p.receipts.used = used
+				if p.claim(key) != "" {
+					t.Fatal("late claim dispatched a canceled offer")
+				}
+				if p.receipt(key + " headers 200 0") {
+					t.Error("an unclaimed offer accepted an origin observation")
+				}
+				time.Sleep(offerLifetime)
+				synctest.Wait()
+				if n := p.stopAdmission(); n != 0 {
+					t.Fatalf("lost cancellation pinned %d requests after expiry", n)
+				}
+				checkFlowDrained(t, &p.service.flows)
+				if !p.receipt(key+" withdrawn 0 0") || p.service.metrics.proxyObservations != 0 {
+					t.Fatal("replayed cancellation created an origin attempt")
+				}
+				raw := testkit.Must(os.ReadFile(p.receipts.path))(t)
+				if strings.Count(string(raw), "\n") != 2 || strings.Count(string(raw), `"phase":"withdrawn"`) != 1 {
+					t.Fatal("expected pending and one durable withdrawal after expiry")
+				}
+			})
+		})
+	}
+}
+
 func TestEventDurableReceipts(t *testing.T) {
 	p, _, _ := fixtureEventPlane(t)
 	p.host = true
@@ -320,9 +436,12 @@ func TestEventAdmissionSharesSyncAndRejectsLostCaller(t *testing.T) {
 	code := make(chan int, 1)
 	go func() { _, status := p.admit(ctx, streamRequest); code <- status }()
 	wait(1)
+	if n := p.stopAdmission(); n != 1 {
+		t.Errorf("drain counted %d requests while the grant was waiting on disk, want 1", n)
+	}
 	cancel()
 	j.writing.Unlock()
-	if <-code != 503 || len(p.active) != 0 {
+	if <-code != 503 || len(p.active) != 0 || p.stopAdmission() != 0 {
 		t.Fatal("lost admission retained a stream")
 	}
 	checkFlowDrained(t, &p.service.flows)

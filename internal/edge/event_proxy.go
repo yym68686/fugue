@@ -27,19 +27,22 @@ type eventPlane struct {
 	receiptMu   sync.Mutex
 	listener    netip.AddrPort
 	listenerTLS *atomic.Pointer[hostLeaves]
-	inWorker    int
-	host        bool
-	quic        bool
-	service     *Service
-	pools       map[string]*eventPool // immutable, keyed by signed route digest
-	mu          sync.Mutex
-	draining    bool
-	suspended   bool
-	active      map[string]*eventStream
+	// One count per request from admission through settlement. Includes
+	// the private Worker handler and direct grants still waiting for disk.
+	requests  int
+	host      bool
+	quic      bool
+	service   *Service
+	pools     map[string]*eventPool // immutable, keyed by signed route digest
+	mu        sync.Mutex
+	draining  bool
+	suspended bool
+	active    map[string]*eventStream
 }
 
 type eventStream struct {
 	offer                                  *time.Timer // non-nil until the proxy claims dispatch authority under p.mu
+	canceled                               bool        // a withdrawal fences claim even if its batch cannot commit
 	flow                                   *edgeFlow
 	pool                                   *eventPool
 	start                                  time.Time
@@ -101,6 +104,12 @@ func (p *eventPlane) selectPool(host, uri string, now time.Time) (*eventPool, st
 	return pool, index.bundleVersion
 }
 
+func (p *eventPlane) endRequest() {
+	p.mu.Lock()
+	p.requests--
+	p.mu.Unlock()
+}
+
 func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	fields := strings.Split(body, "\n")
 	if len(fields) != 7 {
@@ -134,6 +143,9 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		return "", 503
 	}
 	pool, bundle := p.selectPool(host, uri, now)
+	if pool != nil {
+		p.requests++
+	}
 	compat := false
 	if pool == nil && p.host {
 		if idx := p.service.currentRouteIndex(); idx != nil {
@@ -148,6 +160,12 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		}
 		return "", 503
 	}
+	offered := false
+	defer func() {
+		if !offered {
+			p.endRequest()
+		}
+	}()
 	s := p.service
 	s.flows.observeProtocol(proto)
 	q := flowRequest{
@@ -195,10 +213,12 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 		p.mu.Unlock()
 		p.logAdmission(token, "withdrawn", now, reserveAt, reserved)
 		p.withdrawOffer(stream, token)
+		f.finish()
 		return "", 503
 	}
 	stream.offer = time.AfterFunc(remaining, func() { p.expireOffer(token) })
 	p.active[token] = stream
+	offered = true
 	atomic.AddInt64(&s.activeProxyRequests, 1)
 	p.mu.Unlock()
 	if time.Since(now) >= 250*time.Millisecond {
@@ -215,7 +235,7 @@ func (p *eventPlane) claim(token string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.active[token]
-	if st == nil || st.offer == nil || p.draining || time.Since(st.start) >= offerLifetime {
+	if st == nil || st.offer == nil || st.canceled || p.draining || time.Since(st.start) >= offerLifetime {
 		return ""
 	}
 	// Check the current authorization after all waiting, including fsync
@@ -229,20 +249,23 @@ func (p *eventPlane) claim(token string) string {
 }
 
 func (p *eventPlane) expireOffer(token string) {
+	// Expiry and a proxy withdrawal are competing terminal receipts. A
+	// duplicate must not see a missing token before settlement completes.
+	p.receiptMu.Lock()
+	defer p.receiptMu.Unlock()
 	p.mu.Lock()
 	st := p.active[token]
 	if st == nil || st.offer == nil {
 		p.mu.Unlock()
 		return
 	}
-	delete(p.active, token)
+	st.canceled = true
 	p.mu.Unlock()
-	defer atomic.AddInt64(&p.service.activeProxyRequests, -1)
 	p.withdrawOffer(st, token)
+	p.finishStream(st, token, "withdrawn", 0, 0)
 }
 
 func (p *eventPlane) withdrawOffer(st *eventStream, token string) {
-	defer st.flow.finish()
 	// No pool was issued. On I/O failure the durable pending row remains
 	// unresolved. It cannot be used as proof of dispatch or delivery.
 	if err := p.saveUsage([]eventUsage{p.usage(st, token, "withdrawn", 0, 0)}); err != nil && p.service.Logger != nil {
@@ -306,8 +329,9 @@ func (p *eventPlane) receipt(body string) bool {
 					p.mu.Unlock()
 					return false
 				}
-				st.offer.Stop()
-				st.offer = nil
+				// Keep the expiry armed until commit. A malformed trailing
+				// record or a failed fsync must not convert this into a claim.
+				st.canceled = true
 			}
 			p.mu.Unlock()
 			if st == nil {
@@ -394,8 +418,12 @@ func (p *eventPlane) receipt(body string) bool {
 
 func (p *eventPlane) finishStream(st *eventStream, token, stage string, up, down int64) {
 	p.mu.Lock()
+	if st.offer != nil {
+		st.offer.Stop()
+	}
 	delete(p.active, token)
 	p.mu.Unlock()
+	defer p.endRequest()
 	s := p.service
 	defer atomic.AddInt64(&s.activeProxyRequests, -1)
 	defer st.flow.finish()

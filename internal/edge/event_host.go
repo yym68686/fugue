@@ -29,14 +29,14 @@ func (p *eventPlane) serveWorker(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	draining := p.draining
 	if !draining {
-		p.inWorker++
+		p.requests++
 	}
 	p.mu.Unlock()
 	if draining {
 		w.WriteHeader(503)
 		return
 	}
-	defer func() { p.mu.Lock(); p.inWorker--; p.mu.Unlock() }()
+	defer p.endRequest()
 	now := time.Now()
 	if !p.acceptsTLS(normalizeRouteHost(r.Host), now) || !p.service.hostRequestAllowed(r, r.Header.Get("X-Fugue-Edge-Route-Host"), now) {
 		w.WriteHeader(421)

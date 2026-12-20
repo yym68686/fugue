@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -200,5 +199,5 @@ func (p *eventPlane) stopAdmission() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.draining = true
-	return p.inWorker + int(atomic.LoadInt64(&p.service.activeProxyRequests))
+	return p.requests
 }

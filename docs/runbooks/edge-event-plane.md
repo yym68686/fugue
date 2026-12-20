@@ -199,6 +199,13 @@ route, lease and drain state at that handoff. An unclaimed reservation
 expires after three seconds. A lost claim reply denies the request, and
 the filter reports a withdrawal using the saved ID. A claimed stream
 has no reservation timeout. Never clear a missing terminal receipt by age.
+The activity report and the local drain count each request once,
+including an admission waiting for the journal. An early cancellation
+blocks a later claim immediately. The timer stays armed until the
+withdrawal commits, so a rejected batch cannot strand an unclaimed
+reservation. Expiry and proxy receipts use the same serialization
+boundary. If storage remains unavailable at expiry, leave the durable
+pending record unresolved and release the unused network capacity.
 Only receipts can be replayed. `POST /v1/edge/transfer-receipts` requires
 the matching node and group and acknowledges a digest of the complete
 batch. An interrupted or conflicting record needs reconciliation. Unknown

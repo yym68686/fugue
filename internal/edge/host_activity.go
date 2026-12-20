@@ -122,7 +122,7 @@ func (p *eventPlane) activity(ctx context.Context, dir string) (hostActivity, er
 		report.TCP += tcp
 		report.QUIC += quic
 		p.mu.Lock()
-		report.Requests = int64(len(p.active) + p.inWorker)
+		report.Requests = int64(p.requests)
 		p.mu.Unlock()
 	} else {
 		report.Requests = atomic.LoadInt64(&s.activeProxyRequests)
