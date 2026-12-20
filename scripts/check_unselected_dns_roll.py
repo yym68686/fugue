@@ -42,24 +42,49 @@ def load(raw):
     return raw
 
 
+def match_labels(workload):
+    selector = workload["spec"]["selector"]
+    labels = selector.get("matchLabels")
+    if not labels or selector.keys() != {"matchLabels"}:
+        raise ValueError("standby requires an exact nonempty Pod selector")
+    return labels
+
+
+def complete_items(result):
+    if result.get("metadata", {}).get("continue") or not isinstance(result["items"], list):
+        raise ValueError("incomplete standby inventory")
+    return result["items"]
+
+
+def selected_pods(read, namespace, workload):
+    # Match the same complete set used for the local identity check. Filtering
+    # by Pod name, readiness or owner would hide a competing receiver.
+    query = ",".join(k + "=" + v for k, v in sorted(match_labels(workload).items()))
+    return complete_items(read("get", "pods", "-n", namespace, "-l", query, "-o", "json"))
+
+
+def unique_pod(workload, pods):
+    expected = match_labels(workload)
+    matching = [p for p in pods if all(p["metadata"]["labels"].get(k) == v for k, v in expected.items())]
+    if len(matching) != 1:
+        raise ValueError("DNS standby lacks its one exact Pod")
+    return matching[0]
+
+
 def verify(config, workload, pods, services, slices, *, diagnostic_renewer_image=None):
     md = meta(workload, config["workloadUID"])
     ns = config["namespace"]
     status = workload["status"]
-    selector = workload["spec"]["selector"]
-    expected = selector.get("matchLabels")
+    expected = match_labels(workload)
     if (md["name"] != config["workload"] or md["namespace"] != ns or md["generation"] != config["generation"]
-            or status["observedGeneration"] != md["generation"] or not expected or selector.keys() != {"matchLabels"}
+            or status["observedGeneration"] != md["generation"]
             or any(status[key] != 1 for key in ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled"))):
         raise ValueError("DNS standby workload identity or rollout state changed")
     template = workload["spec"]["template"]
     labels = template["metadata"]["labels"]
     if not all(labels.get(k) == v for k, v in expected.items()):
         raise ValueError("DNS standby selector does not match its rollout template")
-    actual = [p for p in pods if all(p["metadata"]["labels"].get(k) == v for k, v in expected.items())]
-    if len(actual) != 1:
-        raise ValueError("DNS standby lacks its one exact Pod")
-    pod = actual[0]
+    pod = unique_pod(workload, pods)
     pm = meta(pod, config["podUID"])
     images = {"dns": config["image"]}
     if diagnostic_renewer_image is not None:
@@ -119,11 +144,10 @@ def observe(config, *, read=kubectl):
         meta(read("get", "namespace", namespace, "-o", "json"), uid)
 
     def snapshot():
-        return verify(config,
-                      read("get", "daemonset", config["workload"], "-n", ns, "-o", "json"),
-                      read("get", "pods", "-n", ns, "-o", "json")["items"],
-                      read("get", "services", "-n", ns, "-o", "json")["items"],
-                      read("get", "endpointslices", "-A", "-o", "json")["items"],
+        workload = read("get", "daemonset", config["workload"], "-n", ns, "-o", "json")
+        return verify(config, workload, selected_pods(read, ns, workload),
+                      complete_items(read("get", "services", "-n", ns, "-o", "json")),
+                      complete_items(read("get", "endpointslices", "-A", "-o", "json")),
                       diagnostic_renewer_image=config.get("diagnosticRenewerImage"))
 
     before = snapshot()

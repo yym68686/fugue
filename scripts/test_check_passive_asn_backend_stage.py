@@ -2,6 +2,7 @@ from copy import deepcopy
 import hashlib
 import json
 import unittest
+from unittest.mock import patch
 
 from scripts import check_passive_asn_backend_stage as stage
 from scripts import test_prepare_passive_asn_server_diagnostics as fixture
@@ -163,6 +164,24 @@ class BackendStageTest(unittest.TestCase):
 
         self.assertEqual(verify()["accountUID"], ADMISSION_UID)
         self.assertEqual(verify()["podUID"], "pod-uid")
+        pod_queries = []
+
+        def read(verb, kind, *args):
+            self.assertEqual(verb, "get")
+            if kind == "daemonset":
+                return ds
+            if kind == "pods":
+                pod_queries.append(args[args.index("-l") + 1])
+                return {"items": pods}
+            self.assertEqual(kind, "serviceaccount")
+            return default if args[0] == "default" else account
+
+        with patch.object(stage.accounts, "no_access"):
+            observed = stage.observe_front_account_baseline(previous, forward, declaration, ns, name, read=read)
+        self.assertEqual(observed, verify())
+        expected = ds["spec"]["selector"]["matchLabels"]
+        self.assertEqual([dict(pair.split("=") for pair in query.split(",")) for query in pod_queries],
+                         [expected, expected])
         with self.assertRaisesRegex(ValueError, "only pin"):
             verify(forward={**forward, "items": [*forward["items"], account]})
         with self.assertRaisesRegex(ValueError, "incarnation changed"):

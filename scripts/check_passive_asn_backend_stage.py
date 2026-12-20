@@ -344,9 +344,9 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
 
     def snapshot():
         daemonset = get("daemonset", workload)
-        pod_list = read("get", "pods", "-n", namespace, "-o", "json")
+        pods = inventory.selected_pods(read, namespace, daemonset)
         policy_list = read("get", "networkpolicies", "-n", namespace, "-o", "json")
-        if any(obj.get("metadata", {}).get("continue") for obj in (pod_list, policy_list)):
+        if policy_list.get("metadata", {}).get("continue"):
             raise ValueError("diagnostic backend inventory is incomplete")
         # The plan distinguishes a newly created Front account from an
         # explicitly pinned prestaged account outside the component's custody.
@@ -359,7 +359,7 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
                             "--field-selector=metadata.name=" + reader["configMap"], "-o", "json")
             verify_acme_standby(reader, json.loads(ACTIVE_ACME_READERS.read_text()), namespace,
                                 workload, daemonset["metadata"]["uid"], existing)
-        return verify(previous, forward, declaration, daemonset, pod_list["items"], policy_list["items"],
+        return verify(previous, forward, declaration, daemonset, pods, policy_list["items"],
                       next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST),
                       get("configmap", binding_name) if binding_digest is not None and binding_name is not None else None)
 
@@ -376,11 +376,10 @@ def observe_front_account_baseline(previous, forward, declaration, namespace, wo
         return read("get", resource, name, "-n", namespace, "-o", "json")
 
     def snapshot():
-        pods = read("get", "pods", "-n", namespace, "-o", "json")
-        if pods.get("metadata", {}).get("continue"):
-            raise ValueError("Front account baseline Pod inventory is incomplete")
-        return verify_front_account_baseline(previous, forward, declaration, get("daemonset", workload),
-                                             pods["items"], get("serviceaccount", workload),
+        daemonset = get("daemonset", workload)
+        pods = inventory.selected_pods(read, namespace, daemonset)
+        return verify_front_account_baseline(previous, forward, declaration, daemonset,
+                                             pods, get("serviceaccount", workload),
                                              get("serviceaccount", "default"))
 
     for name in (workload, "default"):

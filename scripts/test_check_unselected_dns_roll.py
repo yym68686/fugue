@@ -1,5 +1,7 @@
 from copy import deepcopy
+import json
 import unittest
+from unittest.mock import patch
 
 from scripts import check_unselected_dns_roll as guard
 
@@ -22,6 +24,55 @@ def inventory():
 
 
 class UnselectedDNSRollTest(unittest.TestCase):
+    def test_large_unrelated_pods_do_not_mask_a_standby_or_a_second_matching_pod(self):
+        ds, pods, services, slices = inventory()
+        other = {"metadata": {"labels": {"app": "other"}}, "spec": {"payload": "x" * (64 << 10)}}
+        all_pods = json.dumps({"items": [other] * 129 + pods})
+        self.assertGreater(len(all_pods), 8 << 20)
+        reads = []
+
+        def kubectl(command, **kwargs):
+            verb, kind, *args = command[2:]
+            self.assertEqual(verb, "get")
+            if kind == "namespace":
+                return json.dumps({"metadata": {"uid": NS_UID if args[0] == NS else CLUSTER_UID}})
+            if kind == "daemonset":
+                return json.dumps(ds)
+            reads.append((kind, args))
+            if kind == "pods" and "-l" not in args:
+                return all_pods
+            return json.dumps({"items": {"pods": pods, "services": services, "endpointslices": slices}[kind]})
+
+        with patch.object(guard.subprocess, "check_output", side_effect=kubectl):
+            with self.assertRaisesRegex(ValueError, "exceeds size bound"):
+                guard.kubectl("get", "pods", "-n", NS, "-o", "json")
+            reads.clear()
+            self.assertEqual(guard.observe(CONFIG)["podUID"], POD_UID)
+            self.assertEqual(reads, [
+                ("pods", ["-n", NS, "-l", "app=dns,slot=standby", "-o", "json"]),
+                ("services", ["-n", NS, "-o", "json"]),
+                ("endpointslices", ["-A", "-o", "json"]),
+            ] * 2)
+            pods.append(deepcopy(pods[0]))
+            pods[-1]["metadata"]["uid"] = NS_UID
+            with self.assertRaisesRegex(ValueError, "one exact Pod"):
+                guard.observe(CONFIG)
+
+    def test_incomplete_inventory_never_proves_absence_of_traffic(self):
+        ds, pods, services, slices = inventory()
+
+        def read(verb, kind, *args):
+            if kind == "namespace":
+                return {"metadata": {"uid": NS_UID if args[0] == NS else CLUSTER_UID}}
+            if kind == "daemonset":
+                return ds
+            return {"items": {"pods": pods, "services": services, "endpointslices": slices}[kind],
+                    "metadata": {"continue": "more" if kind == partial else ""}}
+
+        for partial in ("pods", "services", "endpointslices"):
+            with self.subTest(kind=partial), self.assertRaisesRegex(ValueError, "incomplete"):
+                guard.observe(CONFIG, read=read)
+
     def test_diagnostic_sidecar_requires_an_explicit_pin_without_listener(self):
         helper = "registry.example/renewer@sha256:" + "e" * 64
         ds, pods, services, slices = inventory()

@@ -26,13 +26,7 @@ def load(config):
 
 def candidate(config, workload, pods, services, slices):
     md = workload["metadata"]
-    selector = workload["spec"]["selector"].get("matchLabels")
-    if not selector:
-        raise ValueError("DNS DaemonSet lacks a label selector")
-    selected = [p for p in pods if all(p["metadata"]["labels"].get(k) == v for k, v in selector.items())]
-    if len(selected) != 1:
-        raise ValueError("DNS DaemonSet lacks one matching Pod")
-    pod = selected[0]
+    pod = guard.unique_pod(workload, pods)
     containers = workload["spec"]["template"]["spec"]["containers"]
     images = {c["name"]: c["image"] for c in containers}
     if set(images) not in ({"dns"}, {"dns", "diagnostic-renewer"}) or len(images) != len(containers):
@@ -68,10 +62,9 @@ def observe(config, *, read=guard.kubectl):
             guard.meta(read("get", "namespace", name, "-o", "json"), uid)
 
     def snapshot():
-        workloads = read("get", "daemonsets", "-n", ns, "-o", "json")["items"]
-        pods = read("get", "pods", "-n", ns, "-o", "json")["items"]
-        services = read("get", "services", "-n", ns, "-o", "json")["items"]
-        slices = read("get", "endpointslices", "-A", "-o", "json")["items"]
+        workloads = guard.complete_items(read("get", "daemonsets", "-n", ns, "-o", "json"))
+        services = guard.complete_items(read("get", "services", "-n", ns, "-o", "json"))
+        slices = guard.complete_items(read("get", "endpointslices", "-A", "-o", "json"))
         results = {}
         for name in config["workloads"]:
             matches = [w for w in workloads if w["metadata"]["name"] == name]
@@ -81,6 +74,7 @@ def observe(config, *, read=guard.kubectl):
             if len(matches) != 1:
                 raise ValueError("ambiguous DNS DaemonSet inventory")
             try:
+                pods = guard.selected_pods(read, ns, matches[0])
                 results[name] = candidate({**config, "workload": name}, matches[0], pods, services, slices)
             except ValueError as exc:
                 results[name] = {"unselected": False, "reason": str(exc)}

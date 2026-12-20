@@ -26,6 +26,22 @@ class Inventory:
 
 
 class ObserveStandbyTest(unittest.TestCase):
+    def test_discovers_the_same_scoped_pods_as_the_release_guard(self):
+        inv = Inventory()
+        queries = []
+
+        def read(verb, kind, *args):
+            if kind == "pods":
+                queries.append(args)
+            return inv.read(verb, kind, *args)
+
+        self.assertTrue(observer.observe(CONFIG, read=read)["workloads"][DNS]["unselected"])
+        self.assertEqual(queries, [("-n", NS, "-l", "app=dns,slot=standby", "-o", "json")] * 2)
+        inv.workload["spec"]["selector"]["matchExpressions"] = []
+        queries.clear()
+        self.assertFalse(observer.observe(CONFIG, read=read)["workloads"][DNS]["unselected"])
+        self.assertFalse(queries)
+
     def test_pins_live_predecessor_without_authorizing_it(self):
         inv = Inventory()
         result = observer.observe(observer.load(CONFIG), read=inv.read)
