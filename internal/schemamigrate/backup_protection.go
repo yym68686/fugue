@@ -2,6 +2,24 @@ package schemamigrate
 
 import "context"
 
+// VerifiedSnapshotPredicate defines the active recovery points that can
+// provide evidence for a policy. Share it with the status query so PostgreSQL
+// can seek in creation order without parsing every historical manifest.
+// IS TRUE keeps the entire proof as a single index predicate. Absent fields
+// evaluate to NULL and do not qualify. Check current bindings at read time.
+const VerifiedSnapshotPredicate = `(
+    status='active' AND physical_deleted_at IS NULL AND kind='longhorn-snapshot'
+    AND manifest_json->>'artifact_id'=id AND manifest_json->>'run_id'=run_id
+    AND manifest_json->>'policy_id'=policy_id AND manifest_json->>'kind'=kind
+    AND manifest_json->'metadata'->>'recovery_point_at'<>''
+    AND manifest_json->'metadata'->>'remote_verified_at'<>''
+    AND manifest_json->'metadata'->>'repository_verification' IN ('config_verified','referenced_objects_present')
+    AND (manifest_json->'metadata'->>'config_sha256') ~ '^[0-9a-f]{64}$'
+    AND ((target_type='persistent-storage' AND manifest_json->'metadata'->>'manifest_version'='2'
+            AND manifest_json->'metadata'->>'source_scope'='service_volume')
+      OR (target_type='app-database' AND manifest_json->'metadata'->>'source_scope'='managed_postgres'))
+) IS TRUE`
+
 // V1 plans/runs deliberately keep a null protocol. No inference or backfill
 // from a historical mode or status may make one of them executable.
 const BackupProtectionSQL = `
@@ -33,6 +51,9 @@ BEGIN
         WHERE target_json->>'source_revision' IS NOT NULL AND kind='longhorn-snapshot';
     CREATE INDEX IF NOT EXISTS idx_fugue_protected_history ON fugue_backup_artifacts(app_id,project_id,target_type,created_at DESC,id DESC)
         WHERE status='active';
+    CREATE INDEX IF NOT EXISTS idx_fugue_verified_snapshot_policy
+        ON fugue_backup_artifacts(policy_id,created_at DESC,id DESC)
+        WHERE ` + VerifiedSnapshotPredicate + `;
  END IF;
 END $migration$;
 `

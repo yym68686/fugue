@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
 )
 
 // The history limit is a presentation choice, never a protection or usage
@@ -14,24 +15,28 @@ import (
 func (s *Store) AppBackupEvidence(parent context.Context, app model.App, policies []model.BackupPolicy) (map[string]model.BackupPosture, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	// Bind all visible policy IDs in one statement. Never combine a dump
-	// success with the point or verification time of a different policy.
+	// Usage belongs to the target, including when no policy is configured.
+	// Evidence belongs to a specific policy. An empty ID is not a wildcard.
+	// Equality here also lets PostgreSQL seek by policy and creation time.
 	type target struct {
-		Kind   string `json:"kind"`
-		Policy string `json:"policy"`
+		Kind    string `json:"kind"`
+		Policy  string `json:"policy"`
+		Engine  string `json:"engine"`
+		Backend string `json:"backend"`
 	}
 	targets := make([]target, len(policies))
 	for i, p := range policies {
-		targets[i] = target{p.Target.Type, p.ID}
+		targets[i] = target{Kind: p.Target.Type, Policy: p.ID, Engine: p.Engine, Backend: p.BackendID}
 	}
 	input, err := json.Marshal(targets)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-WITH targets AS (SELECT * FROM jsonb_to_recordset($4::jsonb) AS t(kind text,policy text)),
+WITH targets AS (SELECT * FROM jsonb_to_recordset($4::jsonb) AS t(kind text,policy text,engine text,backend text)),
+ verified AS (SELECT * FROM fugue_backup_artifacts WHERE `+schemamigrate.VerifiedSnapshotPredicate+`),
  totals AS (
-   SELECT target_type,coalesce(sum(size_bytes) FILTER (WHERE kind<>'longhorn-snapshot' AND billable),0) AS billable_bytes,
+   SELECT target_type,coalesce(sum(size_bytes) FILTER (WHERE kind<>'longhorn-snapshot'),0) AS billable_bytes,
        bool_or(kind='longhorn-snapshot') AS shared
    FROM fugue_backup_artifacts WHERE tenant_id=$1 AND project_id=$2 AND app_id=$3
      AND billable AND physical_deleted_at IS NULL
@@ -45,31 +50,26 @@ SELECT coalesce(nullif(t.policy,''),t.kind),COALESCE(m.billable_bytes,0),COALESC
        coalesce(d.artifact_id,''),coalesce(d.status,''),d.verified_at
 FROM targets t LEFT JOIN totals m ON m.target_type=t.kind
 LEFT JOIN LATERAL (
- SELECT a.id,a.manifest_json,a.logical_bytes FROM fugue_backup_artifacts a
+ SELECT a.id,a.manifest_json,a.logical_bytes FROM verified a
  WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.app_id=$3 AND a.target_type=t.kind
-   AND (t.policy='' OR a.policy_id=t.policy) AND a.status='active'
-   AND a.manifest_json->'metadata'->>'remote_verified_at' IS NOT NULL
-   AND a.kind='longhorn-snapshot' AND a.physical_deleted_at IS NULL
-   AND a.manifest_json->'metadata'->>'repository_verification' IN ('config_verified','referenced_objects_present')
-   AND a.manifest_json->>'artifact_id'=a.id AND a.manifest_json->>'run_id'=a.run_id
-   AND (a.manifest_json->'metadata'->>'config_sha256') ~ '^[0-9a-f]{64}$'
-   AND (t.kind<>'persistent-storage' OR (
-        a.manifest_json->'metadata'->>'manifest_version'='2' AND a.manifest_json->'metadata'->>'source_scope'='service_volume'
-        AND (t.policy='' OR EXISTS (SELECT 1 FROM fugue_backup_policies p WHERE p.id=t.policy
-            AND p.target_json->>'source_revision'=a.target_json->>'source_revision'
-            AND p.target_json->>'source_id'=a.target_json->>'source_id' AND p.backend_id=a.backend_id))))
+   AND t.engine='longhorn-snapshot' AND t.policy<>'' AND a.policy_id=t.policy AND a.backend_id=t.backend
+   AND (t.kind<>'persistent-storage' OR EXISTS (
+       SELECT 1 FROM fugue_backup_policies p WHERE p.id=t.policy AND p.backend_id=a.backend_id
+         AND p.target_json->>'source_revision'=a.target_json->>'source_revision'
+         AND p.target_json->>'source_id'=a.target_json->>'source_id'))
  ORDER BY a.created_at DESC,a.id DESC LIMIT 1
 ) a ON true
 LEFT JOIN LATERAL (
  SELECT r.error_code FROM fugue_backup_runs r
- WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.app_id=$3 AND r.target_type=t.kind AND (t.policy='' OR r.policy_id=t.policy)
+ WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.app_id=$3 AND r.target_type=t.kind AND t.policy<>'' AND r.policy_id=t.policy
  ORDER BY r.created_at DESC,r.id DESC LIMIT 1
 ) last_run ON true
 LEFT JOIN LATERAL (
  SELECT r.artifact_id,r.status,r.verified_at FROM fugue_backup_restore_runs r
  JOIN fugue_backup_artifacts b ON b.id=r.artifact_id
  WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.app_id=$3 AND b.target_type=t.kind
-   AND (t.policy='' OR b.policy_id=t.policy) AND r.execution_version=2 AND r.mode='clone'
+   AND b.tenant_id=r.tenant_id AND b.project_id=r.project_id AND b.app_id=r.app_id
+   AND t.policy<>'' AND b.policy_id=t.policy AND b.backend_id=t.backend AND r.execution_version=2 AND r.mode='clone'
  ORDER BY r.created_at DESC,r.id DESC LIMIT 1
 ) d ON true`, app.TenantID, app.ProjectID, app.ID, string(input))
 	if err != nil {
