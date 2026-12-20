@@ -106,6 +106,13 @@ POST, including an empty one with an idempotency key, uses fresh sockets.
 So do WebSocket upgrades. There is no retry through a different backend.
 The receiver still resolves each final application Service request anew.
 
+At every proxy hop, preserve the final upload EOF across the extra read
+that follows a Content-Length write. A fast origin may flush SSE headers
+and close the inbound body during this check. Only an observed EOF ends
+the reader. A byte count can release the upload budget without hiding a
+short read, an excess byte or an earlier close. Verify the final stream
+length and cancellation state even when the status was 200.
+
 The Worker path reserves the HAProxy response buffer as well as the Go
 working set until the response ends. A direct stream already accounts
 for its own proxy buffer. A standalone Worker has no proxy surcharge.
@@ -363,6 +370,26 @@ a non-private Pod address or a different node fails admission.
    independent TLS, signed publication, route parity, actual dispatch and
    metering from the paired sender before withdrawing traffic. Preserve the
    current receiver while any sender depends on it.
+
+When an enrolled receiver rotates, first withdraw the dependent sender and
+verify its DNS and Alt-Svc deadlines and drain. Keep the existing private
+Service and its controller intact. Verify the next public Worker through
+Guardian, including its predecessor and completed drain. With the sender
+still withdrawn, advance only `gateway-access.json` to the new active Worker.
+Include `replace.serviceUID` and `replace.networkPolicyUID` from the last
+selected gateway and keep the same pair. Compare the previous Worker with
+the immutable journal, the live Service, its EndpointSlice and grant.
+
+The new ingress grant stays limited to the same sender address and the new
+controller. Fleet moves the Service selector and owner together after a
+server-side dry run and a fresh check of both processes. A concurrent
+Service update invalidates the write. The Service name, UID, address and
+port stay fixed. Keep the old controller and its grant for existing flows.
+After a lost reply inspect the archived plan, live Service UID, owner, grant
+and EndpointSlice before any new change. Verify a single ready endpoint,
+then check signed publication, both protocols and real origin dispatch from
+the sender before restoring traffic. The public Worker activation alone
+does not transfer the private address.
 
 ## Discovery after leaving the cluster
 

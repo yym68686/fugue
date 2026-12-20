@@ -106,6 +106,142 @@ class PrivateReceiverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "convergence"):
                 access.eligible(None, bad, self.key)
 
+    def test_private_service_moves_once_only_from_the_drained_receiver(self):
+        pair = dict(receiver_ip="100.64.1.2", sender_ip="100.64.1.1", port=8443)
+        binding = {"action": "bind-peer", "pair": pair}
+        pair_hash = access.digest(access.canonical(pair))
+
+        def view(slot):
+            name = "worker-" + slot
+            labels = {NODE: self.key["node"], GROUP: self.key["group"], SLOT: slot, COMPONENT: name}
+            owner = dict(controller=True, kind="DaemonSet", apiVersion="apps/v1", name=name, uid="owner-" + slot)
+            pod = {"metadata": {"uid": "pod-" + slot, "labels": labels, "ownerReferences": [owner]}}
+            return dict(self.key, namespace="test", active={"active_slot": slot}, worker=pod)
+
+        old, new = view("a"), view("b")
+        previous = dict(schema=access.SCHEMA, action="publish", generation=7, pair=pair_hash,
+                        worker=dict(podUID="pod-a", controllerUID="owner-a", process="proc-a",
+                                    activation=11, revision="a" * 40, digest="sha256:" + "b" * 64))
+        pins = dict(serviceUID="11223344-0000-0000-0000-abcdefabcdef",
+                    networkPolicyUID="11223344-1111-1111-1111-abcdefabcdef")
+        desired = dict(previous, generation=8, worker=dict(activation=12, controllerUID="owner-b"), replace=pins)
+        self.assertEqual(access.transition(previous, desired, binding), pair)
+        for changed in (dict(previous, pair="0"*64), dict(previous, worker=desired["worker"])):
+            with self.assertRaises(ValueError):
+                access.transition(changed, desired, binding)
+
+        grant, live = access.resources(old, pair, pair_hash)
+        grant["metadata"] = dict(grant["metadata"], uid=pins["networkPolicyUID"])
+        # Subsequent handoffs keep the Service name issued at first install.
+        live["metadata"] = dict(live["metadata"], name="private", uid=pins["serviceUID"], resourceVersion="23")
+        label = {"kubernetes.io/service-name": "private"}
+        endpoint = {"conditions": {"ready": True}, "targetRef": {"uid": "pod-a"}}
+        slices = [{"metadata": {"labels": label, "ownerReferences": [{"uid": pins["serviceUID"]}]},
+                   "endpoints": [endpoint]}]
+        new.update(services=[live], endpoints=slices, local=[old["worker"], new["worker"]])
+        expected = dict(old["active"], generation=11, worker_source_commit="a"*40,
+                        worker_image_digest="sha256:"+"b"*64)
+        journal = dict(expected=expected, predecessor_worker_uid="pod-a", predecessor_process="proc-a")
+        with (patch.object(access.parking, "Cluster"),
+              patch.object(access.workers, "head", return_value=({"journalDigest": "proof"}, journal)) as head,
+              patch.object(access.handoff, "worker_process", return_value="proc-a") as process):
+            prior = access.predecessor(new, pair, previous, pins, [grant])
+            self.assertEqual(prior["uid"], pins["serviceUID"])
+            for attr in ("serviceUID", "networkPolicyUID"):
+                with self.subTest(attr=attr), self.assertRaises(ValueError):
+                    access.predecessor(new, pair, previous, dict(pins, **{attr: "unrelated"}), [grant])
+            wider = copy.deepcopy(grant)
+            wider["spec"]["ingress"][0]["from"][0]["ipBlock"]["cidr"] = "0.0.0.0/0"
+            with self.assertRaises(ValueError):
+                access.predecessor(new, pair, previous, pins, [wider])
+            process.return_value = "restarted"
+            with self.assertRaises(ValueError):
+                access.predecessor(new, pair, previous, pins, [grant])
+            process.return_value = "proc-a"
+            head.return_value = None
+            with self.assertRaises(ValueError):
+                access.predecessor(new, pair, previous, pins, [grant])
+
+        _, target = access.resources(new, pair, pair_hash)
+        target["metadata"] = dict(target["metadata"], name=prior["name"])
+        access.collision_free(target, [live], prior)
+        other = dict(live, metadata=dict(live["metadata"], uid="someone-else"))
+        with self.assertRaises(ValueError):
+            access.collision_free(target, [live, other], prior)
+        moved = copy.deepcopy(target)
+        moved["metadata"]["uid"] = prior["uid"]
+        with patch.object(access.transport, "kubectl", return_value=moved) as api:
+            access.select_receiver(target, prior, preview=True)
+            access.select_receiver(target, prior, preview=False)
+            first, second = api.call_args_list
+            self.assertIn("--dry-run=server", first.args)
+            self.assertNotIn("--dry-run=server", second.args)
+            self.assertEqual(first.kwargs, second.kwargs)
+            patch_data = json.loads(first.kwargs["body"])
+            tests = {p["path"]: p["value"] for p in patch_data if p["op"] == "test"}
+            self.assertEqual(tests, {"/metadata/uid": pins["serviceUID"], "/metadata/resourceVersion": "23",
+                                     "/spec/selector": prior["selector"], "/metadata/ownerReferences": prior["owners"]})
+            changed = {p["path"] for p in patch_data if p["op"] != "test"}
+            self.assertEqual(changed, {"/spec/selector", "/metadata/ownerReferences"})
+            api.return_value = live
+            with self.assertRaises(ValueError):
+                access.select_receiver(target, prior, preview=False)
+
+    def test_transfer_waits_for_unique_new_endpoint_and_checks_the_new_grant_by_name(self):
+        key = self.key
+        desired = {"pair": "test-pair", "worker": {"podUID": "pod-new"},
+                   "replace": {"serviceUID": "stable", "networkPolicyUID": "old-grant"}}
+        grant = {"metadata": {"name": "controller-new"}, "spec": {"policyTypes": ["Ingress"]}}
+        service = {"metadata": {"name": "private-initial", "namespace": "test"},
+                   "spec": {"externalIPs": ["100.64.1.2"], "ports": [{"port": 8443}], "selector": {"app": "new"}}}
+        live = dict(service, metadata=dict(service["metadata"], uid="stable"))
+        issued = dict(grant, metadata=dict(grant["metadata"], uid="new-grant"))
+        former = {"uid": "stable", "resourceVersion": "7"}
+        plan = dict(key=key, base="base", desired=desired, grant=grant, service=service, former=former)
+        old = {"targetRef": {"uid": "pod-old"}, "conditions": {"ready": True}}
+        new = {"targetRef": {"uid": "pod-new"}, "conditions": {"ready": True}}
+        def slices(*endpoints):
+            return [{"metadata": {"labels": {"kubernetes.io/service-name": "private-initial"},
+                                  "ownerReferences": [{"uid": "stable"}]}, "endpoints": endpoints}]
+        pod = {"metadata": {"uid": "pod-new", "labels": {"app": "new"}}}
+        v = dict(worker=pod, services=[live], local=[pod], endpoints=slices(new))
+        samples = [slices(old), slices(old, new), slices(new)]
+        receipts = {}
+
+        def query(kind, *args):
+            if kind == "endpointslices":
+                return samples.pop(0)
+            if kind == "networkpolicies":
+                if "--field-selector" in args:
+                    self.assertEqual(args[-1], "metadata.name=controller-new")
+                return [issued]
+            self.assertEqual(kind, "services")
+            return [live]
+
+        def execute():
+            access.publish({"namespace": "test"}, {"attempts": {}}, SimpleNamespace(tool="", probe="", work=Path(".")),
+                           plan, head="revision", current=lambda *_: (v, {"ok": True}), decide=lambda *_: {},
+                           list_items=query, write=lambda name, record: receipts.update({name.name: record}))
+
+        with (patch.object(access, "prepare", return_value=plan),
+              patch.object(access, "scope", return_value=key),
+              patch.object(access, "PAIRING") as pairing,
+              patch.object(access.access, "create", return_value="new-grant"),
+              patch.object(access, "predecessor", return_value=dict(former, resourceVersion="8")) as check,
+              patch.object(access, "select_receiver", return_value=live) as select,
+              patch.object(access.time, "sleep")):
+            pairing.read_bytes.return_value = b'{"pair":{}}'
+            with self.assertRaisesRegex(ValueError, "predecessor changed"):
+                execute()
+            select.assert_not_called()
+            self.assertEqual(set(receipts), {"gateway-granted.json"})
+            check.return_value = former
+            execute()
+            select.assert_called_once_with(service, former, preview=False)
+            self.assertFalse(samples)
+            self.assertEqual(receipts["gateway-selected.json"]["serviceUID"], "stable")
+            self.assertEqual(receipts["gateway-selected.json"]["networkPolicyUID"], "new-grant")
+
     def test_execution_reobserves_receiver_after_engine_reset_before_any_write(self):
         from scripts import reconcile_edge_fleet as fleet
         key=self.key

@@ -1,4 +1,4 @@
-"""Publish one private TCP route only after the paired Worker owns the node."""
+"""Publish or move the one private TCP route to the verified active Worker."""
 import ipaddress
 import json
 import re
@@ -10,6 +10,8 @@ from scripts import edge_fleet_gateway as gateway
 from scripts import edge_fleet_worker as workers
 from scripts import edge_fleet_release as release
 from scripts import reconcile_front_probe_transport as transport
+from scripts import retire_front_hostport as parking
+from scripts.check_http3_ingress import service_endpoint
 from scripts.edge_fleet import COMPONENT, GROUP, NODE, SLOT, front, handoff, one, require, selected
 from scripts.edge_fleet_ingress import owner
 from scripts.edge_gateway_pair import canonical, digest, private_address, PAIRING
@@ -21,7 +23,7 @@ SCHEMA = "fugue.edge-gateway-access/v1"
 def transition(previous, desired, binding):
     if desired == previous:
         return None
-    handoff.fields(desired, "schema generation action pair worker")
+    handoff.fields(desired, "schema generation action pair worker" + (" replace" if "replace" in desired else ""))
     require(desired["schema"] == previous["schema"] == SCHEMA and type(desired["generation"]) is int
             and desired["generation"] == previous["generation"] + 1 and desired["action"] == "publish",
             "invalid gateway access generation")
@@ -31,6 +33,15 @@ def transition(previous, desired, binding):
             ipaddress.ip_address(pair["receiver_ip"]).version == ipaddress.ip_address(pair["sender_ip"]).version
             and pair["sender_ip"] != pair["receiver_ip"] and 1024 <= pair["port"] <= 65535,
             "gateway was not paired on distinct private addresses")
+    if "replace" in desired:
+        old = desired["replace"]
+        handoff.fields(old, "serviceUID networkPolicyUID")
+        require(all(handoff.matches(handoff.UID, value) for value in old.values())
+                and previous["action"] == "publish" and previous["pair"] == desired["pair"]
+                and previous.get("replace", old)["serviceUID"] == old["serviceUID"]
+                and previous["worker"]["activation"] < desired["worker"]["activation"]
+                and previous["worker"]["controllerUID"] != desired["worker"]["controllerUID"],
+                "expected an exact predecessor on the same private gateway")
     return pair
 
 
@@ -82,10 +93,12 @@ def verify_service(expected, live):
             "different receiver, address or traffic policy")
 
 
-def collision_free(service, services):
+def collision_free(service, services, prior=None):
     ip, = service["spec"]["externalIPs"]
     port, = service["spec"]["ports"]
     for other in services:
+        if prior and handoff.obj_uid(other) == prior["uid"]:
+            continue
         spec=other["spec"]
         if ip in spec.get("externalIPs",[]):
             require(not any(p["port"]==port["port"] and p.get("protocol","TCP")=="TCP" for p in spec["ports"]),
@@ -96,6 +109,55 @@ def create(service, *, preview):
     flags = ["--dry-run=server"] if preview else []
     live = transport.kubectl("create","-f","-","-o","json",*flags,body=front.canonical(service))
     verify_service(service,live)
+    return live
+
+
+def predecessor(v, pair, previous, pins, policies):
+    """Bind the live private endpoint to the very Worker the Guardian drained."""
+    proof = workers.head(v, parking.Cluster(v))
+    require(proof, "private receiver requires a completed public handoff")
+    drain, journal = proof
+    live = one((s for s in v["services"] if handoff.obj_uid(s) == pins["serviceUID"]), "previous gateway Service")
+    pod = selected(live, v["local"], v["endpoints"], require_ready=False)
+    expected = journal["expected"]
+    version = {"revision": expected["worker_source_commit"], "digest": expected["worker_image_digest"]}
+    old = dict(v, worker=pod, active=expected, versions={"worker": version})
+    identity = worker_identity(old)
+    require(identity == previous["worker"] and identity["podUID"] == journal["predecessor_worker_uid"]
+            and identity["process"] == journal["predecessor_process"],
+            "private Service did not select the drained Worker")
+    grant, service = resources(old, pair, previous["pair"])
+    policy = one((p for p in policies if handoff.obj_uid(p) == pins["networkPolicyUID"]), "previous gateway grant")
+    access.verify_grant(grant, policy)
+    # The Service retains its original identity across all rotations.
+    meta = live["metadata"]
+    service["metadata"] = dict(service["metadata"], name=meta["name"])
+    verify_service(service, live)
+    return {"uid": meta["uid"], "name": meta["name"], "resourceVersion": meta["resourceVersion"],
+            "owners": meta["ownerReferences"], "selector": live["spec"]["selector"], "drain": drain,
+            "worker": identity, "pair": previous["pair"]}
+
+
+def select_receiver(service, prior, *, preview):
+    if not prior:
+        return create(service, preview=preview)
+    meta = service["metadata"]
+    require(meta["name"] == prior["name"], "private Service identity changed")
+    # Only owner and selector move, together. Never allocate another IP or
+    # bind two Services to the private address, even during recovery.
+    patch = [
+        {"op": "test", "path": "/metadata/uid", "value": prior["uid"]},
+        {"op": "test", "path": "/metadata/resourceVersion", "value": prior["resourceVersion"]},
+        {"op": "test", "path": "/metadata/ownerReferences", "value": prior["owners"]},
+        {"op": "test", "path": "/spec/selector", "value": prior["selector"]},
+        {"op": "replace", "path": "/metadata/ownerReferences", "value": meta["ownerReferences"]},
+        {"op": "replace", "path": "/spec/selector", "value": service["spec"]["selector"]},
+    ]
+    flags = ["--dry-run=server"] if preview else []
+    live = transport.kubectl("patch", "service", meta["name"], "-n", meta["namespace"], "--type=json",
+                             "--patch-file", "-", "-o", "json", *flags, body=front.canonical(patch))
+    require(handoff.obj_uid(live) == prior["uid"], "private Service was replaced")
+    verify_service(service, live)
     return live
 
 
@@ -135,14 +197,18 @@ def prepare(policy, state, views, tool, *, base, head, list_items):
     grant, service = resources(initial, pair, desired["pair"])
     policies = list_items("networkpolicies", "-n", policy["namespace"])
     pin, _ = access.verified_policy(forward, policies, initial["worker"])
-    collision_free(service, list_items("services", "-A"))
+    former = None
+    if "replace" in desired:
+        former = predecessor(initial, pair, previous, desired["replace"], policies)
+        service["metadata"] = dict(service["metadata"], name=former["name"])
+    collision_free(service, list_items("services", "-A"), former)
     access.create({"grant":grant}, preview=True)
-    create(service, preview=True)
+    select_receiver(service, former, preview=True)
     # Bind the stable identity of both public listeners and the independent
     # witness. Timestamps and resource usage samples naturally change.
     evidence = {k: row["witness"][k] for k in ("host", "proof", "body", "altSvc")}
     return {"base":base, "head":head, "key":key, "desired":desired, "policy":pin,
-            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service}
+            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service, "former":former}
 
 
 def publish(policy, state, args, plan, *, head, current, decide, list_items, write):
@@ -168,21 +234,31 @@ def publish(policy, state, args, plan, *, head, current, decide, list_items, wri
     policy_uid = access.create({"grant":grant}, preview=False)
     receipt = {"pair":desired["pair"], "worker":desired["worker"], "head":head, "networkPolicyUID":policy_uid}
     write(args.work/"gateway-granted.json", receipt)
-    check()
-    collision_free(service, list_items("services", "-A"))
-    live = create(service, preview=False)
+    verified = check()
+    former = plan["former"]
+    if former:
+        policies = list_items("networkpolicies", "-n", ns)
+        require(predecessor(verified, binding["pair"], former, desired["replace"], policies) == former,
+                "gateway predecessor changed before selection")
+    collision_free(service, list_items("services", "-A"), former)
+    live = select_receiver(service, former, preview=False)
     name = service["metadata"]["name"]
     receipt = {**receipt, "service":name, "serviceUID":handoff.obj_uid(live)}
     write(args.work/"gateway-created.json", receipt)
     for delay in (1,3,6,10,15):
         time.sleep(delay)
         slices = list_items("endpointslices", "-n", ns, "-l", "kubernetes.io/service-name="+name)
-        if any(s.get("endpoints") for s in slices):
-            break
+        try:
+            service_endpoint(live, slices, desired["worker"]["podUID"])
+        except ValueError:
+            # An existing Service can still report its previous endpoint.
+            continue
+        break
     view = check()
     service_after = one((s for s in view["services"] if s["metadata"]["name"] == name), "gateway Service")
     verify_service(service, service_after)
-    grant_after = one(list_items("networkpolicies", "-n", ns, "--field-selector", "metadata.name="+name),
+    policy_name = grant["metadata"]["name"]
+    grant_after = one(list_items("networkpolicies", "-n", ns, "--field-selector", "metadata.name=" + policy_name),
                       "gateway policy")
     access.verify_grant(grant, grant_after)
     require(handoff.obj_uid(grant_after) == policy_uid and handoff.obj_uid(service_after) == receipt["serviceUID"]
