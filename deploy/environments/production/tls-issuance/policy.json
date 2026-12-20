@@ -1,12 +1,19 @@
 {
   "schema": "fugue.tls-issuance-policy/v1",
-  "generation": 2,
+  "generation": 3,
   "enabled": true,
   "directory_url": "https://acme-v02.api.letsencrypt.org/directory",
   "issuer_id": "fugue-central-acme",
   "contact": "",
   "renew_before_hours": 720,
   "retry_base_seconds": 3600,
+  "verified_external_cname": {
+    "target_base": "dns.fugue.pro",
+    "validation_targets": [
+      "15.204.94.71",
+      "51.38.126.103"
+    ]
+  },
   "domains": [
     {
       "hostname": "0-0.pro",
