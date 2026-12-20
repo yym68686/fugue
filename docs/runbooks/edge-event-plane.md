@@ -109,7 +109,14 @@ one configured trust pair. Each peer rechecks the current authorization.
 Retire the pool on a changed grant or expired certificate. Renewal alone
 keeps it and a retiring pool lets already dispatched streams finish.
 POST, including an empty one with an idempotency key, uses fresh sockets.
-So do WebSocket upgrades. There is no retry through a different backend.
+So do WebSocket upgrades. On the private HTTP/1.1 backend,
+[option http-server-close](https://docs.haproxy.org/3.2/configuration.html#4.2-option%20http-server-close)
+ends the connection after the response. Disabling sharing between clients
+alone still permits reuse within one session. Public keep-alive, private
+HTTP/2 reads and upgraded tunnels retain their own lifetimes. The Linux
+qualification counts accepted private sockets across consecutive uploads
+and an early response on each public protocol.
+There is no retry through a different backend.
 The receiver still resolves each final application Service request anew.
 
 At every proxy hop, preserve the final upload EOF across the extra read

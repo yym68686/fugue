@@ -38,6 +38,7 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
 jq -se 'any(.[]; .Test == "TestEventPlaneLoopback" and .Action == "pass")
   and any(.[]; .Test == "TestEventQUICReturnsCreditWhileResponsesStayOpen" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostWorker" and .Action == "pass")
+  and any(.[]; .Test == "TestEventWorkerSocketLifetime" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostHandoff" and .Action == "pass")
   and any(.[]; .Test == "TestStandaloneHostConfigRemovesClusterCaddyProxyProtocol" and .Action == "pass")
   and any(.[]; .Test == "TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease/host-enroll" and .Action == "pass")

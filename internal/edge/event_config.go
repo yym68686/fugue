@@ -248,7 +248,9 @@ frontend event
 	}
 	if p.host {
 		// Share only the private read hop. Uploads and protocol switches
-		// retain separate sockets. No retry or fallback after dispatch.
+		// retain separate sockets. http-reuse never would still let successive
+		// requests on the same client session reuse a private H1 connection.
+		// Close that hop after each response, keeping client keep-alive.
 		b.WriteString(`  acl worker_read_method method GET HEAD
   acl worker_dedicated req.hdr_cnt(upgrade) gt 0
   acl worker_dedicated req.hdr_cnt(content-length) gt 0
@@ -262,7 +264,7 @@ frontend event
   http-reuse always
   server local unix@worker.sock proto h2
 backend worker
-  http-reuse never
+  option http-server-close
   server local unix@worker.sock
 `)
 	}
