@@ -11,7 +11,7 @@ from scripts.edge_fleet_host import DIGEST, execute, transition
 from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, gh, invoke, observed_task,
                                           previous_receipt, published_receipt, qualified, read, registered_updater, require)
-from scripts.edge_host_handoff import check_isolation, independent_boot, resolve_command, task
+from scripts.edge_host_handoff import TASK_MINIMUM, check_isolation, independent_boot, resolve_command, task
 from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs,
                                           ordered, release, timestamp)
 
@@ -107,10 +107,19 @@ def require_expired(leases, now):
     require(withdrawal_deadline(leases) <= now, "discovery leases outstanding")
 
 
+HANDOFF_RESERVE = 105
+
+
+def listener_idle(live, activity):
+    require(live["invocation"] and activity["invocation"] == live["invocation"] and
+            activity["draining"] is True, "host listener has not drained (unexpected owner or admission state)")
+    counts = [activity[k] for k in ("tcp", "quic", "requests")]
+    require(all(type(n) is int and n >= 0 for n in counts), "host listener has not drained (invalid activity counts)")
+    return not any(counts)
+
+
 def require_idle(live, activity):
-    require(activity["invocation"] == live["invocation"] and activity["draining"] is True and
-            all(type(activity[k]) is int and activity[k] == 0 for k in ("tcp", "quic", "requests")),
-            "host listener has not drained")
+    require(listener_idle(live, activity), "host listener has not drained")
 
 
 def withdrawn(status, isolated, anchor, coverage, now, *, leases=None):
@@ -180,12 +189,25 @@ class HostWindow:
         require(renewed == self.current, "boot changed before dispatch")
         return receipt["result"]["observed"]
 
-    def inspect(self, original, anchor):
-        receipt, control = self.submit("inspect-fence", extra=dict(fence=self.intent["fence"]))
-        status = check_isolation(receipt, original, self.current, anchor["fence"])
-        if status["live"]["current"]["engine"] == "off":
-            check_cold(receipt["result"]["cold"], control["issued"])
-        return receipt, status
+    def inspect(self, original, anchor, before):
+        # A peer sweep already in flight may briefly occupy a withdrawn
+        # listener. Only a valid busy observation permits another read.
+        # No stage or activation is retried. Keep every receipt and reserve
+        # time for both the task and the subsequent handoff.
+        for delay in (0, 6, 12):
+            if delay:
+                require(self.until - time.time() > HANDOFF_RESERVE + TASK_MINIMUM + delay,
+                        "insufficient time to observe drain")
+                time.sleep(delay)
+            receipt, control = self.submit("inspect-fence", extra=dict(fence=self.intent["fence"]))
+            status = check_isolation(receipt, original, self.current, anchor["fence"])
+            require(status == before, "host changed")
+            live = status["live"]
+            if live["current"]["engine"] == "off":
+                check_cold(receipt["result"]["cold"], control["issued"])
+            if self.intent["action"] != "switch-engine" or listener_idle(live, receipt["result"]["activity"]):
+                return receipt, status
+        raise ValueError("host listener has not drained")
 
     def stage(self, inputs, predecessor):
         inspected, control = self.submit("inspect-inputs", extra=dict(inputs=inputs))
@@ -392,8 +414,7 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         # and the signed observation both verify the selected ports are free.
         status = window.resolve(before, "restore", dict(owner=before, coverage=coverage))
     else:
-        isolated, status = window.inspect(original, anchor)
-        require(status == before, "host changed")
+        isolated, status = window.inspect(original, anchor, before)
     if action == "restore-host":
         if status["state"] != "restored":
             report = withdrawn(status, isolated, anchor, coverage, int(time.time()))
@@ -405,7 +426,7 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         traffic.exclusion(api, current, listen)
         report = withdrawn(status, isolated, anchor, coverage, int(time.time()),
                            leases=leases if action == "switch-engine" else anchor["exit"])
-        require(window.until - time.time() > 105, "insufficient time for handoff and independent confirmation")
+        require(window.until - time.time() > HANDOFF_RESERVE, "insufficient time for handoff and independent confirmation")
         status = window.activate(status, target, report)
         result["withdrawal"] = report
     check_target(status, target)

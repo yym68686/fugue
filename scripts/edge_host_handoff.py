@@ -54,13 +54,16 @@ def resolve_command(status, action, report, observed, private):
     return dict(evidence=signed_object(evidence, private))
 
 
+TASK_MINIMUM = 15
+
+
 def task(api, repo, head, intent, row, updater, private, action, *, extra=None, command=None, until=None):
     """One submission, bounded receipt polling. Lost results require a new observation."""
     require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == head, "superseded handoff")
     control = fields({**intent, "action": action}, row, updater, head)
     issued = int(time.time())
     deadline = issued+900 if until is None else min(issued+900, until)
-    require(deadline-issued >= 15, "insufficient maintenance time")
+    require(deadline-issued >= TASK_MINIMUM, "insufficient maintenance time")
     control.update(issued=issued, expires=deadline)
     if extra:
         require(not control.keys() & extra.keys(), "conflicting host command fields")

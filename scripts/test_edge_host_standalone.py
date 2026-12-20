@@ -92,6 +92,89 @@ class Withdrawal(unittest.TestCase):
                                self.anchor,self.coverage,self.at)
 
 
+class DrainObservation(unittest.TestCase):
+    def setUp(self):
+        self.before = dict(digest="a"*64, state="committed",
+                           live=dict(boot="new", machine="host", role="edge",
+                                     current=dict(engine="haproxy"), invocation="listener"))
+        self.original = dict(bootID="old", machine="host")
+        self.anchor = dict(fence=dict(head="base", result=dict(report="exit", fence="guard")))
+        self.window = host.HostWindow(None, "repo", "commit",
+                                     dict(action="switch-engine", fence="guard"),
+                                     dict(bootID="new"), "updater", None)
+        self.window.until = time.time() + 240
+
+    def observation(self, **activity):
+        counts = dict(invocation="listener", draining=True, tcp=0, quic=0, requests=0)
+        counts.update(activity)
+        result = dict(observed=copy.deepcopy(self.before), previous_boot="old",
+                      state="isolated", head="base", report="exit", fence="guard", activity=counts)
+        return dict(result=result), dict(issued=0)
+
+    def inspect(self):
+        return self.window.inspect(self.original, self.anchor, self.before)
+
+    @patch.object(host.time, "sleep")
+    def test_busy_then_idle_uses_new_readback_without_repeating_staging(self, sleep):
+        earlier = self.observation(tcp=1, quic=1, requests=1)
+        later = self.observation()
+        with patch.object(host, "task", side_effect=[earlier, later]) as submit:
+            self.assertEqual(self.inspect(), (later[0], self.before))
+        self.assertEqual([call.args[7] for call in submit.call_args_list], ["inspect-fence"]*2)
+        self.assertEqual(self.window.receipts, [earlier[0], later[0]])
+        sleep.assert_called_once()
+
+    @patch.object(host.time, "sleep")
+    def test_no_wait_for_verification_or_immediate_idle(self, sleep):
+        for action, count in (("switch-engine", 0), ("verify-host", 1)):
+            self.window.intent["action"] = action
+            first = self.observation(quic=count)
+            with patch.object(host, "task", return_value=first) as submit:
+                self.assertEqual(self.inspect(), (first[0], self.before))
+                submit.assert_called_once()
+        sleep.assert_not_called()
+
+    @patch.object(host.time, "sleep")
+    def test_only_verified_busy_status_allows_another_observation(self, sleep):
+        for invalid in (dict(invocation="changed"), dict(draining=False),
+                        dict(quic=False), dict(requests=-1)):
+            with self.subTest(invalid), patch.object(host, "task", return_value=self.observation(**invalid)) as submit:
+                with self.assertRaises(ValueError):
+                    self.inspect()
+                submit.assert_called_once()
+        self.window.until = time.time() + host.HANDOFF_RESERVE
+        with patch.object(host, "task", return_value=self.observation(tcp=1)) as submit:
+            with self.assertRaises(ValueError):
+                self.inspect()
+            submit.assert_called_once()
+        sleep.assert_not_called()
+
+    @patch.object(host.time, "sleep")
+    def test_busy_listener_cannot_timeout_into_activation(self, sleep):
+        with patch.object(host, "task", return_value=self.observation(requests=1)) as submit:
+            with self.assertRaisesRegex(ValueError, "has not drained"):
+                self.inspect()
+            self.assertEqual(submit.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch.object(host.time, "sleep")
+    def test_lost_observation_does_not_restart_an_operation(self, sleep):
+        with patch.object(host, "task", side_effect=TimeoutError) as submit:
+            with self.assertRaises(TimeoutError):
+                self.inspect()
+            submit.assert_called_once()
+        sleep.assert_not_called()
+
+    @patch.object(host.time, "sleep")
+    def test_changed_predecessor_invalidates_zero_counts(self, sleep):
+        changed = self.observation()
+        changed[0]["result"]["observed"]["digest"] = "b"*64
+        with patch.object(host, "task", side_effect=[self.observation(quic=1), changed]):
+            with self.assertRaisesRegex(ValueError, "host changed"):
+                self.inspect()
+        sleep.assert_called_once()
+
+
 class ListenerHandoff(unittest.TestCase):
     def setUp(self):
         self.target = dict(configuration="a"*64, revision="b"*40, engine="worker",

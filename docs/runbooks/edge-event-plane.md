@@ -596,6 +596,11 @@ versioned manager, gateway, fence, binding and role.
 4. Once both leases have expired and clients have drained, use
    `switch-engine` for the next generation. Another switch or rollback
    while still withdrawn retains those deadlines and checks fresh activity.
+   If a verified listener is still draining with nonzero activity, the
+   coordinator may take up to two additional signed observations in the
+   same window. This covers a peer sweep in progress. An identity change,
+   invalid count, lost task, missing time reserve or continued activity
+   stops the switch. Only observation repeats, never staging or activation.
    Use `resume-host` only for the proven selection. Remove maintenance in
    its own declaration and check normal selection and dispatch again.
 
