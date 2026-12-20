@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-offline-reconfiguration/v1",
-  "generation": 7,
+  "generation": 8,
   "origin": "https://api.fugue.pro",
   "producer_generation": "dedicated-edge-maintenance-producer-v7",
   "precondition": {
