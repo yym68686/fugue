@@ -301,9 +301,15 @@ func TestBodyBufferRecoveryStreamingStartsBeforeUploadCompletes(t *testing.T) {
 	t.Log("RESULT origin received first byte while client upload was still open")
 }
 
-// The HTTP/1 server can close the inbound body when flushing the first SSE
-// response while the outbound transport is still doing its trailing EOF read.
+// Both the public proxy and the Service receiver can flush SSE while
+// the outbound transport is still doing its trailing EOF read.
 func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
+	t.Run("spool-fallback", func(t *testing.T) { checkUploadAfterFlush(t, true) })
+	t.Run("service-receiver", func(t *testing.T) { checkUploadAfterFlush(t, false) })
+}
+
+func checkUploadAfterFlush(t *testing.T, fallback bool) {
+	t.Helper()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -314,9 +320,13 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 			req, err := http.ReadRequest(bufio.NewReader(strings.NewReader("POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n" + tc.body)))
 			mustNoErr(t, err)
 			inbound := req.Body
-			observed := &edgeProxyObservation{}
-			observeEdgeProxyRequestBody(req, observed, nil)
-			streamUnconsumedRequestBody(req, observed, 2)
+			if fallback {
+				observed := &edgeProxyObservation{}
+				observeEdgeProxyRequestBody(req, observed, nil)
+				streamUnconsumedRequestBody(req, observed, 2)
+			}
+			flow := uploadForTest(t, fixedFlowControl(1, 4), req)
+			defer flow.finish()
 			buf := make([]byte, tc.read)
 			_, err = io.ReadFull(req.Body, buf)
 			if tc.want == io.ErrUnexpectedEOF {

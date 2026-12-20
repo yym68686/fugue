@@ -57,6 +57,21 @@ func TestUploadReleaseTracksFinalReadAndNotResponse(t *testing.T) {
 	}
 }
 
+func TestUploadLengthDoesNotImplyEOF(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader([]byte("abc")))
+	r.ContentLength = 2
+	f := uploadForTest(t, fixedFlowControl(1, 4), r)
+	defer f.finish()
+	data := make([]byte, 2)
+	if _, err := io.ReadFull(r.Body, data); err != nil || string(data) != "ab" {
+		t.Fatalf("reading declared length got %q, %v", data, err)
+	}
+	// The transport must still detect a payload longer than declared.
+	if n, err := r.Body.Read(data); n != 1 || err != nil || data[0] != 'c' {
+		t.Fatalf("length check hid extra data, got %d bytes, %v", n, err)
+	}
+}
+
 func TestDelayedTransportReadCannotReleaseAnotherStream(t *testing.T) {
 	c := fixedFlowControl(1, 4)
 	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader([]byte("late")))

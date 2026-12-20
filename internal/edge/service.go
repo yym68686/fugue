@@ -1974,7 +1974,6 @@ type edgeProxyObservedRequestBody struct {
 	flow *edgeFlow
 	io.ReadCloser
 	observation *edgeProxyObservation
-	sawEOF      bool
 	firstRead   time.Time
 	lastRead    time.Time
 }
@@ -2343,11 +2342,6 @@ func (s *Service) requestBodyBufferEligible(r *http.Request, observed *edgeProxy
 }
 
 func (b *edgeProxyObservedRequestBody) Read(data []byte) (int, error) {
-	// The transport checks again after forwarding Content-Length bytes.
-	// An early response flush can close the server body between those reads.
-	if b.sawEOF {
-		return 0, io.EOF
-	}
 	started := time.Now()
 	if b.flow != nil {
 		b.flow.readStarted.Store(int64(started.Sub(edgeFlowEpoch)) + 1)
@@ -2357,7 +2351,6 @@ func (b *edgeProxyObservedRequestBody) Read(data []byte) (int, error) {
 	if b.flow != nil {
 		b.flow.readStarted.Store(0)
 	}
-	b.sawEOF = err == io.EOF
 	if b.observation != nil {
 		b.observation.withOriginTraceUpdate(func(o *edgeProxyObservation) {
 			// The spool copy loop also samples disk time and progress. Keep

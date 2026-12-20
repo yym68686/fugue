@@ -37,6 +37,7 @@ type edgeUploadBody struct {
 	io.ReadCloser
 	flow      *edgeFlow
 	remaining int64
+	sawEOF    bool
 }
 
 func (f *edgeFlow) trackUpload(r *http.Request) {
@@ -48,11 +49,18 @@ func (f *edgeFlow) trackUpload(r *http.Request) {
 }
 
 func (b *edgeUploadBody) Read(buf []byte) (int, error) {
+	// A response flush may close the inbound body after its final read.
+	// The transport probes again after Content-Length. Preserve a real EOF
+	// across that close, never infer it from the byte count.
+	if b.sawEOF {
+		return 0, io.EOF
+	}
 	n, err := b.ReadCloser.Read(buf)
+	b.sawEOF = err == io.EOF
 	if b.remaining > 0 {
 		b.remaining -= int64(n)
 	}
-	if b.flow != nil && (err == io.EOF || (err == nil && b.remaining == 0)) {
+	if b.flow != nil && (b.sawEOF || (err == nil && b.remaining == 0)) {
 		b.flow.uploadDone()
 		b.flow = nil
 	}
