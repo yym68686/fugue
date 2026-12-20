@@ -37,9 +37,12 @@ def validate(policy):
             and re.fullmatch(r"/[a-zA-Z0-9_/.-]*", probe["path"]), "explicit HTTPS probe required")
     if "rollout" in policy:
         rollout = policy["rollout"]
-        optional = ("frontDrainSeconds", "resumeExpired", "resumeUnsubmitted", "gateways")
+        optional = ("frontDrainSeconds", "resumeExpired", "resumeUnsubmitted", "resumeUnchangedSelector", "gateways")
         gateway.validate(rollout.get("gateways", []))
         handoff.fields(rollout, "routes guardian" + "".join(" " + k for k in optional if k in rollout))
+        if "resumeUnchangedSelector" in rollout:
+            require(handoff.matches(handoff.DIGEST, rollout["resumeUnchangedSelector"]),
+                    "exact unchanged selector baseline digest required")
         if "resumeUnsubmitted" in rollout:
             ref = rollout["resumeUnsubmitted"]
             handoff.fields(ref, "declaration artifactID artifactDigest")

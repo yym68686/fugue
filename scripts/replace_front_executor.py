@@ -383,6 +383,20 @@ def same_publication(profile, first, second, repeat):
     return False
 
 
+def confirm_candidate_proof(profile, target, held, first, candidate_ip):
+    """Compare against the same held socket across a witnessed publication change."""
+    def read_held():
+        return held.proof(target["path"])
+
+    for attempt in range(3):
+        if attempt:
+            first = read_held()
+        other = front.proof(candidate_ip, target["host"], target["path"])
+        if same_publication(profile, first, other, read_held):
+            return
+    raise ValueError("Front publication did not stabilize before replacement")
+
+
 def apply(config, evidence):
     validate_evidence(config, evidence)
     previous, profile = evidence["baseline"], config["observation"]
@@ -406,8 +420,7 @@ def apply(config, evidence):
         held = held_tls(config, target["host"])
         proof = held.proof(target["path"])
         original = connection.fact(profile, old, held)
-        if proof != front.proof(candidate["status"]["podIP"], target["host"], target["path"]):
-            raise ValueError("candidate authority differs before replacement")
+        confirm_candidate_proof(profile, target, held, proof, candidate["status"]["podIP"])
         latest = executors(config)
         if executor_identities(latest) != executor_identities((old, candidate)):
             raise ValueError("executor changed during pre-switch connection proof")

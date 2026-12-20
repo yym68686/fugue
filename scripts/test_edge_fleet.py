@@ -1069,6 +1069,26 @@ class FleetTransitions(unittest.TestCase):
             loop.recheck(policy(), {}, cm, None, delivery)
         current.assert_not_called()
 
+    def test_reopen_only_exact_unchanged_selector_for_fresh_preparation(self):
+        v = view()
+        row = {**fleet.node_key(v["inventory"]), "next": "select_front", "standby": {"podUID": "new"}}
+        baseline = version("d")["digest"]
+        p = {**policy(), "rollout": {"resumeUnchangedSelector": baseline}}
+        previous = {"frontUID": "old", "serving": {"uid": "service", "generation": 8}}
+        config = {"serviceUID": "service"}
+        attempt = {"phase": "blocked", "action": "select_front", "baseline": baseline,
+                   "fingerprint": loop.fingerprint(row), "recovery": "unchanged", "before": previous, "config": config}
+        with patch.object(loop, "before", return_value=previous), patch.object(loop.fronts, "selection", return_value=config):
+            self.assertEqual(loop.resume(p, v, row, attempt), {**row, "priorBaseline": baseline})
+            for change in ({"recovery": None}, {"recovery": "compensated"}, {"phase": "applying"},
+                           {"before": dict(previous, frontUID="changed")}, {"baseline": version("e")["digest"]},
+                           {"config": {"serviceUID": "replaced"}}, {"fingerprint": version("b")["digest"]}):
+                with self.subTest(change=change):
+                    self.assertEqual(loop.resume(p, v, row, {**attempt, **change})["reason"], "unresolved_attempt")
+            self.assertEqual(loop.resume(policy(), v, row, attempt)["reason"], "unresolved_attempt")
+            changed = {**row, "standby": {"podUID": "another-pod"}}
+            self.assertEqual(loop.resume(p, v, changed, attempt)["reason"], "unresolved_attempt")
+
     def test_lost_selector_finish_only_allows_one_read_only_review(self):
         from types import SimpleNamespace
         v = view()

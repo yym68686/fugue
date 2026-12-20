@@ -1,7 +1,7 @@
 import copy
 import unittest
 from contextlib import ExitStack
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import replace_front_executor as replacement
 
@@ -72,6 +72,31 @@ class ReplacementTests(unittest.TestCase):
         for first, second, repeat in [(old, new, old), (new, old, new), (old, dict(new, digest="wrong"), new), (old, dict(old, digest="wrong"), dict(old, digest="wrong")), (old, dict(new, edge="wrong-edge"), new)]:
             with self.subTest(first=first, second=second, repeat=repeat), self.assertRaises(ValueError):
                 replacement.same_publication(profile, first, second, lambda: repeat)
+
+    def test_prewrite_requires_a_stable_pair_on_the_original_connection(self):
+        config, _, _ = fixture()
+        profile = config["observation"]
+        target = profile["probes"][0]
+        old = {"edge": profile["node"], "group": profile["group"], "version": "v1", "digest": "old"}
+        new = dict(old, version="v2", digest="new")
+        socket = Mock()
+        socket.proof.return_value = new
+        with patch.object(replacement.front, "proof", side_effect=[new, new]) as probe:
+            replacement.confirm_candidate_proof(profile, target, socket, old, "192.0.2.1")
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(socket.proof.call_count, 2)
+        socket.proof.return_value = old
+        with patch.object(replacement.front, "proof", return_value=new) as probe:
+            with self.assertRaisesRegex(ValueError, "differ outside"):
+                replacement.confirm_candidate_proof(profile, target, socket, old, "192.0.2.1")
+            self.assertEqual(probe.call_count, 1)
+        newest = dict(new, version="v3")
+        latest = dict(new, version="v4")
+        socket.proof.side_effect = [new, new, newest, newest, latest]
+        with patch.object(replacement.front, "proof", side_effect=[new, newest, latest]) as probe:
+            with self.assertRaisesRegex(ValueError, "did not stabilize"):
+                replacement.confirm_candidate_proof(profile, target, socket, old, "192.0.2.1")
+            self.assertEqual(probe.call_count, 3)
 
     def test_passive_front_is_only_allowed_for_probe_follow_and_remains_image_fenced(self):
         config, _, _, _ = probe_fixture()

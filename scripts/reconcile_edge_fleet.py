@@ -380,6 +380,15 @@ def resume(policy, v, row, attempt, tool=None, *, state_uid=None):
             return {**row, "reason": "external_stale", "next": "review_selector"}
         return {**row, "reason": "unresolved_attempt", "next": "reconcile_release_record"}
     action = attempt.get("action", "release_listener")
+    if action in SELECTORS and attempt["phase"] == "blocked" and attempt.get("recovery") == "unchanged":
+        # Recovery compared the exact live Service with the archived baseline.
+        # Only an explicit reference to that baseline can start a new preflight.
+        # A failed replacement gets a fresh baseline and cannot reuse this grant.
+        baseline = policy.get("rollout", {}).get("resumeUnchangedSelector")
+        if (baseline and baseline == attempt["baseline"] and row["next"] == action
+                and fingerprint(row) == attempt["fingerprint"] and before(v) == attempt["before"]
+                and fronts.selection(policy, v, action) == attempt["config"]):
+            return {**row, "priorBaseline": baseline}
     if action not in SELECTORS and ("before" not in attempt or unchanged(v, attempt)):
         if action == "handoff_worker":
             recovery = policy.get("rollout", {}).get("resumeUnsubmitted")
@@ -474,6 +483,9 @@ def prepare(policy, v, row, args):
         config = fronts.selection(policy, v, action)
         write(work / "selector.json", config)
         evidence = fronts.replacement.prepare_with_transport_retry(config)
+        if "priorBaseline" in row:
+            require(evidence["digest"] != row["priorBaseline"], "unchanged selector requires fresh observations")
+            attempt["priorBaseline"] = row["priorBaseline"]
         write(work / "baseline.json", evidence)
         attempt.update(config=config, input=transport.digest(config), baseline=evidence["digest"],
                        candidateUID=evidence["candidate_uid"], oldUID=evidence["old_uid"],
