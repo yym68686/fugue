@@ -44,9 +44,10 @@ class ScriptOwnership(unittest.TestCase):
         self.assertTrue(set(script_tests.FLEET).issubset(script_tests.modules(script_tests.ROOT)))
 
     def test_fleet_declarations_select_local_push_checks(self):
-        for name in ("hosts.json", "pairing.json", "gateway-access.json", "policy.json", "enrollment.json"):
+        for name in ("hosts.json", "pairing.json", "gateway-access.json", "policy.json", "enrollment.json", "cluster-ssh.json"):
             with self.subTest(name=name):
                 selected = script_tests.affected(["deploy/environments/production/edge-fleet/" + name])
                 self.assertIn("scripts.test_edge_fleet", selected)
                 self.assertIn("scripts.test_edge_fleet_gateway", selected)
                 self.assertIn("scripts.test_edge_host_enrollment", selected)
+                self.assertIn("scripts.test_edge_host_ssh", selected)

@@ -388,6 +388,9 @@ def operate(api, doc, prev, snapshot, repo, base, head, private):
         state = traffic.edge_state(api, current["node"], current["group"])
         admitted = state["draining"] is False
     if admitted:
+        if action == "verify-host":
+            # An admission proof alone says nothing about the retained cluster.
+            window.inspect(original, anchor, before)
         return dict(result, **admitted_host(window, policy, snapshot, peer, anchor, binding["pair"], before))
     traffic.exclusion(api, current, listen)
     if action == "return-cluster":

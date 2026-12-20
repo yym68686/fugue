@@ -1,0 +1,7 @@
+{
+  "schema": "fugue.edge-cluster-ssh/v1",
+  "generation": 0,
+  "action": "disabled",
+  "hostRevision": "",
+  "deployments": []
+}

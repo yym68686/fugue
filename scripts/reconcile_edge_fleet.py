@@ -25,8 +25,11 @@ from scripts.edge_fleet_worker import retained_drain as remaining
 from scripts.edge_fleet_ingress import listener_budget, listener_pins, memory_mib
 
 from scripts.edge_fleet_release import STATE, LABELS, SCHEMA, probe_public
+from scripts import edge_host_ssh
 
 INPUTS = [str(POLICY), str(hosts.HOSTS), str(private_access.ACCESS), str(private_access.PAIRING),
+          str(edge_host_ssh.CONFIG), str(edge_host_ssh.RUNTIME), "scripts/stage_managed_ssh_fronts.py",
+          "scripts/observe_managed_ssh_front.py", "scripts/reconcile_managed_ssh_runtime.py",
           "scripts/edge_gateway_pair.py", "scripts/edge_host_*.py",
           "internal/api/internal/nodeinstaller/edge_host_exit.py", WIRE, "scripts/edge_fleet*.py", "scripts/reconcile_edge_fleet.py",
           "cmd/fugue-edge-fleet-probe", "cmd/fugue-declarative-release", "internal/declarativerelease",
@@ -693,6 +696,14 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
                 from scripts.edge_host_bindings import witness
                 witness(host_report, intent, json.loads(private_access.PAIRING.read_bytes()), ns, list_items)
         write(work / "host-inventory.json", host_report)
+        ssh_plan = edge_host_ssh.plan(push_base, os.environ["GITHUB_SHA"], ns, list_items)
+        if ssh_plan:
+            require(not changing_host and not gateway_plan, "independent SSH assignment required")
+            store(ns, state, cm)
+            report(work, state, "observations")
+            write(work / "cluster-ssh-plan.json", ssh_plan)
+            emit("dispatch")
+            return
         if gateway_plan:
             report(work, state, "observations")
             write(work / "gateway-plan.json", gateway_plan)
@@ -1026,6 +1037,10 @@ def main():
             plan(policy, state, cm, args, previous=previous)
     elif args.phase == "finish":
         finish(policy, state, cm, args)
+    elif args.phase == "execute" and (args.work / "cluster-ssh-plan.json").is_file():
+        edge_host_ssh.apply(json.loads((args.work / "cluster-ssh-plan.json").read_bytes()),
+                            os.environ["GITHUB_SHA"], policy["namespace"], list_items,
+                            lambda doc: write(args.work / "cluster-ssh-result.json", doc))
     elif args.phase == "execute" and (args.work / "gateway-plan.json").is_file():
         require(os.environ["GITHUB_EVENT_NAME"] == "push", "gateway requires a main push")
         private_access.publish(policy, state, args, json.loads((args.work / "gateway-plan.json").read_bytes()),

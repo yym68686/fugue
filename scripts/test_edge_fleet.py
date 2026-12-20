@@ -1023,6 +1023,7 @@ class FleetTransitions(unittest.TestCase):
               patch.object(loop, "list_items", return_value=[]), patch.object(loop, "report"),
               patch.object(loop, "store") as store, patch.object(loop, "emit") as emit,
               patch.dict(os.environ, GITHUB_SHA="a"*40, GITHUB_EVENT_NAME="push"),
+              patch.object(loop.edge_host_ssh, "plan", return_value=None),
               patch.object(loop.private_access, "prepare", return_value={"name":"private"}) as prepare):
             args = SimpleNamespace(work=Path(tmp), tool=None, probe=None)
             loop.plan(policy(), state, None, args)
@@ -1037,6 +1038,23 @@ class FleetTransitions(unittest.TestCase):
             self.assertEqual(json.loads((args.work/"gateway-plan.json").read_text()), {"name":"private"})
             emit.assert_called_once_with("dispatch")
             store.assert_called_once()
+
+    def test_cluster_ssh_plan_is_archived_separately_from_gateway_and_worker_movement(self):
+        state = {"commit": "engine", "nodes": {}, "attempts": {}, "rotation": []}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
+              patch.object(loop, "list_items", return_value=[]), patch.object(loop, "report"),
+              patch.object(loop, "store") as store, patch.object(loop, "emit") as emit,
+              patch.dict(os.environ, GITHUB_SHA="a"*40, GITHUB_EVENT_NAME="push"),
+              patch.object(loop.private_access, "prepare", return_value=None),
+              patch.object(loop.hosts, "changed", return_value=False),
+              patch.object(loop.edge_host_ssh, "plan", return_value={"action": "suspend"}) as ssh_plan):
+            args = SimpleNamespace(work=Path(tmp), tool=None, probe=None)
+            loop.plan(policy(), state, None, args, push_base="b"*40)
+            ssh_plan.assert_called_once_with("b"*40, "a"*40, policy()["namespace"], loop.list_items)
+            store.assert_called_once()
+            self.assertEqual(json.loads((args.work / "cluster-ssh-plan.json").read_text()), {"action": "suspend"})
+            self.assertFalse((args.work / "dispatch.json").exists())
+            emit.assert_called_once_with("dispatch")
 
     def test_unrelated_samples_do_not_rearm_a_failed_plan_or_starve_another_node(self):
         from types import SimpleNamespace

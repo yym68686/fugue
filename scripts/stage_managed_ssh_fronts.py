@@ -72,9 +72,13 @@ def validate(config, receipt):
     return config
 
 
-def slot_name(config,node):
-    identity=hashlib.sha256(canonical({'stage':digest(config),'node':node['id']}).encode()).hexdigest()[:24]
+def staged_slot(stage_digest, node_name):
+    identity=hashlib.sha256(canonical({'stage':stage_digest,'node':node_name}).encode()).hexdigest()[:24]
     return 'ssh-front-'+identity
+
+
+def slot_name(config,node):
+    return staged_slot(digest(config), node['id'])
 
 
 def objects(config,node):

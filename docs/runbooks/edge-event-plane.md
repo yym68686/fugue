@@ -570,6 +570,41 @@ A successful build alone grants no listener authority.
    selection, actual origin dispatch and usage attribution. Keep a
    recoverable predecessor through peak load and a configuration change.
 
+### Retaining SSH recovery slots after a verified exit
+
+Moving the public address leaves each node-pinned SSH Deployment with
+its own desired replica count. On old templates an unreachable node can
+cause a new Pending Pod on every eviction cycle. A missing heartbeat
+cannot authorize a scale change.
+
+After the independent host passes `resume-host` or an admitted
+`verify-host`, change only `edge-fleet/cluster-ssh.json` in a fresh push.
+Increment its generation and set `action` to `suspend`. Pin the exact
+successful host declaration in `hostRevision`. For each staged platform
+SSH Deployment on that node, record its name, UID and the SHA-256 of the
+canonical JSON spec at one replica. Include the selected and former
+slots. The host fence, SSH coverage, current runtime, retained Service
+identities, slot ownership and exact templates must all agree. The
+alternate public SSH Service must still select a ready Pod that
+acknowledged the handoff, including its live EndpointSlice and ports.
+If the peer changed, first obtain a fresh admitted `verify-host` receipt.
+
+Fleet previews every write, archives the plan and rechecks the live
+predecessors under the writer lock. It scales the pinned Deployments to
+zero with an ownership marker. Verify the selected SSH peer, ReplicaSet
+counts and absence of new Pods over an eviction interval. Old terminating
+Pods may remain until the kubelet returns. Leave their records, host paths,
+templates and Node identity intact. A partial operation needs a fresh
+observation and a new declaration generation. Matching completed slots
+are preserved.
+
+For a cluster rollback, wait for the successful `return-cluster` and
+the same Node UID to be Ready on the new boot. Submit `restore` with
+that host revision and the original pins. Check each slot and the
+restored projection before requesting `reattach`. This step restores
+only the old slot assignments. The public Service addresses remain
+withdrawn until the separate address transfer.
+
 ### Updating an admitted host
 
 Use the same Fleet declaration and package qualification for later updates.
