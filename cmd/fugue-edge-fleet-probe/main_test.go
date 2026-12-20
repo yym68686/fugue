@@ -17,6 +17,21 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (fn roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 
+func TestProbeDeadlineIsDistinctFromRejectedEvidence(t *testing.T) {
+	rt := roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, context.DeadlineExceeded
+	})
+	_, err := observe(context.Background(), rt, "h2", "probe.example.org", "/healthz", "node", "group", nil)
+	if failureCode(err) != 75 || !strings.Contains(err.Error(), "h2 HEAD") {
+		t.Fatalf("missing deadline signal and probe stage: %v", err)
+	}
+	for _, failure := range []error{context.Canceled, io.ErrUnexpectedEOF, fmt.Errorf("%s", err)} {
+		if failureCode(failure) != 1 {
+			t.Fatalf("non-deadline failure marked temporary: %v", failure)
+		}
+	}
+}
+
 func TestObserveBindsBothRequestsToVerifiedProtocolAndFreshAuthority(t *testing.T) {
 	for _, mode := range []string{"ok", "nonce", "node", "group", "expired", "alpn", "chain", "redirect", "ambiguous", "oversize", "host", "tcp-host", "missing", "previous", "duplicate", "replay"} {
 		t.Run(mode, func(t *testing.T) {

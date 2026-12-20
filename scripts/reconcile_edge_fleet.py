@@ -832,6 +832,22 @@ def dispatch(policy, attempt, args):
             and result["configSha"] == attempt["target"]["revision"], "verified a different release")
 
 
+def observe_dispatch(policy, key, action, probe):
+    # Only the read may repeat. Discard partial protocol evidence and reload
+    # the live selection before the second (and last) observation.
+    after, caps = current(policy, key)
+    try:
+        row = decide(policy, after, caps, {}, probe)
+    except release.PublicProbeDeadline as exc:
+        print(f"{exc}. Rechecking the current receiver once.")
+    else:
+        if action != paths.ACTION or row["reason"] != "announcement_pending":
+            return after, row
+        time.sleep(6)  # One Worker sampling interval after the grant.
+    after, caps = current(policy, key)
+    return after, decide(policy, after, caps, {}, probe)
+
+
 def apply(policy, state, cm, args):
     ns, work = policy["namespace"], args.work
     delivery = json.loads((work / "dispatch.json").read_text())
@@ -882,14 +898,7 @@ def apply(policy, state, cm, args):
         if attempt["phase"] == "external_pending":
             state["nodes"][uid].update(reason="external_pending", next="wait_for_external_proof", changedAt=utc())
             return
-        after, caps = current(policy, key)
-        row = decide(policy, after, caps, {}, args.probe)
-        if attempt["action"] == paths.ACTION and row["reason"] == "announcement_pending":
-            # One Worker sampling interval. An admission hold is an observation,
-            # never a reason to repeat the grant or the handoff.
-            time.sleep(6)
-            after, caps = current(policy, key)
-            row = decide(policy, after, caps, {}, args.probe)
+        after, row = observe_dispatch(policy, key, attempt["action"], args.probe)
         row = resume(policy, after, row, attempt, args.tool)
         require(attempt["phase"] == "verified", "writer result lacks current consumer or release evidence")
         state["nodes"][uid] = changed(state["nodes"][uid], row)

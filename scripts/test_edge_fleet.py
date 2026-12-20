@@ -436,6 +436,45 @@ class FleetPolicy(unittest.TestCase):
         self.assertEqual(read.call_args_list[0].args[1], "fugue-node-worker-submit-ce46ea6ad965e5b6ab5e2b793907afe4")
         self.assertEqual(len({c.args[1] for c in read.call_args_list}), 3)
 
+    def test_post_dispatch_timeout_reobserves_both_protocols_on_a_fresh_selection(self):
+        first, second = view(), {**view(), "address": "192.0.2.9"}
+        caps = capabilities()
+        stale = json.dumps({"proof": "old", "body": "stale", "altSvc": ""})
+        fresh = json.dumps({"proof": "new", "body": "hash", "altSvc": ""})
+        deadline = subprocess.CalledProcessError(75, ["probe", "h3"])
+
+        def observe(p, v, current_caps, previous, probe):
+            self.assertEqual(previous, {})
+            return {"witness": loop.probe_public(p, v, probe)}
+
+        with (patch.object(loop, "current", side_effect=[(first, caps), (second, caps)]),
+              patch.object(loop, "decide", side_effect=observe),
+              patch.object(release, "command", side_effect=[stale, deadline, fresh, fresh]) as read):
+            actual, row = loop.observe_dispatch(policy(), {}, "handoff_worker", "probe")
+        self.assertIs(actual, second)
+        self.assertEqual(row["witness"]["proof"], "new")
+        self.assertEqual([(c.args[0][1], c.args[0][-1]) for c in read.call_args_list],
+                         [(v["address"], protocol) for v in (first, second) for protocol in ("h2", "h3")])
+
+    def test_post_dispatch_recheck_is_bounded_and_never_reissues_the_write(self):
+        key = dict(nodeUID="uid", node="edge", group="region")
+        row = dict(key, next="release_worker", reason="worker_ready")
+        for error, reads in ((release.PublicProbeDeadline(), 2), (ValueError("wrong listener"), 1),
+                             (subprocess.CalledProcessError(75, ["unrelated"]), 1)):
+            state = {"nodes": {"uid": dict(row)}, "attempts": {}, "rotation": []}
+            with (self.subTest(error=error), tempfile.TemporaryDirectory() as folder,
+                  patch.object(loop, "recheck", return_value={"action": row["next"]}),
+                  patch.object(loop, "dispatch") as write, patch.object(loop, "store"), patch.object(loop, "report"),
+                  patch.object(loop, "current", return_value=(view(), capabilities())),
+                  patch.object(loop, "decide", side_effect=error) as observe):
+                args = SimpleNamespace(phase="execute", work=Path(folder), probe="probe")
+                loop.write(args.work / "dispatch.json", {"key": key})
+                with self.assertRaises(type(error)):
+                    loop.apply(policy(), state, None, args)
+                self.assertEqual(observe.call_count, reads)
+                write.assert_called_once()
+                self.assertEqual(state["attempts"]["uid"]["phase"], "blocked")
+
     def test_stale_or_inconsistent_public_read_cannot_confirm_dispatch(self):
         h2 = {"proof": "one", "body": "hash", "altSvc": fleet.ANNOUNCEMENT}
         h3 = {**h2, "altSvc": ""}

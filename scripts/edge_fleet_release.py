@@ -21,10 +21,19 @@ LABELS = {"app.kubernetes.io/managed-by": STATE}
 SCHEMA = "fugue.edge-fleet-status/v1"
 
 
+class PublicProbeDeadline(TimeoutError):
+    """A public read timed out without establishing a route witness."""
+
+
 def probe_public(policy, v, probe):
     host = policy["probe"]
     args = [probe, v["address"], host["host"], host["path"], v["node"], v["group"]]
-    h2, h3 = [json.loads(command([*args, protocol], timeout=20)) for protocol in ("h2", "h3")]
+    try:
+        h2, h3 = [json.loads(command([*args, protocol], timeout=20)) for protocol in ("h2", "h3")]
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 75:  # EX_TEMPFAIL from fugue-edge-fleet-probe
+            raise
+        raise PublicProbeDeadline(f"{exc.cmd[-1]} public witness timed out") from exc
     require(h2["proof"] == h3["proof"] and h2["body"] == h3["body"] and h3["altSvc"] == ""
             and h2["altSvc"] in ("", ANNOUNCEMENT), "public route or application mismatch")
     return {"at": front.now().isoformat(timespec="seconds"), "host": host["host"], "proof": h2["proof"], "body": h2["body"], "altSvc": h2["altSvc"]}

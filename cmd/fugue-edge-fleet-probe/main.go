@@ -70,12 +70,12 @@ func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, no
 		req.Header.Set("Cache-Control", "no-cache")
 		response, err := rt.RoundTrip(req)
 		if err != nil {
-			return w, err
+			return w, fmt.Errorf("%s %s response headers: %w", protocol, method, err)
 		}
 		body, err := io.ReadAll(io.LimitReader(response.Body, 65537))
 		response.Body.Close()
 		if err != nil {
-			return w, err
+			return w, fmt.Errorf("%s %s response body: %w", protocol, method, err)
 		}
 		if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 || response.TLS.NegotiatedProtocol != protocol ||
 			fmt.Sprintf("h%d", response.ProtoMajor) != protocol {
@@ -153,9 +153,18 @@ func run(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// Fleet distinguishes a missing observation from a rejected identity or
+// response. Never use a diagnostic string to decide whether to observe again.
+func failureCode(err error) int {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return 75 // EX_TEMPFAIL
+	}
+	return 1
+}
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(failureCode(err))
 	}
 }
