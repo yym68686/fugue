@@ -254,6 +254,14 @@ func (s *Service) watchHostObservations(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
+		// Each discovery round asks the peer to open new QUIC connections
+		// back to this listener. Do not repopulate a drained host while
+		// Fleet verifies that the current owner has no remaining clients.
+		// A round already in progress has its own deadline.
+		if s.draining() {
+			timer.Reset(2 * time.Second)
+			continue
+		}
 		err := s.refreshHostObservation(ctx)
 		if ctx.Err() != nil {
 			return

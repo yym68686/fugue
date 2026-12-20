@@ -507,6 +507,13 @@ sender independently checks the signature, release, invocation, leaf,
 route and time limit. Any missing tuple withholds Alt-Svc for that
 domain. A failed refresh cannot extend a report's 100-second lifetime.
 
+Draining suppresses Alt-Svc and pauses scheduled peer observation rounds.
+A round that already started can still finish within its existing deadline.
+Wait for the process to report zero TCP, QUIC and in-flight requests before
+handoff. The independent release verifier still checks the public listener
+over both protocols. Existing proofs keep their original expiry time.
+After admission resumes, the host resumes periodic observation.
+
 Check both the HTTP/3 root proof and an HTTP/2 response after a launch
 or certificate rotation. The client-facing protocol survives the local
 HAProxy hop. Early responses and failed, fallback or unauthorized

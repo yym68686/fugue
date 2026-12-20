@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"fugue/internal/model"
@@ -327,6 +328,63 @@ func fixturePublicProbe(t *testing.T, s *Service, host string, certs map[string]
 	proof := hostProbe{Node: s.Config.EdgeID, Group: s.Config.EdgeGroupID, Instance: s.Config.EdgeInstanceUID, Epoch: s.Config.EdgeReleaseEpoch, Invocation: d.invocation, Issued: now, Until: now.Add(90 * time.Second), Domains: map[string]domainProbe{host: {Root: match.proofDigest, Leaf: eventHash((*d.leaves.Load())[host].Raw)}}}
 	proof.Signature = ed25519.Sign(priv, proof.message())
 	return testkit.Must(json.Marshal(proof))(t)
+}
+
+func TestEventHostDrainPausesPeerProbes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := fixtureEventPlane(t)
+		s := p.service
+		host := "app.example.test"
+		cert, key := testCaddyTLSKeyPair(t, host)
+		proof := fixturePublicProbe(t, s, host, map[string][]byte{host: []byte(cert + "\n" + key)})
+		s.hostDrain = new(atomic.Bool)
+		s.hostDrain.Store(true)
+		s.RouteBundleSource.URL = "https://observer.example.test/routes"
+		var rounds atomic.Int32
+		s.RouteBundleHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Accept") != observationMedia {
+				return nil, errors.New("unexpected use of peer transport")
+			}
+			rounds.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {observationMedia}}, Body: io.NopCloser(bytes.NewReader(proof))}, nil
+		})}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.watchHostObservations(ctx)
+		synctest.Wait()
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if n := rounds.Load(); n != 0 {
+			t.Fatalf("a host started drained opened %d peer probe rounds", n)
+		}
+
+		s.hostDrain.Store(false)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if rounds.Load() != 1 || s.hostListenerDecision(host, time.Now()).reason != discoveryAllowed {
+			t.Fatal("resuming did not obtain a fresh, verified peer observation")
+		}
+		time.Sleep(25 * time.Second)
+		synctest.Wait()
+		if rounds.Load() != 2 {
+			t.Fatalf("expected two rounds at the ordinary cadence, got %d", rounds.Load())
+		}
+		last := s.hostDiscovery.current.Load()
+		s.hostDrain.Store(true)
+		time.Sleep(26 * time.Second)
+		synctest.Wait()
+		if rounds.Load() != 2 || s.hostDiscovery.current.Load() != last {
+			t.Fatal("drain changed the last observation or initiated another QUIC probe")
+		}
+		if s.discoveryFor(host, time.Now()).reason != discoveryDisabled {
+			t.Fatal("drained host advertised an existing observation")
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if s.hostListenerDecision(host, time.Now()).reason != listenerExpired {
+			t.Fatal("drain extended the original proof lifetime")
+		}
+	})
 }
 
 func TestEventPublicProbeBindsHostInvocationAndLeaf(t *testing.T) {
