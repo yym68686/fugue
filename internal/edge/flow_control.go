@@ -316,11 +316,11 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	}
 	usedByWork := min(c.reservedLocked(), max(0, r.memoryUsed-c.idleBytes))
 	c.budgetBytes = min(ceiling, usedByWork+free)
-	// Keep a small, separately accounted waiting area. It lets another
-	// tenant request the next turn even when one tenant borrowed all
-	// dispatch slots. A full queue can never consume the last working slot.
-	c.queueLimit = int(min(c.budgetBytes/16, 4<<20) / edgeWaiterBytes)
-	c.capacity = int((c.budgetBytes - int64(c.queueLimit)*edgeWaiterBytes) / c.streamReservation())
+	// Size the waiting area from free memory. The budget also includes
+	// work already in the sample. Reserving a fraction of those live
+	// streams again for empty slots can stall every new upload.
+	c.queueLimit = int(min(free/16, 4<<20) / edgeWaiterBytes)
+	c.capacity = int(max(0, c.budgetBytes-c.queueBudgetLocked()) / c.streamReservation())
 	c.capacityLimit = flowAvailable
 	if free < c.streamReservation() {
 		c.capacityLimit = limit
@@ -353,9 +353,13 @@ func (c *edgeFlowControl) reservedLocked() int64 {
 	return c.activeBytes + c.cacheBytes + int64(c.queued)*edgeWaiterBytes
 }
 
-func (c *edgeFlowControl) availableBytesLocked() int64 {
+func (c *edgeFlowControl) queueBudgetLocked() int64 {
 	// Previously queued work remains charged after a smaller sample.
-	return c.budgetBytes - c.activeBytes - c.cacheBytes - int64(max(c.queueLimit, c.queued))*edgeWaiterBytes
+	return int64(max(c.queueLimit, c.queued)) * edgeWaiterBytes
+}
+
+func (c *edgeFlowControl) availableBytesLocked() int64 {
+	return c.budgetBytes - c.activeBytes - c.cacheBytes - c.queueBudgetLocked()
 }
 
 func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
@@ -502,7 +506,7 @@ func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q f
 	// Queue only work that can run after progress. Keep waiters bounded by
 	// both retained memory and descriptors, even if no upstream responds.
 	if c.queued >= c.queueLimit || q.wait <= 0 ||
-		q.bytes > c.budgetBytes-int64(c.queueLimit)*edgeWaiterBytes {
+		q.bytes > c.budgetBytes-c.queueBudgetLocked() {
 		err := c.rejectLocked(flow, false, start)
 		c.mu.Unlock()
 		return nil, err

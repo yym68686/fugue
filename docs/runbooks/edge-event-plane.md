@@ -132,6 +132,12 @@ The limit is reported as `upload_headroom` when that is the binding
 constraint. Existing streams drain normally. The reserve never overrides
 a node, file, process, transport or origin limit.
 
+Size the waiting area from one sixteenth of measured free headroom,
+up to 4 MiB. Bytes already charged to active streams cannot fund empty
+waiting slots. If the allowance shrinks below current occupancy, keep
+charging every existing waiter until it leaves or starts running.
+Both dispatch capacity and available bytes use that same charge.
+
 For readiness comparisons, the historical `caddy_route_count` heartbeat
 counts distinct eligible names in the applied index, including on the
 host listener. Two paths on one name count once. A DNS-only record

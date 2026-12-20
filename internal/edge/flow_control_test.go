@@ -711,6 +711,58 @@ func TestEdgeFlowEventStreamsLeaveUploadHeadroom(t *testing.T) {
 	}
 }
 
+func TestEdgeFlowRefreshDoesNotReserveLiveStreamMemoryForEmptyQueue(t *testing.T) {
+	const limit = 32 << 20
+	usage := edgeFlowResources{memoryLimit: limit, memoryUsed: 4 << 20}
+	c := &edgeFlowControl{
+		streamBytes: eventBufferBytes,
+		sample:      func() edgeFlowResources { return usage },
+	}
+	download := flowRequest{bytes: eventBufferBytes, steady: eventBufferBytes, responseOnly: true}
+	for range 128 {
+		f, err := c.acquireRequest(t.Context(), "reader", download)
+		if err != nil {
+			t.Fatal("expected steady downloads", err)
+		}
+		f.headers()
+		defer f.finish()
+	}
+
+	// The new sample includes every download. The remaining two buffers
+	// fit one upload, but cannot also fund an unused queue.
+	upload := flowRequest{bytes: 2 * eventBufferBytes, steady: eventBufferBytes}
+	usage.memoryUsed = limit - limit/4 - upload.bytes
+	c.nextSample = time.Time{}
+	f, err := c.acquireRequest(t.Context(), "writer", upload)
+	if err != nil {
+		t.Fatalf("idle queue displaced upload, active=%d capacity=%d queue=%d available=%d: %v", c.active, c.capacity, c.queueLimit, c.availableBytesLocked(), err)
+	}
+	defer f.finish()
+	if c.reservedLocked() != c.budgetBytes || c.availableBytesLocked() != 0 {
+		t.Fatal("admission did not retain the process safety margin")
+	}
+	if next, err := c.acquireRequest(t.Context(), "another", upload); next != nil || !errors.Is(err, errEdgeBusy) {
+		t.Fatal("overcommitted a second upload on the same sample")
+	}
+}
+
+func TestEdgeFlowPressureRetainsPreviousQueueCharge(t *testing.T) {
+	const limit = 32 << 20
+	r := edgeFlowResources{memoryLimit: limit, memoryUsed: limit - limit/4 - edgeFlowWorkingSet}
+	c := &edgeFlowControl{
+		sample: func() edgeFlowResources { return r },
+		// A capacity reduction leaves two prior reservations outstanding.
+		queued: 2, idleBytes: r.memoryUsed - 2*edgeWaiterBytes,
+	}
+	c.refreshLocked(time.Now())
+	if c.queueLimit >= c.queued || c.availableBytesLocked() != edgeFlowWorkingSet {
+		t.Fatalf("retained queue allowance was lost or multiplied, limit=%d available=%d", c.queueLimit, c.availableBytesLocked())
+	}
+	if c.capacity != 1 {
+		t.Fatalf("room for a single dispatch, got capacity %d", c.capacity)
+	}
+}
+
 func TestEdgeFlowQueuedReadCannotConsumeNewUploadReserve(t *testing.T) {
 	c := fixedFlowControl(1, 128)
 	current := requireEdgeFlow(t, c, "client")
