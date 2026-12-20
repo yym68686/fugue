@@ -65,6 +65,11 @@ func (s *Service) gatewayProjection(root string, c gatewayConfig, id tls.Certifi
 		p.verifier = ed25519.PublicKey(raw)
 		// Configured once at bootstrap, before cache verification or the first fetch.
 		tr.TLSClientConfig.Certificates = []tls.Certificate{id}
+		// The private Service selects a receiver on connect. The old Worker
+		// stays alive for existing flows, so a periodic read can otherwise
+		// stay pinned to it forever. Only route and proof reads use this
+		// transport. Application streams have their own connection pools.
+		tr.DisableKeepAlives = true
 	default:
 		return nil, errors.New("invalid route gateway role")
 	}

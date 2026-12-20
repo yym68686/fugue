@@ -10,6 +10,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +32,65 @@ func isProjectedReader(key, node, group string, r *http.Request) bool {
 	return err == nil && claims.CredentialID == "edge-route-reader" && claims.NodeID == node &&
 		claims.ScopeKey == group && claims.Component == model.PlatformConsumerComponentEdgeWorker &&
 		len(claims.ArtifactKinds) == 1 && claims.ArtifactKinds[0] == model.PlatformArtifactKindEdgeRouteBundle
+}
+
+// Endpoint selection happens on connect. A retained predecessor may keep
+// answering 503 on an otherwise healthy TCP connection after the handoff.
+func TestHostProjectionFollowsPrivateServiceHandoff(t *testing.T) {
+	const authority = "gateway.example.test"
+	ca, roots, cert := relayFixtureCertificates(t, time.Now())
+	var requests atomic.Int32
+	var retained atomic.Value
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || len(r.TLS.VerifiedChains) == 0 || r.TLS.ServerName != authority {
+			t.Error("expected an authenticated publication read")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusNotModified)
+		case 2:
+			retained.Store(r.RemoteAddr)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			if r.RemoteAddr == retained.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert(authority, 2)}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	srv.StartTLS()
+	defer srv.Close()
+	address := netip.MustParseAddrPort(srv.Listener.Addr().String())
+	client := gatewayConfig{Role: "sender", RouteHost: authority, PeerSAN: authority, Address: address,
+		Node: "sender", Peer: "receiver", Group: "group"}
+	root := writeGatewayFixture(t, ca, client, cert("sender.example.test", 3))
+	pub, _ := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
+	key := filepath.Join(root, "route.pub")
+	mustNoErr(t, os.WriteFile(key, pub, 0600))
+	host := NewService(config.EdgeConfig{EdgeID: client.Node, EdgeGroupID: client.Group}, log.New(io.Discard, "", 0))
+	host.RouteBundleSource = RouteBundleSourceConfig{
+		URL:         "https://" + authority + ":" + strconv.Itoa(int(address.Port())) + edgeControlBundlePath,
+		BootstrapIP: address.Addr().String(), BootstrapCAFile: filepath.Join(root, "ca.pem"), VerifierKeyringFile: key,
+	}
+	mustNoErr(t, host.installRouteBundleBootstrap())
+	_, _, err := host.configureGateway(root)
+	mustNoErr(t, err)
+	defer host.RouteBundleHTTPClient.CloseIdleConnections()
+	for i, want := range []int{http.StatusNotModified, http.StatusServiceUnavailable, http.StatusOK} {
+		req := testkit.Must(http.NewRequestWithContext(t.Context(), http.MethodGet, host.RouteBundleSource.URL, nil))(t)
+		if i == 1 {
+			req.Header.Set("Accept", observationMedia)
+		}
+		res := testkit.Must(host.RouteBundleHTTPClient.Do(req))(t)
+		res.Body.Close()
+		if res.StatusCode != want || requests.Load() != int32(i+1) {
+			t.Fatalf("read %d: got HTTP %d after %d requests, want %d without replay", i+1, res.StatusCode, requests.Load(), want)
+		}
+	}
 }
 
 func TestHostProjectionRetainsOriginalReaderAndExpiry(t *testing.T) {

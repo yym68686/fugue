@@ -315,6 +315,13 @@ authorization failures never cause a fallback to a different reader.
 This path does not select a Worker, publish a network Service or grant
 a direct endpoint lease.
 
+Each scheduled route or public-proof read opens a fresh authenticated
+connection to the same pinned Service address. The receiver is selected
+when TCP connects. A keep-alive connection can keep reaching the previous
+Worker after the EndpointSlice changes, even if it returns 503 on every
+poll. An unsuccessful read waits for the next normal interval. Application
+HTTP/2 pools and in-flight uploads are independent.
+
 ## Pairing a dedicated host with an existing receiver
 
 An explicitly selected group can reuse its existing cluster Worker.
