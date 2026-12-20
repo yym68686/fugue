@@ -1,14 +1,18 @@
 {
   "schema": "fugue.edge-gateway-access/v1",
-  "generation": 3,
+  "generation": 4,
   "action": "publish",
   "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
   "worker": {
-    "podUID": "becdf355-61e0-4f45-9825-f01f7f8034b7",
-    "controllerUID": "9ce187c5-e455-4e11-82e7-60501cc6e27e",
-    "process": "sha256:4787c80d279608f8cc53561a7b8085b849765ff2bbdfe65ab3c8dec775b26e94",
-    "activation": 934,
-    "revision": "85b0d48a73617d1c9a2ad7f4180060a185320df7",
-    "digest": "sha256:41326e5f46ebe91c158d614267ff9fde323981db28d0dcb9d8fa26553bb8e556"
+    "podUID": "6f096aa4-a3f2-4bc2-beac-7986c35d9b7f",
+    "controllerUID": "9ec4c27f-8f6c-4b2b-a581-4ceccf2d14bc",
+    "process": "sha256:22138331954836898ab18438d337b9e14483fa8ed00714a0fc3a0841d1323905",
+    "activation": 935,
+    "revision": "041d1ef2b66fdc886ef513b79f11ab866853aecd",
+    "digest": "sha256:18126d6caaaad8e2a672c3bd502b31968e1c697764bd7de2037a0e0a9ee6cfd1"
+  },
+  "replace": {
+    "networkPolicyUID": "caf0c12f-9d59-4901-b99e-70402eeafd25",
+    "serviceUID": "ddbe2ad6-4794-4bc3-bc4a-10e9b996ecef"
   }
 }
