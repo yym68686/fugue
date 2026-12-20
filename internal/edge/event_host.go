@@ -142,6 +142,7 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if engine != "serve-worker" && engine != "serve-haproxy" {
 		return errors.New("unknown standalone forwarding engine")
 	}
+	cfg = standaloneHostConfig(cfg)
 	if listen.Addr().IsGlobalUnicast() {
 		if listen.Addr().Is4() {
 			cfg.PublicIPv4 = listen.Addr().String()
@@ -149,11 +150,6 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 			cfg.PublicIPv6 = listen.Addr().String()
 		}
 	}
-	cfg.CaddyEnabled = false
-	cfg.PeerFallbackEnabled = false
-	cfg.CacheWarmupEnabled = false
-	cfg.CaddyHTTP3ExternalIngress = false
-	cfg.CaddyHTTP3AdvertisePort = ""
 	// The control API and the signed route authority have separate trust
 	// roots. No DNS resolver, HTTP proxy or redirect may change either hop.
 	core, err := controlbootstrap.Transport(cfg.APIURL, os.Getenv("FUGUE_EDGE_CORE_BOOTSTRAP_IP"), os.Getenv("FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE"), cfg.HTTPTimeout)
@@ -308,6 +304,20 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 		return context.Cause(runCtx)
 	}
 	return err
+}
+
+// A standalone host listener terminates TLS itself. Caddy's PROXY protocol
+// setting belongs to the cluster Caddy listener and must not leak into the
+// host's direct TLS probes when EdgeFromEnv supplies its cluster defaults.
+func standaloneHostConfig(cfg config.EdgeConfig) config.EdgeConfig {
+	cfg.CaddyEnabled = false
+	cfg.CaddyProxyProtocolEnabled = false
+	cfg.CaddyProxyProtocolTrustedCIDRs = nil
+	cfg.PeerFallbackEnabled = false
+	cfg.CacheWarmupEnabled = false
+	cfg.CaddyHTTP3ExternalIngress = false
+	cfg.CaddyHTTP3AdvertisePort = ""
+	return cfg
 }
 
 func sameCertificates(a, b map[string][]byte) bool {

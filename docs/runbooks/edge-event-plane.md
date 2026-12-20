@@ -579,6 +579,13 @@ versioned manager, gateway, fence, binding and role.
 
 ### Rejoining a serving publication
 
+Both standalone engines terminate public TLS directly. Their route and
+certificate probes use the installed socket, system roots and exact host
+identity. The PROXY preamble and trusted proxy ranges apply only to a
+cluster Caddy listener. An incomplete serving observation logs the stage,
+publication fence, failed route and TLS counts, and acknowledged negative
+reports. These counts do not change serving state.
+
 A confirmed host can request a shadow observation when it has no serving
 assignment. The API verifies the registered boot, invocation and updater
 receipt and returns the complete route and TLS pair. The shadow credential

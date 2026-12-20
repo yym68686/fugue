@@ -33,7 +33,7 @@ import (
 )
 
 func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
-	for _, mode := range []string{"valid", "host-enroll", "host-mixed", "valid-host", "host-wrong-owner", "host-stale-member", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
+	for _, mode := range []string{"valid", "host-enroll", "host-mixed", "valid-host", "valid-host-full", "host-wrong-owner", "host-stale-member", "valid-group-generation", "valid-static-policy", "valid-bundle-renewal", "valid-bundle-reread", "valid-bundle-retry", "persistent-binding-mismatch", "tls-parent-race", "tls-parent-invalid", "valid-cell", "valid-cell-routes", "route-proof-mismatch", "tls-failed", "cache-missing", "cache-different", "caddy-not-applied", "assignment-changed", "tls-assignment-changed", "tls-identity-denied", "bundle-changed", "shadow", "newer-full", "unverified-parent", "unverified-tls", "missing-tls-assignment", "cursor-corrupt", "cursor-unwritable", "recover-after-failure", "restart-after-failure", "report-rejected", "positive-report-rejected", "activation-lost", "inactive"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC()
 			group := "edge-group-test"
@@ -85,6 +85,9 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			}
 			parent := sign(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, ids, now), "parent")
 			release := model.PlatformArtifactRelease{ID: "release", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, ScopeKey: scope, Generation: parent.Generation, ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", FencingToken: 2, Status: model.PlatformArtifactReleaseStatusActive}
+			if mode == "valid-host-full" {
+				release.ReleaseChannel, release.CanaryRuleRef = "full", ""
+			}
 			assignment := func(a model.PlatformArtifact) model.PlatformConsumerAssignment {
 				return model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set-" + a.ID, ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: scope, Revision: 1, ExpectedGeneration: a.Generation, ContentHash: a.ContentHash, GenerationSequence: 1, FencingToken: 2, ReleaseChannel: release.ReleaseChannel}
 			}
@@ -254,15 +257,15 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				s.Config.SyncInterval = time.Millisecond
 			}
 			switch mode {
-			case "host-enroll", "host-mixed", "valid-host", "host-wrong-owner", "host-stale-member":
-				s.Config.CaddyEnabled = false
+			case "host-enroll", "host-mixed", "valid-host", "valid-host-full", "host-wrong-owner", "host-stale-member":
+				s.Config.CaddyProxyProtocolEnabled = true
+				s.Config = standaloneHostConfig(s.Config)
 				s.Config.BundleSigningKey = ""
 				s.Config.EdgeToken = "edge-scoped"
 				s.Config.EdgeInstanceUID = "host-" + strings.Repeat("a", 32)
 				s.Config.EdgeReleaseEpoch = strings.Repeat("b", 40)
 				s.PlatformTokenFile = ""
-				s.hostDiscovery = &hostDiscovery{invocation: strings.Repeat("c", 32), address: netip.MustParseAddrPort("192.0.2.1:443")}
-				s.hostDiscovery.leaves.Store(&hostLeaves{host: {DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}})
+				s.hostDiscovery = &hostDiscovery{invocation: strings.Repeat("c", 32)}
 				s.recordCaddyApply("", 0, "", nil)
 			case "cache-missing":
 				os.Remove(cache)
@@ -312,6 +315,27 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				}
 				leaf := &x509.Certificate{Raw: []byte("certificate"), DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
 				return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
+			}
+			// Run the real local transport through the complete shadow, gray
+			// and full reporting paths. Only the trusted test root is injected.
+			if s.hostDiscovery != nil {
+				crt, key := testCaddyTLSKeyPair(t, host)
+				roots := x509.NewCertPool()
+				roots.AppendCertsFromPEM([]byte(crt))
+				listener := httptest.NewUnstartedServer(http.HandlerFunc(s.handleRouteProof))
+				listener.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(crt), []byte(key)))(t)}}
+				listener.StartTLS()
+				defer listener.Close()
+				s.hostDiscovery.address = netip.MustParseAddrPort(listener.Listener.Addr().String())
+				mustNoErr(t, s.hostDiscovery.setLeaves(map[string][]byte{host: []byte(crt + "\n" + key)}))
+				probe = func(ctx context.Context, r model.EdgeRouteBinding, timeout time.Duration) (routeprobe.Proof, error) {
+					routeCalls++
+					return s.probePlatformServingRouteWithRoots(ctx, r, timeout, roots)
+				}
+				tlsProbe = func(ctx context.Context, addr, name string, proxy bool, timeout time.Duration) (*platformTLSCertificate, error) {
+					tlsCalls++
+					return s.probeServingTLSWithRoots(ctx, addr, name, proxy, timeout, roots)
+				}
 			}
 			err = s.syncPlatformServing(context.Background(), probe, tlsProbe)
 			if shadow {

@@ -55,11 +55,20 @@ func TestEventHostHandoff(t *testing.T) {
 		RoutePolicy: model.EdgeRoutePolicyEnabled, RouteGeneration: "version-a", DecisionID: "decision-a", RuntimeID: "runtime-a",
 		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
 		UpstreamURL: serviceURL, ServicePort: 8080, Streaming: true, Upstreams: []model.EdgeRouteUpstream{{UpstreamURL: serviceURL, ReleaseID: "release-a", Role: "stable", Weight: 100}}}
+	routesToServe := []model.EdgeRouteBinding{route}
+	for _, state := range []string{model.EdgeRouteStatusDisabled, model.EdgeRouteStatusUnavailable} {
+		inactive := route
+		inactive.Status = state
+		inactive.PathPrefix = "/" + state
+		inactive.UpstreamURL, inactive.Upstreams = "", nil
+		inactive.UpstreamKind, inactive.UpstreamScope, inactive.ServicePort = "", "", 0
+		routesToServe = append(routesToServe, inactive)
+	}
 	now := time.Now().UTC()
 	sign := func(seq uint64) model.EdgeRouteBundle {
 		gen := fmt.Sprintf("generation-%d", seq)
 		return bundleauth.SignEdgeRouteBundleWithKeyring(model.EdgeRouteBundle{Version: groupPublicationVersion(gen, seq, 0),
-			Issuer: "fugue-edge-control", GeneratedAt: now, Generation: gen, EdgeGroupID: group, Routes: []model.EdgeRouteBinding{route}},
+			Issuer: "fugue-edge-control", GeneratedAt: now, Generation: gen, EdgeGroupID: group, Routes: routesToServe},
 			bundleauth.NewKeyring(signing, keyID, "", "", nil), 30*time.Minute)
 	}
 	var generation atomic.Uint64
@@ -144,6 +153,10 @@ func TestEventHostHandoff(t *testing.T) {
 	cfg := config.EdgeConfig{EdgeID: node, EdgeGroupID: group, WorkloadMode: "dynamic", APIURL: api, EdgeToken: token, EdgeSlot: "a", EdgeInstanceUID: "instance-a",
 		EdgeReleaseEpoch: strings.Repeat("a", 40), HTTPTimeout: time.Second, CachePath: filepath.Join(root, "routes.json"),
 		SyncInterval: time.Minute, HeartbeatInterval: time.Minute, MaxStale: time.Hour, RequestBodyBufferPath: filepath.Join(root, "uploads")}
+	// EdgeFromEnv keeps the cluster Caddy default enabled. Both standalone
+	// engines must normalize it before probing their direct TLS listener.
+	cfg.CaddyProxyProtocolEnabled = true
+	cfg.CaddyProxyProtocolTrustedCIDRs = []string{"127.0.0.1/32"}
 	src := RouteBundleSourceConfig{URL: routes + edgeControlBundlePath, BootstrapIP: "127.0.0.1", BootstrapCAFile: routeRoot,
 		VerifierKeyringFile: filepath.Join(root, "verifier")}
 	writeEdgeVerifierKeyring(t, src.VerifierKeyringFile, group, keyID, []byte(signing))
@@ -272,10 +285,27 @@ func TestEventHostHandoff(t *testing.T) {
 		prober.observer.mu.Lock()
 		prober.observer.last = time.Time{}
 		prober.observer.mu.Unlock()
-		checker := NewServiceWithEdgeSources(cfg, src, InventoryProducerConfig{}, log.Default())
+		checker := NewServiceWithEdgeSources(standaloneHostConfig(cfg), src, InventoryProducerConfig{}, log.Default())
 		mustNoErr(t, checker.installRouteBundleBootstrap())
 		stopVerifier := testkit.Must(checker.startServiceGateway(ctx, hostDir))(t)
-		checker.hostDiscovery = &hostDiscovery{pub: pub, invocation: identity.Invocation}
+		checker.hostDiscovery = &hostDiscovery{pub: pub, invocation: identity.Invocation, address: endpoint}
+		mustNoErr(t, checker.hostDiscovery.setLeaves(map[string][]byte{host: []byte(public + "\n" + priv + "\n")}))
+		if _, err := checker.probeServingTLSWithRoots(ctx, endpoint.String(), host, checker.Config.CaddyProxyProtocolEnabled, time.Second, proofRoots); err != nil {
+			cancel()
+			t.Fatalf("step %d direct host TLS readiness probe: %v", i, err)
+		}
+		for _, target := range routesToServe {
+			proof, err := checker.probePlatformServingRouteWithRoots(ctx, target, time.Second, proofRoots)
+			want := testkit.Must(routeproof.Digest(target))(t)
+			if err != nil || proof.Digest != want || proof.State != checker.platformServingRouteProofState(target) {
+				cancel()
+				t.Fatalf("step %d direct host route proof for %s: state=%q digest=%q err=%v", i, target.Status, proof.State, proof.Digest, err)
+			}
+		}
+		if _, err := checker.probeServingTLSWithRoots(ctx, endpoint.String(), host, true, time.Second, proofRoots); err == nil {
+			cancel()
+			t.Fatal("standalone TLS accepted a PROXY-prefixed target")
+		}
 		mustNoErr(t, checker.refreshHostObservation(ctx))
 		record := checker.hostDiscovery.current.Load()
 		if record == nil || record.Domains[host].Root != digest || record.Domains[host].Leaf == "" {
@@ -343,6 +373,22 @@ func TestEventHostHandoff(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(testkit.Must(os.ReadFile(cfg.CachePath))(t), &cache))
 	if cache.Bundle.Version != sign(2).Version {
 		t.Errorf("did not converge after outage, got %s", cache.Bundle.Version)
+	}
+}
+
+func TestStandaloneHostConfigRemovesClusterCaddyProxyProtocol(t *testing.T) {
+	t.Setenv("FUGUE_EDGE_CADDY_PROXY_PROTOCOL_ENABLED", "")
+	t.Setenv("FUGUE_EDGE_CADDY_PROXY_PROTOCOL_TRUSTED_CIDRS", "192.0.2.0/24")
+	cluster := config.EdgeFromEnv()
+	if !cluster.CaddyProxyProtocolEnabled || len(cluster.CaddyProxyProtocolTrustedCIDRs) != 1 {
+		t.Fatalf("fixture did not capture the inherited cluster default: enabled=%t trusted=%v", cluster.CaddyProxyProtocolEnabled, cluster.CaddyProxyProtocolTrustedCIDRs)
+	}
+	host := standaloneHostConfig(cluster)
+	if host.CaddyEnabled || host.CaddyProxyProtocolEnabled || len(host.CaddyProxyProtocolTrustedCIDRs) != 0 {
+		t.Fatalf("standalone host retained Caddy listener policy: enabled=%t trusted=%v", host.CaddyProxyProtocolEnabled, host.CaddyProxyProtocolTrustedCIDRs)
+	}
+	if !cluster.CaddyProxyProtocolEnabled || len(cluster.CaddyProxyProtocolTrustedCIDRs) != 1 {
+		t.Fatal("standalone normalization mutated the cluster configuration")
 	}
 }
 

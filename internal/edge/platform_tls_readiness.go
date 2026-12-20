@@ -116,16 +116,20 @@ func (s *Service) servingTLSAddress() (string, error) {
 }
 
 func (s *Service) probeServingTLS(ctx context.Context, address, hostname string, proxy bool, timeout time.Duration) (*platformTLSCertificate, error) {
+	return s.probeServingTLSWithRoots(ctx, address, hostname, proxy, timeout, nil)
+}
+
+func (s *Service) probeServingTLSWithRoots(ctx context.Context, address, hostname string, proxy bool, timeout time.Duration, roots *x509.CertPool) (*platformTLSCertificate, error) {
 	d := s.hostDiscovery
 	if d == nil {
-		return probePlatformTLS(ctx, address, hostname, proxy, timeout)
+		return probePlatformTLSWithRoots(ctx, address, hostname, proxy, timeout, roots)
 	}
 	selected, err := s.servingTLSAddress()
 	leaves := d.leaves.Load()
 	if err != nil || address != selected || proxy || leaves == nil || (*leaves)[hostname] == nil {
 		return nil, errors.New("not an authorized host TLS target")
 	}
-	cert, err := probeServingAddress(ctx, selected, hostname, false, timeout, nil)
+	cert, err := probeServingAddress(ctx, selected, hostname, false, timeout, roots)
 	if err != nil {
 		return nil, err
 	}

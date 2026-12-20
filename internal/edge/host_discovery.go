@@ -308,7 +308,12 @@ func (s *Service) runHostServingObservations(ctx context.Context) {
 		err := s.SyncPlatformServingOnce(attempt)
 		cancel()
 		if err != nil && s.Logger != nil && ctx.Err() == nil {
-			s.Logger.Printf("host serving observation incomplete: %s", servingErrorClass(err))
+			s.servingObservations.mu.Lock()
+			last := s.servingObservations.latest
+			s.servingObservations.mu.Unlock()
+			s.Logger.Printf("host serving observation incomplete: %s stage=%s channel=%s fence=%d failed_routes=%d/%d failed_tls=%d/%d negative_reports=%d/%d",
+				servingErrorClass(err), last.Stage, last.Applied.Channel, last.Applied.Fence,
+				last.Routes.Failed, last.Routes.Total, last.TLS.Failed, last.TLS.Total, last.Negative.Accepted, last.Negative.Attempted)
 		}
 		timer.Reset(30 * time.Second)
 	}
