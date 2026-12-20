@@ -315,6 +315,13 @@ connections once after public requests drain. Its signed route cache, TLS
 files and rollback identity survive. During normal refresh the Worker
 resolves each certificate once for both the Caddy signature and rendering.
 Proxy copies reuse cleared 16 KiB buffers with at most 128 KiB retained.
+For known JSON uploads above 256 KiB admitted to disk, the Worker combines
+short reads into 64 KiB writes inside the upload reservation. Each upload
+owns its scratch space until spooling ends. No large buffers remain pooled.
+Read timing counts each client read. Progress is published at the first
+read, on full writes, on slow progress and at EOF. Small or unknown-length
+uploads retain immediate writes and per-read disk limits. Only the sealed
+body can reach the origin. A failed read or write cannot trigger a replay.
 
 ## Localize a stall
 

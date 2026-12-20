@@ -2180,9 +2180,20 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 		started = time.Now()
 	}
 	progressEvery := s.requestBodyBufferProgressEvery()
-	buf := proxyBuffers.Get()
-	defer proxyBuffers.Put(buf)
-	var lastReadAt time.Time
+	// Large known bodies already own the full disk reservation and a
+	// 256 KiB upload permit. Coalesce fragments in one private slab within
+	// that permit. Unknown lengths must still grow the reservation on each
+	// read and surface policy failures without extra read-ahead.
+	batch := observed != nil && observed.RequestBytes > edgeLargeUploadBytes
+	var buf []byte
+	if batch {
+		buf = make([]byte, 64<<10)
+	} else {
+		buf = proxyBuffers.Get()
+		defer proxyBuffers.Put(buf)
+	}
+	pending := 0
+	var lastReadAt, reportedAt time.Time
 	windowStarted := started
 	var windowBytes int64
 	for {
@@ -2194,7 +2205,7 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 			}
 		}
 		readStarted := time.Now()
-		n, readErr := reader.Read(buf)
+		n, readErr := reader.Read(buf[pending:])
 		readFinished := time.Now()
 		result.ReadCalls++
 		result.BodyReadBlock += readFinished.Sub(readStarted)
@@ -2214,13 +2225,25 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 			result.LastBodyByte = readFinished.Sub(started)
 			windowBytes += int64(n)
 
+			pending += n
+		}
+		// A final empty EOF read also seals the tail. Never turn a failed
+		// read into a partial submission or replay an already consumed POST.
+		flush := pending > 0 && (!batch || pending == len(buf) || errors.Is(readErr, io.EOF) || result.BytesRead >= observed.RequestBytes)
+		if flush {
 			writeStarted := time.Now()
-			written, writeErr := writer.Write(buf[:n])
+			written, writeErr := writer.Write(buf[:pending])
 			result.FileWrite += time.Since(writeStarted)
 			result.Written += int64(written)
-			if written != n && writeErr == nil {
+			if written != pending && writeErr == nil {
 				writeErr = io.ErrShortWrite
 			}
+			if writeErr != nil {
+				return result, &edgeBodyBufferWriteError{err: writeErr}
+			}
+			pending = 0
+		}
+		if n > 0 {
 			if elapsed := time.Since(started); elapsed > 0 {
 				result.AvgBPS = int64(float64(result.BytesRead) / elapsed.Seconds())
 			}
@@ -2232,9 +2255,11 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 				windowStarted = readFinished
 				windowBytes = 0
 			}
-			s.updateActiveRequestBodyBufferRead(activeID, result, lastReadAt)
-			if writeErr != nil {
-				return result, &edgeBodyBufferWriteError{err: writeErr}
+			// Avoid contending on the shared progress map for each fragment.
+			// Report the first read, every full batch and slow progress.
+			if !batch || flush || readFinished.Sub(reportedAt) >= min(progressEvery, 100*time.Millisecond) {
+				s.updateActiveRequestBodyBufferRead(activeID, result, lastReadAt)
+				reportedAt = readFinished
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
