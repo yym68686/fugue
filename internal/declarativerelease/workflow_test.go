@@ -289,6 +289,23 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		bindings := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "edge_host_bindings")))(t))
 		testkit.ContainsAll(t, bindings, "needs.edge_host_enrollment.result == 'success'", "needs.edge_host_enrollment.outputs.isolate == 'true'", "fugue-production-front-executor-replacement", "scripts.edge_host_bindings", "edge-host-enrollment-", "transfer.json")
 		testkit.Require(t, !strings.Contains(bindings, "secrets."), "Service handoff does not require signing or admin credentials")
+		testkit.ContainsAll(t, steps, "scripts.edge_host_enrollment", "edge-host-checkpoint-", "checkpoint.json")
+		var followup struct {
+			Steps []struct{ If, Run string }
+		}
+		mustNoErr(t, yamlMappingValue(t, jobs, "edge_host_bindings").Decode(&followup))
+		gates := map[string]string{}
+		for _, step := range followup.Steps {
+			for _, module := range []string{"edge_host_bindings", "edge_host_checkpoint"} {
+				if strings.Contains(step.Run, "-m scripts."+module+" ") {
+					gates[module] = step.If
+				}
+			}
+		}
+		testkit.Require(t, gates["edge_host_bindings"] == "needs.edge_host_enrollment.outputs.isolate == 'true'",
+			"retaining host evidence must not grant an address change")
+		testkit.Require(t, gates["edge_host_checkpoint"] == "needs.edge_host_enrollment.outputs.checkpoint == 'true'",
+			"only a signed host checkpoint can enable retention")
 	})
 	t.Run("NodeFixtureAndPrepush", func(t *testing.T) { checkNodeFixtureAndPrepush(t, jobs) })
 	t.Run("PreviewAndObservation", func(t *testing.T) { checkPreviewAndObservation(t, jobs) })

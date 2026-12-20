@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 FLEET = ("scripts.test_edge_fleet", "scripts.test_edge_fleet_gateway", "scripts.test_edge_host_enrollment",
-         "scripts.test_edge_host_ssh",
+         "scripts.test_edge_host_ssh", "scripts.test_edge_host_checkpoint",
          "scripts.test_check_http3_ingress", "scripts.test_http3_worker_access",
          "scripts.test_node_worker_handoff", "scripts.test_run_node_worker_handoff")
 

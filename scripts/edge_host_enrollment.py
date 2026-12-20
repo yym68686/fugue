@@ -118,17 +118,21 @@ def registration(api, row, action):
     return registered_updater(api, row, action)["id"]
 
 
-def qualified(d, work, repo):
+def qualified(d, work, repo, history=None):
     source = gh(f"repos/{repo}/actions/runs/{d['run']}/attempts/{d['attempt']}")
     require(source["head_sha"] == d["revision"] and source["event"] == "push" and
             source["head_branch"] == "main" and source["path"] == ".github/workflows/ci.yml" and
             source["conclusion"] == "success" and source["head_repository"]["full_name"] == repo,
             "unqualified source run")
     invoke("git", "merge-base", "--is-ancestor", d["revision"], "HEAD")
-    invoke("gh", "run", "download", str(d["run"]), "-n", f"edge-event-qualification-{d['run']}-{d['attempt']}",
-           "-D", str(work))
+    retained = history is not None and history.restore_package(d, work)
+    if not retained:
+        invoke("gh", "run", "download", str(d["run"]), "-n", f"edge-event-qualification-{d['run']}-{d['attempt']}",
+               "-D", str(work))
     m, archive, hashes = package(work, d["revision"])
     require(all(d[k] == value for k, value in hashes.items()), "package differs from declared digests")
+    if history is not None:
+        history.remember_package(d, work)
     return m, archive
 
 
@@ -251,7 +255,7 @@ def last_edit(base, path):
     return invoke("git", "log", "--first-parent", "-1", "--format=%H", base, "--", str(path)).decode().strip()
 
 
-def published_receipt(repo, base, path):
+def published_receipt(repo, base, path, history=None):
     """A main push may contain more commits after the declaration edit.
 
     Walk forward within this exact revision of the file. Only commits with
@@ -261,13 +265,13 @@ def published_receipt(repo, base, path):
     require(re.fullmatch("[a-f0-9]{40}", edit), "missing declaration history")
     candidates = [edit]
     if edit != base:
-        history = invoke("git", "rev-list", "--first-parent", "--reverse", edit+".."+base).decode()
-        candidates.extend(history.splitlines())
+        commits = invoke("git", "rev-list", "--first-parent", "--reverse", edit+".."+base).decode()
+        candidates.extend(commits.splitlines())
     # Bound remote requests even for a long-lived unchanged declaration.
     for commit in candidates[:12]:
         run = publication(repo, commit)
         if run is not None:
-            return commit, download_receipt(repo, commit, run)
+            return commit, history.receipt(commit, run) if history else download_receipt(repo, commit, run)
     raise ValueError("missing main push for declaration")
 
 
@@ -284,10 +288,10 @@ def publication(repo, head):
     return str(run["id"])
 
 
-def previous_receipt(repo, head):
+def previous_receipt(repo, head, history=None):
     run = publication(repo, head)
     require(run is not None, "missing successful inspection push")
-    return download_receipt(repo, head, run)
+    return history.receipt(head, run) if history else download_receipt(repo, head, run)
 
 
 def download_receipt(repo, head, run):
@@ -360,17 +364,29 @@ def main():
             "API issuer differs from production signer")
     if path == HOSTS:
         from scripts.edge_fleet_host import STANDALONE, TRAFFIC, transition
-        if transition(d)["action"] in STANDALONE:
+        from scripts.edge_host_checkpoint import History, issuer
+        intent = transition(d)
+        history = None
+        if intent["action"] in STANDALONE | {"detach"}:
+            require(spki == issuer(), "declared host issuer differs from production")
+            history = History(repo, intent["machine"], intent.get("detachment", head),
+                              snapshot.get("checkpoint"), spki)
+        if intent["action"] in STANDALONE:
             from scripts.edge_host_standalone import operate
-        elif transition(d)["action"] in TRAFFIC:
+        elif intent["action"] in TRAFFIC:
             from scripts.edge_host_handoff import handoff as operate
         else:
             from scripts.edge_host_operations import operate
         # The installer is plaintext. Versioned host calls need a bounded
         # JSON reader that preserves HTTP status for DNS publication changes.
         host_api = ArtifactAPI(api.origin, token, response_limit=64 << 20)
-        result = operate(host_api, d, prev, snapshot, repo, base, head, private)
-        Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True)+"\n")
+        args = (host_api, d, prev, snapshot, repo, base, head, private)
+        result = operate(*args, history=history) if history else operate(*args)
+        out = Path(sys.argv[2])
+        out.write_text(json.dumps(result, sort_keys=True)+"\n")
+        if history:
+            envelope = history.seal(result, head, os.environ["GITHUB_RUN_ID"], private)
+            out.with_name("checkpoint.json").write_text(json.dumps(envelope, sort_keys=True)+"\n")
         return
     if path == PAIRING:
         from scripts.edge_gateway_pair import pair_hosts

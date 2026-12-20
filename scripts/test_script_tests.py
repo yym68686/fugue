@@ -51,3 +51,4 @@ class ScriptOwnership(unittest.TestCase):
                 self.assertIn("scripts.test_edge_fleet_gateway", selected)
                 self.assertIn("scripts.test_edge_host_enrollment", selected)
                 self.assertIn("scripts.test_edge_host_ssh", selected)
+                self.assertIn("scripts.test_edge_host_checkpoint", selected)

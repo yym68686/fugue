@@ -6,6 +6,7 @@ import re
 
 from scripts import edge_fleet_host as hosts
 from scripts import edge_host_bindings as bindings
+from scripts import edge_host_checkpoint as checkpoints
 from scripts.check_http3_ingress import kubectl, one
 from scripts.edge_fleet import require
 from scripts.edge_gateway_pair import canonical
@@ -207,8 +208,10 @@ def observe(config, namespace, query):
     require(last_edit("HEAD", HOSTS) == head, "host transition superseded")
     intent = hosts.transition(read(HOSTS))
     repo = os.environ["GITHUB_REPOSITORY"]
-    report = previous_receipt(repo, head)
-    anchor = previous_receipt(repo, intent["detachment"])
+    saved = checkpoints.retained(namespace, intent, repo)
+    history = checkpoints.History(repo, intent["machine"], intent["detachment"], saved, checkpoints.issuer())
+    report = previous_receipt(repo, head, history)
+    anchor = previous_receipt(repo, intent["detachment"], history)
     nodes = query("nodes", "-l", "fugue.io/role.edge=true")
     snapshot = hosts.snapshot(nodes, namespace, query, None, head)
     row, peer = bindings.peer_rows(snapshot, intent, read(PAIRING))

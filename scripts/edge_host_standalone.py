@@ -36,7 +36,7 @@ def validate_release(old, intent, baseline, target):
             "installed host manager, architecture or unit differs")
 
 
-def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
+def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head, history=None):
     """Recover authority from the successful fence and its actual updater receipt.
 
     The retained cluster Node only identifies the installation. Its Ready flag,
@@ -50,9 +50,9 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head):
     baseline = manifest
     if old["manifest"] != intent["manifest"]:
         with tempfile.TemporaryDirectory() as tmp:
-            baseline, _ = qualified(old, Path(tmp), repo)
+            baseline, _ = qualified(old, Path(tmp), repo, history)
     validate_release(old, intent, baseline, manifest)
-    anchored = previous_receipt(repo, commit)
+    anchored = previous_receipt(repo, commit, history)
     original, peer = bindings.peer_rows(snapshot, intent, binding)
     items = snapshot["bindings"]
     require(anchored["action"] == "detach" and anchored["head"] == commit and
@@ -264,7 +264,7 @@ def selection(intent, configuration):
                 manifest=intent["manifest"], configuration=configuration)
 
 
-def check_previous(intent, previous, current, anchor, repo, base):
+def check_previous(intent, previous, current, anchor, repo, base, history=None):
     action = intent["action"]
     predecessor = transition(previous)
     if action == "start-worker":
@@ -298,7 +298,7 @@ def check_previous(intent, previous, current, anchor, repo, base):
             predecessor["detachment"] == intent["detachment"] and predecessor["fence"] == intent["fence"],
             "verified host predecessor required")
     check_target(current, selection(predecessor, live["configuration"]))
-    commit, prior = published_receipt(repo, base, HOSTS)
+    commit, prior = published_receipt(repo, base, HOSTS, history)
     require(prior["head"] == commit and prior["machine"] == intent["machine"] and
             prior["action"] == predecessor["action"] and current["state"] in ("committed", "restored") and
             prior["selected"] == current and prior["public"]["digest"], "unverified engine predecessor")
@@ -368,18 +368,19 @@ def admitted_host(window, policy, snapshot, peer, anchor, pair, status):
     return dict(result, discovery=discovery)
 
 
-def operate(api, doc, prev, snapshot, repo, base, head, private):
+def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None):
     intent = transition(doc)
     policy, binding = read(POLICY), read(PAIRING)
     action = intent["action"]
     with tempfile.TemporaryDirectory() as tmp:
-        manifest, archive = qualified(intent, Path(tmp), repo)
+        manifest, archive = qualified(intent, Path(tmp), repo, history)
         distribute(intent, archive, repo)
-        original, current, peer, anchor, installed = detached_owner(api, repo, intent, snapshot, binding, manifest, base, head)
+        original, current, peer, anchor, installed = detached_owner(
+            api, repo, intent, snapshot, binding, manifest, base, head, history)
         inputs = launch_inputs(intent, current, binding, installed, repo)
     window = HostWindow(api, repo, head, intent, current, anchor["updater"], private)
     before = window.begin(original, intent["fence"])
-    prior = check_previous(intent, prev, before, anchor, repo, base)
+    prior = check_previous(intent, prev, before, anchor, repo, base, history)
     result = dict(head=head, machine=current["machine"], boot=current["bootID"], action=action,
                   detachment=anchor["head"], fence=intent["fence"], receipts=window.receipts)
     listen = intent["listen"]

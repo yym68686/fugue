@@ -7554,6 +7554,7 @@ jobs:
   edge_host_enrollment:
     outputs:
       isolate: ${{ steps.enroll.outputs.isolate }}
+      checkpoint: ${{ steps.enroll.outputs.checkpoint }}
     needs: [release_plan, prepush, edge_fleet, deploy_api, node_resource_policy_tasks]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -7591,10 +7592,20 @@ jobs:
           if jq -e '.action == "isolate" or .action == "reattach"' "$RUNNER_TEMP/registration.json" >/dev/null; then
             echo "isolate=true" >> "$GITHUB_OUTPUT"
           fi
+          if test -s "$RUNNER_TEMP/checkpoint.json"; then
+            echo "checkpoint=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: edge-host-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/registration.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.enroll.outputs.checkpoint == 'true'
+        with:
+          name: edge-host-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checkpoint.json
           if-no-files-found: error
           retention-days: 30
 
@@ -7602,7 +7613,8 @@ jobs:
     needs: edge_host_enrollment
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.edge_host_enrollment.result == 'success' && needs.edge_host_enrollment.outputs.isolate == 'true'
+      needs.edge_host_enrollment.result == 'success' &&
+      (needs.edge_host_enrollment.outputs.isolate == 'true' || needs.edge_host_enrollment.outputs.checkpoint == 'true')
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
@@ -7615,13 +7627,23 @@ jobs:
         with:
           name: edge-host-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/binding-${{ github.run_id }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.edge_host_enrollment.outputs.checkpoint == 'true'
+        with:
+          name: edge-host-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binding-${{ github.run_id }}
+      - name: Verify and retain the exact signed host evidence
+        if: needs.edge_host_enrollment.outputs.checkpoint == 'true'
+        run: python3 -B -m scripts.edge_host_checkpoint "$RUNNER_TEMP/binding-$GITHUB_RUN_ID"
       - name: Transfer external addresses under the verified withdrawal
+        if: needs.edge_host_enrollment.outputs.isolate == 'true'
         run: |
           set -euo pipefail
           python3 -B -m unittest scripts.test_edge_host_traffic
           dir="$RUNNER_TEMP/binding-$GITHUB_RUN_ID"
           python3 -B -m scripts.edge_host_bindings "$dir/registration.json" "$dir/transfer.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: needs.edge_host_enrollment.outputs.isolate == 'true'
         with:
           name: edge-host-bindings-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/binding-${{ github.run_id }}/transfer.json

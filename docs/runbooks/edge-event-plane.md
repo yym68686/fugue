@@ -612,6 +612,40 @@ restored projection before requesting `reattach`. This step restores
 only the old slot assignments. The public Service addresses remain
 withdrawn until the separate address transfer.
 
+### Retaining recovery evidence across updates
+
+The qualification and registration artifacts in Actions have a 30-day
+retention period. A host may still depend on its first cluster exit long
+after that. On `detach` and each standalone operation the existing signer
+also signs a domain-separated checkpoint. It carries the original exit,
+the present operation and the small qualification files for the installed
+manager and the requested package. It contains no executable, signing
+key or new dispatch authority. The enrollment job checks the public key
+against the API installer and the declared API issuer before using it.
+
+The existing bindings job compares the signed checkpoint to the exact
+registration and run, stores one ConfigMap per machine in the Fleet
+namespace, then reads it back. Only an address handoff can change a
+Service. A retention-only job has no Service step. Updates require the
+current main revision, a matching owner, ancestry, UID and resource version.
+Include these ConfigMaps in control-plane backups. They are unnecessary
+for a serving host to restart from its verified local generation.
+
+Fleet verifies the signature before forwarding the record. The signing
+job independently verifies it again. Both still require the successful
+original main runs, current task and live predecessor checks. Previously
+qualified releases are fetched by their exact tag and checked against the
+retained qualification bytes and the declared hashes. A new release needs
+its original CI qualification. A checkpoint never extends a lease, makes
+a failed run successful or substitutes for a fresh withdrawal.
+
+For an already detached node, use an admitted `verify-host` while the
+original evidence is still available. This also seeds retention without
+a listener change. If evidence is missing or inconsistent, preserve the
+current owner. Read back the operation and restore the exact authenticated
+evidence from a backup before another transition. Do not regenerate
+receipts or repeat a completed handoff just to populate the record.
+
 ### Updating an admitted host
 
 Use the same Fleet declaration and package qualification for later updates.

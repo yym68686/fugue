@@ -195,7 +195,7 @@ def inspected_only(api, updater, intent, row, anchor, interrupted, inputs):
     raise ValueError("missing isolation task boundary")
 
 
-def handoff(api, doc, prev, snapshot, repo, base, head, private):
+def handoff(api, doc, prev, snapshot, repo, base, head, private, *, history=None):
     intent = transition(doc)
     action = intent["action"]
     if action == "reattach":
@@ -213,7 +213,7 @@ def handoff(api, doc, prev, snapshot, repo, base, head, private):
     require("standalone-host" not in registered["capabilities"], "host already detached")
     updater = registered["id"]
     with tempfile.TemporaryDirectory() as tmp:
-        manifest, _ = qualified(intent, Path(tmp), repo)
+        manifest, _ = qualified(intent, Path(tmp), repo, history)
         inputs = launch_inputs(intent, row, binding, manifest, repo)
     if action == "detach":
         inspected_only(api, updater, intent, row, prior, interrupted, inputs)

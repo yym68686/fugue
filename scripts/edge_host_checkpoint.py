@@ -1,0 +1,190 @@
+"""Keep a signed copy of the evidence a detached Edge still depends on.
+
+The cluster stores bytes, never trust. An archived receipt still needs its
+successful main run. A package still needs the declared digests, its original
+source run and the public release. Neither record can stand in for a new
+observation or a host instruction.
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from scripts import edge_host_enrollment as enrollment
+from scripts import reconcile_front_probe_transport as transport
+from scripts.edge_fleet import POLICY, require
+from scripts.edge_fleet_host import STANDALONE, transition
+from scripts.edge_gateway_pair import canonical
+
+DOMAIN = b"fugue.edge-host-checkpoint/v1\n"
+LIMIT = 256 << 10
+PROOF = ("revision", "manifest.json", "verified-manifest.sha256", "package.sha256")
+LABELS = {"app.kubernetes.io/managed-by": "fugue-edge-fleet",
+          "app.kubernetes.io/component": "edge-host-checkpoint"}
+
+
+def issuer():
+    deployment = enrollment.read("deploy/releases/api/deployment.json")
+    key, = [e["value"] for obj in deployment["items"] if obj["kind"] == "Deployment"
+            for c in obj["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])
+            if e["name"] == "FUGUE_EDGE_HOST_ISSUER_SPKI"]
+    spki = base64.b64decode(key, validate=True)
+    require(len(spki) == 44, "missing declared Fleet issuer")
+    return spki
+
+
+def verify(envelope, repo, machine, public):
+    require(envelope.keys() == {"record", "signature"} and len(canonical(envelope)) <= LIMIT,
+            "unexpected host checkpoint")
+    record = envelope["record"]
+    require(record["repository"] == repo and record["machine"] == machine
+            and re.fullmatch("[a-f0-9]{128}", envelope["signature"]), "different host checkpoint")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "issuer").write_bytes(public)
+        (root / "statement").write_bytes(DOMAIN + canonical(record))
+        (root / "signature").write_bytes(bytes.fromhex(envelope["signature"]))
+        verified = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
+                                   "-inkey", str(root / "issuer"), "-rawin", "-in", str(root / "statement"),
+                                   "-sigfile", str(root / "signature")], capture_output=True, timeout=15)
+        require(verified.returncode == 0, "invalid host checkpoint signature")
+    return record
+
+
+class History:
+    """Retain just the exit, the current operation and their qualifications."""
+
+    def __init__(self, repo, machine, detachment, saved, public):
+        self.repo = repo
+        self.machine = machine
+        self.detachment = detachment
+        self.prior = verify(saved, repo, machine, public) if saved is not None else {}
+        if self.prior:
+            require(self.prior["detachment"] == detachment, "different cluster exit")
+        self.packages = {}
+        self.anchor = None
+
+    def receipt(self, head, run):
+        entry = self.prior.get("receipts", {}).get(head)
+        if entry is None:
+            receipt = enrollment.download_receipt(self.repo, head, run)
+        else:
+            require(entry["run"] == str(run), "different checkpoint source run")
+            receipt = entry["receipt"]
+        require(receipt["head"] == head and receipt["machine"] == self.machine, "different checkpoint owner")
+        if head == self.detachment:
+            require(receipt["action"] == "detach", "missing original exit")
+            self.anchor = {"run": str(run), "receipt": receipt}
+        return receipt
+
+    def restore_package(self, intent, work):
+        revision = intent["revision"]
+        saved = self.prior.get("packages", {}).get(revision)
+        if saved is None:
+            return False
+        require(saved["run"] == intent["run"] and saved["attempt"] == intent["attempt"]
+                and saved["files"].keys() == set(PROOF), "different qualification source")
+        for name in PROOF:
+            (work / name).write_bytes(saved["files"][name].encode())
+        manifest = enrollment.read(work / "manifest.json")
+        require(enrollment.digest((work / "manifest.json").read_bytes()) == intent["manifest"]
+                and manifest["arch"] in ("amd64", "arm64"), "different retained manifest")
+        filename = "edge-host-linux-" + manifest["arch"] + ".tar.gz"
+        enrollment.invoke("gh", "release", "download", "edge-host-" + revision, "--repo", self.repo,
+                          "--pattern", filename, "--dir", str(work))
+        return True
+
+    def remember_package(self, intent, work):
+        files = {name: (work / name).read_bytes().decode() for name in PROOF}
+        self.packages[intent["revision"]] = dict(run=intent["run"], attempt=intent["attempt"], files=files)
+
+    def seal(self, result, head, run, private):
+        require(result["head"] == head and result["machine"] == self.machine and 1 <= len(self.packages) <= 2,
+                "missing host operation or qualification")
+        current = {"run": str(run), "receipt": result}
+        if head == self.detachment:
+            require(result["action"] == "detach", "not a cluster exit")
+            self.anchor = current
+        require(self.anchor is not None, "missing authenticated exit receipt")
+        record = dict(repository=self.repo, machine=self.machine, detachment=self.detachment,
+                      head=head, packages=self.packages, receipts={self.detachment: self.anchor, head: current})
+        require(len(canonical(record)) + 256 < LIMIT, "oversized host checkpoint")
+        return dict(record=record, signature=enrollment.sign_bytes(DOMAIN + canonical(record), private))
+
+
+def metadata(namespace, machine):
+    name = "fugue-host-receipts-" + enrollment.digest(machine.encode())[:32]
+    return dict(name=name, namespace=namespace, labels=LABELS)
+
+
+def current(namespace, machine):
+    meta = metadata(namespace, machine)
+    obj = transport.kubectl("get", "configmap", meta["name"], "-n", namespace, "--ignore-not-found", "-o", "json")
+    if obj is None:
+        return None, None
+    actual = obj["metadata"]
+    require(obj["kind"] == "ConfigMap" and meta.items() <= actual.items()
+            and not actual.get("deletionTimestamp") and not actual.get("ownerReferences")
+            and not obj.get("binaryData") and obj["data"].keys() == {"checkpoint.json"},
+            "foreign host checkpoint")
+    return actual, json.loads(obj["data"]["checkpoint.json"])
+
+
+def retained(namespace, intent, repo):
+    _, saved = current(namespace, intent["machine"])
+    if saved is not None:
+        record = verify(saved, repo, intent["machine"], issuer())
+        if record["detachment"] == intent["detachment"]:
+            return saved
+    return None
+
+
+def persist(namespace, intent, repo, head, run, envelope, receipt):
+    machine = intent["machine"]
+    public = issuer()
+    record = verify(envelope, repo, machine, public)
+    require(record["head"] == head and record["detachment"] == intent.get("detachment", head)
+            and record["receipts"][head] == dict(run=str(run), receipt=receipt)
+            and receipt["action"] == intent["action"] and receipt["head"] == head
+            and receipt["machine"] == machine and intent["revision"] in record["packages"],
+            "different host operation")
+    old, saved = current(namespace, machine)
+    meta = metadata(namespace, machine)
+    if old:
+        previous = verify(saved, repo, machine, public)
+        if saved == envelope:
+            return
+        require(previous["head"] != head, "conflicting evidence for one host operation")
+        enrollment.invoke("git", "merge-base", "--is-ancestor", previous["head"], head)
+        meta.update(uid=old["uid"], resourceVersion=old["resourceVersion"])
+    obj = dict(apiVersion="v1", kind="ConfigMap", metadata=meta,
+               data={"checkpoint.json": canonical(envelope).decode()})
+    require(enrollment.invoke("git", "ls-remote", "origin", "refs/heads/main").decode().split()
+            == [head, "refs/heads/main"], "superseded host checkpoint")
+    written = transport.kubectl("replace" if old else "create", "-f", "-", "-o", "json",
+                                body=canonical(obj).decode())
+    actual, observed = current(namespace, machine)
+    require(actual and actual["uid"] == written["metadata"]["uid"] and observed == envelope
+            and (not old or old["uid"] == actual["uid"]), "host checkpoint readback differs")
+    print("Verified host checkpoint", head, "packages", len(record["packages"]))
+
+
+def main(folder):
+    head = os.environ["GITHUB_SHA"]
+    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main"
+            and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+            and enrollment.invoke("git", "rev-parse", "HEAD").decode().strip() == head,
+            "host checkpoint requires the exact first main push")
+    intent = transition(enrollment.read(enrollment.HOSTS))
+    require(intent["action"] in STANDALONE | {"detach"}, "unexpected host checkpoint action")
+    persist(enrollment.read(POLICY)["namespace"], intent, os.environ["GITHUB_REPOSITORY"],
+            head, os.environ["GITHUB_RUN_ID"], enrollment.read(folder / "checkpoint.json"),
+            enrollment.read(folder / "registration.json"))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
