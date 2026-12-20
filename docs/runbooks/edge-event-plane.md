@@ -172,6 +172,14 @@ proof until coverage recovers. Retry that name after a minute while serving
 other authorized names. A failed runtime reconciliation cannot certify a
 new inventory. Rebuild from the authorized sources on startup.
 
+A cluster Front selects a Worker slot at TCP connect time. A rejected route
+proof closes that connection so a pooled observer can reach the current
+slot. A standalone listener has a single Worker. A rejected proof must leave
+its shared HTTP/2 read connection open. Closing it can interrupt concurrent
+probes and reads when HAProxy is opening a new stream. Qualification checks
+that the proof is rejected and that a subsequent valid proof uses the same
+private socket over each public protocol.
+
 Direct dispatch needs a signed publication and an independently signed
 instance grant with a dedicated trust root. Put `endpoint.pub` and `ca.pem`
 in the immutable authority directory. Mount replenished `endpoints.json`

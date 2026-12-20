@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
 	"github.com/quic-go/quic-go/http3"
@@ -41,8 +45,12 @@ func TestEventWorkerSocketLifetime(t *testing.T) {
 	listener := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 	addr := netip.MustParseAddrPort(listener.Addr().String())
 	mustNoErr(t, listener.Close())
-	p := &eventPlane{host: true, quic: true, service: &Service{}}
-	mustNoErr(t, p.stageHost(dir, addr, nil, map[string][]byte{host: []byte(crt + "\n" + key + "\n")}))
+	p, _, _ := fixtureEventPlane(t)
+	p.host, p.quic = true, true
+	clear(p.pools)
+	certs := map[string][]byte{host: []byte(crt + "\n" + key + "\n")}
+	fixturePublicProbe(t, p.service, host, certs)
+	mustNoErr(t, p.stageHost(dir, addr, nil, certs))
 
 	type connectionID struct{}
 	var accepted, uploads atomic.Int32
@@ -69,6 +77,10 @@ func TestEventWorkerSocketLifetime(t *testing.T) {
 			}
 			w.Header().Set("X-Worker-Socket", r.Context().Value(connectionID{}).(string))
 			w.Header().Set("X-Worker-Protocol", r.Proto)
+			if r.Method == http.MethodHead {
+				p.serveWorker(w, r)
+				return
+			}
 			if r.URL.Path == "/read" {
 				if r.Method != http.MethodGet {
 					t.Error("read method changed")
@@ -174,6 +186,9 @@ func TestEventWorkerSocketLifetime(t *testing.T) {
 				seen[socket] = true
 			}
 		}
+		// A stale observer may ask for the wrong state. The next valid
+		// proof must still use the same private connection as normal reads.
+		checkWorkerProofSocket(t, ctx, client.transport, addr, host, readSocket)
 	}
 	if uploads.Load() != 12 {
 		t.Errorf("expected 12 dispatches, observed %d", uploads.Load())
@@ -186,5 +201,34 @@ func TestEventWorkerSocketLifetime(t *testing.T) {
 	_, body, err := ws.ReadMessage()
 	if err != nil || string(body) != "ready" {
 		t.Fatalf("upgrade failed, %v", err)
+	}
+}
+
+func checkWorkerProofSocket(t *testing.T, ctx context.Context, transport http.RoundTripper, addr netip.AddrPort, host, socket string) {
+	t.Helper()
+	for i, state := range []string{"", model.EdgeRouteStatusDisabled, ""} {
+		nonce := fmt.Sprintf("%032x", i+1)
+		req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodHead, "https://"+addr.String()+"/", nil))(t)
+		req.Host = host
+		req.Header.Set(routeproof.RequestHeader, "1")
+		req.Header.Set(routeproof.NonceHeader, nonce)
+		if state != "" {
+			req.Header.Set(routeproof.StateHeader, state)
+		}
+		res := testkit.Must(transport.RoundTrip(req))(t)
+		res.Body.Close()
+		if got := res.Header.Get("X-Worker-Socket"); got != socket {
+			t.Errorf("%s route proof %d used socket %q, want %q", res.Proto, i, got, socket)
+		}
+		if state != "" {
+			if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get(routeproof.DigestHeader) != "" {
+				t.Fatalf("unexpected proof for a mismatched state, status %d", res.StatusCode)
+			}
+			continue
+		}
+		proof, err := routeprobe.ParseResponse(res, nonce, time.Now())
+		if err != nil || proof.State != "" || proof.Digest == "" {
+			t.Fatalf("missing active route proof %d, status %d, error %v", i, res.StatusCode, err)
+		}
 	}
 }
