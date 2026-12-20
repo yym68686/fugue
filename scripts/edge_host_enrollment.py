@@ -2,6 +2,7 @@
 import base64
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
+from scripts import edge_fleet_evidence as evidence
 from scripts.publish_agent_edge_shadow import API as ArtifactAPI
 from scripts.publish_node_resource_policy import API
 
@@ -264,12 +267,12 @@ def published_receipt(repo, base, path):
     for commit in candidates[:12]:
         run = publication(repo, commit)
         if run is not None:
-            return commit, download_receipt(run)
+            return commit, download_receipt(repo, commit, run)
     raise ValueError("missing main push for declaration")
 
 
 def publication(repo, head):
-    runs = gh(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={head}&branch=main&event=push")
+    runs = json.loads(evidence.get(repo, f"workflows/ci.yml/runs?head_sha={head}&branch=main&event=push"))
     if runs["total_count"] == 0 and not runs["workflow_runs"]:
         return None
     require(runs["total_count"] == len(runs["workflow_runs"]) == 1, "ambiguous declaration push")
@@ -284,13 +287,20 @@ def publication(repo, head):
 def previous_receipt(repo, head):
     run = publication(repo, head)
     require(run is not None, "missing successful inspection push")
-    return download_receipt(run)
+    return download_receipt(repo, head, run)
 
 
-def download_receipt(run):
-    with tempfile.TemporaryDirectory() as tmp:
-        invoke("gh", "run", "download", run, "-n", f"edge-host-enrollment-{run}-1", "-D", tmp)
-        return read(Path(tmp)/"registration.json")
+def download_receipt(repo, head, run):
+    name = f"edge-host-enrollment-{run}-1"
+    listing = json.loads(evidence.get(repo, f"runs/{run}/artifacts?name={name}"))
+    require(listing["total_count"] == len(listing["artifacts"]) == 1, "missing or ambiguous enrollment")
+    raw = evidence.archive(repo, listing["artifacts"][0], run=run, head=head, name=name)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        require(archive.namelist() == ["registration.json"] and
+                archive.getinfo("registration.json").file_size <= 1 << 20, "unexpected enrollment archive")
+        # Both single-host and paired receipts are bound by the workflow
+        # archive. Each operation checks its own signed fields and task IDs.
+        return json.loads(archive.read("registration.json"))
 
 
 def submit(api, payload, fields):

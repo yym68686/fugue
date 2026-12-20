@@ -1,10 +1,13 @@
 """Exercise the authenticated enrollment boundary without touching a node."""
 import base64
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 from scripts import edge_host_enrollment as enrollment
@@ -13,6 +16,51 @@ TEST_ENVIRONMENT = "unit"
 
 
 class PublicationBoundary(unittest.TestCase):
+    def test_bound_receipt_supports_pair_or_single_issuer_and_rejects_drift(self):
+        head = "1"*40
+        repo = "owner/example"
+
+        def load(receipt, *, extra=False, changes=None, count=1):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("registration.json", json.dumps(receipt))
+                if extra:
+                    z.writestr("other.json", "{}")
+            data = buf.getvalue()
+            item = dict(name="edge-host-enrollment-7-1", id=51, expired=False,
+                        workflow_run=dict(id=7, head_sha=head), digest="sha256:" + hashlib.sha256(data).hexdigest())
+            item.update(changes or {})
+            listing = json.dumps(dict(total_count=count, artifacts=[item]))
+            with mock.patch.object(enrollment.evidence, "get", side_effect=[listing, data]) as get:
+                observed = enrollment.download_receipt(repo, head, "7")
+                self.assertEqual(get.call_args_list, [
+                    mock.call(repo, "runs/7/artifacts?name=edge-host-enrollment-7-1"),
+                    mock.call(repo, "artifacts/51/zip")])
+                return observed
+
+        for item in ({"head": head}, {"sender": {"head": head}, "receiver": {"head": head}}):
+            self.assertEqual(load(item), item)
+        for delta in (dict(expired=True), dict(name="different"), dict(digest="sha256:"+"0"*64),
+                      dict(workflow_run=dict(id=8, head_sha=head)), dict(workflow_run=dict(id=7, head_sha="2"*40))):
+            with self.subTest(delta=delta), self.assertRaises(ValueError):
+                load({}, changes=delta)
+        with self.assertRaisesRegex(ValueError, "unexpected enrollment"):
+            load({}, extra=True)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            load({}, count=2)
+
+    def test_runner_never_forwards_its_credential_to_storage(self):
+        evidence = enrollment.evidence
+        with mock.patch.dict(evidence.os.environ, GITHUB_TOKEN="unit-only"), mock.patch.object(evidence, "urlopen") as open_url:
+            open_url.return_value.__enter__.return_value.read.return_value = b"evidence"
+            self.assertEqual(evidence.get("owner/example", "artifacts/51/zip"), b"evidence")
+            request = open_url.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer unit-only")
+            self.assertNotIn("Authorization", request.headers)
+            open_url.return_value.__enter__.return_value.read.return_value = b"e" * ((2 << 20) + 1)
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                evidence.get("owner/example", "artifacts/51/zip")
+
     def test_first_actual_main_push_owns_a_multi_commit_change(self):
         edit, pushed, later = "1"*40, "2"*40, "3"*40
         repo = "owner/example"
@@ -22,15 +70,16 @@ class PublicationBoundary(unittest.TestCase):
         empty = dict(total_count=0, workflow_runs=[])
 
         def resolve(*runs):
+            replies = [json.dumps(empty), json.dumps(dict(total_count=len(runs), workflow_runs=runs))]
             with mock.patch.object(enrollment, "last_edit", return_value=edit), \
                     mock.patch.object(enrollment, "invoke", return_value=(pushed+"\n"+later).encode()), \
-                    mock.patch.object(enrollment, "gh", side_effect=[empty,dict(total_count=len(runs),workflow_runs=runs)]) as gh, \
+                    mock.patch.object(enrollment.evidence, "get", side_effect=replies) as gh, \
                     mock.patch.object(enrollment, "download_receipt", return_value={"head":pushed}) as fetch:
                 result = enrollment.published_receipt(repo,later,enrollment.HOSTS)
                 self.assertEqual(gh.call_count,2)
-                self.assertIn("head_sha="+edit,gh.call_args_list[0].args[0])
-                self.assertIn("head_sha="+pushed,gh.call_args_list[1].args[0])
-                fetch.assert_called_once_with("71")
+                self.assertIn("head_sha="+edit,gh.call_args_list[0].args[1])
+                self.assertIn("head_sha="+pushed,gh.call_args_list[1].args[1])
+                fetch.assert_called_once_with(repo, pushed, "71")
                 return result
 
         self.assertEqual(resolve(run),(pushed,{"head":pushed}))

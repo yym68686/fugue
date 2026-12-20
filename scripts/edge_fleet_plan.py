@@ -102,6 +102,9 @@ def listener_decision(check):
 
 def next_transition(facts):
     reason, action = candidate(facts)
+    sender = facts.get("gatewaySender")
+    if sender and sender["state"] != "drained":
+        return sender["state"], "wait_for_gateway"
     if action == "release_listener":
         return listener_decision(facts["listenerCheck"]) or (reason, action)
     if action in ("release_front", "handoff_worker") and facts["sessions"]:

@@ -124,7 +124,7 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	type step struct {
 		ID, Uses, If, Run string
-		With              map[string]string
+		With, Env         map[string]string
 		Continue          bool `yaml:"continue-on-error"`
 	}
 	type job struct {
@@ -203,6 +203,9 @@ func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testin
 				}
 				if s.Continue {
 					t.Fatal("a failed Fleet action cannot authorize another write")
+				}
+				if args[3] == "scripts.reconcile_edge_fleet" {
+					testkit.Equal(t, s.Env["GITHUB_TOKEN"], "${{ github.token }}")
 				}
 				switch args[4] {
 				case "plan":

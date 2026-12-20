@@ -163,12 +163,16 @@ def decide(policy, v, caps, old, probe):
         facts["admission"] = fronts.pending_admission(selected)
     elif action == "check_listener_egress":
         facts["path"] = paths.missing(v, v["active"]["active_slot"])
+    if action in ("handoff_worker", "release_worker"):
+        window = private_access.receiver_window(policy, v, action)
+        if window:
+            facts["gatewaySender"] = window
     return {**facts, **planner.plan(facts)}
 
 
 def decision_identity(row):
     fields = ("nodeUID", "group", "reason", "next", "selection", "activation", "versions", "capabilities",
-              "observedFeatures", "probe", "idleSlot", "standby", "admission", "path", "frontDrain")
+              "observedFeatures", "probe", "idleSlot", "standby", "admission", "path", "frontDrain", "gatewaySender")
     return [row.get(k) for k in fields] + [(row.get("guard") or {}).get("journal")]
 
 
@@ -321,6 +325,8 @@ def fingerprint(row):
     # Timestamps, samples and fluctuating drain counts do not re-arm a failed preparation.
     fields = ("nodeUID", "group", "selection", "activation", "versions", "next", "probe", "idleSlot", "standby", "path", "frontDrain")
     relevant = {k: row.get(k) for k in fields}
+    if "gatewaySender" in row:
+        relevant["gatewaySender"] = row["gatewaySender"]
     relevant["journal"] = (row.get("guard") or {}).get("journal")
     return transport.digest(relevant)
 

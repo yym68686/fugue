@@ -97,9 +97,20 @@ def observed_leases(prior, public):
     return dict(selection_gone=gone, dns_expires=gone + ttl + 1, advertisement_expires=expires)
 
 
+def withdrawal_deadline(leases):
+    require(0 < leases["selection_gone"] <= leases["dns_expires"] and
+            leases["advertisement_expires"] > 0, "invalid discovery leases")
+    return max(leases["dns_expires"], leases["advertisement_expires"])
+
+
 def require_expired(leases, now):
-    require(0 < leases["selection_gone"] <= leases["dns_expires"] <= now and
-            0 < leases["advertisement_expires"] <= now, "discovery leases outstanding")
+    require(withdrawal_deadline(leases) <= now, "discovery leases outstanding")
+
+
+def require_idle(live, activity):
+    require(activity["invocation"] == live["invocation"] and activity["draining"] is True and
+            all(type(activity[k]) is int and activity[k] == 0 for k in ("tcp", "quic", "requests")),
+            "host listener has not drained")
 
 
 def withdrawn(status, isolated, anchor, coverage, now, *, leases=None):
@@ -121,9 +132,7 @@ def withdrawn(status, isolated, anchor, coverage, now, *, leases=None):
         clients = inflight = 0
     else:
         activity = facts["activity"]
-        require(activity["invocation"] == live["invocation"] and activity["draining"] is True and
-                all(type(activity[k]) is int and activity[k] == 0 for k in ("tcp", "quic", "requests")),
-                "host listener has not drained")
+        require_idle(live, activity)
         clients, inflight = activity["tcp"] + activity["quic"], activity["requests"]
     return dict(machine=live["machine"], boot=live["boot"], role="edge", predecessor=status["digest"],
                 observed=timestamp(now), selection_gone=timestamp(leases["selection_gone"]),

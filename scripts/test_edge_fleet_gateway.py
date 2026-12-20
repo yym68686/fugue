@@ -106,6 +106,87 @@ class PrivateReceiverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "convergence"):
                 access.eligible(None, bad, self.key)
 
+    def test_sender_gate_tracks_actual_owner_cache_expiry_and_drained_invocation(self):
+        import os
+        from scripts import reconcile_edge_fleet as fleet
+
+        sender = {"machine": "host-a", "nodeUID": "uid-a"}
+        binding = {"pair": {"sender": "node-a"}, "members": {"sender": sender}}
+        intent = dict(sender, action="verify-host", engine="worker", generation=3, revision="a"*40,
+                      manifest="b"*64, detachment="c"*40, fence="d"*64,
+                      gateway=access.digest(access.canonical(binding["pair"])))
+        live = dict(machine="host-a", boot="boot-a", role="edge", sockets="e"*64, invocation="f"*32,
+                    current=access.host.selection(intent, "1"*64), started=126)
+        selected = dict(state="committed", live=live)
+        activity = dict(draining=True, invocation=live["invocation"], tcp=0, quic=0, requests=0)
+        commit = "2"*40
+        observation = dict(state="isolated", observed=selected, activity=activity)
+        prior = dict(machine="host-a", head=commit, action="verify-host", selected=selected, boot="boot-a",
+                     public={"announcement": ""}, detachment=intent["detachment"], fence=intent["fence"],
+                     leases=dict(selection_gone=105, advertisement_expires=165, dns_expires=290),
+                     receipts=[dict(head=commit, action="inspect-fence", result=observation)])
+        with (patch.dict(os.environ, GITHUB_SHA="3"*40, GITHUB_REPOSITORY="example/edge"),
+              patch.object(access.host, "read"), patch.object(access.host, "transition", return_value=intent),
+              patch.object(access, "last_edit", return_value=commit) as last,
+              patch.object(access.host, "published_receipt", return_value=(commit, prior)) as published):
+            def state(now=300):
+                return access.sender_window(binding, now)["state"]
+
+            self.assertEqual(state(289), "gateway_sender_cache_live")
+            accepted = access.sender_window(binding, 290)
+            self.assertEqual(accepted["state"], "drained")
+            self.assertEqual(accepted["head"], commit)
+            self.assertEqual(accepted["receipt"], access.digest(access.canonical(prior)))
+            action = {"next": "handoff_worker", "gatewaySender": accepted}
+            later = dict(accepted, receipt="4"*64)
+            self.assertNotEqual(fleet.fingerprint(action), fleet.fingerprint(dict(action, gatewaySender=later)))
+            prior["leases"]["advertisement_expires"] = 301
+            self.assertEqual(state(), "gateway_sender_cache_live")
+            for field, value in (("quic", 1), ("tcp", 1), ("requests", 1), ("draining", False),
+                                 ("invocation", "5"*32)):
+                with self.subTest(field=field), patch.dict(activity, {field:value}):
+                    with self.assertRaisesRegex(ValueError, "not drained"):
+                        state()
+            for fields in (dict(head="6"*40), dict(fence="7"*64), dict(boot="boot-b"),
+                           dict(public={"announcement": "h3"})):
+                with self.subTest(fields=fields), patch.dict(prior, fields):
+                    with self.assertRaises(ValueError):
+                        state()
+            with patch.dict(prior, admission={}):
+                self.assertEqual(state(500), "gateway_sender_not_withdrawn")
+            published.reset_mock()
+            for fields in (dict(action="resume-host"), dict(nodeUID="uid-b")):
+                with patch.dict(intent, fields):
+                    self.assertEqual(state(500), "gateway_sender_not_withdrawn")
+            last.return_value = os.environ["GITHUB_SHA"]
+            self.assertEqual(state(500), "gateway_sender_not_withdrawn")
+            published.assert_not_called()
+
+    def test_receiver_cannot_reclaim_the_slot_still_owning_the_private_endpoint(self):
+        pair = {"sender": "node-b", "receiver": self.key["node"]}
+        digest = access.digest(access.canonical(pair))
+        desired = dict(action="publish", worker={"podUID":"former"}, pair=digest)
+        binding = dict(pair=pair, action="bind-peer")
+        self.binding["pair"] = digest
+        with (patch.object(access.host, "read", side_effect=lambda path: desired if path == access.ACCESS else binding),
+              patch.object(access, "worker_identity", return_value={"podUID":"next"}) as worker,
+              patch.object(access, "scope") as scope, patch.object(access, "sender_window") as sender):
+            self.assertIsNone(access.receiver_window({}, self.key, "handoff_worker"))
+            for action in ("release_worker", "handoff_worker"):
+                self.assertEqual(access.receiver_window(self.policy, self.key, action),
+                                 {"state":"gateway_selection_pending"})
+            scope.assert_not_called()
+            sender.assert_not_called()
+            worker.return_value = desired["worker"]
+            self.assertIsNone(access.receiver_window(self.policy, self.key, "release_worker"))
+            sender.assert_not_called()
+            sender.return_value = {"state": "gateway_sender_not_withdrawn"}
+            self.assertEqual(access.receiver_window(self.policy, self.key, "handoff_worker"), sender.return_value)
+            sender.assert_called_once()
+            sender.side_effect = OSError("read failed")
+            self.assertEqual(access.receiver_window(self.policy, self.key, "handoff_worker"),
+                             {"state": "gateway_evidence_unavailable", "error": "OSError"})
+
     def test_private_service_moves_once_only_from_the_drained_receiver(self):
         pair = dict(receiver_ip="100.64.1.2", sender_ip="100.64.1.1", port=8443)
         binding = {"action": "bind-peer", "pair": pair}

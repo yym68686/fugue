@@ -1,14 +1,18 @@
 """Publish or move the one private TCP route to the verified active Worker."""
 import ipaddress
 import json
+import os
 import re
 import subprocess
 import time
+import zipfile
 
 from scripts import edge_fleet_access as access
 from scripts import edge_fleet_gateway as gateway
 from scripts import edge_fleet_worker as workers
 from scripts import edge_fleet_release as release
+from scripts import edge_host_standalone as host
+from scripts.edge_host_enrollment import last_edit
 from scripts import reconcile_front_probe_transport as transport
 from scripts import retire_front_hostport as parking
 from scripts.check_http3_ingress import service_endpoint
@@ -112,6 +116,67 @@ def create(service, *, preview):
     return live
 
 
+def sender_window(binding, now):
+    """Use the withdrawn process that the enrolled updater actually observed."""
+    sender = binding["members"]["sender"]
+    intent = host.transition(host.read(host.HOSTS))
+    waiting = {"state": "gateway_sender_not_withdrawn"}
+    if not intent or intent["action"] != "verify-host":
+        return waiting
+    if intent["machine"] != sender["machine"] or intent["nodeUID"] != sender["nodeUID"]:
+        return waiting
+    require(intent["gateway"] == digest(canonical(binding["pair"])), "sender was verified for another gateway")
+    head = os.environ["GITHUB_SHA"]
+    if last_edit(head, host.HOSTS) == head:
+        # This push has not yet executed the independent host lane.
+        return waiting
+    commit, proof = host.published_receipt(os.environ["GITHUB_REPOSITORY"], head, host.HOSTS)
+    require(proof["head"] == commit and proof["action"] == intent["action"] and
+            all(proof[k] == intent[k] for k in ("machine", "detachment", "fence")),
+            "wrong sender withdrawal receipt")
+    if "admission" in proof:
+        return waiting
+    selected = proof["selected"]
+    live = selected["live"]
+    inspection = proof["receipts"][-1]
+    result = inspection["result"]
+    host.check_target(selected, host.selection(intent, live["current"]["configuration"]))
+    require(selected["state"] in ("committed", "restored") and live["machine"] == intent["machine"]
+            and live["boot"] == proof["boot"] and not proof["public"]["announcement"]
+            and inspection["head"] == commit and inspection["action"] == "inspect-fence"
+            and result["state"] == "isolated" and result["observed"] == selected,
+            "unverified sender process or announcement")
+    host.require_idle(live, result["activity"])
+    deadline = host.withdrawal_deadline(host.previous_leases(proof))
+    return {"state": "drained" if now >= deadline else "gateway_sender_cache_live",
+            "deadline": deadline, "head": commit, "receipt": digest(canonical(proof))}
+
+
+def receiver_window(policy, v, action):
+    """A public slot change also disables the old Worker's private dispatch."""
+    assignment = gateway.assignment(policy, v)
+    if not assignment:
+        return None
+    current = host.read(ACCESS)
+    if current["action"] != "publish":
+        return None
+    binding = host.read(PAIRING)
+    require(binding["action"] == "bind-peer" and current["pair"] == assignment["pair"] == digest(canonical(binding["pair"])),
+            "gateway access and receiver binding differ")
+    if worker_identity(v) != current["worker"]:
+        # Never reclaim the old slot while it still owns the private Service.
+        return {"state": "gateway_selection_pending"}
+    scope(policy, v, binding, current)
+    if action == "handoff_worker":
+        try:
+            return sender_window(binding, time.time())
+        except (KeyError, IndexError, TypeError, ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+            # A missing receipt blocks the next rotation. It does not
+            # invalidate another transition already confirmed on the wire.
+            return {"state": "gateway_evidence_unavailable", "error": type(exc).__name__}
+    return None
+
+
 def predecessor(v, pair, previous, pins, policies):
     """Bind the live private endpoint to the very Worker the Guardian drained."""
     proof = workers.head(v, parking.Cluster(v))
@@ -197,8 +262,10 @@ def prepare(policy, state, views, tool, *, base, head, list_items):
     grant, service = resources(initial, pair, desired["pair"])
     policies = list_items("networkpolicies", "-n", policy["namespace"])
     pin, _ = access.verified_policy(forward, policies, initial["worker"])
-    former = None
+    former = window = None
     if "replace" in desired:
+        window = sender_window(binding, time.time())
+        require(window["state"] == "drained", "verify gateway sender withdrawal and wait for discovery expiry")
         former = predecessor(initial, pair, previous, desired["replace"], policies)
         service["metadata"] = dict(service["metadata"], name=former["name"])
     collision_free(service, list_items("services", "-A"), former)
@@ -208,7 +275,8 @@ def prepare(policy, state, views, tool, *, base, head, list_items):
     # witness. Timestamps and resource usage samples naturally change.
     evidence = {k: row["witness"][k] for k in ("host", "proof", "body", "altSvc")}
     return {"base":base, "head":head, "key":key, "desired":desired, "policy":pin,
-            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service, "former":former}
+            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service, "former":former,
+            "sender":window}
 
 
 def publish(policy, state, args, plan, *, head, current, decide, list_items, write):

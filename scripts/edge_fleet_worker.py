@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.request import Request, urlopen
 import zipfile
 
+from scripts import edge_fleet_evidence as evidence
 from scripts import edge_fleet_front as fronts
 from scripts import edge_fleet_gateway as gateway
 from scripts import edge_fleet_release as release
@@ -402,29 +402,16 @@ def read_failed_handoff(ref, attempt):
     """Read the original failed main attempt. Do not forward credentials to blob storage."""
     run, number = attempt["run"], attempt["runAttempt"]
     require(all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in (run, number)), "invalid CI identity")
-    base = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/"
-
-    def get(path):
-        request = Request(base + path)
-        request.add_unredirected_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
-        with urlopen(request, timeout=20) as response:
-            data = response.read((2 << 20) + 1)
-        require(len(data) <= 2 << 20, "oversized Fleet evidence")
-        return data
-
-    job = json.loads(get(f"runs/{run}/attempts/{number}"))
+    repo = os.environ["GITHUB_REPOSITORY"]
+    job = json.loads(evidence.get(repo, f"runs/{run}/attempts/{number}"))
     require(job["id"] == int(run) and job["run_attempt"] == int(number)
             and job["path"] == ".github/workflows/ci.yml" and job["event"] in ("push", "schedule")
             and job["head_branch"] == "main" and job["head_sha"] == attempt["commit"]
             and job["status"] == "completed" and job["conclusion"] == "failure", "unbound or unsettled CI attempt")
-    path = f"artifacts/{ref['artifactID']}"
-    artifact = json.loads(get(path))
-    require(artifact["id"] == ref["artifactID"] and artifact["name"] == f"edge-fleet-result-{run}-{number}"
-            and artifact["workflow_run"]["id"] == int(run) and artifact["workflow_run"]["head_sha"] == job["head_sha"]
-            and not artifact["expired"] and artifact["digest"] == ref["artifactDigest"], "unbound Fleet evidence")
-    raw = get(path + "/zip")
-    require(release.digest(raw) == ref["artifactDigest"], "Fleet archive digest changed")
-    return raw
+    artifact = json.loads(evidence.get(repo, f"artifacts/{ref['artifactID']}"))
+    require(artifact["id"] == ref["artifactID"] and artifact["digest"] == ref["artifactDigest"],
+            "unbound Fleet evidence")
+    return evidence.archive(repo, artifact, run=run, head=job["head_sha"], name=f"edge-fleet-result-{run}-{number}")
 
 
 def require_unsubmitted(raw, attempt, state_uid, generation):

@@ -732,6 +732,15 @@ class FleetTransitions(unittest.TestCase):
             read.reset_mock()
             self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "handoff_worker")
             read.assert_called_once()
+            with patch.object(loop.private_access, "receiver_window") as window:
+                for state in ("gateway_sender_not_withdrawn", "gateway_sender_cache_live", "gateway_selection_pending"):
+                    window.return_value = {"state": state}
+                    row = loop.decide(p, v, caps, {}, None)
+                    self.assertEqual((row["reason"], row["next"]), (state, "wait_for_gateway"))
+                    self.assertEqual(loop.planner.plan(row)["next"], "wait_for_gateway")
+                    self.assertNotIn(row["next"], loop.planner.ACTIONS)
+                window.return_value = {"state": "drained"}
+                self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "handoff_worker")
             read.return_value = inventory + "1: 00000000:01BB 0100007F:0001 01\n"
             self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "wait_for_front_idle")
             read.reset_mock()

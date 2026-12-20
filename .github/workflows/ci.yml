@@ -7495,6 +7495,7 @@ jobs:
         id: followup
         if: steps.applied.outputs.advance == 'true'
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet continue-plan "$FLEET_WORK/continuation" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
@@ -7510,6 +7511,7 @@ jobs:
         id: continued
         if: steps.followup.outputs.dispatch == 'true'
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet continue-execute "$FLEET_WORK/continuation" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
@@ -7641,6 +7643,7 @@ jobs:
       - name: Reobserve the next independent idle slot after reacquiring the lock
         id: extra
         env: &fleet-registry
+          GITHUB_TOKEN: ${{ github.token }}
           FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
           FUGUE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B -m scripts.reconcile_edge_fleet extra-plan "$FLEET_WORK/extra" "$RUNNER_TEMP/fugue-fleet-writer" "$RUNNER_TEMP/fugue-fleet-probe"
@@ -7716,6 +7719,8 @@ jobs:
           name: edge-fleet-external-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fleet-finish-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify selected endpoints or compensate the exact selector change
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           go build -trimpath -o "$RUNNER_TEMP/fugue-fleet-writer" ./cmd/fugue-declarative-release

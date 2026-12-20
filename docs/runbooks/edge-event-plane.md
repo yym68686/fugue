@@ -371,6 +371,17 @@ a non-private Pod address or a different node fails admission.
    metering from the paired sender before withdrawing traffic. Preserve the
    current receiver while any sender depends on it.
 
+A Worker slot also serves private requests. Once a private Service is
+published, Fleet defers the receiver handoff until the latest successful
+`verify-host` for the paired sender records an isolated, idle listener,
+a withdrawn announcement and expired discovery leases. A verification
+that still admits traffic cannot qualify. A same-push host change must
+finish its own lane first. Fleet includes the receipt digest in its
+decision and checks again before dispatch. Missing observations remain
+blocked. A pending private selection protects the old slot from reclamation.
+After a host engine change, obtain a fresh withdrawn verification before
+rotating its paired receiver again.
+
 When an enrolled receiver rotates, first withdraw the dependent sender and
 verify its DNS and Alt-Svc deadlines and drain. Keep the existing private
 Service and its controller intact. Verify the next public Worker through
