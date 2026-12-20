@@ -1,0 +1,80 @@
+--- a/include/haproxy/ncbuf-t.h
++++ b/include/haproxy/ncbuf-t.h
+@@ -80,0 +81,7 @@
++
++	/* Only the first gap can block the receive cursor. Keep its header
++	 * here when completing a contiguous prefix leaves less than 8 bytes.
++	 * The payload stays in the ring, with no per-fragment allocation.
++	 */
++	ncb_sz_t short_gap;
++	ncb_sz_t after_gap;
+--- a/src/ncbuf.c
++++ b/src/ncbuf.c
+@@ -101,4 +101,9 @@
+-static forceinline void ncb_inc_off(const struct ncbuf *buf, char *st, ncb_sz_t off)
+-{
+-	const ncb_sz_t old = ncb_read_off(buf, st);
+-	ncb_write_off(buf, st, old + off);
++static forceinline void ncb_inc_off(struct ncbuf *buf, char *st, ncb_sz_t off)
++{
++	/* The DATA block after a short leading gap has no in-ring header. */
++	if (!st) {
++		BUG_ON_HOT(!buf->short_gap);
++		buf->after_gap += off;
++		return;
++	}
++	ncb_write_off(buf, st, ncb_read_off(buf, st) + off);
+@@ -164 +169,6 @@
+-		if (ncb_off_reduced(buf, blk.off)) {
++		if (!prev->off && buf->short_gap) {
++			blk.sz_ptr = NULL;
++			blk.sz = buf->short_gap;
++			blk.sz_data = buf->after_gap;
++		}
++		else if (ncb_off_reduced(buf, blk.off)) {
+@@ -181 +191 @@
+-		blk.sz_ptr = ncb_peek(buf, prev->off + NCB_GAP_SZ_DATA_OFF);
++		blk.sz_ptr = prev->sz_ptr ? ncb_peek(buf, prev->off + NCB_GAP_SZ_DATA_OFF) : NULL;
+@@ -261 +271,5 @@
+-			if (gap_sz < NCB_GAP_MIN_SZ && !ncb_blk_is_last(buf, &next))
++			/* An in-order insertion always extends the first DATA
++			 * block, so there can be at most one short leading gap.
++			 */
++			if (gap_sz < NCB_GAP_MIN_SZ && !ncb_blk_is_last(buf, &next) &&
++			    (blk->off || (blk->flag & NCB_BK_F_GAP)))
+@@ -331 +345 @@
+-static ncb_sz_t ncb_fill_gap_blk(const struct ncbuf *buf,
++static ncb_sz_t ncb_fill_gap_blk(struct ncbuf *buf,
+@@ -350,5 +364,5 @@
+-		BUG_ON_HOT(!ncb_off_reduced(buf, gap_off) &&
+-		           blk->off + blk->sz - gap_off < NCB_GAP_MIN_SZ);
+-
+-		/* write the new gap header unless this is a reduced gap. */
+-		if (!ncb_off_reduced(buf, gap_off)) {
++		if (gap_sz < NCB_GAP_MIN_SZ && !ncb_blk_is_last(buf, blk)) {
++			buf->short_gap = gap_sz;
++			buf->after_gap = blk->sz_data;
++		}
++		else if (!ncb_off_reduced(buf, gap_off)) {
+@@ -360,0 +375,4 @@
++	}
++
++	else if (!blk->sz_ptr && !(blk->flag & NCB_BK_F_FIN)) {
++		buf->short_gap = 0;
+@@ -388,0 +407 @@
++	buf->short_gap = 0;
+@@ -407,0 +427 @@
++	buf.short_gap = buf.after_gap = 0;
+@@ -437 +457 @@
+-	if (first_data)
++	if (first_data || buf->short_gap)
+@@ -531,0 +552,2 @@
++	if ((blk.flag & NCB_BK_F_GAP) && off == blk.off + blk.sz)
++		blk = ncb_blk_next(buf, &blk);
+@@ -673,0 +696,6 @@
++
++	/* Advancing within the first DATA block retains its following gap.
++	 * Advancing past that gap makes the next header in-ring again.
++	 */
++	if (start.off || (start.flag & NCB_BK_F_GAP))
++		buf->short_gap = 0;

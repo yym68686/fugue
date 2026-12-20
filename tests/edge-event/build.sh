@@ -12,7 +12,12 @@ cp "$1" "$dir/source.tgz"
 printf '%s  %s\n' "$digest" "$dir/source.tgz" | sha256sum -c -
 tar -C "$dir" -xzf "$dir/source.tgz"
 src="$dir/haproxy-3.2.29"
-# Apply the scoped MAX_STREAMS fix to this exact upstream source only.
+# Scope both changes to the pinned upstream sources and check their digests.
+(cd "$src" && patch -p1) < "$(dirname "$0")/quic-reassembly.patch"
+printf '%s  %s\n' "5c302d2c1f9bb2ca365613b5bba36ca39d587f2cc37626da139f4532f746f8e3" "$src/include/haproxy/ncbuf-t.h" \
+    "5167473fbd9fef32c1a09a370a713d113c0a625f95107dd0f7aeeb00810fdeaf" "$src/src/ncbuf.c" | sha256sum -c -
+cc -O2 -Wall -I"$src/include" "$src/src/ncbuf.c" "$(dirname "$0")/quic-reassembly-test.c" -o "$dir/check-reassembly"
+"$dir/check-reassembly"
 (cd "$src" && patch -p1) < "$(dirname "$0")/quic-stream-credit.patch"
 printf '%s  %s\n' "b8185ef7972fc428f1284b61e7408c3d4e3bc29c71c98ad0265096cd9a62db44" "$src/src/mux_quic.c" | sha256sum -c -
 cp "$(dirname "$0")/fugue_body.c" "$src/src/"

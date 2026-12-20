@@ -167,9 +167,19 @@ can stop uploads indefinitely. Adjacent updates still owned by the mux
 share one frame. The initial limit, RFC 9000 section 4.6 ceiling and POST retry
 policy are unchanged. Retire the patch when an upstream release passes the
 single-connection regression with 100 and 199 of 200 streams held open.
-The offline build verifies both the upstream archive and patched source
-digest and statically links the filter, OpenSSL
-and Lua. A stock HAProxy binary cannot supply the required measurements.
+The [reassembly change](../../tests/edge-event/quic-reassembly.patch)
+allows the contiguous receive prefix to advance when a retransmitted
+frame leaves a hole shorter than the two length fields stored in that
+hole. Otherwise two adjacent six-byte frames can each be refused while
+waiting for the other. Only the leading hole can block in-order delivery.
+Its two lengths fit in eight extra bytes per receive buffer. The proxy
+retains the existing flow-control windows and conflicting-data checks.
+
+The offline build verifies the upstream archive and patched source
+digests, then runs the [reassembly test](../../tests/edge-event/quic-reassembly-test.c)
+against that source. Remove the change when upstream handles the split
+prefix, wraparound and partial-read cases. The build statically links the
+filter, OpenSSL and Lua. A stock HAProxy binary cannot supply the required measurements.
 The published `edge-event-qualification-RUN-ATTEMPT` contains the source
 revision, checksums, toolchain, test events, manager results and archive.
 The following optional capacity experiment runs only on isolated loopback.
