@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 21,
+  "generation": 22,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
@@ -29,6 +29,10 @@
       {
         "revision": "97992c8399134e97dc61bb374d3fddc28118a5ad",
         "digest": "sha256:511f0d74c824f92c3c03e7ef0c6564f72b207e067104d74bb23b94987ff085c3"
+      },
+      {
+        "revision": "041d1ef2b66fdc886ef513b79f11ab866853aecd",
+        "digest": "sha256:18126d6caaaad8e2a672c3bd502b31968e1c697764bd7de2037a0e0a9ee6cfd1"
       }
     ],
     "http3": [
@@ -64,8 +68,8 @@
   },
   "target": {
     "repository": "ghcr.io/yym68686/fugue-edge",
-    "revision": "041d1ef2b66fdc886ef513b79f11ab866853aecd",
-    "digest": "sha256:18126d6caaaad8e2a672c3bd502b31968e1c697764bd7de2037a0e0a9ee6cfd1"
+    "revision": "2e605f1f3bd6f14301a8daffbf3a162749d33f92",
+    "digest": "sha256:b80e61cf7bc54fea3a33957593eae90ce9d4275be73b4a953d579ca25e69fd59"
   },
   "rollout": {
     "resumeUnchangedSelector": "sha256:2ff11101e8b9f40a9801ce56205b0709d67c95e45907e2d5851cf7fe61787f75",
