@@ -159,7 +159,7 @@ func TestPublicIngressReconcileReadsRawServiceListAndOnlyCreatesNetworkPolicy(t 
 	testkit.Requiref(t, !(writes != 1 || created["kind"] != "NetworkPolicy"), "reconcile did not converge without workload writes: writes=%d object=%+v", writes, created)
 }
 
-func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
+func publicIngressTestProbe() map[string]any {
 	service := publicIngressTestService()
 	meta, spec := objectMapField(service, "metadata"), objectMapField(service, "spec")
 	objectMapField(meta, "labels")["app.kubernetes.io/managed-by"] = publicIngressProbeManager
@@ -170,6 +170,12 @@ func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
 	raw, _ := json.Marshal(spec)
 	digest := sha256.Sum256(raw)
 	annotations["transport.fugue.dev/digest"] = "sha256:" + hex.EncodeToString(digest[:])
+	return service
+}
+
+func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
+	service := publicIngressTestProbe()
+	spec := objectMapField(service, "spec")
 	rule := testkit.Must(publicIngressServiceRule(service, "platform-system"))(t)
 	ports := rule["ports"].([]map[string]any)
 	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 443), "probe widened its backend ports: %+v", ports)
@@ -215,5 +221,50 @@ func TestPublicIngressEgressReadFailurePreservesPolicyAndOptOutDeletesExactOwner
 		err := s.reconcilePublicIngressEgress(context.Background(), client, namespace, managed, app)
 		server.Close()
 		testkit.Requiref(t, !(optOut && (err != nil || writes != 1) || !optOut && (err == nil || writes != 0)), "optOut=%t error=%v writes=%d", optOut, err, writes)
+	}
+}
+
+func TestPublicIngressWithdrawnBindingLifecycle(t *testing.T) {
+	app, managed := publicIngressTestApp()
+	active := publicIngressTestService()
+	policy := func(t *testing.T, services ...map[string]any) map[string]any {
+		t.Helper()
+		return testkit.Must(publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, app, services))(t)
+	}
+	expected := policy(t, active)
+	for name, fixture := range map[string]func() map[string]any{"front": publicIngressTestService, "probe": publicIngressTestProbe} {
+		t.Run(name, func(t *testing.T) {
+			service := fixture()
+			meta, spec := objectMapField(service, "metadata"), objectMapField(service, "spec")
+			meta["name"], meta["uid"] = "other-"+name, "other-uid"
+			annotations := objectMapField(meta, "annotations")
+			const key = "fugue.io/withdrawn-edge-binding"
+			marker := "machine_1700000000_abcdef123456/" + strings.Repeat("a", 64)
+			ips := spec["externalIPs"]
+			annotations[key] = marker
+			reject := func(reason string) {
+				t.Helper()
+				testkit.WantErr(t, testkit.Err(publicIngressServiceRule(service, "platform-system")), reason)
+			}
+			// Only a complete withdrawal may remove the target from the policy.
+			// The marker must never authorize a still-attached endpoint.
+			_, attachedErr := publicIngressServiceRule(service, "platform-system")
+			delete(spec, "externalIPs")
+			_, partialErr := publicIngressServiceRule(service, "platform-system")
+			delete(spec, "externalTrafficPolicy")
+			if rule, err := publicIngressServiceRule(service, "platform-system"); err != nil || rule != nil {
+				t.Fatalf("withdrawn transport must grant nothing: rule=%v err=%v", rule, err)
+			}
+			testkit.WantErr(t, attachedErr, "attached transport also marked withdrawn")
+			testkit.WantErr(t, partialErr, "partial detachment accepted")
+			testkit.Require(t, publicIngressPolicySpecEqual(expected, policy(t, service, active)), "withdrawal changed another transport's permissions")
+			annotations[key] = "bad-marker"
+			reject("invalid withdrawal marker accepted")
+			delete(annotations, key)
+			reject("missing public binding accepted without withdrawal")
+			spec["externalIPs"], spec["externalTrafficPolicy"] = ips, "Local"
+			rule := testkit.Must(publicIngressServiceRule(service, "platform-system"))(t)
+			testkit.Require(t, rule != nil, "restored transport did not resume normal validation")
+		})
 	}
 }

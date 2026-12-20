@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,10 @@ import (
 const publicIngressTransportManager = "fugue-front-serving-transport"
 const publicIngressProbeManager = "fugue-front-probe-transport"
 const publicIngressEgressManager = "fugue-public-ingress-egress"
+
+// The Edge host handoff keeps a private Service for restoration. Its marker
+// records the machine ID and the fingerprint of the previous public binding.
+var withdrawnEdgeBinding = regexp.MustCompile(`^machine_[0-9]+_[0-9a-f]{12}/[0-9a-f]{64}$`)
 
 func appAllowsPublicIngressEgress(app model.App) bool {
 	p := app.Spec.NetworkPolicy
@@ -172,7 +177,20 @@ func publicIngressServiceRule(service map[string]any, namespace string) (map[str
 	}
 	generation, err := strconv.ParseUint(annotations["transport.fugue.dev/generation"], 10, 64)
 	addresses, ok := spec["externalIPs"].([]any)
-	if err != nil || generation == 0 || (!probe && annotations["transport.fugue.dev/phase"] != "serving" || probe && annotations["transport.fugue.dev/phase"] != "") || spec["type"] != "ClusterIP" || spec["externalTrafficPolicy"] != "Local" || !ok || len(addresses) != 1 {
+	phase := annotations["transport.fugue.dev/phase"]
+	if err != nil || generation == 0 || (!probe && phase != "serving") || (probe && phase != "") || spec["type"] != "ClusterIP" {
+		return nil, errors.New("public ingress Service is not an explicit public serving declaration")
+	}
+	if marker, withdrawn := annotations["fugue.io/withdrawn-edge-binding"]; withdrawn {
+		// Withdrawal removes both fields atomically. Never grant this private
+		// target access or infer a withdrawal just because a field is absent.
+		detached := spec["externalIPs"] == nil || (ok && len(addresses) == 0)
+		if !withdrawnEdgeBinding.MatchString(marker) || !detached || spec["externalTrafficPolicy"] != nil {
+			return nil, fmt.Errorf("ambiguous public ingress withdrawal for Service %q", objectStringField(meta, "name"))
+		}
+		return nil, nil
+	}
+	if spec["externalTrafficPolicy"] != "Local" || !ok || len(addresses) != 1 {
 		return nil, errors.New("public ingress Service is not an explicit public serving declaration")
 	}
 	address, ok := addresses[0].(string)
