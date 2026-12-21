@@ -175,6 +175,68 @@ class Checkpoint(Fixture):
                              (self.head, self.latest))
 
 
+class HostInventory(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(cp, "issuer", return_value=self.public))
+        self.row = dict(state="held", runtime="unknown", machine=self.machine, nodeUID="uid-a",
+                        node="member", group="group", bootID="cluster-boot", next="observe_after_recovery")
+        self.origin.update(boot="cluster-boot", original=dict(edge_id="member", edge_group_id="group"))
+        current = dict(engine="haproxy", revision=self.target["revision"], generation=3,
+                       manifest=self.target["manifest"], configuration="3" * 64)
+        live = dict(role="edge", machine=self.machine, boot="host-boot", invocation="new-instance", current=current)
+        self.latest.update(boot="host-boot", public={"at": 12345}, selected=dict(state="committed", live=live))
+        self.enterContext(patch.object(cp, "exit_declaration", return_value=dict(
+            machine=self.machine, nodeUID="uid-a", bootHash=enrollment.digest(b"cluster-boot"), action="detach")))
+
+    def stored(self):
+        saved = self.history.seal(self.latest, self.head, "72", self.private)
+        return dict(kind="ConfigMap", metadata=cp.metadata("ns", self.machine),
+                    data={"checkpoint.json": json.dumps(saved)})
+
+    def test_inventory_reports_only_signed_history_and_keeps_cluster_fenced(self):
+        proof = self.stored()
+        other = dict(self.row, machine="other")
+        active = dict(self.row, state="mixed", runtime="cluster")
+        snapshot = {"nodes": [self.row, other, active]}
+        original = self.row.copy()
+        with patch.object(cp.transport, "kubectl") as kubectl:
+            cp.report_history(snapshot, "ns", self.repo, lambda *args: [proof])
+            kubectl.assert_not_called()
+        summary = self.row.pop("lastHostObservation")
+        self.assertEqual(summary, dict(head=self.head, run="72", action="resume-host", observedAtUnix=12345,
+                                      bootID="host-boot", invocation="new-instance", engine="haproxy",
+                                      revision=self.target["revision"], generation=3))
+        self.assertEqual(self.row, original, "historical evidence changed current ownership or scheduling")
+        self.assertNotIn("lastHostObservation", other)
+        self.assertNotIn("lastHostObservation", active)
+        self.assertNotIn("checkpoint", snapshot, "an ordinary report must not carry a handoff receipt")
+
+    def test_tampering_identity_change_and_missing_evidence_cannot_assert_a_runtime(self):
+        saved = self.stored()
+        forged = deepcopy(saved)
+        forged["data"]["checkpoint.json"] = forged["data"]["checkpoint.json"].replace("haproxy", "worker")
+        self.latest.update(action="return-cluster")
+        for name, changes, proof in [
+                ("different issuer contents", {}, forged),
+                ("different Node", {"nodeUID": "new"}, saved),
+                ("rebooted cluster", {"bootID": "rejoined"}, saved),
+                ("changed group", {"group": "new"}, saved),
+                ("return requested", {}, self.stored())]:
+            with self.subTest(name):
+                row = dict(self.row, **changes)
+                cp.report_history({"nodes": [row]}, "ns", self.repo, lambda *args: [proof])
+                self.assertNotIn("lastHostObservation", row)
+                self.assertEqual((row["state"], row["runtime"]), ("held", "unknown"))
+
+        def denied(*args):
+            raise ValueError("unavailable")
+
+        cp.report_history({"nodes": [self.row]}, "ns", self.repo, denied)
+        self.assertEqual(self.row["hostEvidence"], "unavailable")
+        self.assertNotIn("lastHostObservation", self.row)
+
+
 class ClusterCopy(Fixture):
     def setUp(self):
         super().setUp()

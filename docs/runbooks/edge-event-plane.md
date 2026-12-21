@@ -17,6 +17,16 @@ storage and mounts, internal consumers and pending tasks even if both Edge
 and DNS are lightweight. A clean Kubernetes inventory can only nominate a
 candidate. It cannot prove host readiness or authorize a stop.
 
+A held Kubernetes Node has `runtime: unknown`. Its `bootID` belongs to
+the retained cluster object. When a signed checkpoint matches that exact
+Node and exit, `lastHostObservation` gives the observed host boot, process,
+engine, generation, source, run and observation time. It describes the
+last recorded check, which may predate this push or a later reboot.
+`hostEvidence` reports an unavailable read or unverified record. A missing
+observation gives no information about who is serving. Always compare the
+current updater, public listener and process before any new handoff. The
+inventory neither removes a scheduling hold nor authorizes a change.
+
 The registered updater installs the first manager and trust through the
 two checks below. Production role changes require an independent
 management path and an issuer for fresh, machine-bound release evidence.

@@ -16,6 +16,7 @@ from scripts import edge_fleet_access as paths
 from scripts import reconcile_front_probe_transport as transport
 from scripts import edge_fleet_plan as planner
 from scripts import edge_fleet_host as hosts
+from scripts import edge_host_checkpoint as checkpoints
 from scripts import edge_fleet_gateway_access as private_access
 from scripts.edge_fleet_plan import ACTIONS, COMPONENT_ACTIONS, SELECTORS
 from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, withdrawn_service, POLICY, WIRE, capabilities, eligibility, front, handoff,
@@ -696,10 +697,10 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
                 from scripts.edge_host_bindings import witness
                 witness(host_report, intent, json.loads(private_access.PAIRING.read_bytes()), ns, list_items)
             if intent["action"] in hosts.STANDALONE:
-                from scripts.edge_host_checkpoint import retained
-                checkpoint = retained(ns, intent, os.environ["GITHUB_REPOSITORY"])
+                checkpoint = checkpoints.retained(ns, intent, os.environ["GITHUB_REPOSITORY"])
                 if checkpoint is not None:
                     host_report["checkpoint"] = checkpoint
+        checkpoints.report_history(host_report, ns, os.environ.get("GITHUB_REPOSITORY"), list_items)
         write(work / "host-inventory.json", host_report)
         ssh_plan = edge_host_ssh.plan(push_base, os.environ["GITHUB_SHA"], ns, list_items)
         if ssh_plan:

@@ -19,6 +19,7 @@ from scripts import reconcile_front_probe_transport as transport
 from scripts.edge_fleet import POLICY, require
 from scripts.edge_fleet_host import STANDALONE, transition
 from scripts.edge_gateway_pair import canonical
+from scripts.edge_host_standalone import exit_declaration
 
 DOMAIN = b"fugue.edge-host-checkpoint/v1\n"
 LIMIT = 256 << 10
@@ -126,12 +127,75 @@ def current(namespace, machine):
     obj = transport.kubectl("get", "configmap", meta["name"], "-n", namespace, "--ignore-not-found", "-o", "json")
     if obj is None:
         return None, None
+    return unpack(meta, obj)
+
+
+def unpack(meta, obj):
     actual = obj["metadata"]
     require(obj["kind"] == "ConfigMap" and meta.items() <= actual.items()
             and not actual.get("deletionTimestamp") and not actual.get("ownerReferences")
             and not obj.get("binaryData") and obj["data"].keys() == {"checkpoint.json"},
             "foreign host checkpoint")
     return actual, json.loads(obj["data"]["checkpoint.json"])
+
+
+def last_observation(record, row):
+    """A signed observation at a past instant, never a fresh dispatch or handoff permit."""
+    head, exit_head = record["head"], record["detachment"]
+    item = record["receipts"][head]
+    receipt = item["receipt"]
+    if receipt["action"] not in STANDALONE or receipt["action"] == "return-cluster" or "public" not in receipt:
+        return None
+    old = exit_declaration(exit_head)
+    anchor = record["receipts"][exit_head]["receipt"]
+    original = anchor["original"]
+    require(anchor["action"] == "detach" and anchor["head"] == exit_head
+            and old["machine"] == row["machine"] == anchor["machine"] and old["nodeUID"] == row["nodeUID"]
+            and anchor["boot"] == row["bootID"] and old["bootHash"] == enrollment.digest(row["bootID"].encode())
+            and original["edge_id"] == row["node"] and original["edge_group_id"] == row["group"],
+            "different retained Node")
+    selected = receipt["selected"]
+    live = selected["live"]
+    require(receipt["head"] == head and receipt["detachment"] == exit_head
+            and selected["state"] in ("committed", "restored") and live["role"] == "edge"
+            and live["machine"] == receipt["machine"] == row["machine"]
+            and live["boot"] == receipt["boot"] != anchor["boot"], "different signed host observation")
+    version = live["current"]
+    return dict(head=head, run=item["run"], action=receipt["action"], observedAtUnix=receipt["public"]["at"],
+                bootID=live["boot"], invocation=live["invocation"], engine=version["engine"],
+                revision=version["revision"], generation=version["generation"])
+
+
+def report_history(snapshot, namespace, repo, query):
+    # The optional inventory read must not block an unrelated release or
+    # replace the mandatory exact-object read for a standalone transition.
+    held = [row for row in snapshot["nodes"] if row["state"] == "held" and row["machine"]]
+    if not held:
+        return
+    selector = ",".join(f"{key}={value}" for key, value in LABELS.items())
+    try:
+        items = query("configmaps", "-n", namespace, "-l", selector)
+        objects = {item["metadata"]["name"]: item for item in items}
+        require(len(objects) == len(items), "duplicate host checkpoint")
+        public = issuer()
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        for row in held:
+            row["hostEvidence"] = "unavailable"
+        return
+    for row in held:
+        meta = metadata(namespace, row["machine"])
+        obj = objects.get(meta["name"])
+        if obj is None:
+            continue
+        try:
+            _, envelope = unpack(meta, obj)
+            record = verify(envelope, repo, row["machine"], public)
+            summary = last_observation(record, row)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+            row["hostEvidence"] = "unverified"
+            continue
+        if summary is not None:
+            row["lastHostObservation"] = summary
 
 
 def retained(namespace, intent, repo):

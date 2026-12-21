@@ -1603,6 +1603,9 @@ class HostInventory(unittest.TestCase):
             raise subprocess.CalledProcessError(1, "get")
         result = loop.hosts.snapshot([node(), held], "system", denied, "now", "a" * 40)
         self.assertEqual({row["node"]: row["state"] for row in result["nodes"]}, {"off": "held", "one": "unknown"})
+        stopped, = [row for row in result["nodes"] if row["node"] == "off"]
+        self.assertEqual(stopped["runtime"], "unknown")
+        self.assertNotIn("lastHostObservation", stopped)
 
 
 class HostTransitionTests(unittest.TestCase):

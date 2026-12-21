@@ -46,7 +46,9 @@ def disposition(node, pods, namespace):
               "bootID": info.get("bootID", ""), "roles": roles, "runtime": "cluster",
               "resourceVersion": meta.get("resourceVersion", "")}
     if participation.ANNOTATION in meta.get("annotations", {}) or not participation.node_ready(node):
-        return {**result, "state": "held", "next": "observe_after_recovery"}
+        # A retained Node can outlive its last cluster boot. A missing
+        # heartbeat establishes neither a running kubelet nor a stopped host.
+        return {**result, "runtime": "unknown", "state": "held", "next": "observe_after_recovery"}
     if pods is None:
         return {**result, "state": "unknown", "next": "collect_complete_pod_inventory"}
     mixed = [k for k in CLUSTER_ROLES if labels.get("fugue.io/role." + k) == "true"]

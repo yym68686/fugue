@@ -1,6 +1,7 @@
 """Complete a withdrawn Edge handoff through the registered standalone updater."""
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 
@@ -36,6 +37,13 @@ def validate_release(old, intent, baseline, target):
             "installed host manager, architecture or unit differs")
 
 
+def exit_declaration(commit):
+    require(re.fullmatch("[0-9a-f]{40}", commit), "invalid exit revision")
+    old = transition(json.loads(invoke("git", "show", commit + ":" + str(HOSTS))))
+    require(old and old["action"] == "detach", "unknown detachment")
+    return old
+
+
 def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head, history=None):
     """Recover authority from the successful fence and its actual updater receipt.
 
@@ -44,8 +52,8 @@ def detached_owner(api, repo, intent, snapshot, binding, manifest, base, head, h
     """
     commit = intent["detachment"]
     invoke("git", "merge-base", "--is-ancestor", commit, base)
-    old = transition(json.loads(invoke("git", "show", commit + ":" + str(HOSTS))))
-    require(old["action"] == "detach" and snapshot["revision"] == head and
+    old = exit_declaration(commit)
+    require(snapshot["revision"] == head and
             snapshot["schema"] == "fugue.edge-host-inventory/v1", "unknown detachment")
     baseline = manifest
     if old["manifest"] != intent["manifest"]:
