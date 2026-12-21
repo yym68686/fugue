@@ -37,13 +37,20 @@ def rows(kind, columns, *args):
     return json.loads(raw)["report"][0][kind]
 
 
+def require_storage_options(policy, options):
+    require("rw" in options and "prjquota" in options, "ext4 project quota enforcement is required")
+    if policy.get("_eager_allocation"):
+        require("nodelalloc" in options and "delalloc" not in options,
+                "account storage requires allocation at write time")
+
+
 def mount_identity(root, policy):
     record, = json.loads(run("findmnt", "-J", "-M", str(root), "-o",
                              "FSTYPE,SOURCE,OPTIONS,UUID,TARGET"))["filesystems"]
     require(record["target"] == str(root) and root.resolve(strict=True) == root,
             "the pool must be a dedicated mount, never a fallback directory")
-    require(record["fstype"] == "ext4" and {"rw", "prjquota"} <= set(record["options"].split(",")),
-            "ext4 project quota enforcement is required")
+    require(record["fstype"] == "ext4", "ext4 is required")
+    require_storage_options(policy, record["options"].split(","))
     require(record["uuid"] == policy["filesystem_uuid"], "filesystem identity mismatch")
     device = Path(record["source"])
     st = device.stat()

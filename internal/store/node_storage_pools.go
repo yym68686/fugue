@@ -81,35 +81,54 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 		return result, err
 	}
 	defer rows.Close()
+	previous, next := current.Cohort(), proposed.Cohort()
 	var cohort []string
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
 			return result, err
 		}
-		if proposed.Eligible(id) {
+		was, will := previous(id), next(id)
+		if will {
 			result.Eligible++
 			cohort = append(cohort, id)
 		}
-		if current.Select(id, false) != proposed.Select(id, false) || current.Select(id, true) != proposed.Select(id, true) ||
-			(current.Eligible(id) || proposed.Eligible(id)) && (current.Contract != proposed.Contract || current.AllowFull != proposed.AllowFull || current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
+		if (was || will) && (was != will || current.Stage != proposed.Stage || current.Contract != proposed.Contract ||
+			current.AllowFull != proposed.AllowFull || current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
 			result.Changed++
 		}
 	}
 	if err = rows.Err(); err != nil {
 		return result, err
 	}
-	pools, err := nodePools(ctx, tx, PoolFilter{Runtime: runtime, State: "ready"})
+	pools, err := nodePools(ctx, tx, PoolFilter{Runtime: runtime})
 	if err != nil {
 		return result, err
 	}
+	result.EvaluatedAt = time.Now().UTC()
+	result.Registered = int64(len(pools))
 	var devices []string
 	for _, p := range pools {
-		if p.Device.Supports(proposed) && p.Fresh(time.Now().UTC()) == nil {
-			devices = append(devices, p.Fingerprint)
+		if p.State != "ready" || !p.Device.Supports(proposed) {
+			continue
+		}
+		// Check the smallest possible new order. This does not reserve a
+		// grant, nor promise a larger order will fit at confirmation.
+		var admission error
+		switch proposed.Contract {
+		case sc.AccountContract:
+			admission = p.AdmitAccount(proposed, accountGiB, p.Limits.Inodes, result.EvaluatedAt)
+		case "shared_ceiling":
+			_, admission = p.Admit(proposed, sc.Amount{Limit: sc.BlockUnit}, sc.BlockUnit, result.EvaluatedAt)
+		default:
+			continue
+		}
+		if admission == nil {
+			devices = append(devices, sc.Digest([]any{p.ID, p.Updater, p.Revision, p.Fingerprint, p.Limits}))
 			result.Ready++
 		}
 	}
+	unavailable := result.Describe(proposed)
 	if update == nil {
 		return result, nil
 	}
@@ -120,9 +139,8 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 	if result.Digest != update.Digest {
 		return result, sc.RevisionChanged()
 	}
-	if (proposed.Stage == "default" || proposed.Stage == "explicit") && !proposed.Freeze && result.Ready == 0 &&
-		(proposed.Contract != current.Contract || proposed.Stage != current.Stage || proposed.Percent > current.Percent || current.Freeze) {
-		return result, sc.Unsupported("verify an approved pool before expanding runtime eligibility")
+	if unavailable != nil && proposed.Expands(current) {
+		return result, unavailable
 	}
 	proposed.Revision++
 	raw, err := json.Marshal(proposed)
@@ -150,12 +168,21 @@ type PoolFilter struct {
 
 const nodePoolSelect = `SELECT d.pool_id,d.domain_id,d.updater_id,d.device,d.state,d.revision,d.allocation_revision,
  d.limits,d.snapshot,d.published_seq,d.pressure,
- coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0)
+ coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0),
+ coalesce(a.reserved,0),coalesce(a.inodes,0),coalesce(a.used,0),coalesce(a.files,0),u.id IS NOT NULL
  FROM fugue_storage_node_pools d
+ LEFT JOIN (` + storageExecutors + `) u ON u.id=d.updater_id AND u.cluster_node_name=d.device->>'node_name'
+ AND (u.runtime_id='' OR u.runtime_id=d.runtime_id)
+ AND EXISTS (SELECT 1 FROM fugue_runtimes rt WHERE rt.id=d.runtime_id AND rt.status='` + model.RuntimeStatusActive + `'
+ AND rt.type='` + model.RuntimeTypeManagedShared + `' AND rt.access_mode='` + model.RuntimeAccessModePlatformShared + `')
+ AND u.capabilities_json ? (CASE WHEN d.device->'capabilities' ? '` + sc.AccountTask + `' THEN '` + sc.AccountTask + `' ELSE '` + sc.GrantTask + `' END)
  LEFT JOIN LATERAL (SELECT count(*) volumes, sum(limit_bytes) FILTER(WHERE reservation_bytes=0) logical,
  sum(reservation_bytes) reserved FROM fugue_storage_bindings
  WHERE domain_id=d.domain_id AND layout_version IN (2,3) AND state<>'released') t ON true
- LEFT JOIN LATERAL (SELECT sum(target_bytes) reserved FROM fugue_storage_account_quotas
+ LEFT JOIN LATERAL (SELECT sum(target_bytes) reserved, sum(inode_limit) inodes,
+ sum((observation->>'used_bytes')::bigint) FILTER(WHERE observed_sequence=d.published_seq) used,
+ sum((observation->>'inodes_used')::bigint) FILTER(WHERE observed_sequence=d.published_seq) files
+ FROM fugue_storage_account_quotas
  WHERE domain_id=d.domain_id AND state<>'released') a ON true
  LEFT JOIN LATERAL (SELECT sum(physical_bytes) physical FROM fugue_storage_holds
  WHERE domain_id=d.domain_id AND reflected_at IS NULL AND physical_bytes>0) h ON true `
@@ -172,7 +199,8 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 	for rows.Next() {
 		var p sc.NodePool
 		var device, limits, snapshot []byte
-		if err := rows.Scan(&p.ID, &p.Domain, &p.Updater, &device, &p.State, &p.Revision, &p.Allocation, &limits, &snapshot, &p.Sequence, &p.Pressure, &p.Logical, &p.Count, &p.Reserved, &p.Holds); err != nil {
+		if err := rows.Scan(&p.ID, &p.Domain, &p.Updater, &device, &p.State, &p.Revision, &p.Allocation, &limits, &snapshot, &p.Sequence, &p.Pressure, &p.Logical, &p.Count, &p.Reserved, &p.Holds,
+			&p.Exposure.Bytes, &p.Exposure.Inodes, &p.Exposure.Used, &p.Exposure.Files, &p.Attached); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(device, &p.Device); err != nil {
@@ -186,6 +214,12 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 			if err = json.Unmarshal(snapshot, &p.Snapshot); err != nil {
 				return nil, err
 			}
+		}
+		if !p.Device.VerifiedAllocation() {
+			p.Blockers = append(p.Blockers, *sc.AccountAllocationRequired())
+		}
+		if !p.Attached {
+			p.Blockers = append(p.Blockers, *sc.Detached())
 		}
 		if p.State != "ready" {
 			p.Blockers = append(p.Blockers, *sc.Reject("storage_pool_"+p.State, "pool does not admit new placements", "review pool identity and lifecycle"))
@@ -273,6 +307,9 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 	} else if u.Limits != p.Limits {
 		return p, sc.RevisionChanged()
 	}
+	if (u.State == "verifying" || u.State == "ready") && !p.Attached {
+		return p, sc.Detached()
+	}
 	switch u.State {
 	case "verifying":
 		if p.State != "discovered" && p.State != "quarantined" && p.State != "draining" {
@@ -285,6 +322,9 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 		if err := p.CheckAccountLimits(); err != nil {
 			return p, err
 		}
+		if !p.Device.VerifiedAllocation() {
+			return p, sc.AccountAllocationRequired()
+		}
 		if !p.Device.Supports(probe) || p.Snapshot == nil || p.Snapshot.Device != u.Limits.Device {
 			return p, sc.Unsupported("verify the measured device size and node capabilities")
 		}
@@ -296,7 +336,9 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 			return p, err
 		}
 		var verified bool
-		if err := tx.QueryRowContext(ctx, `SELECT observed_at>verified_after AND published_revision=allocation_revision FROM fugue_storage_node_pools WHERE pool_id=$1`, id).Scan(&verified); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(received_at>verified_after AND published_revision=allocation_revision AND
+ (published_revision>0 OR observed_at>verified_after), false)
+ FROM fugue_storage_node_pools WHERE pool_id=$1`, id).Scan(&verified); err != nil {
 			return p, err
 		}
 		if !verified || p.Pressure == "unknown" || p.Pressure == "blocked" {
@@ -325,20 +367,27 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 	if err != nil {
 		return p, err
 	}
+	// Entering verification invalidates every scan that started under
+	// the old allocation. The updater learns the new revision from its
+	// receipt and must take a complete matching scan. The inventory path
+	// orders observations from the same device. Compare receipt and review
+	// times on the DB clock. Keep the old check for pre-upgrade revision 0.
 	_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_node_pools SET state=$2,revision=revision+1,limits=$3,evidence_reference=$4,
+ allocation_revision=allocation_revision+CASE WHEN $2='verifying' THEN 1 ELSE 0 END,
  verified_after=CASE WHEN $2='verifying' THEN clock_timestamp() ELSE verified_after END WHERE pool_id=$1`, id, u.State, limits, u.Evidence)
 	if err != nil {
 		return p, err
 	}
 	// Explicit operator re-verification plus a covering scan is the retry
 	// boundary for a failed command. Preserve the original revision, task and
-	// maximum exposure. An ordinary polling cycle must never re-arm failures.
+	// maximum exposure. Only failures recorded before the operator's
+	// review are covered. Later failures require another review.
 	if u.State == "ready" {
 		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_bindings
  SET grant_claimed_at=NULL,grant_completed_at=NULL,grant_error=NULL
  WHERE layout_version IN (2,3) AND domain_id=$1 AND state IN ('active','preparing')
  AND grant_error IS NOT NULL AND (layout_version=3 OR grant_revision>acknowledged_revision)
- AND grant_completed_at < (SELECT observed_at FROM fugue_storage_node_pools WHERE pool_id=$2)`, p.Domain, id)
+ AND grant_completed_at < (SELECT verified_after FROM fugue_storage_node_pools WHERE pool_id=$2)`, p.Domain, id)
 		if err != nil {
 			return p, err
 		}
@@ -346,7 +395,8 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 	if u.State == "ready" && p.Device.AccountOnly() {
 		_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_account_changes c SET claimed_at=NULL, reported_at=NULL,execution_failed=false
  FROM fugue_storage_account_quotas q WHERE c.quota_id=q.quota_id AND q.domain_id=$1 AND c.completed_at IS NULL
- AND c.execution_failed AND c.reported_at<$2 AND coalesce((q.observation->>'revision')::bigint,0)<c.revision`, p.Domain, p.Snapshot.At)
+ AND c.execution_failed AND c.reported_at < (SELECT verified_after FROM fugue_storage_node_pools WHERE pool_id=$2)
+ AND coalesce((q.observation->>'revision')::bigint,0)<c.revision`, p.Domain, id)
 		if err != nil {
 			return p, err
 		}

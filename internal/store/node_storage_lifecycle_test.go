@@ -80,10 +80,20 @@ func TestNodeStorageStopReclaimReplaceAndRelease(t *testing.T) {
 	if b := nodeActive(t, s, a); b.Generation != 2 || b.Authorized() != 50*storageGiB {
 		t.Fatal("cutover did not commit target")
 	}
-	r := ReleaseNodeVolume{Tenant: a.TenantID, Domain: x.pool.Domain, Epoch: x.pool.Device.Epoch, Cleanup: time.Now().UTC(), Confirmation: StorageReleaseConfirmation{
+	r := ReleaseNodeVolume{Tenant: a.TenantID, Domain: x.pool.Domain, Epoch: x.pool.Device.Epoch, Cleanup: storageFixtureTime(t, s), Confirmation: StorageReleaseConfirmation{
 		ID: source.ID, Generation: source.Generation, Claim: source.Claim, PVC: source.PVC, PV: source.PV, Backend: source.Backend, Project: source.Project, Verified: true, Evidence: "separate backend cleanup"}}
-	if _, err := s.ReleaseStorageGeneration(ctx, r); err == nil {
-		t.Fatal("freed still present source")
+	future := r
+	future.Cleanup = future.Cleanup.Add(time.Minute)
+	if _, err := s.ReleaseStorageGeneration(ctx, future); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("future cleanup should be rejected before settlement: %v", err)
+	}
+	early := r
+	early.Cleanup = early.Cleanup.Add(-time.Hour)
+	if _, err := s.ReleaseStorageGeneration(ctx, early); !errors.Is(err, ErrConflict) {
+		t.Fatalf("pre-retention receipt should conflict: %v", err)
+	}
+	if _, err := s.ReleaseStorageGeneration(ctx, r); err == nil || errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected a valid cleanup blocked by a present source: %v", err)
 	}
 	x.part.Snapshot.Volumes = x.part.Snapshot.Volumes[1:]
 	delete(x.part.Revisions, source.PVC)
@@ -120,7 +130,7 @@ func TestNodeStorageInventoryPublicationAndConflicts(t *testing.T) {
 	other := nodeFixture(t, s, "other")
 	part := x.part
 	part.Sequence++
-	part.Snapshot.At = time.Now().UTC()
+	part.Snapshot.At = storageFixtureTime(t, s)
 	part.Parts = 2
 	part.Index = 1
 	part.Digest = part.Checksum()

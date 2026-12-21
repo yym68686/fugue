@@ -5,7 +5,6 @@ import (
 	sc "fugue/internal/storagecapacity"
 	"fugue/internal/testkit"
 	"testing"
-	"time"
 )
 
 func TestNodeStorageObservationAndFailedGrantRecovery(t *testing.T) {
@@ -48,6 +47,18 @@ func TestNodeStorageObservationAndFailedGrantRecovery(t *testing.T) {
 	}
 	x.transition(t, "quarantined")
 	x.transition(t, "verifying")
+	// Simulate a failure recorded after the operator began this check.
+	// A later inventory alone cannot authorize a retry of that failure.
+	_, err := s.db.ExecContext(ctx, `UPDATE fugue_storage_bindings SET grant_completed_at=clock_timestamp()
+ WHERE grant_task_id=$1 AND grant_error IS NOT NULL`, cmd.ID)
+	mustNoErr(t, err)
+	x.report(t)
+	x.transition(t, "ready")
+	if len(testkit.Must(s.PendingStorageGrants(ctx, x.id, 1))(t)) != 0 {
+		t.Fatal("a failure newer than the review was rearmed")
+	}
+	x.transition(t, "draining")
+	x.transition(t, "verifying")
 	x.report(t)
 	x.transition(t, "ready")
 	retry := testkit.Must(s.PendingStorageGrants(ctx, x.id, 1))(t)
@@ -67,7 +78,7 @@ func TestNodeStorageUnknownInventoryIsLocal(t *testing.T) {
 	x, y := nodeFixture(t, s, "foreign"), nodeFixture(t, s, "healthy")
 	part := x.part
 	part.Sequence++
-	part.Snapshot.At = time.Now().UTC()
+	part.Snapshot.At = storageFixtureTime(t, s)
 	part.Count = 1
 	part.Snapshot.Volumes = []sc.Volume{{Kind: sc.Thick, PVC: "orphan", Backend: "foreign-backend", Limit: storageGiB, Allocated: storageGiB}}
 	part.Digest = part.Checksum()

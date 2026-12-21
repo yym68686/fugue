@@ -1,8 +1,6 @@
 package storagecapacity
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"math"
 	"regexp"
 	"slices"
@@ -18,6 +16,7 @@ const (
 	NodeRoot               = "/var/lib/fugue/pools/shared-v2/volumes"
 	NodeVG                 = "fugue_shared_v2"
 	NodeDriver             = "openebs-4.5.0"
+	EagerAllocation        = "ext4_nodelalloc"
 	GrantTask              = "storage_grant_v2"
 	BlockUnit        int64 = 4096
 	MaxCapacity      int64 = 1 << 60
@@ -75,23 +74,14 @@ func (p RuntimePolicy) Validate() error {
 		p.Startup%BlockUnit != 0 || p.Window%BlockUnit != 0 || p.Trigger%BlockUnit != 0 || p.Logical%BlockUnit != 0 {
 		return Invalid("grant windows must be aligned, cover startup and exceed the growth trigger")
 	}
+	// Percentage zero makes an older reader fail closed when it ignores the list.
+	if p.Include != nil && (p.Percent != 0 || len(p.Include) > 10000 || !distinct(p.Include)) {
+		return Invalid("a storage pilot requires distinct workspace IDs and a zero rollout percentage")
+	}
 	if len(p.Exclude) > 10000 || len(p.Capabilities) > 32 || !distinct(p.Exclude) || !distinct(p.Capabilities) {
 		return Invalid("invalid or duplicate tenant exception or node capability")
 	}
 	return nil
-}
-
-// A stable cohort includes future tenants without granting resource administration.
-func (p RuntimePolicy) Eligible(tenant string) bool {
-	if tenant == "" || p.Contract != "shared_ceiling" && p.Contract != AccountContract || slices.Contains(p.Exclude, tenant) {
-		return false
-	}
-	h := sha256.Sum256([]byte(p.Runtime + "\x00" + tenant))
-	return int64(binary.BigEndian.Uint64(h[:8])%100) < p.Percent
-}
-
-func (p RuntimePolicy) Select(tenant string, explicit bool) bool {
-	return p.Eligible(tenant) && (p.Stage == "default" || explicit && p.Stage == "explicit")
 }
 
 func (p RuntimePolicy) AllowNew(a Amount) error {
@@ -177,8 +167,23 @@ func (d Device) Validate() error {
 	return nil
 }
 
+func (d Device) VerifiedAllocation() bool {
+	return !d.AccountOnly() || slices.Contains(d.Capabilities, EagerAllocation)
+}
+
+func AccountAllocationRequired() *Blocker {
+	b := Reject("storage_account_mount_unverified", "account mount has no verified write-time allocation profile", "qualify a dedicated device using the supported updater and nodelalloc")
+	b.RetryOwner = "platform"
+	return b
+}
+
 func (d Device) Supports(p RuntimePolicy) bool {
 	if d.AccountOnly() != (p.Contract == AccountContract) || d.Driver != NodeDriver || d.Runtime != p.Runtime {
+		return false
+	}
+	// Older journals can keep reporting usage and serving existing
+	// bindings. A new account assignment needs the verified allocation mode.
+	if !d.VerifiedAllocation() {
 		return false
 	}
 	for _, c := range append([]string{"boot_guard", "ext4_project", "idmap", "linear_lv", GrantTask}, p.Capabilities...) {
@@ -238,6 +243,9 @@ func (p NodePool) Fresh(now time.Time) error {
 // Admit is shared by candidate filtering, assignment under lock and preview.
 // Only new thick devices debit the VG. Grants never reserve filesystem blocks.
 func (p NodePool) Admit(r RuntimePolicy, a Amount, startup int64, now time.Time) (int64, error) {
+	if !p.Attached {
+		return 0, Detached()
+	}
 	if p.Device.AccountOnly() || r.Contract == AccountContract {
 		return 0, AccountUnavailable("this device does not support individual grants")
 	}

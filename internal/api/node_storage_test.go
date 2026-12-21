@@ -55,7 +55,35 @@ func TestNodeStorageReadOnlyAndAdminBoundary(t *testing.T) {
 	if review.Current.Stage != "disabled" || review.Current.Revision != 0 {
 		t.Fatal("unexpected active policy")
 	}
-	mustJSONRequest(t, server, "PUT", policyPath, config, sc.PolicyUpdate{Preview: true, Policy: review.Current}, 200)
+	if review.Placement != "legacy" || review.Registered != 0 || review.Ready != 0 || review.EvaluatedAt.IsZero() ||
+		len(review.Blockers) != 2 || review.Blockers[0].Code != "storage_pool_missing" || review.Blockers[1].Code != "storage_policy_inactive" {
+		t.Fatalf("incomplete readiness for unconfigured runtime: %+v", review)
+	}
+	desired := review.Current
+	desired.Stage, desired.Contract, desired.DefaultMode = "explicit", sc.AccountContract, sc.AccountContract
+	desired.Include = sc.PilotTenants{app.TenantID}
+	req := sc.PolicyUpdate{Preview: true, Policy: desired}
+	preview := mustJSONRequest(t, server, "PUT", policyPath, config, req, 200)
+	var pilot sc.PolicyReview
+	if err := json.Unmarshal(preview.Body.Bytes(), &pilot); err != nil || pilot.Eligible != 1 || pilot.Ready != 0 ||
+		pilot.Placement != "account_node" || pilot.Digest == "" || pilot.Proposed == nil || len(pilot.Proposed.Include) != 1 {
+		t.Fatalf("pilot preview did not explain local placement: %+v %v", pilot, err)
+	}
+	req.Preview, req.Digest = false, pilot.Digest
+	blocked := mustJSONRequest(t, server, "PUT", policyPath, config, req, 409)
+	var refusal struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(blocked.Body.Bytes(), &refusal); err != nil || refusal.Code != pilot.Blockers[0].Code {
+		t.Fatal("confirmation diverged from the preview")
+	}
+	req.Preview, req.Policy.Percent = true, 100
+	mustJSONRequest(t, server, "PUT", policyPath, config, req, 400)
+	var unchanged sc.PolicyReview
+	get := mustJSONRequest(t, server, "GET", policyPath, admin, nil, 200)
+	if err := json.Unmarshal(get.Body.Bytes(), &unchanged); err != nil || unchanged.Current.Revision != 0 || unchanged.Current.Stage != "disabled" {
+		t.Fatal("refused pilot changed policy")
+	}
 	_, other, err := s.CreateAPIKey(mustCreateTenant(t, s, "other").ID, "unrelated", []string{"app.read", "storage.read"})
 	if err != nil {
 		t.Fatal(err)

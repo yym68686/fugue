@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
@@ -47,7 +46,7 @@ func makeNodeFixture(t *testing.T, s *Store, name string, account bool) *storage
 		_, err := s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["storage_grant_v2","storage_account_v3"]' WHERE id=$1`, f.id)
 		mustNoErr(t, err)
 		f.part.Schema = 3
-		f.part.Device.Capabilities = []string{"boot_guard", "ext4_project", "idmap", "linear_lv", sc.AccountTask, sc.GrantTask}
+		f.part.Device.Capabilities = []string{"boot_guard", sc.EagerAllocation, "ext4_project", "idmap", "linear_lv", sc.AccountTask, sc.GrantTask}
 		o := &f.part.Snapshot
 		o.VGTotal = 360 * storageGiB
 		o.FSTotal = 200 * storageGiB
@@ -72,6 +71,7 @@ func (f *storageNodeFixture) transition(t *testing.T, state string) {
 	}
 	f.pool = testkit.Must(f.s.ConfigureStorageNodePool(t.Context(), f.pool.ID, sc.PoolUpdate{Revision: f.pool.Revision, Fingerprint: f.pool.Fingerprint, Limits: limits, State: state, Evidence: "isolated driver evidence"}))(t)
 }
+
 func (f *storageNodeFixture) report(t *testing.T) {
 	t.Helper()
 	if f.pool.ID != "" {
@@ -81,7 +81,7 @@ func (f *storageNodeFixture) report(t *testing.T) {
 	f.part.Domain = f.pool.Domain
 	f.part.Allocation = f.pool.Allocation
 	f.part.Count = int64(len(f.part.Snapshot.Volumes) + len(f.part.Accounts) + len(f.part.Members))
-	f.part.Snapshot.At = time.Now().UTC()
+	f.part.Snapshot.At = storageFixtureTime(t, f.s)
 	f.part.Digest = f.part.Checksum()
 	r := testkit.Must(f.s.ReportStorageInventory(t.Context(), f.id, f.part))(t)
 	if r.Published != f.part.Sequence {
@@ -316,7 +316,7 @@ func TestNodeStorageGrantRaceAndLostReceipt(t *testing.T) {
 		*f.part.Snapshot.Volumes[0].Used = 8 * storageGiB
 		f.part.Allocation = testkit.Must(s.StorageNodePool(ctx, f.pool.ID))(t).Allocation
 		f.part.Sequence++
-		f.part.Snapshot.At = time.Now().UTC()
+		f.part.Snapshot.At = storageFixtureTime(t, f.s)
 		f.part.Digest = f.part.Checksum()
 		_ = testkit.Must(s.ReportStorageInventory(ctx, f.id, f.part))(t)
 		wg.Add(1)

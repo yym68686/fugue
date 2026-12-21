@@ -105,13 +105,6 @@ func enrollAccountMember(ctx context.Context, tx *sql.Tx, app *model.App, actor 
 	if !c.CanJoin {
 		return sc.AccountUnavailable("the workspace cannot accept a new member at this time")
 	}
-	e, err := accountPoolExposure(ctx, tx, p)
-	if err != nil {
-		return err
-	}
-	if err = p.AdmitAccount(policy, e, 0, 0, now); err != nil {
-		return err
-	}
 	ps.Mode = model.AppPersistentStorageModeMovableRWO
 	ps.WriterPolicy = model.AppStorageWriterPolicyExclusive
 	if op != nil && op.Type == model.OperationTypeImport {
@@ -125,7 +118,7 @@ func enrollAccountMember(ctx context.Context, tx *sql.Tx, app *model.App, actor 
 	ps.StorageClassName = sc.AccountClass
 	ps.DefaultedClass = false
 	ps.ClaimName = "capacity-vol-a3-" + sc.Digest([]any{id, 1})[:32]
-	raw, err := json.Marshal(policy)
+	raw, err := json.Marshal(policy.BindingPolicy())
 	if err != nil {
 		return err
 	}

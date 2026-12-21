@@ -1,5 +1,7 @@
 package storagecapacity
 
+import "time"
+
 type AllocationPolicy struct {
 	Source string `json:"source"`
 	Mode   string `json:"mode"`
@@ -22,21 +24,23 @@ type BudgetProjection struct {
 }
 
 type RuntimePolicy struct {
-	Runtime          string   `json:"runtime_id"`
-	Revision         int64    `json:"revision"`
-	Stage            string   `json:"stage"`
-	Percent          int64    `json:"rollout_percent"`
-	Contract         string   `json:"contract_eligibility"`
-	DefaultMode      string   `json:"default_mode"`
-	AllowFull        bool     `json:"allow_full_reservation"`
-	AllowReplacement bool     `json:"allow_replacement"`
-	Freeze           bool     `json:"freeze_new_allocations"`
-	Startup          int64    `json:"startup_bytes"`
-	Window           int64    `json:"window_bytes"`
-	Trigger          int64    `json:"trigger_bytes"`
-	Logical          int64    `json:"logical_bytes"`
-	Exclude          []string `json:"excluded_tenants,omitempty"`
-	Capabilities     []string `json:"required_node_capabilities,omitempty"`
+	Runtime          string `json:"runtime_id"`
+	Revision         int64  `json:"revision"`
+	Stage            string `json:"stage"`
+	Percent          int64  `json:"rollout_percent"`
+	Contract         string `json:"contract_eligibility"`
+	DefaultMode      string `json:"default_mode"`
+	AllowFull        bool   `json:"allow_full_reservation"`
+	AllowReplacement bool   `json:"allow_replacement"`
+	Freeze           bool   `json:"freeze_new_allocations"`
+	Startup          int64  `json:"startup_bytes"`
+	Window           int64  `json:"window_bytes"`
+	Trigger          int64  `json:"trigger_bytes"`
+	Logical          int64  `json:"logical_bytes"`
+
+	Include      PilotTenants `json:"included_tenants,omitzero"`
+	Exclude      []string     `json:"excluded_tenants,omitempty"`
+	Capabilities []string     `json:"required_node_capabilities,omitempty"`
 }
 
 type PolicyUpdate struct {
@@ -46,12 +50,16 @@ type PolicyUpdate struct {
 }
 
 type PolicyReview struct {
-	Current  RuntimePolicy  `json:"current"`
-	Proposed *RuntimePolicy `json:"proposed,omitempty"`
-	Digest   string         `json:"review_digest,omitempty"`
-	Eligible int64          `json:"eligible_tenants"`
-	Changed  int64          `json:"changed_tenants"`
-	Ready    int64          `json:"ready_pools"`
+	Registered  int64          `json:"registered_pools"`
+	Placement   string         `json:"placement_scope"`
+	EvaluatedAt time.Time      `json:"evaluated_at"`
+	Blockers    []Blocker      `json:"admission_blockers"`
+	Current     RuntimePolicy  `json:"current"`
+	Proposed    *RuntimePolicy `json:"proposed,omitempty"`
+	Digest      string         `json:"review_digest,omitempty"`
+	Eligible    int64          `json:"eligible_tenants"`
+	Changed     int64          `json:"changed_tenants"`
+	Ready       int64          `json:"ready_pools"`
 }
 
 type Device struct {
@@ -87,6 +95,11 @@ type PoolUpdate struct {
 }
 
 type NodePool struct {
+	// Read with the pool in the same database snapshot. Never trust these
+	// facts from an admin response or from an inventory payload.
+	Attached bool            `json:"-"`
+	Exposure AccountExposure `json:"-"`
+
 	ID          string       `json:"pool_id"`
 	Domain      string       `json:"domain_id"`
 	Updater     string       `json:"updater_id"`

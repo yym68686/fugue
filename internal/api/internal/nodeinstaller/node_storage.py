@@ -11,6 +11,7 @@ ROOT = Path("/var/lib/fugue/pools/shared-v2")
 CONFIG = Path("/etc/fugue/node-storage-v2.json")
 STATE = Path("/var/lib/fugue-node-updater/storage-v2")
 CAPABILITIES = ["boot_guard", "ext4_project", "idmap", "linear_lv", "storage_grant_v2"]
+EAGER_ALLOCATION = "ext4_nodelalloc"
 VG_NAME = "fugue_shared_v2"
 PROJECT_INHERIT = 0x200
 FSGETXATTR = 0x801C581F
@@ -57,6 +58,16 @@ def read_policy():
     if "account_v3" in policy:
         require(policy["account_v3"] is True and policy.get("directory_driver_verified") is True,
                 "dedicated account directory driver is not approved")
+    # A device fingerprint is immutable. Existing v70 journals retain
+    # their old capabilities and can report inventory, but cannot attest
+    # a new mount profile without an independently approved registration.
+    policy["_eager_allocation"] = False
+    if policy.get("account_v3"):
+        policy["_eager_allocation"] = True
+        if STATE.exists():
+            path = trusted(STATE, True) / "node.json"
+            prior = json.loads(trusted(path).read_text())["identity"]
+            policy["_eager_allocation"] = EAGER_ALLOCATION in prior["capabilities"]
     return policy
 
 
@@ -69,7 +80,10 @@ def media(policy):
     capabilities = CAPABILITIES
     if policy.get("account_v3"):
         require(not data["volumes"], "account domain cannot share a VG with other volumes")
-        capabilities = sorted([*CAPABILITIES, ACCOUNT_TASK])
+        capabilities = [*CAPABILITIES, ACCOUNT_TASK]
+        if policy["_eager_allocation"]:
+            capabilities.append(EAGER_ALLOCATION)
+        capabilities.sort()
     identity = dict(runtime_id=policy["runtime_id"], cluster_id=policy["cluster_id"],
                     node_name=policy["node_name"], node_uid=policy["node_uid"], node_epoch=policy["node_epoch"],
                     pv_uuids=sorted(policy["approved_pv_uuids"]), vg_uuid=policy["vg_uuid"],
@@ -394,7 +408,7 @@ def notify_ready():
         sock.sendto(b"READY=1", address)
 
 
-def check_live_mount(root_fd, device):
+def check_live_mount(root_fd, device, policy):
     # Recheck the live mount without running the full LVM inventory. The file
     # descriptor pins the approved filesystem even after a lazy unmount.
     root = os.fstat(root_fd)
@@ -405,8 +419,9 @@ def check_live_mount(root_fd, device):
         fields = line.split()
         if fields[4] == str(ROOT):
             require(fields[2] == f"{os.major(root.st_dev)}:{os.minor(root.st_dev)}"
-                    and fields[3] == "/" and "prjquota" in fields[-1].split(","),
-                    "unexpected mount or quota disabled")
+                    and fields[3] == "/" and fields[-3] == "ext4",
+                    "unexpected storage mount")
+            require_storage_options(policy, fields[-1].split(","))
             # Project zero is never assigned to a guest. Its usage record
             # tests that the kernel still supplies project quota evidence.
             quota(device, 0, allow_empty=True)
@@ -429,12 +444,12 @@ def watch(policy, state, device):
         require(os.fstat(root_fd).st_dev == device.stat().st_rdev
                 and os.fstat(root_fd).st_dev != Path("/").stat().st_dev, "unexpected storage root")
         inventory(state, policy, boot=True)
-        check_live_mount(root_fd, device)
+        check_live_mount(root_fd, device, policy)
         notify_ready()
         while True:
             time.sleep(2)
             try:
-                check_live_mount(root_fd, device)
+                check_live_mount(root_fd, device, policy)
                 require(not (STATE / "fenced").exists(), "storage isolation requested")
             except (OSError, ValueError) as exc:
                 fence(root_fd, type(exc).__name__)

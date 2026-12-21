@@ -118,9 +118,12 @@ func (s *Store) recordNodeClaim(ctx context.Context, tenant string, expected sc.
  delivered_at=CASE WHEN state='active' THEN clock_timestamp() END WHERE volume_id=$1 AND generation=$2 AND layout_version IN (2,3)`, b.ID, b.Generation, pv, b.Backend); err != nil {
 			return zero, mapDBErr(err)
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_holds h SET reflected_at=d.observed_at,reflected_seq=d.published_seq
+		// The exact volume and claim were verified above. A covering allocation
+		// revision proves causality. Compare the hold to the database receipt,
+		// not a clock on the remote storage device.
+		res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_holds h SET reflected_at=d.received_at,reflected_seq=d.published_seq
  FROM fugue_storage_node_pools d WHERE h.volume_id=$1 AND h.generation=$2 AND h.domain_id=d.domain_id AND h.inventory_epoch=d.node_epoch
- AND h.reflected_at IS NULL AND d.published_revision>=h.allocation_revision AND d.observed_at>=h.created_at`, b.ID, b.Generation)
+ AND h.reflected_at IS NULL AND d.published_revision>=h.allocation_revision AND d.received_at>=h.created_at`, b.ID, b.Generation)
 		if err != nil {
 			return zero, err
 		}
@@ -145,7 +148,7 @@ func (s *Store) ReleaseStorageGeneration(ctx context.Context, req ReleaseNodeVol
 	var result sc.NodeBinding
 	r := req.Confirmation
 	now := time.Now().UTC()
-	if !r.Verified || strings.TrimSpace(r.Evidence) == "" || len(r.Evidence) > 256 || r.ID == "" || r.Generation < 1 || r.Claim == "" || req.Tenant == "" || req.Cleanup.IsZero() || req.Cleanup.After(now) {
+	if !r.Verified || strings.TrimSpace(r.Evidence) == "" || len(r.Evidence) > 256 || r.ID == "" || r.Generation < 1 || r.Claim == "" || req.Tenant == "" || req.Cleanup.IsZero() {
 		return result, ErrInvalidInput
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -153,6 +156,16 @@ func (s *Store) ReleaseStorageGeneration(ctx context.Context, req ReleaseNodeVol
 		return result, err
 	}
 	defer tx.Rollback()
+	// retained_at and grant_completed_at are both recorded by PostgreSQL.
+	// Bound an operator's cleanup receipt on the same clock, before any
+	// settlement. A later, complete empty device scan is still required.
+	var inFuture bool
+	if err = tx.QueryRowContext(ctx, `SELECT $1::timestamptz > clock_timestamp()`, req.Cleanup).Scan(&inFuture); err != nil {
+		return result, err
+	}
+	if inFuture {
+		return result, ErrInvalidInput
+	}
 	if _, _, _, err = s.pgAccrueTenantBillingTx(ctx, tx, req.Tenant, now); err != nil {
 		return result, err
 	}

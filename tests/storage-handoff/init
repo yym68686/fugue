@@ -1,0 +1,48 @@
+#!/bin/sh
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C HOME=/root
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+exec </dev/ttyAMA0 >/dev/ttyAMA0 2>&1
+stty -echo
+umask 077
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /dev/shm /state /instance /run/netns
+mount -t devpts devpts /dev/pts
+chmod 1777 /tmp
+. /load
+ip link set lo up
+hostname "$fixture"
+echo "GUEST $fixture $(uname -r)"
+case "$fixture" in
+vol-*) ;;
+*)
+i=0
+while [ "$i" -lt 60 ]; do
+  [ -d /sys/class/net/eth0 ] && break
+  sleep .05
+  i=$((i+1))
+done
+for nic in /sys/class/net/eth*; do
+  idx=$(cat "$nic/address" | cut -d: -f6 | cut -c2)
+  nic=$(basename "$nic")
+  case $fixture in store|reader|restore) addr=1 ;; *) addr=2 ;; esac
+  ip link set "$nic" up
+  ip addr add "10.77.$idx.$addr/24" dev "$nic"
+  echo "nic $nic 10.77.$idx.$addr"
+done
+;;
+esac
+case "$fixture" in
+  store)
+    mkdir -p /proc/fs/nfsd /exports/a /exports/b /exports/c /run/rpcbind /var/lib/nfs/v4recovery
+    mount -t nfsd nfsd /proc/fs/nfsd
+    mount -t rpc_pipefs rpc_pipefs /var/lib/nfs/rpc_pipefs
+    echo "DISKS $(ls /dev/vd*)"
+    ;;
+esac
+echo LAB_READY
+while IFS= read -r input; do
+  ( eval "$input" )
+  echo "LAB_RESULT $?"
+done
+poweroff -f

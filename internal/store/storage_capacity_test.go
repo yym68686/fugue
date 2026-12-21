@@ -47,9 +47,19 @@ func newCapacityFixture(t *testing.T, authorized int64) *capacityFixture {
 	return f
 }
 
+// Use the DB time domain for simulated device and operator timestamps.
+// A container clock can differ from the host. Skew and delayed samples are
+// exercised independently in TestStorageVerificationRequiresAcknowledgedRevision.
+func storageFixtureTime(t *testing.T, s *Store) time.Time {
+	t.Helper()
+	var now time.Time
+	mustNoErr(t, s.db.QueryRowContext(t.Context(), "SELECT clock_timestamp()").Scan(&now))
+	return now.UTC()
+}
+
 func (f *capacityFixture) report(t *testing.T) {
 	t.Helper()
-	f.observation.At = time.Now().UTC()
+	f.observation.At = storageFixtureTime(t, f.s)
 	mustNoErr(t, f.s.ReportStoragePool(t.Context(), f.updater, f.observation))
 }
 

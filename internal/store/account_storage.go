@@ -100,13 +100,6 @@ func accountDestination(ctx context.Context, tx *sql.Tx, a accountQuota, r sc.Ac
 				return zero, err
 			}
 		}
-		if a.id == "" && p.Count >= p.Limits.MaxVolumes {
-			rejected = sc.AccountUnavailable("no more volume slots at this location")
-			if lock {
-				return zero, rejected
-			}
-			continue
-		}
 		files := p.Limits.Inodes
 		if a.id != "" {
 			files = 0
@@ -124,11 +117,7 @@ func accountDestination(ctx context.Context, tx *sql.Tx, a accountQuota, r sc.Ac
 				return zero, sc.Stale(time.Time{})
 			}
 		}
-		exposure, err := accountPoolExposure(ctx, tx, p)
-		if err != nil {
-			return zero, err
-		}
-		if err = p.AdmitAccount(policy, exposure, r.Capacity*accountGiB-a.confirmed, files, time.Now().UTC()); err != nil {
+		if err = p.AdmitAccount(policy, r.Capacity*accountGiB-a.confirmed, files, time.Now().UTC()); err != nil {
 			rejected = err
 			// Never acquire a second domain lock on a failed confirmation.
 			if lock {

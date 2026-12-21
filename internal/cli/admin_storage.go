@@ -8,7 +8,7 @@ import (
 )
 
 func (c *CLI) newAdminStorageCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "storage", Short: "Inspect platform R2 buckets, namespace ownership and engine cleanup"}
+	cmd := &cobra.Command{Use: "storage", Short: "Inspect storage admission, platform R2 buckets, namespace ownership and cleanup"}
 	for _, name := range []string{"overview", "ls", "reconcile"} {
 		name := name
 		cmd.AddCommand(&cobra.Command{Use: name, Short: map[string]string{"overview": "Show read-only platform storage inventory and source completeness", "ls": "List provider buckets and configured namespaces", "reconcile": "Audit Longhorn retention and historical physical deletion receipts (read-only)"}[name], Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
@@ -36,6 +36,7 @@ func (c *CLI) newAdminStorageCommand() *cobra.Command {
 			return nil
 		})})
 	}
+	cmd.AddCommand(c.newStorageReadinessCommand())
 	cmd.AddCommand(c.newAdminOrphanManifestCommand())
 	cmd.AddCommand(c.newAdminStorageJobsCommand())
 	cmd.AddCommand(c.newCompilerInputArchiveBackendCommand())

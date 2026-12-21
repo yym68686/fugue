@@ -77,6 +77,17 @@ volumes or unbounded managed image storage. External images are pulled
 directly. Managed builds and retention require a separate enforceable
 budget before admission.
 
+## Placement and rollout checks
+
+Use `fugue admin storage readiness RUNTIME_ID --json` to inspect the
+current policy without allocating storage. Layout 3 reports `account_node`.
+All of its volumes must stay on one node. Independent application placement
+across nodes requires a separately qualified provider. Check that requirement
+with `--require-placement cross_node`. The command exits nonzero on all
+current layouts. Never substitute a node-local result for this check.
+See the [isolated data path tests](../../tests/storage-handoff/README.md)
+for local evidence and the remaining release criteria.
+
 ## Operator rollout
 
 1. Release schema, controller, API and compatible consumers in that order.
@@ -87,7 +98,15 @@ budget before admission.
    comparison use the admin capacity ledger below.
 2. For a separately authorized trial, use the [node pool prerequisites](node-pools.md)
    with a **new empty dedicated** linear VG and its ext4 project-quota LV.
-   Use updater v70 or a compatible successor. Set `account_v3` and
+   Use updater v71 or a compatible successor. Mount the new filesystem
+   with `rw,prjquota,nodelalloc`. Verify these options on the actual mount
+   and again after a reboot. The updater checks the options before
+   registration, during inventory and writes, and in the running guard.
+   New orders need the measured `ext4_nodelalloc` device capability.
+   Existing v70 journals retain their identity and continue reporting.
+   An update alone cannot qualify an old device. Keep its existing
+   commitments until a separately authorized migration or retirement.
+   Set `account_v3` and
    `directory_driver_verified` to true in the root-owned node profile only
    after testing the real device, boot fence, user namespaces and driver.
    No foreign LV or V2 project belongs in this domain. Keep both the node
@@ -112,7 +131,8 @@ budget before admission.
    `/v1/admin/storage/policies/{runtime_id}`. Use `contract_eligibility`
    and `default_mode` both set to `account` with `allow_full_reservation`
    and `allow_replacement` false. Keep the existing revision, valid window
-   parameters, exclusions and a bounded stable percentage. Preview each
+   parameters and exclusions. For a pilot set `rollout_percent` to zero
+   and list exact approved workspace IDs in `included_tenants`. Preview each
    update and submit only its matching review digest. In `observe` inspect
    `workspace storage shadow decision` on eligible new mounts. No quota or
    member is created by shadow evaluation. In `explicit` rehearse two

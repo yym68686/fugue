@@ -139,7 +139,7 @@ func eligibleNodePools(ctx context.Context, q sqlQueryer, p sc.RuntimePolicy, a 
 }
 
 func insertNodeBinding(ctx context.Context, tx *sql.Tx, tenant string, b sc.Binding, p sc.RuntimePolicy, source string, grant int64, intentOnly bool) error {
-	raw, err := json.Marshal(p)
+	raw, err := json.Marshal(p.BindingPolicy())
 	if err != nil {
 		return err
 	}

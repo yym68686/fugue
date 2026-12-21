@@ -15,6 +15,7 @@ and `stage=disabled` for a read-only release. A missing runtime policy
 reads as disabled at revision zero. GET requests never create a pool.
 
 ```sh
+fugue admin storage readiness runtime_managed_shared --json
 fugue api request GET /v1/admin/storage/node-pools --json
 fugue api request GET /v1/admin/storage/policies/runtime_managed_shared --json
 fugue api request GET "/v1/admin/storage/tenants/$TENANT/capacity" --json
@@ -95,15 +96,33 @@ UID and quota matrix before enabling any production policy.
 and `max_volumes`. The 10,000 volume protocol ceiling is not a sizing target.
 Move from `discovered` to `verifying`, wait for a complete scan after the
 transition covering the current allocation revision, then request `ready`
-with the latest revision. Retain the same approved limits.
+with the latest revision. Retain the same approved limits. Entering
+`verifying` advances the allocation revision. A scan already in flight,
+even from a device with an advanced clock, cannot satisfy this review.
+Only failed commands recorded before that review are eligible for retry.
 
 For policy changes, GET the current runtime policy. PUT `policy` with its
 current revision and `preview=true`. Review the eligible cohort, affected
 tenants, ready devices and resource contract. Submit the identical policy
 with `preview=false` and the returned `review_digest`. Refresh the preview
 if any input changed. Use `shared_ceiling` only where the contract permits
-sharing. Keep other tenants excluded. A stable percentage of runtime and
-tenant IDs determines eligibility, including future tenants.
+sharing. For a pilot, pass `included_tenants` with the approved workspace
+IDs and set `rollout_percent` to zero. An empty array selects nobody and
+exclusions always win. Omit the field for percentage-based rollout including
+future tenants. The list grants no capacity and creates no order.
+
+`registered_pools` counts all registered devices in the runtime.
+`ready_pools` counts live platform attachments meeting the reviewed layout,
+freshness, minimum allocation, inode, pressure and slot checks. The quote
+still checks the actual amount. The read-only CLI omits workspace lists.
+An unavailable pool blocks expanding eligibility, replacing a pilot with
+new members or resuming admission. Freezing and narrowing remain possible.
+Check `evaluated_at`, `placement_scope` and `admission_blockers` after
+publication. `volume_node` pins a volume, `account_node` pins the workspace
+and `legacy` makes no claim about a new layout.
+A successful `--require-placement account_node` or `--require-placement
+volume_node` checks runtime admission only. It never orders storage or
+establishes cross-node support.
 
 | Stage | Gate before proceeding |
 | --- | --- |

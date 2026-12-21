@@ -16,21 +16,29 @@ import (
 func authorizeStorageUpdater(ctx context.Context, q sqlQueryer, id, node, runtime string) error {
 	return authorizeStorageCapability(ctx, q, id, node, runtime, sc.GrantTask)
 }
-func authorizeStorageCapability(ctx context.Context, q sqlQueryer, id, node, runtime, capability string) error {
-	var ok bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_node_updaters u
+
+// Keep reports and placement on the same definition of platform authority.
+// Selecting the relation in the pool query also covers revocation between
+// inventory samples, without making one authorization query per device.
+const storageExecutors = `SELECT u.id,u.cluster_node_name,u.runtime_id,u.capabilities_json
+ FROM fugue_node_updaters u
  JOIN fugue_machines m ON m.id=u.machine_id AND m.node_key_id=u.node_key_id AND m.cluster_node_name=u.cluster_node_name
  JOIN fugue_node_keys k ON k.id=u.node_key_id
+ WHERE u.status='` + model.NodeUpdaterStatusActive + `' AND m.scope='` + model.MachineScopePlatformNode + `'
+ AND m.status='` + model.RuntimeStatusActive + `' AND k.scope='` + model.NodeKeyScopePlatformNode + `'
+ AND k.status='` + model.NodeKeyStatusActive + `'
+ AND coalesce(u.tenant_id,'')='' AND m.tenant_id IS NULL AND k.tenant_id IS NULL`
+
+func authorizeStorageCapability(ctx context.Context, q sqlQueryer, id, node, runtime, capability string) error {
+	var ok bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+storageExecutors+`) u
  WHERE u.id=$1 AND u.cluster_node_name=$2 AND (u.runtime_id='' OR u.runtime_id=$3)
- AND u.status=$4 AND m.scope=$5 AND m.status=$6 AND k.scope=$7 AND k.status=$8
- AND coalesce(u.tenant_id,'')='' AND m.tenant_id IS NULL AND k.tenant_id IS NULL
- AND u.capabilities_json ? $9)`, id, node, runtime, model.NodeUpdaterStatusActive, model.MachineScopePlatformNode,
-		model.RuntimeStatusActive, model.NodeKeyScopePlatformNode, model.NodeKeyStatusActive, capability).Scan(&ok)
+ AND u.capabilities_json ? $4)`, id, node, runtime, capability).Scan(&ok)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return sc.Reject("storage_reservation_forbidden", "verified platform node attachment required", "use the active enrolled platform updater")
+		return sc.Detached()
 	}
 	return nil
 }
@@ -131,7 +139,7 @@ func (s *Store) ReportStorageInventory(ctx context.Context, updater string, part
 		return r, err
 	}
 	if p.Updater != updater || p.State == "retired" || part.Domain != "" && part.Domain != p.Domain {
-		return r, sc.Reject("storage_reservation_forbidden", "verified platform node attachment required", "use the active enrolled platform updater")
+		return r, sc.Detached()
 	}
 	if p.Fingerprint != sc.Digest(d) {
 		return r, quarantineStorage(ctx, tx, id)

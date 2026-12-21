@@ -26408,7 +26408,7 @@ components:
         runtime_id: { type: string }
         revision: { type: integer, format: int64, minimum: 0 }
         stage: { type: string, enum: [disabled, observe, explicit, default] }
-        rollout_percent: { type: integer, format: int64, minimum: 0 }
+        rollout_percent: { type: integer, format: int64, minimum: 0, maximum: 100, description: "Stable percentage of workspaces. Use zero with included_tenants so earlier readers cannot expand a pilot." }
         contract_eligibility: { type: string, enum: [legacy, shared_ceiling, account] }
         default_mode: { type: string, enum: [elastic, account] }
         allow_full_reservation: { type: boolean }
@@ -26418,7 +26418,13 @@ components:
         window_bytes: { type: integer, format: int64, minimum: 0 }
         trigger_bytes: { type: integer, format: int64, minimum: 0 }
         logical_bytes: { type: integer, format: int64, minimum: 0 }
-        excluded_tenants: { type: array, items: { type: string } }
+        included_tenants:
+          type: array
+          maxItems: 10000
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 128 }
+          description: Exact workspace IDs in a pilot. Requires rollout_percent zero. An empty array selects nobody. Omit to use percentage selection. Exclusions, stage and freeze still apply. This never buys storage.
+        excluded_tenants: { type: array, maxItems: 10000, uniqueItems: true, items: { type: string } }
         required_node_capabilities: { type: array, items: { type: string } }
     StoragePolicyUpdate:
       type: object
@@ -26438,7 +26444,21 @@ components:
         review_digest: { type: string }
         eligible_tenants: { type: integer, format: int64, minimum: 0 }
         changed_tenants: { type: integer, format: int64, minimum: 0 }
-        ready_pools: { type: integer, format: int64, minimum: 0 }
+        ready_pools:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Pools with a current platform attachment, fresh inventory and headroom for the minimum initial assignment under this policy. Rechecked for the requested capacity at admission.
+        registered_pools: { type: integer, format: int64, minimum: 0, description: All registered pools for this runtime including unavailable pools. }
+        placement_scope:
+          type: string
+          enum: [legacy, volume_node, account_node]
+          description: Placement constraint for the reviewed contract. Both node layouts require local mounts. An account_node pool requires all members on the same storage node.
+        evaluated_at: { type: string, format: date-time, description: UTC time of this review. This is not a reservation. }
+        admission_blockers:
+          type: array
+          description: Runtime-level constraints on new placements for the reviewed policy. An empty list is not a per-tenant grant, a writer fence or approval for cross-node sharing.
+          items: { $ref: "#/components/schemas/StorageCapacityBlocker" }
     StorageDevice:
       type: object
       additionalProperties: false

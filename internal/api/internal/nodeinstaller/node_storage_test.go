@@ -3,6 +3,7 @@ package nodeinstaller
 import (
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,5 +59,62 @@ print(json.dumps(next(shards(state,obs,{payload["pvc_uid"]:2},[]))))
 	}
 	if !part.Device.Supports(sc.Disabled("runtime")) {
 		t.Fatal("driver capability mismatch")
+	}
+}
+
+func TestAccountAllocationProofSurvivesUpgrade(t *testing.T) {
+	// Run the same Python the installer emits against synthetic journals.
+	// The test never opens a host device or touches the real profile.
+	source := strings.Split(nodeStoragePython(), "if __name__ ==")[0]
+	cmd := exec.Command("python3", "-I", "-")
+	cmd.Stdin = strings.NewReader(source + `
+with tempfile.TemporaryDirectory() as root:
+    base = Path(root)
+    CONFIG, STATE = base / "policy.json", base / "journal"
+    trusted = lambda path, *args: path
+    profile = dict(vg_name=VG_NAME, driver_version="openebs-4.5.0", dedicated_v2=True,
+                   boot_guard_verified=True, user_namespaces_verified=True,
+                   physical_backing_attested=True, inode_limit=4096, node_epoch="x"*24)
+    CONFIG.write_text(json.dumps(profile))
+    normal = ["rw","prjquota"]
+    require_storage_options(read_policy(),normal)
+    profile.update(account_v3=True,directory_driver_verified=True,_eager_allocation=False)
+    CONFIG.write_text(json.dumps(profile))
+    def verify_mount():
+        policy=read_policy()
+        require_storage_options(policy,normal+["nodelalloc"])
+        for bad in (normal,normal+["delalloc"],["ro","prjquota","nodelalloc"],
+                    normal+["delalloc","nodelalloc"],["rw","nodelalloc"]):
+            try: require_storage_options(policy,bad)
+            except ValueError: continue
+            raise AssertionError(bad)
+    verify_mount()
+    STATE.mkdir()
+    journal=STATE/"node.json"
+    old=[*CAPABILITIES,ACCOUNT_TASK]
+    journal.write_text(json.dumps(dict(identity=dict(capabilities=old))))
+    require_storage_options(read_policy(),normal)
+    assert not read_policy()["_eager_allocation"]
+    journal.write_text(json.dumps(dict(identity=dict(capabilities=sorted(old+[EAGER_ALLOCATION])))))
+    verify_mount()
+    print(json.dumps(sorted(old+[EAGER_ALLOCATION])))
+`)
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("mount proof: %s %v", raw, err)
+	}
+	var caps []string
+	if err = json.Unmarshal(raw, &caps); err != nil {
+		t.Fatal(err)
+	}
+	policy := sc.Disabled("fixture")
+	policy.Contract, policy.DefaultMode = sc.AccountContract, sc.AccountContract
+	device := sc.Device{Driver: sc.NodeDriver, Runtime: policy.Runtime, Capabilities: caps}
+	if !device.Supports(policy) {
+		t.Fatal("new node proof did not match the server")
+	}
+	device.Capabilities = slices.DeleteFunc(caps, func(s string) bool { return s == sc.EagerAllocation })
+	if !device.AccountOnly() || device.Supports(policy) {
+		t.Fatal("older account device offered to a new order")
 	}
 }

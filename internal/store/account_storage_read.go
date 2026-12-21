@@ -89,7 +89,7 @@ func (a accountQuota) capacity(p sc.NodePool, policy sc.RuntimePolicy, now time.
 	case remaining < sc.BlockUnit:
 		c.State = "full"
 	}
-	c.CanJoin = a.imageStorage == 0 && c.State == "ready" && a.state == "active" && a.change == "" && p.State == "ready" && p.Count < p.Limits.MaxVolumes && policy.AccountsEnabled(a.tenant) && p.Device.Supports(policy)
+	c.CanJoin = a.imageStorage == 0 && c.State == "ready" && a.state == "active" && a.change == "" && p.State == "ready" && p.Count < p.Limits.MaxVolumes && policy.AccountsEnabled(a.tenant) && p.AdmitAccount(policy, 0, 0, now) == nil
 	return c
 }
 
@@ -198,13 +198,4 @@ func accountBudgetBlocker(b sc.Budget, imageGiB int64) *sc.Blocker {
 		return accountImageBlocker()
 	}
 	return nil
-}
-
-func accountPoolExposure(ctx context.Context, q sqlQueryer, p sc.NodePool) (sc.AccountExposure, error) {
-	var e sc.AccountExposure
-	err := q.QueryRowContext(ctx, `SELECT coalesce(sum(target_bytes),0),coalesce(sum(inode_limit),0),
- coalesce(sum((observation->>'used_bytes')::bigint) FILTER(WHERE observed_sequence=$2),0),
- coalesce(sum((observation->>'inodes_used')::bigint) FILTER(WHERE observed_sequence=$2),0)
- FROM fugue_storage_account_quotas WHERE domain_id=$1 AND state<>'released'`, p.Domain, p.Sequence).Scan(&e.Bytes, &e.Inodes, &e.Used, &e.Files)
-	return e, err
 }

@@ -17,6 +17,10 @@ var commandHelpDocOverrides = map[string]commandHelpDoc{
 		Long:    "Inspect account storage and queue maintenance previews or confirmed executions. Inventory observations do not authorize deletion.",
 		Example: "fugue admin storage overview\nfugue admin storage jobs run longhorn-reconcile --wait",
 	},
+	"fugue admin storage readiness": {
+		Long:    "Read the platform runtime policy, its placement scope and admission blockers. Use --require-placement for a fail-closed preflight. This check never allocates capacity or verifies an individual quote.",
+		Example: "fugue admin storage readiness runtime_managed_shared --json\nfugue admin storage readiness runtime_managed_shared --require-placement cross_node",
+	},
 	"fugue admin storage jobs": {
 		Long:    "Inspect durable maintenance jobs. Run creates a preview unless --confirm is explicitly supplied; execution repeats current reference and engine checks.",
 		Example: "fugue admin storage jobs ls\nfugue admin storage jobs run retention --scope policy-example --wait",

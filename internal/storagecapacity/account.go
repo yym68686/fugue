@@ -153,12 +153,22 @@ type AccountExposure struct {
 	Bytes, Inodes, Used, Files int64
 }
 
-func (p NodePool) AdmitAccount(policy RuntimePolicy, e AccountExposure, extra, files int64, now time.Time) error {
+func (p NodePool) AdmitAccount(policy RuntimePolicy, extra, files int64, now time.Time) error {
+	if !p.Attached {
+		return Detached()
+	}
+	e := p.Exposure
 	if !p.Device.AccountOnly() || !p.Device.Supports(policy) || p.State != "ready" || policy.Contract != AccountContract {
 		return AccountUnavailable("no verified account device is ready at this location")
 	}
 	if err := p.Fresh(now); err != nil {
 		return err
+	}
+	if p.Pressure == "blocked" || p.Pressure == "unknown" {
+		return Reject("storage_pool_insufficient", "workspace storage admission is paused at the watermark", "restore free blocks and inodes and verify inventory")
+	}
+	if files > 0 && p.Count >= p.Limits.MaxVolumes {
+		return AccountUnavailable("no more volume slots at this location")
 	}
 	if err := p.CheckAccountLimits(); err != nil {
 		return err
