@@ -19,6 +19,30 @@ func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.P
 	return sample, proof
 }
 
+func TestRouteWitnessDrainDecisionMatchesDesiredStateAndInventory(t *testing.T) {
+	now := time.Now().UTC().Add(-time.Second)
+	for _, tc := range []struct {
+		name   string
+		flag   bool
+		canary string
+		want   bool
+	}{
+		{"explicit drain before canary updates", true, model.EdgeCanaryStateActive, true},
+		{"canary remains drained", false, " DrAiNeD ", true},
+		{"both drained", true, model.EdgeCanaryStateDrained, true},
+		{"resumed", false, model.EdgeCanaryStateActive, false},
+		{"joined before admission", false, model.EdgeCanaryStateJoined, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := model.EdgeNode{Draining: tc.flag, CanaryState: tc.canary, LastHeartbeatAt: &now}
+			desired := buildEdgeNodeDesiredState(node)
+			if edgeNodeDraining(node) != tc.want || desired.Draining != tc.want || (desired.Observation.Reason == "draining") != tc.want {
+				t.Fatalf("drain mismatch: expected %t, decision %t, desired %t, inventory %q", tc.want, edgeNodeDraining(node), desired.Draining, desired.Observation.Reason)
+			}
+		})
+	}
+}
+
 func TestNetworkWitnessCannotBeSubmittedInHeartbeat(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)

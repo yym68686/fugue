@@ -29,7 +29,7 @@ func observeEdgeNodeInventory(node model.EdgeNode, now time.Time) *model.EdgeNod
 		observation.Reason = "observation_from_future"
 	case !observation.HeartbeatFresh:
 		observation.Reason = "heartbeat_stale"
-	case node.Draining || edgeNodeEffectiveCanaryState(node) == model.EdgeCanaryStateDrained:
+	case edgeNodeDraining(node):
 		observation.Reason = "draining"
 	case !observation.AdmissionAllowsDNS:
 		observation.Reason = "admission_rejected"

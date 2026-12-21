@@ -9,6 +9,11 @@ import (
 )
 
 func (s *Server) observeNetworkRouteWitness(node model.EdgeNode, samples []model.EdgeNetworkSample, now time.Time) {
+	// The samples are already recorded. Do not turn them into fresh public
+	// connections while the node is waiting for existing traffic to drain.
+	if edgeNodeDraining(node) {
+		return
+	}
 	ports := networkwitness.Ports{
 		ReadCapacity:    s.readNetworkWitnessCapacity,
 		RecordWitnesses: s.store.RecordEdgeNetworkRouteWitnesses,

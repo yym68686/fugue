@@ -180,18 +180,21 @@ func (s *Server) handleAdminGetEdgeNodeDesiredState(w http.ResponseWriter, r *ht
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"desired_state": desired})
 }
 
+func edgeNodeDraining(node model.EdgeNode) bool {
+	return node.Draining || edgeNodeEffectiveCanaryState(node) == model.EdgeCanaryStateDrained
+}
+
 func buildEdgeNodeDesiredState(node model.EdgeNode) edgeNodeDesiredStateResponse {
-	canaryState := edgeNodeEffectiveCanaryState(node)
 	return edgeNodeDesiredStateResponse{
 		Observation:       observeEdgeNodeInventory(node, time.Now().UTC()),
 		EdgeID:            strings.TrimSpace(node.ID),
 		EdgeGroupID:       strings.TrimSpace(node.EdgeGroupID),
 		WorkloadMode:      edgeNodeEffectiveWorkloadMode(node),
-		CanaryState:       canaryState,
+		CanaryState:       edgeNodeEffectiveCanaryState(node),
 		CanaryWeight:      edgeNodeEffectiveCanaryWeight(node),
 		PublicProbeStatus: edgeNodeEffectivePublicProbeStatus(node),
 		DNSEligible:       edgeNodeDNSEligible(node),
-		Draining:          node.Draining || canaryState == model.EdgeCanaryStateDrained,
+		Draining:          edgeNodeDraining(node),
 		RouteReady:        edgeNodeHasRouteState(node),
 		TLSReady:          edgeNodeTLSReadyForDNS(node),
 		TokenPrefix:       strings.TrimSpace(node.TokenPrefix),
