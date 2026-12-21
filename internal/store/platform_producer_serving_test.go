@@ -99,7 +99,8 @@ func (f servingFixture) compileCandidate(t *testing.T, dynamicDNS bool) model.Pl
 		a = testkit.Must(f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 		return a
 	}
-	save(compiled.PolicyArtifact)
+	// Serving admission reads the producer's original signed intent and policy.
+	testkit.NoErr(t, testkit.Err(f.s.EnsurePlatformProducerInputs(t.Context(), compiled, producerTestPrincipal())))
 	ids := []string{}
 	for _, a := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 		ids = append(ids, save(a).ID)

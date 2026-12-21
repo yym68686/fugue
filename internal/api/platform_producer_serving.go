@@ -157,6 +157,17 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		}
 		return handled, err
 	}
+	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
+		changed, err := s.pendingReplicaChange(ctx, policy, authority.ID, state)
+		if err != nil {
+			return true, err
+		}
+		if changed {
+			// Capture a fresh signed successor. Leave the current recipients
+			// untouched until the new shadow passes ordinary admission.
+			return false, nil
+		}
+	}
 	var withdrawals map[string]trafficWithdrawalApp
 	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
 		withdrawals, err = s.trafficWithdrawals(parent, state.fullArtifact)
@@ -362,4 +373,8 @@ func (s *Server) releaseSetHasExpiredRetainedTraffic(parent model.PlatformArtifa
 		}
 	}
 	return false
+}
+
+func (s *Server) pendingReplicaChange(ctx context.Context, policy platformproducer.Policy, authority string, state producedTrafficState) (bool, error) {
+	return s.store.PendingReplicaTransitionChanged(ctx, policy, authority, state.full, state.gray, state.fullArtifact, state.grayArtifact, state.lkg)
 }

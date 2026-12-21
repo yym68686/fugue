@@ -157,38 +157,45 @@ func verifyCompilerOriginalSources(parent model.PlatformArtifact, keys bundleaut
 		if a.ArtifactKind != ref.ArtifactKind || a.ScopeKey != ref.ScopeKey || a.Generation != ref.ID || a.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(a, keys).Pass {
 			return nil, ErrConflict
 		}
-		var typed any
-		var scope, generation string
+		var digest string
 		if i == 0 {
-			var intent platformconfig.PlatformIntent
-			if decodeCompilerSourceContent(a.Content, &intent) != nil || intent.SchemaVersion != platformconfig.SchemaVersion || platformconfig.ValidatePlatformIntent(intent) != nil {
-				return nil, ErrConflict
+			if _, err = verifiedCompilerIntent(a, lineage.IntentDigest); err != nil {
+				return nil, err
 			}
-			typed, scope, generation = intent, intent.Scope, intent.Generation
+			digest = lineage.IntentDigest
 		} else {
 			var policy platformconfig.PolicySnapshot
 			if decodeCompilerSourceContent(a.Content, &policy) != nil || policy.SchemaVersion != platformconfig.SchemaVersion || platformconfig.ValidatePolicySnapshot(policy) != nil {
 				return nil, ErrConflict
 			}
-			typed, scope, generation = policy, policy.Scope, policy.Generation
-		}
-		normalized, scopeKey := NormalizePlatformArtifactScope(model.PlatformArtifactScope{ScopeType: "global", Key: scope})
-		if scopeKey != a.ScopeKey || normalized != a.Scope || generation != a.Generation {
-			return nil, ErrConflict
-		}
-		digest, err := platformconfig.Digest(typed)
-		expected := lineage.IntentDigest
-		metadataKey := "intent_digest"
-		if i == 1 {
-			expected = lineage.PolicyDigest
-			metadataKey = "policy_digest"
-		}
-		if err != nil || digest != expected || a.Metadata[metadataKey] != digest {
-			return nil, ErrConflict
+			if !compilerSourceMatches(a, policy, policy.Scope, policy.Generation, "policy_digest", lineage.PolicyDigest) {
+				return nil, ErrConflict
+			}
+			digest = lineage.PolicyDigest
 		}
 		out = append(out, CompilerInputVerifiedSource{ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: a.ScopeKey, Generation: a.Generation, ContentHash: a.ContentHash, TypedDigest: digest, SigningKeyID: a.Provenance.KeyID})
 	}
 	return out, nil
+}
+
+// The caller authenticates the exact original artifact. Serving admission
+// and source verification must interpret its signed typed value identically.
+func verifiedCompilerIntent(a model.PlatformArtifact, digest string) (platformconfig.PlatformIntent, error) {
+	var intent platformconfig.PlatformIntent
+	if decodeCompilerSourceContent(a.Content, &intent) != nil || intent.SchemaVersion != platformconfig.SchemaVersion ||
+		platformconfig.ValidatePlatformIntent(intent) != nil || !compilerSourceMatches(a, intent, intent.Scope, intent.Generation, "intent_digest", digest) {
+		return platformconfig.PlatformIntent{}, ErrConflict
+	}
+	return intent, nil
+}
+
+func compilerSourceMatches(a model.PlatformArtifact, value any, scope, generation, key, expected string) bool {
+	normalized, scopeKey := NormalizePlatformArtifactScope(model.PlatformArtifactScope{ScopeType: "global", Key: scope})
+	if scopeKey != a.ScopeKey || normalized != a.Scope || generation != a.Generation {
+		return false
+	}
+	digest, err := platformconfig.Digest(value)
+	return err == nil && digest == expected && a.Metadata[key] == digest
 }
 
 func decodeCompilerSourceContent(content map[string]any, dst any) error {

@@ -176,6 +176,46 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 			testkit.Require(t, !(r.Name == custody.Record.Hostname && slices.Contains(r.Values, held.Address)), "refresh made the held address eligible")
 		}
 	}
+	t.Run("ordinary replica refresh leaves shared custody unchanged", func(t *testing.T) {
+		// The shared target has a pending scoped change. Only the
+		// independent app is allowed to change between these publications.
+		ordinary := pending
+		root := ordinary.Intent.Routes[0]
+		root.AppID, root.Hostname = "independent", "independent.example.test"
+		root.RecordOriginForTest(t, "/", "runtime-independent")
+		ordinary.Intent.Routes = append(slices.Clone(ordinary.Intent.Routes), root)
+		ordinary.RuntimeSnapshot.Origins = append(slices.Clone(ordinary.RuntimeSnapshot.Origins), OriginObservation{Ref: root.OriginRef, RuntimeID: root.RuntimeID, ObservedAt: *ordinary.RuntimeSnapshot.CapturedAt, Status: "active"})
+		for _, enabled := range []bool{false, true} {
+			ordinary.Intent.Routes[len(ordinary.Intent.Routes)-1].Enabled = enabled
+			_, scope, err := CompileHostedPathWithCapture(ordinary, source)
+			mustNoErr(t, err)
+			if scope == nil || len(scope.ExternalHosts) != 1 || len(scope.Hosts) != 0 {
+				t.Fatal("shared edit lost its independent admission")
+			}
+			input, err := IndependentManagedBaselineRequest(source, ordinary, scope)
+			mustNoErr(t, err)
+			candidate, err := CompileIndependentManagedBaseline(source, input)
+			mustNoErr(t, err)
+			dns := candidate.DNSArtifact
+			dns.ScopeKey = GlobalScopeKey
+			mustNoErr(t, ValidateHostedFleetHandoffTransition(priorDNS, dns))
+			if !reflect.DeepEqual(got, candidate.InputSnapshot.HostedAddressReservations) {
+				t.Fatal("ordinary refresh changed a reserved record")
+			}
+			found := false
+			for _, r := range input.Intent.Routes {
+				if r.AppID == root.AppID {
+					found = true
+					if r.Enabled != enabled {
+						t.Fatal("isolated input reverted the replica change")
+					}
+				}
+			}
+			if !found {
+				t.Fatal("independent app disappeared")
+			}
+		}
+	})
 	source.EffectiveHolds = nil
 	testkit.WantErr(t, testkit.Err(CompileIndependentManagedBaseline(source, baselineReq)), "a missing hold silently changed the retained declaration")
 }

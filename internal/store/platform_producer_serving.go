@@ -100,7 +100,13 @@ func producerOwnsPublication(r model.PlatformArtifactRelease) bool {
 // rollout. The producer first tries ordinary rollback. The transaction repeats
 // this test under the lane locks before accepting a different signed shadow.
 func CanReplaceTimedOutGray(policy platformproducer.Policy, authority string, full, gray model.PlatformArtifactRelease, old model.PlatformArtifact, lkg *model.PlatformLKGSnapshot, now time.Time) bool {
-	if policy.PublicationRole != platformconfig.PublicationRoleCellRoutes || policy.Mode != "serving" || policy.Serving == nil || policy.Serving.SinglePublication {
+	return policy.PublicationRole == platformconfig.PublicationRoleCellRoutes &&
+		replaceableProducerGray(policy, authority, full, gray, old, lkg, now) &&
+		!now.Before(gray.ReleasedAt.Add(time.Duration(policy.Serving.RolloutTimeoutSeconds)*time.Second))
+}
+
+func replaceableProducerGray(policy platformproducer.Policy, authority string, full, gray model.PlatformArtifactRelease, old model.PlatformArtifact, lkg *model.PlatformLKGSnapshot, now time.Time) bool {
+	if policy.Mode != "serving" || policy.Serving == nil || policy.Serving.SinglePublication {
 		return false
 	}
 	if lkg == nil || !lkg.ExpiresAt.After(now) || full.ID != lkg.VerifiedByReleaseID || full.ArtifactID != lkg.ArtifactID || full.VerificationState != model.PlatformArtifactVerificationStateVerified {
@@ -111,8 +117,7 @@ func CanReplaceTimedOutGray(policy platformproducer.Policy, authority string, fu
 		return false
 	}
 	return old.ID == gray.ArtifactID && old.ID != full.ArtifactID && old.ScopeKey == policy.TargetScope &&
-		old.Metadata[platformproducer.PolicyReleaseMetadata] == authority && platformproducer.ValidDigest(old.Metadata[platformproducer.SourceDigestMetadata]) &&
-		!now.Before(gray.ReleasedAt.Add(time.Duration(policy.Serving.RolloutTimeoutSeconds)*time.Second))
+		old.Metadata[platformproducer.PolicyReleaseMetadata] == authority && platformproducer.ValidDigest(old.Metadata[platformproducer.SourceDigestMetadata])
 }
 
 func validateProducerServingPhase(state *storeProjection, parent model.PlatformArtifact, req model.PlatformArtifactReleaseRequest, policy platformproducer.Policy, keys bundleauth.Keyring, guard *platformProducerReleaseGuard) error {
@@ -163,7 +168,7 @@ func validateProducerServingPhase(state *storeProjection, parent model.PlatformA
 			return fail("gray must extend the verified full baseline with its current produced shadow")
 		}
 		if hasGray && gray.ReleasedAt.After(full.ReleasedAt) && gray.VerificationState != model.PlatformArtifactVerificationStateFailed && gray.ArtifactID != parent.ID {
-			// Never reissue a timed-out source. The standard publication path
+			// Never reissue a superseded source. The standard publication path
 			// still verifies the exact predecessor, monotonic sequence, input
 			// proof, capability observations and publication fence atomically.
 			i := platformArtifactIndex(state.PlatformArtifacts, gray.ArtifactID)
@@ -171,7 +176,9 @@ func validateProducerServingPhase(state *storeProjection, parent model.PlatformA
 				return fail("another gray publication is still active")
 			}
 			old := state.PlatformArtifacts[i]
-			if !CanReplaceTimedOutGray(policy, guard.PolicyReleaseID, full, gray, old, lkg, now) ||
+			replicaChanged := guard.replacedReplicaGrayID != "" && guard.replacedReplicaGrayID == gray.ID
+			timedOut := CanReplaceTimedOutGray(policy, guard.PolicyReleaseID, full, gray, old, lkg, now)
+			if (!replicaChanged && !timedOut) ||
 				!platformsafety.EvaluateArtifactIntegrity(old, keys).Pass || old.Status != model.PlatformArtifactStatusValidated ||
 				old.Metadata[platformproducer.SourceDigestMetadata] == parent.Metadata[platformproducer.SourceDigestMetadata] ||
 				!now.Before(shadow.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second)) {

@@ -348,10 +348,21 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 			managedCustody = managedCustody || r.Record.RecordKind == "hosted"
 		}
 		isolate := scoped != nil && (len(scoped.StableHosts) > 0 || (len(scoped.ExternalHosts) > 0 && len(scoped.Hosts) == 0 && !managedCustody))
-		if globalGate != nil {
-			if !errors.Is(globalGate, errFullConsumerNotConverged) {
-				return interval, globalGate
+		// A live complete gray may have replaced the full receipts. Only
+		// an ordinary refresh can reuse the identical reservation roster.
+		if globalGate != nil && !errors.Is(globalGate, errFullConsumerNotConverged) {
+			return interval, globalGate
+		}
+		if globalGate != nil && err == nil && isolate && ordinaryOffers && len(source.Inherited) > 0 {
+			allowed, checkErr := s.canRefreshReplicaBaseline(ctx, policy, authority.ID, source.Publication)
+			if checkErr != nil {
+				return interval, errors.Join(globalGate, checkErr)
 			}
+			if allowed {
+				globalGate = nil
+			}
+		}
+		if globalGate != nil {
 			advance("compile_offline_consumer_contraction")
 			compiled, err = s.compileHostedOfflineContraction(ctx, req, source, nil)
 			if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/materialization"
 	"fugue/internal/store"
@@ -326,4 +327,82 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	return platformconfig.HostedAddressSource{Publication: pin, PriorIntent: old.intent, Prior: payload, PriorRuntime: old.snapshot, PriorRoute: &old.route, PriorTLS: &tls,
 		Authority:          platformconfig.HostedProposalAuthority{Producer: model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID, FencingToken: active.FencingToken}, LKGID: old.lkg.ID, EvidenceHash: old.lkg.VerificationEvidenceHash, ExpiresAt: old.lkg.ExpiresAt},
 		PriorDNSSelections: old.snapshot.DNSSelections, Inherited: old.snapshot.HostedAddressReservations, PriorHolds: holds(previous), EffectiveHolds: effective}, nil
+}
+
+// A complete gray can legitimately displace all live full receipts. Only
+// use its own fresh evidence to authorize recapturing the SAME ordinary
+// reservation baseline. It never becomes a verified full or a recovery point.
+func (s *Server) canRefreshReplicaBaseline(ctx context.Context, policy platformproducer.Policy, authority string, prior platformconfig.PreviousTrafficPublicationReference) (bool, error) {
+	state, err := s.producedTrafficState(policy.TargetScope)
+	if err != nil || !state.hasGray || !state.hasFull || state.full.ID != prior.ReleaseID || state.full.ArtifactID != prior.ReleaseSetID || state.full.FencingToken != prior.FencingToken || state.fullArtifact.ContentHash != prior.ReleaseSetDigest {
+		return false, err
+	}
+	trial := state.grayArtifact
+	ref, _, err := platformconfig.HostedAddressAuthority(trial)
+	if err != nil || ref == nil || *ref != prior || !platformproducer.ValidDigest(trial.Metadata[isolatedBaselineInput]) {
+		return false, err
+	}
+	stale, err := s.pendingReplicaChange(ctx, policy, authority, state)
+	if err != nil || !stale {
+		return false, err
+	}
+	before, err := s.consumerAssignmentChild(state.fullArtifact, model.PlatformArtifactKindDNSAnswerBundle)
+	if err != nil {
+		return false, err
+	}
+	next, err := s.consumerAssignmentChild(trial, model.PlatformArtifactKindDNSAnswerBundle)
+	if err != nil {
+		return false, err
+	}
+	if platformconfig.ValidateHostedFleetHandoffTransition(before, next) != nil {
+		return false, nil
+	}
+	return s.replicaCohortConverged(ctx, state)
+}
+
+func (s *Server) replicaCohortConverged(ctx context.Context, state producedTrafficState) (bool, error) {
+	full, err := s.currentReleaseSetExpectations(state.fullArtifact)
+	if err != nil {
+		return false, err
+	}
+	trial, err := s.currentReleaseSetExpectations(state.grayArtifact)
+	if err != nil {
+		return false, err
+	}
+	if !sameRequiredReaders(full, trial) {
+		return false, nil
+	}
+	return s.validateReleaseSetConvergence(ctx, state.grayArtifact).Pass, nil
+}
+
+// Compare immutable reader identities and contracts, excluding only the
+// generation and deadlines which are independently evaluated for each set.
+func sameRequiredReaders(full, trial []model.PlatformExpectedConsumerSet) bool {
+	if len(full) == 0 || len(full) != len(trial) {
+		return false
+	}
+	members := func(set model.PlatformExpectedConsumerSet) []model.PlatformExpectedConsumer {
+		readers := slices.Clone(platformcontrol.ProjectExpectedConsumerOwners(set).Consumers)
+		for i := range readers {
+			readers[i].ExpectedGeneration = ""
+			readers[i].HeartbeatDeadline = time.Time{}
+			readers[i].ConvergenceDeadline = time.Time{}
+		}
+		return readers
+	}
+	byKind := make(map[string]model.PlatformExpectedConsumerSet, len(full))
+	for _, old := range full {
+		if old.TopologyRevision == "" || old.RequiredCardinality == 0 || old.RequiredCardinality != len(old.Consumers) || old.OptionalCardinality != 0 {
+			return false
+		}
+		byKind[old.ArtifactKind] = old
+	}
+	for _, next := range trial {
+		old, found := byKind[next.ArtifactKind]
+		if !found || old.ScopeKey != next.ScopeKey || old.TopologyRevision != next.TopologyRevision || old.RequiredCardinality != next.RequiredCardinality || next.OptionalCardinality != 0 || !reflect.DeepEqual(members(old), members(next)) {
+			return false
+		}
+		delete(byKind, next.ArtifactKind)
+	}
+	return len(byKind) == 0
 }

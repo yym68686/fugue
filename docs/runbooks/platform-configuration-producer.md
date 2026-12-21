@@ -92,6 +92,24 @@ reason. A convergence timeout restores the verified baseline, records a
 configuration lane loads and verifies the same `FugueTrafficPublicationTimedOut`
 rule as the Helm chart, without restarting Prometheus.
 
+For changes between zero and positive replica counts, compare the signed
+business intent with current desired replicas. The producer takes a shared
+lock on the affected applications at gray and full admission. A concurrent
+write defers publication. Runtime readiness, route policy and revocation
+checks still apply independently.
+
+If an ordinary gray has already applied an obsolete transition, the
+producer can capture a fresh shadow under the same policy. It checks
+changes in both the old gray and the replacement against the verified
+full so recovery of one application cannot reverse another's stop.
+If every required reader has moved to gray, an ordinary refresh of
+unchanged hosted reservations can use that gray's own fresh convergence
+evidence with the identical reader set. Full remains the verified source.
+The replacement needs its own admission, consumer reports and observation
+windows before it can become the recovery baseline. Diagnose a pending
+change using the original intent, current replica counts and active
+shadow, gray and full release IDs, including their fencing tokens.
+
 An automatic rollback retains the last verified baseline but must collect
 fresh evidence for its new fence. If that exact rollback still cannot verify
 after the rollout timeout, the producer can capture changed input under the
