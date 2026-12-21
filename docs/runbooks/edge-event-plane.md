@@ -108,6 +108,23 @@ existing authorized receiver. The mTLS receiver checks peer identity and the
 current route, tenant, decision and release before opening the last hop.
 Never promote a Service IP to a verified instance pool.
 
+Edge Control signs the complete group publication. The dispatch decision
+for one route binds its group, route generation, resolved TLS and cache
+policy, and inventory fence. Changing another application advances the
+group version while keeping this decision stable. This lets the two
+readers install a new publication in either order. A mismatched decision
+still blocks dispatch, including on an existing HTTP/2 connection. Never
+retry a rejected upload. Compare route generation, decision, release and
+the readers' current publications when diagnosing an empty 403.
+
+The first upgrade to route-scoped decisions changes the decision once
+for every route. Keep dependent senders withdrawn through that transition.
+Verify current signed publications on both peers before restoring traffic.
+The same applies on rollback. Retained v1 compilation inputs replay with
+their original snapshot-scoped decisions. New captures use v2. If durable
+compile-input capture is enabled, a rollback binary must be able to read
+all recorded input versions.
+
 If there are no signed instance pools, HAProxy sends requests to the local
 Worker after checking SNI and authority. No transfer filters, Lua script or
 policy socket participate in that generation. The Worker still checks every

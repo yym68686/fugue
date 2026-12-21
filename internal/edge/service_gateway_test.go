@@ -25,6 +25,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
+	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/gorilla/websocket"
@@ -102,7 +103,7 @@ func TestServiceGateway(t *testing.T) {
 	now := time.Now().UTC()
 	root, _, cert := relayFixtureCertificates(t, now)
 	route := model.EdgeRouteBinding{Hostname: host, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain,
-		TenantID: "tenant", AppID: "app", EdgeGroupID: "group-a", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled,
+		TenantID: "tenant", AppID: "app", EdgeGroupID: "edge-group-a", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled,
 		RouteGeneration: "g1", DecisionID: "decision-a", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService,
 		UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: serviceURL, ServicePort: 8080,
 		Upstreams: []model.EdgeRouteUpstream{{UpstreamURL: serviceURL, ReleaseID: "release-a", Role: "stable", Weight: 100}}}
@@ -114,7 +115,7 @@ func TestServiceGateway(t *testing.T) {
 		s.recordSyncSuccess(b, "", now, false)
 	}
 	edge := func(id string) *Service {
-		s := NewService(config.EdgeConfig{EdgeID: id, EdgeGroupID: "group-a", CaddyEnabled: true}, log.New(io.Discard, "", 0))
+		s := NewService(config.EdgeConfig{EdgeID: id, EdgeGroupID: "edge-group-a", CaddyEnabled: true}, log.New(io.Discard, "", 0))
 		s.RouteBundleSource.URL = "https://controller.example.test/v1/edge/routes"
 		s.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
 		publish(s, route)
@@ -134,8 +135,8 @@ func TestServiceGateway(t *testing.T) {
 	probe := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 	endpoint := netip.MustParseAddrPort(probe.Addr().String())
 	_ = probe.Close()
-	server := gatewayConfig{Node: "worker-a", Peer: "worker-b", Group: "group-a", Address: endpoint, PeerSAN: "sender.example.test", Role: "receiver"}
-	client := gatewayConfig{Node: "worker-b", Peer: "worker-a", Group: "group-a", Address: endpoint, PeerSAN: "receiver.example.test", Role: "sender"}
+	server := gatewayConfig{Node: "worker-a", Peer: "worker-b", Group: "edge-group-a", Address: endpoint, PeerSAN: "sender.example.test", Role: "receiver"}
+	client := gatewayConfig{Node: "worker-b", Peer: "worker-a", Group: "edge-group-a", Address: endpoint, PeerSAN: "receiver.example.test", Role: "sender"}
 	dir := writeGatewayFixture(t, root, server, cert(client.PeerSAN, 2))
 	t.Setenv("FUGUE_EDGE_GATEWAY_SHA256", strings.Repeat("0", 64))
 	if _, err := receiver.startServiceGateway(t.Context(), dir); err == nil {
@@ -336,6 +337,62 @@ func TestServiceGateway(t *testing.T) {
 			t.Fatalf("expected one fresh Service dial, got %d", n)
 		}
 	})
+
+	t.Run("independent publication on either peer keeps an unchanged Service routable", func(t *testing.T) {
+		old := compileGatewayBinding(t, route, "previous")
+		next := compileGatewayBinding(t, route, "next")
+		for _, step := range []struct {
+			first, second model.EdgeRouteBinding
+			name          string
+		}{
+			{old, next, "receiver first"},
+			{next, old, "sender first"},
+		} {
+			publish(sender, step.first)
+			publish(receiver, step.second)
+			start := calls.Load()
+			req := httptest.NewRequest(http.MethodGet, "https://"+host+"/empty", nil)
+			w := httptest.NewRecorder()
+			sender.ProxyHandler().ServeHTTP(w, req)
+			res := call(sender, "/stream?q=a%20b", strings.NewReader("part-two"))
+			if w.Code != 204 || res.Code != 200 || calls.Load()-start != 2 {
+				t.Errorf("%s: GET %d POST %d origin dispatches %d", step.name, w.Code, res.Code, calls.Load()-start)
+			}
+		}
+	})
+}
+
+func compileGatewayBinding(t *testing.T, route model.EdgeRouteBinding, snapshot string) model.EdgeRouteBinding {
+	t.Helper()
+	group := route.EdgeGroupID
+	now := time.Now().UTC()
+	state := testkit.Must(edgecontrol.OpenPersistentGroupStore(filepath.Join(t.TempDir(), "state")))(t)
+	inventory := edgecontrol.GroupInventorySnapshot{
+		Schema: edgecontrol.GroupInventorySchemaV1, GroupID: group, FaultDomainID: "domain-a", EdgePoolID: "pool-a",
+		Sequence: 1, Generation: "membership", ObservedAt: now,
+		ActiveEpoch: edgecontrol.GroupActiveEpoch{GroupID: group, FaultDomainID: "domain-a", EdgePoolID: "pool-a", Slot: "a", ReleaseEpoch: "epoch", FenceSequence: 1, MinHealthyInstances: 1},
+	}
+	for _, id := range []string{"worker-a", "worker-b"} {
+		inventory.Instances = append(inventory.Instances, edgecontrol.GroupInstance{EdgeID: id, GroupID: group, FaultDomainID: "domain-a", EdgePoolID: "pool-a", Slot: "a", InstanceUID: id + "-instance", ReleaseEpoch: "epoch", EffectiveHealthy: true, NodeHealthy: true, NodeStatus: model.EdgeHealthHealthy})
+	}
+	if err := state.StoreGroupInventoryCAS(t.Context(), group, 0, inventory); err != nil {
+		t.Fatal(err)
+	}
+	intent := model.EdgeRouteIntent{Generation: route.RouteGeneration, Hostname: route.Hostname, PathPrefix: route.PathPrefix, RouteKind: route.RouteKind,
+		TenantID: route.TenantID, AppID: route.AppID, TargetGroupMode: model.EdgeRouteIntentGroupModeAllGroups, RoutePolicy: route.RoutePolicy,
+		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: route.UpstreamURL, ServicePort: route.ServicePort,
+		Upstreams: route.Upstreams, OriginStatus: route.Status}
+	source := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Generation: snapshot, GeneratedAt: now, Routes: []model.EdgeRouteIntent{intent}}
+	compiler := edgecontrol.GroupShadowCompiler{Inventory: state, Ledger: state}
+	batch, err := compiler.Reconcile(t.Context(), source, []string{group})
+	if err != nil || batch.Succeeded != 1 {
+		t.Fatalf("compile Service publication: %+v, %v", batch, err)
+	}
+	head, ok, err := state.Head(t.Context(), group)
+	if err != nil || !ok || head.Bundle == nil || len(head.Bundle.Routes) != 1 {
+		t.Fatalf("read Service publication: %v", err)
+	}
+	return head.Bundle.Routes[0]
 }
 
 func writeGatewayFixture(t *testing.T, root *x509.Certificate, c gatewayConfig, pair tls.Certificate) string {

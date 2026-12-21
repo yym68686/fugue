@@ -11,7 +11,10 @@ import (
 	"fugue/internal/model"
 )
 
-const groupCompileInputSchema = "fugue.group-compile-input.v1"
+const (
+	groupCompileInputV1     = "fugue.group-compile-input.v1"
+	groupCompileInputSchema = "fugue.group-compile-input.v2"
+)
 
 var ErrGroupCompileInput = errors.New("edge-control original compile input unavailable")
 
@@ -99,7 +102,10 @@ func retainGroupCompileInput(ctx context.Context, state *persistentGroupState, e
 // a consistency check, not source authentication or permission to reactivate.
 func validateGroupCompileInput(input GroupCompileInput, groupID string) error {
 	e := input.Entry
-	if input.Schema != groupCompileInputSchema || e.GroupID != groupID || e.Schema != GroupShadowLedgerSchemaV1 || e.Sequence == 0 ||
+	if input.Schema != groupCompileInputSchema && input.Schema != groupCompileInputV1 {
+		return ErrGroupCompileInput
+	}
+	if e.GroupID != groupID || e.Schema != GroupShadowLedgerSchemaV1 || e.Sequence == 0 ||
 		e.Status != GroupShadowStatusCompiled || e.Authority != "none" || e.PublicationEnabled || e.BundleArchived || e.Bundle == nil || e.FailureCode != "" ||
 		e.RecordedAt.IsZero() || input.InventoryMaxAgeNanoseconds < 0 || validateRouteIntentSnapshot(input.RouteIntent) != nil ||
 		e.RouteIntentGeneration != strings.TrimSpace(input.RouteIntent.Generation) || e.InventoryGeneration != strings.TrimSpace(input.Inventory.Generation) ||
@@ -125,7 +131,7 @@ func validateGroupCompileInput(input GroupCompileInput, groupID string) error {
 		e.ActiveFenceSequence != view.activeEpoch.FenceSequence || e.ActiveHealthyInstances != len(view.servingEdgeIDs) || e.ActiveBootstrapInstances != len(view.bootstrapEdgeIDs) {
 		return ErrGroupCompileInput
 	}
-	bundle, err := compileGroupShadowCandidate(input.RouteIntent, i, digest, view, input.PreviousSuccessfulGeneration, e.RecordedAt)
+	bundle, err := compileGroupShadowCandidate(input.RouteIntent, i, digest, view, input.PreviousSuccessfulGeneration, e.RecordedAt, input.Schema)
 	if err != nil || e.BundleGeneration != bundle.Generation || !sameGroupCompileValue(e.Bundle, &bundle) {
 		return ErrGroupCompileInput
 	}

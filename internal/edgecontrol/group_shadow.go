@@ -311,7 +311,7 @@ func (compiler GroupShadowCompiler) reconcileGroupAttempt(ctx context.Context, s
 	entry.ActiveHealthyInstances = len(view.servingEdgeIDs)
 	entry.ActiveBootstrapInstances = len(view.bootstrapEdgeIDs)
 
-	bundle, compileErr := compileGroupShadowCandidate(snapshot, inventory, entry.InventoryDigest, view, lastSuccessful, now)
+	bundle, compileErr := compileGroupShadowCandidate(snapshot, inventory, entry.InventoryDigest, view, lastSuccessful, now, groupCompileInputSchema)
 	if compileErr != nil {
 		entry.Status = GroupShadowStatusFailed
 		entry.FailureCode = GroupShadowFailureCompile
@@ -478,7 +478,7 @@ func validateGroupInventory(groupID string, snapshot GroupInventorySnapshot, all
 	return groupInventoryView{activeEpoch: epoch, servingEdgeIDs: serving, bootstrapEdgeIDs: bootstrap, candidateEdgeIDs: candidates}, nil
 }
 
-func compileGroupShadowCandidate(snapshot model.EdgeRouteIntentSnapshot, inventory GroupInventorySnapshot, inventoryDigest string, view groupInventoryView, previousGeneration string, now time.Time) (model.EdgeRouteBundle, error) {
+func compileGroupShadowCandidate(snapshot model.EdgeRouteIntentSnapshot, inventory GroupInventorySnapshot, inventoryDigest string, view groupInventoryView, previousGeneration string, now time.Time, inputSchema string) (model.EdgeRouteBundle, error) {
 	groupID := normalizeGroupID(inventory.GroupID)
 	if err := trafficbinding.ValidateGroup(snapshot.TrafficRelease, groupID, false); err != nil {
 		return model.EdgeRouteBundle{}, err
@@ -514,7 +514,7 @@ func compileGroupShadowCandidate(snapshot model.EdgeRouteIntentSnapshot, invento
 		if !applies {
 			continue
 		}
-		binding, included, err := compileGroupRouteBinding(intent, snapshot.Generation, inventoryDigest, groupID, view.candidateEdgeIDs)
+		binding, included, err := compileGroupRouteBinding(intent, groupID, view.candidateEdgeIDs)
 		if err != nil {
 			return model.EdgeRouteBundle{}, err
 		}
@@ -551,6 +551,16 @@ func compileGroupShadowCandidate(snapshot model.EdgeRouteIntentSnapshot, invento
 		TLSAllowlist:   tlsAllowlist,
 		CachePolicies:  cachePolicies,
 	}
+	if inputSchema == groupCompileInputV1 {
+		// Historical replay must reproduce the sealed original byte for byte.
+		for i, r := range bundle.Routes {
+			bundle.Routes[i].DecisionID = "edgegroupdecision_" + rawDigestHex([]string{
+				strings.TrimSpace(snapshot.Generation), strings.TrimSpace(inventoryDigest), groupID, r.RouteGeneration,
+			})
+		}
+	} else {
+		bindRouteDecisions(&bundle, inventoryDigest)
+	}
 	bundle.Version = groupShadowBundleGeneration(bundle, snapshot.Generation, inventoryDigest)
 	bundle.Generation = bundle.Version
 	if previousGeneration = strings.TrimSpace(previousGeneration); previousGeneration != "" && previousGeneration != bundle.Generation {
@@ -559,7 +569,7 @@ func compileGroupShadowCandidate(snapshot model.EdgeRouteIntentSnapshot, invento
 	return bundle, nil
 }
 
-func compileGroupRouteBinding(intent model.EdgeRouteIntent, routeIntentGeneration, inventoryGeneration, groupID string, healthyEdgeIDs []string) (model.EdgeRouteBinding, bool, error) {
+func compileGroupRouteBinding(intent model.EdgeRouteIntent, groupID string, healthyEdgeIDs []string) (model.EdgeRouteBinding, bool, error) {
 	hostname := normalizeHostname(intent.Hostname)
 	policy := model.NormalizeEdgeRoutePolicy(intent.RoutePolicy)
 	if strings.TrimSpace(intent.Generation) == "" || hostname == "" || strings.TrimSpace(intent.RouteKind) == "" || policy == "" {
@@ -585,7 +595,6 @@ func compileGroupRouteBinding(intent model.EdgeRouteIntent, routeIntentGeneratio
 		return model.EdgeRouteBinding{}, false, errors.New("active route intent has no upstream")
 	}
 	binding.RouteGeneration = shadowRouteGeneration(binding, intent.Generation, groupID)
-	binding.DecisionID = shadowDecisionID(routeIntentGeneration, inventoryGeneration, groupID, binding.RouteGeneration)
 	return binding, true, nil
 }
 
@@ -924,10 +933,30 @@ func shadowRouteGeneration(binding model.EdgeRouteBinding, intentGeneration, gro
 	}{strings.TrimSpace(intentGeneration), normalizeGroupID(groupID), binding})
 }
 
-func shadowDecisionID(routeIntentGeneration, inventoryGeneration, groupID, routeGeneration string) string {
-	return "edgegroupdecision_" + rawDigestHex([]string{
-		strings.TrimSpace(routeIntentGeneration), strings.TrimSpace(inventoryGeneration), normalizeGroupID(groupID), strings.TrimSpace(routeGeneration),
-	})
+// A sender and its Service gateway install a group publication independently.
+// The route generation binds the full route, intent generation and group.
+// Include its resolved policies and the inventory fence here. The complete
+// snapshot generation still belongs to the bundle, even for a renewal.
+func bindRouteDecisions(bundle *model.EdgeRouteBundle, inventoryDigest string) {
+	tls := make(map[string]*model.EdgeTLSAllowlistEntry, len(bundle.TLSAllowlist))
+	for i := range bundle.TLSAllowlist {
+		entry := &bundle.TLSAllowlist[i]
+		tls[entry.Hostname] = entry
+	}
+	policies := make(map[string]*model.CachePolicy, len(bundle.CachePolicies))
+	for i := range bundle.CachePolicies {
+		policy := &bundle.CachePolicies[i]
+		policies[policy.ID] = policy
+	}
+	for i := range bundle.Routes {
+		r := &bundle.Routes[i]
+		r.DecisionID = "edgegroupdecision_" + rawDigestHex(struct {
+			Route     string
+			Inventory string
+			TLS       *model.EdgeTLSAllowlistEntry
+			Cache     *model.CachePolicy
+		}{r.RouteGeneration, inventoryDigest, tls[normalizeHostname(r.Hostname)], policies[r.CachePolicyID]})
+	}
 }
 
 func groupShadowBundleGeneration(bundle model.EdgeRouteBundle, routeIntentGeneration, inventoryDigest string) string {
