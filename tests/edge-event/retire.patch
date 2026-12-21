@@ -1,0 +1,85 @@
+--- a/include/haproxy/proxy-t.h
++++ b/include/haproxy/proxy-t.h
+@@ -311,0 +312 @@
++	unsigned int retire_keepalive;          /* notify clients, retain listeners and pending streams */
+--- a/src/proxy.c
++++ b/src/proxy.c
+@@ -3530,0 +3531,20 @@
++/* Update only the keep-alive policy. The listener remains ready for
++ * probes and clients that cached the old address. No stream is reset.
++ */
++static int cli_parse_retire(char **args, char *payload, struct appctx *appctx, void *private)
++{
++	struct proxy *px;
++
++	if (!cli_has_level(appctx, ACCESS_LVL_ADMIN))
++		return 1;
++
++	px = cli_find_frontend(appctx, args[3]);
++	if (!px)
++		return 1;
++	if (strcmp(args[4], "0") && strcmp(args[4], "1"))
++		return cli_err(appctx, "Expected 0 or 1.\n");
++
++	HA_ATOMIC_STORE(&px->retire_keepalive, args[4][0] == '1');
++	return cli_msg(appctx, LOG_INFO, HA_ATOMIC_LOAD(&px->retire_keepalive) ? "1\n" : "0\n");
++}
++
+@@ -3532,0 +3553 @@
++	{ { "set", "retire", "frontend", NULL }, "set retire frontend <frontend> <0|1> : drain client keep-alives", cli_parse_retire, NULL },
+--- a/src/mux_h1.c
++++ b/src/mux_h1.c
+@@ -1547 +1547,2 @@
+-	if (h1s->flags & H1S_F_WANT_KAL && (fe->flags & (PR_FL_DISABLED|PR_FL_STOPPED))) {
++	if (h1s->flags & H1S_F_WANT_KAL &&
++	    ((fe->flags & (PR_FL_DISABLED|PR_FL_STOPPED)) || HA_ATOMIC_LOAD(&fe->retire_keepalive))) {
+--- a/src/mux_h2.c
++++ b/src/mux_h2.c
+@@ -5285 +5285,4 @@
+-	if (unlikely(h2c->proxy->flags & (PR_FL_DISABLED|PR_FL_STOPPED)) && !(h2c->flags & H2_CF_IS_BACK)) {
++	/* Do not retire a new peer before the first request. */
++	if (!(h2c->flags & H2_CF_IS_BACK) &&
++	    unlikely((h2c->proxy->flags & (PR_FL_DISABLED|PR_FL_STOPPED)) ||
++	             (h2c->stream_cnt && HA_ATOMIC_LOAD(&h2c->proxy->retire_keepalive)))) {
+--- a/src/h3.c
++++ b/src/h3.c
+@@ -36,0 +37 @@
++#include <haproxy/proxy.h>
+@@ -124,0 +126 @@
++#define H3_CF_RETIRING          0x00000040  /* Advisory only, no stream cutoff */
+@@ -2415,0 +2418,2 @@
++static int h3_send_goaway(struct h3c *h3c, uint64_t id);
++
+@@ -2427,0 +2432,2 @@
++	struct h3c *h3c = h3s->h3c;
++
+@@ -2428,0 +2435,8 @@
++
++	/* RFC 9114 section 5.2, first GOAWAY. A new request may already
++	 * be on its way. Only final shutdown may set a lower limit.
++	 */
++	if (!(h3c->flags & (H3_CF_RETIRING|H3_CF_GOAWAY_SENT)) &&
++	    HA_ATOMIC_LOAD(&qcs->qcc->proxy->retire_keepalive) &&
++	    !h3_send_goaway(h3c, (1ULL << 62) - 4))
++		h3c->flags |= H3_CF_RETIRING;
+@@ -2745 +2759 @@
+-static int h3_send_goaway(struct h3c *h3c)
++static int h3_send_goaway(struct h3c *h3c, uint64_t id)
+@@ -2751 +2765 @@
+-	size_t frm_len = quic_int_getsize(h3c->id_goaway);
++	size_t frm_len = quic_int_getsize(id);
+@@ -2765 +2779 @@
+-	b_quic_enc_int(&pos, h3c->id_goaway, 0);
++	b_quic_enc_int(&pos, id, 0);
+@@ -2778 +2791,0 @@
+-	h3c->flags |= H3_CF_GOAWAY_SENT;
+@@ -2783,4 +2795,0 @@
+-	/* Consider GOAWAY as sent even if not really the case. This will
+-	 * block future stream opening using H3_REQUEST_REJECTED reset.
+-	 */
+-	h3c->flags |= H3_CF_GOAWAY_SENT;
+@@ -2914 +2923,3 @@
+-	h3_send_goaway(h3c);
++	h3_send_goaway(h3c, h3c->id_goaway);
++	/* Only shutdown rejects new streams even if the frame could not be queued. */
++	h3c->flags |= H3_CF_GOAWAY_SENT;

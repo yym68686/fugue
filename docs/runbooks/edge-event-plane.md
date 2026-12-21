@@ -745,6 +745,24 @@ versioned manager, gateway, fence, binding and role.
    fresh DNS and HTTP/3 expiry times. Without a verified pre-drain TTL,
    the observation covers the maximum supported TTL. Inspect both deadlines
    before staging. A prior cluster exit cannot supply deadlines after admission.
+   A withdrawn node still reports heartbeats and passive network samples.
+   The API skips the additional TLS probes normally triggered by those
+   samples. The signed handoff and listener checks still run.
+
+   The standalone proxy asks clients to retire persistent connections.
+   HTTP/1.1 uses [connection close](https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6)
+   for the next exchange. [HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html#section-6.8)
+   and [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html#section-5.2)
+   use an advisory GOAWAY as traffic continues. The
+   first notification deliberately leaves room for racing requests. It
+   never closes the listener, resets a stream, or retries a POST. Resume
+   restores reuse on new connections. Notifications already sent cannot
+   be withdrawn. An unconfirmed setting is retried on the next sync.
+
+   A streaming request or a client ignoring the notification can remain
+   active. Wait for the actual counts. Neither the local setting nor time
+   spent out of DNS is evidence that a host can be replaced.
+
 4. Once both leases have expired and clients have drained, use
    `switch-engine` for the next generation. Another switch or rollback
    while still withdrawn retains those deadlines and checks fresh activity.

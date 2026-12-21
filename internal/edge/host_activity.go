@@ -105,6 +105,29 @@ func proxySessions(input io.Reader) (int64, int64, error) {
 	return sessions["edge-tcp"], sessions["edge-quic"], nil
 }
 
+// Ask clients to retire keep-alives without relinquishing the listener.
+// An acknowledgement only confirms the policy. Handoff still requires the
+// independent connection and request counts to reach zero.
+func setHostRetirement(ctx context.Context, dir string, draining bool) error {
+	value := "0"
+	if draining {
+		value = "1"
+	}
+	conn, err := openHostAdmin(ctx, dir, "set retire frontend event "+value, nil)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	reply, err := io.ReadAll(io.LimitReader(conn, 16))
+	if err != nil {
+		return err
+	}
+	if len(reply) == 16 || string(bytes.TrimSpace(reply)) != value {
+		return errors.New("proxy did not confirm the requested keep-alive policy")
+	}
+	return nil
+}
+
 func (p *eventPlane) activity(ctx context.Context, dir string) (hostActivity, error) {
 	s := p.service
 	d := s.hostDiscovery

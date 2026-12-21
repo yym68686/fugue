@@ -73,7 +73,7 @@ func TestEventHostHandoff(t *testing.T) {
 	}
 	var generation atomic.Uint64
 	generation.Store(1)
-	var unavailable atomic.Bool
+	var unavailable, withdraw atomic.Bool
 	var issued, requests, originCalls atomic.Int32
 	heartbeat := make(chan struct{}, 8)
 	public, priv := testCaddyTLSKeyPair(t, host)
@@ -111,7 +111,7 @@ func TestEventHostHandoff(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(edgeDesiredStateEnvelope{DesiredState: edgeDesiredState{
-				EdgeID: node, EdgeGroupID: group, WorkloadMode: "dynamic",
+				EdgeID: node, EdgeGroupID: group, WorkloadMode: "dynamic", Draining: withdraw.Load(),
 			}})
 		case "/v1/edge/heartbeat":
 			w.WriteHeader(http.StatusNoContent)
@@ -239,7 +239,7 @@ func TestEventHostHandoff(t *testing.T) {
 			sink.recordSyncSuccess(sign(2), "", now, false)
 		}
 		started := time.Now()
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 19*time.Second)
 		done := make(chan error, 1)
 		go func() { done <- RunHost(ctx, cfg, src, log.Default(), engine, root, endpoint.String()) }()
 		select {
@@ -322,33 +322,66 @@ func TestEventHostHandoff(t *testing.T) {
 		}
 		h2 := &http.Transport{TLSClientConfig: tlsClient.Clone(), ForceAttemptHTTP2: true}
 		h3 := &http3.Transport{TLSClientConfig: tlsClient.Clone()}
-		for j, transport := range []http.RoundTripper{h2, h3} {
-			req := testkit.Must(http.NewRequestWithContext(ctx, "POST", "https://"+endpoint.String()+"/stream", bytes.NewReader(payload)))(t)
-			req.Host = host
-			req.Header.Set("Accept", "text/event-stream")
-			req.Header.Set("Idempotency-Key", "fixture")
-			req.Header.Set("X-Forwarded-For", "192.0.2.1")
-			req.GetBody = nil
-			res, err := transport.RoundTrip(req)
-			if err != nil {
-				cancel()
-				t.Fatalf("step %d transport %d: %v", i, j, err)
-			}
-			got, err := io.ReadAll(res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode != 200 || res.ProtoMajor != j+2 || err != nil || string(got) != "data: ok\n\n" || res.Header.Get("Alt-Svc") != "" {
-				cancel()
-				t.Fatalf("step %d: %s %d %q %v advertisement=%q", i, res.Proto, res.StatusCode, got, err, res.Header.Get("Alt-Svc"))
+		uploadPair := func() {
+			t.Helper()
+			for j, transport := range []http.RoundTripper{h2, h3} {
+				req := testkit.Must(http.NewRequestWithContext(ctx, "POST", "https://"+endpoint.String()+"/stream", bytes.NewReader(payload)))(t)
+				req.Host = host
+				req.Header.Set("Accept", "text/event-stream")
+				req.Header.Set("Idempotency-Key", "fixture")
+				req.Header.Set("X-Forwarded-For", "192.0.2.1")
+				req.GetBody = nil
+				res, err := transport.RoundTrip(req)
+				if err != nil {
+					cancel()
+					t.Fatalf("step %d transport %d: %v", i, j, err)
+				}
+				got, err := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if res.StatusCode != 200 || res.ProtoMajor != j+2 || err != nil || string(got) != "data: ok\n\n" || res.Header.Get("Alt-Svc") != "" {
+					cancel()
+					t.Fatalf("step %d: %s %d %q %v advertisement=%q", i, res.Proto, res.StatusCode, got, err, res.Header.Get("Alt-Svc"))
+				}
 			}
 		}
+		uploadPair()
 		state := readHostActivity(t, runtime)
 		if state.TCP < 1 || state.QUIC < 1 {
 			cancel()
 			t.Fatalf("step %d idle clients must prevent a handoff: %+v", i, state)
 		}
 		elapsed := time.Since(started)
-		h2.CloseIdleConnections()
-		_ = h3.Close()
+		if i == 3 {
+			// Keep the existing clients alive until the authenticated control
+			// update has reached the same listener. The retained connections
+			// must finish another POST and retire without a local close.
+			withdraw.Store(true)
+			for _, delay := range []time.Duration{5 * time.Second, 100 * time.Millisecond, 500 * time.Millisecond, time.Second} {
+				time.Sleep(delay)
+				state = readHostActivity(t, runtime)
+				if state.Draining {
+					break
+				}
+			}
+			if !state.Draining {
+				cancel()
+				t.Fatal("listener did not observe the requested withdrawal")
+			}
+			plain := &http.Transport{}
+			req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, "http://"+cfg.CaddyHTTPListenAddr+"/check", nil))(t)
+			req.Host = host
+			res := testkit.Must(plain.RoundTrip(req))(t)
+			_ = res.Body.Close()
+			plain.CloseIdleConnections()
+			if res.StatusCode != 308 || !res.Close {
+				cancel()
+				t.Fatal("withdrawn redirect did not retire the HTTP connection")
+			}
+			uploadPair()
+		} else {
+			h2.CloseIdleConnections()
+			_ = h3.Close()
+		}
 		for _, delay := range []time.Duration{0, 10, 50, 200, 500, 1000} {
 			time.Sleep(delay * time.Millisecond)
 			state = readHostActivity(t, runtime)
@@ -358,15 +391,19 @@ func TestEventHostHandoff(t *testing.T) {
 		}
 		if state.TCP != 0 || state.QUIC != 0 || state.Requests != 0 {
 			cancel()
-			t.Fatalf("step %d activity remained after closing both clients: %+v", i, state)
+			t.Fatalf("step %d activity remained at handoff: %+v", i, state)
+		}
+		if i == 3 {
+			h2.CloseIdleConnections()
+			_ = h3.Close()
 		}
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("step %d drain: %v", i, err)
 		}
-		t.Logf("step=%d engine=%s two uploads finished in %s, drain=%s routeUnavailable=%t", i, engine, elapsed, time.Since(started)-elapsed, unavailable.Load())
+		t.Logf("step=%d engine=%s first upload pair finished in %s, withdrawal and exit=%s routeUnavailable=%t", i, engine, elapsed, time.Since(started)-elapsed, unavailable.Load())
 	}
-	if issued.Load() != 2 || requests.Load() != 5 || originCalls.Load() != 8 {
+	if issued.Load() != 2 || requests.Load() != 6 || originCalls.Load() != 10 {
 		t.Fatalf("certificates=%d publications=%d upstreams=%d", issued.Load(), requests.Load(), originCalls.Load())
 	}
 	var cache cacheFile

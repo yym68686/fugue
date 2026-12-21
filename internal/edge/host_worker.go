@@ -211,6 +211,9 @@ func (s *Service) startHostHTTP(secure netip.AddrPort, fail context.CancelCauseF
 	}
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s.draining() {
+				w.Header().Set("Connection", "close")
+			}
 			if r.URL.IsAbs() || !strings.HasPrefix(r.URL.Path, "/") {
 				w.WriteHeader(400)
 				return

@@ -37,6 +37,7 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   | go tool test2json -t -p fugue/internal/edge | tee "$report/events.jsonl"
 jq -se 'any(.[]; .Test == "TestEventPlaneLoopback" and .Action == "pass")
   and any(.[]; .Test == "TestEventQUICReturnsCreditWhileResponsesStayOpen" and .Action == "pass")
+  and any(.[]; .Test == "TestEventRetireHostConnections" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostWorker" and .Action == "pass")
   and any(.[]; .Test == "TestEventWorkerSocketLifetime" and .Action == "pass")
   and any(.[]; .Test == "TestEventHostHandoff" and .Action == "pass")

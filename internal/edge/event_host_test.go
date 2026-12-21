@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -30,28 +31,81 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
-// Exercise the host's actual listener pair, per-SNI certificate list, and
-// the Unix-socket Worker. No address or credentials from a cluster are used.
-func TestEventHostWorker(t *testing.T) {
+func hostProxyDirectory(t *testing.T) string {
+	t.Helper()
 	bin := os.Getenv("FUGUE_TEST_HAPROXY_BINARY")
 	if bin == "" {
 		t.Skip("set FUGUE_TEST_HAPROXY_BINARY for Linux host integration")
 	}
 	dir := testkit.Must(os.MkdirTemp("", "host-"))(t)
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	if err := os.Symlink(bin, filepath.Join(dir, "haproxy")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
+	return dir
+}
+
+// The worker-only proxy, proof, TLS roots and listener are one running
+// generation. Each protocol test controls its own origin and cancellation.
+type workerHostFixture struct {
+	plane *eventPlane
+	addr  netip.AddrPort
+	host  string
+	certs map[string][]byte
+	roots *x509.CertPool
+	proof []byte
+	ended <-chan error
+}
+
+func startWorkerHost(t *testing.T, ctx context.Context, dir string, origin http.RoundTripper) workerHostFixture {
+	t.Helper()
 	p, _, _ := fixtureEventPlane(t)
 	p.host, p.quic = true, true
 	p.service.hostDrain = new(atomic.Bool)
 	clear(p.pools)
 	p.service.flows.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+	p.service.proxyBase = origin
+	host := "app.example.test"
+	crt, key := testCaddyTLSKeyPair(t, host)
+	certs := map[string][]byte{host: []byte(crt + "\n" + key + "\n")}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(crt))
+	l := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
+	addr := netip.MustParseAddrPort(l.Addr().String())
+	_ = l.Close()
+	proof := fixturePublicProbe(t, p.service, host, certs)
+	p.service.hostDiscovery.address = addr
+	if err := p.stageHost(dir, addr, nil, certs); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- p.run(ctx, dir, func() error { return nil }) }()
+	for {
+		c, err := net.DialTimeout("tcp4", addr.String(), time.Second)
+		if err == nil {
+			_ = c.Close()
+			break
+		}
+		select {
+		case err := <-ended:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return workerHostFixture{plane: p, addr: addr, host: host, certs: certs, roots: roots, proof: proof, ended: ended}
+}
+
+// Exercise the host's actual listener pair, per-SNI certificate list, and
+// the Unix-socket Worker. No address or credentials from a cluster are used.
+func TestEventHostWorker(t *testing.T) {
+	dir := hostProxyDirectory(t)
 	payload := bytes.Repeat([]byte("x"), 1456108)
 	var calls atomic.Int32
 	stoppedReads := make(chan string, 2)
-	p.service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	origin := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		if req.Method == http.MethodGet {
 			reader, writer := io.Pipe()
@@ -70,37 +124,11 @@ func TestEventHostWorker(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Alt-Svc": {`h3=":8443"`}, "Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: hello\n\n"))}, nil
 	})
-	host := "app.example.test"
-	crt, key := testCaddyTLSKeyPair(t, host)
-	certs := map[string][]byte{host: []byte(crt + "\n" + key + "\n")}
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM([]byte(crt))
-	l := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
-	addr := netip.MustParseAddrPort(l.Addr().String())
-	_ = l.Close()
-	proof := fixturePublicProbe(t, p.service, host, certs)
-	p.service.hostDiscovery.address = addr
-	if err := p.stageHost(dir, addr, nil, certs); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	ended := make(chan error, 1)
-	go func() { ended <- p.run(ctx, dir, func() error { return nil }) }()
-	for {
-		c, err := net.DialTimeout("tcp4", addr.String(), time.Second)
-		if err == nil {
-			_ = c.Close()
-			break
-		}
-		select {
-		case err := <-ended:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	site := startWorkerHost(t, ctx, dir, origin)
+	p, host, addr := site.plane, site.host, site.addr
+	certs, roots, proof, ended := site.certs, site.roots, site.proof, site.ended
 	// A host with no signed instance pools needs no transfer-filter RPC.
 	// An unavailable direct policy socket must not reject Worker SSE.
 	for _, name := range []string{"policy.sock", "progress.sock", "meter.lua"} {
@@ -519,4 +547,135 @@ func TestHostReadinessChecksListenerAndAuthorizedLeaf(t *testing.T) {
 	check("ready")
 	testkit.NoErr(t, server.Close())
 	check("error")
+}
+
+// Exercise the same sockets across withdraw and resume. Leave the origin
+// bodies open while sending non-replayable uploads and require one dispatch
+// per unique path, including the uploads racing with the notification.
+func TestEventRetireHostConnections(t *testing.T) {
+	dir := hostProxyDirectory(t)
+	release := make(chan struct{})
+	payload := bytes.Repeat([]byte("x"), 1456108)
+	var dispatched sync.Map
+	origin := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if _, duplicate := dispatched.LoadOrStore(req.URL.Path, true); duplicate {
+			t.Errorf("duplicate origin request %s", req.URL.Path)
+		}
+		if req.Method == http.MethodPost {
+			got, err := io.ReadAll(req.Body)
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Errorf("incomplete upload %s (%d bytes): %v", req.URL.Path, len(got), err)
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(strings.NewReader("uploaded"))}, nil
+		}
+		reader, writer := io.Pipe()
+		go func() {
+			defer writer.Close()
+			_, _ = io.WriteString(writer, "data: held\n\n")
+			select {
+			case <-req.Context().Done():
+			case <-release:
+				_, _ = io.WriteString(writer, "data: delivered\n\n")
+			}
+		}()
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader, ContentLength: -1}, nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	site := startWorkerHost(t, ctx, dir, origin)
+	host, addr := site.host, site.addr
+	cfg := &tls.Config{RootCAs: site.roots, ServerName: host}
+	h1 := &http.Transport{TLSClientConfig: cfg.Clone()}
+	defer h1.CloseIdleConnections()
+	h2 := &http.Transport{TLSClientConfig: cfg.Clone(), ForceAttemptHTTP2: true}
+	defer h2.CloseIdleConnections()
+	h3 := &http3.Transport{TLSClientConfig: cfg.Clone()}
+	defer h3.Close()
+	clients := map[int]http.RoundTripper{1: h1, 2: h2, 3: h3}
+	call := func(major int, phase string, body io.Reader, wantReuse bool) *http.Response {
+		t.Helper()
+		method := http.MethodGet
+		if body != nil {
+			method = http.MethodPost
+		}
+		var reused atomic.Bool
+		var connected atomic.Bool
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			reused.Store(info.Reused)
+			connected.Store(true)
+		}}
+		path := fmt.Sprintf("/%s/%d", phase, major)
+		r := testkit.Must(http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), method, "https://"+addr.String()+path, body))(t)
+		r.Host, r.GetBody = host, nil
+		if method == http.MethodGet {
+			r.Header.Set("Accept", "text/event-stream")
+		}
+		resp, err := clients[major].RoundTrip(r)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		if !connected.Load() {
+			t.Fatalf("missing connection trace for %s", path)
+		}
+		if resp.ProtoMajor != major || resp.StatusCode != 200 || reused.Load() != wantReuse {
+			t.Fatalf("%s %s: %s %d, reused=%t, want reuse=%t", method, path, resp.Proto, resp.StatusCode, reused.Load(), wantReuse)
+		}
+		if _, ok := dispatched.Load(path); !ok {
+			t.Fatalf("missing origin request %s", path)
+		}
+		return resp
+	}
+	upload := func(major int, phase string, wantReuse, draining bool) {
+		t.Helper()
+		resp := call(major, phase, bytes.NewReader(payload), wantReuse)
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil || string(got) != "uploaded" {
+			t.Fatalf("%s H%d upload: %q %v", phase, major, got, err)
+		}
+		if major == 1 && resp.Close != draining {
+			t.Errorf("%s H1 close=%t, want %t", phase, resp.Close, draining)
+		}
+	}
+	upload(1, "warm", false, false)
+	streams := map[int]io.ReadCloser{}
+	for _, major := range []int{2, 3} {
+		resp := call(major, "reading", nil, false)
+		streams[major] = resp.Body
+		got := make([]byte, len("data: held\n\n"))
+		if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != "data: held\n\n" {
+			t.Fatalf("H%d initial body: %q %v", major, got, err)
+		}
+	}
+	for major := 1; major <= 3; major++ {
+		upload(major, "serving", true, false)
+	}
+	testkit.NoErr(t, setHostRetirement(ctx, dir, true))
+	for major := 1; major <= 3; major++ {
+		upload(major, "withdraw", true, true)
+	}
+	close(release)
+	for major, body := range streams {
+		got, err := io.ReadAll(body)
+		body.Close()
+		if err != nil || string(got) != "data: delivered\n\n" {
+			t.Fatalf("H%d interrupted: %q %v", major, got, err)
+		}
+	}
+	// The listener must still accept direct clients and independent probes.
+	for major := 1; major <= 3; major++ {
+		upload(major, "withdrawn", false, true)
+	}
+	testkit.NoErr(t, setHostRetirement(ctx, dir, false))
+	for major := 1; major <= 3; major++ {
+		upload(major, "resume", false, false)
+		upload(major, "serving-again", true, false)
+	}
+	h1.CloseIdleConnections()
+	h2.CloseIdleConnections()
+	_ = h3.Close()
+	cancel()
+	if err := <-site.ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("exit: %v", err)
+	}
 }

@@ -12,6 +12,13 @@ cp "$1" "$dir/source.tgz"
 printf '%s  %s\n' "$digest" "$dir/source.tgz" | sha256sum -c -
 tar -C "$dir" -xzf "$dir/source.tgz"
 src="$dir/haproxy-3.2.29"
+(cd "$src" && patch -p1) < "$(dirname "$0")/retire.patch"
+printf '%s  %s\n' \
+    "1b44602ac1d8e5cbb8b67a5d211ddaa1d193cd008f755fe9bc8f7d77021a59d2" "$src/include/haproxy/proxy-t.h" \
+    "f90ad01079d946a1114565c5c4b6de9708aeb1719a7cb212a2d17971d0ed39ff" "$src/src/proxy.c" \
+    "861c5674224b51a109f8a5f0562e7bc9594c750c057c54fcc022dfbb0fb35a35" "$src/src/mux_h1.c" \
+    "d478ddd04d53e56b804cc51d1b117151673017f68b5be4ed7aaae18357d4dbce" "$src/src/mux_h2.c" \
+    "c09398d0d852841a95035f4aab3e1222ab3941058cc6d13b4eaaad94dbb5526e" "$src/src/h3.c" | sha256sum -c -
 # Scope the changes to the pinned upstream sources and verify each result.
 (cd "$src" && patch -p1) < "$(dirname "$0")/soft-stop.patch"
 printf '%s  %s\n' "d6f44e255fafec64d4c31fcd4a24d673994e57272c0c61ec4b13235cb00f8e3b" "$src/src/haproxy.c" | sha256sum -c -

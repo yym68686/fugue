@@ -273,9 +273,20 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 		return err
 	}
 	pendingCertificates := make(map[string]time.Time)
+	retiring, uncertain := false, false
 	err = p.run(runCtx, dir, func() error {
 		if err := s.SyncOnce(runCtx); err != nil && runCtx.Err() != nil {
 			return runCtx.Err()
+		}
+		// A lost acknowledgement may mean the proxy changed state. Reassert
+		// even if the owner reversed the drain in the meantime. Keep the
+		// listener running on a control error and retry on the next sync.
+		if wanted := s.draining(); uncertain || wanted != retiring {
+			err := setHostRetirement(runCtx, dir, wanted)
+			if err != nil && !uncertain && s.Logger != nil {
+				s.Logger.Printf("host keep-alive update pending: %v", err)
+			}
+			retiring, uncertain = wanted, err != nil
 		}
 		now := time.Now()
 		// Requests check the publication and grant at dispatch. An outage
