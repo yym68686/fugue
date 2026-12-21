@@ -1730,7 +1730,7 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- internal/edge internal/routeproof internal/tcpdiag scripts/rehearse_edge_origin_relay.sh; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.edge internal/edge internal/routeproof internal/tcpdiag scripts/rehearse_edge_origin_relay.sh; then exit 0; fi
           bash scripts/rehearse_edge_origin_relay.sh
       - name: Verify and select declared Edge origin relay trust staging
         id: edge_origin_relay_trust

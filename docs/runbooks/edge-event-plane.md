@@ -529,6 +529,19 @@ Read back activity on the same invocation before requesting a fresh
 After a host engine change, obtain a fresh withdrawn verification before
 rotating its paired receiver again.
 
+If a container restarted within the selected Pod, the recorded process
+digest no longer authorizes a rotation. After sender withdrawal and expiry,
+advance only `gateway-access.json`. Increment its generation, retain the
+pair and Worker identity except for the observed process digest, and pin
+the current Service and NetworkPolicy UIDs from the last selected receipt
+in `replace`. Fleet reconstructs the prior digest from the current and
+last terminated container IDs. It checks the pinned images, verified
+release, listener proofs, original ingress restriction and single ready
+endpoint at planning and again at execution. This operation only records
+`gateway-selected.json`. It makes no Kubernetes changes. Missing history,
+a different Pod, or another restart during the operation blocks this path.
+Recheck the selected receipt before requesting a separate rotation.
+
 When an enrolled receiver rotates, first withdraw the dependent sender and
 verify its DNS and Alt-Svc deadlines and drain. Keep the existing private
 Service and its controller intact. Verify the next public Worker through

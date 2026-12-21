@@ -24,6 +24,10 @@ ACCESS = PAIRING.with_name("gateway-access.json")
 SCHEMA = "fugue.edge-gateway-access/v1"
 
 
+def same_activation(previous, desired):
+    return previous["worker"]["activation"] == desired["worker"]["activation"]
+
+
 def transition(previous, desired, binding):
     if desired == previous:
         return None
@@ -37,15 +41,23 @@ def transition(previous, desired, binding):
             ipaddress.ip_address(pair["receiver_ip"]).version == ipaddress.ip_address(pair["sender_ip"]).version
             and pair["sender_ip"] != pair["receiver_ip"] and 1024 <= pair["port"] <= 65535,
             "gateway was not paired on distinct private addresses")
+    if previous.get("action") == "publish":
+        require("replace" in desired, "pin the existing Service and network policy")
     if "replace" in desired:
         old = desired["replace"]
         handoff.fields(old, "serviceUID networkPolicyUID")
         require(all(handoff.matches(handoff.UID, value) for value in old.values())
                 and previous["action"] == "publish" and previous["pair"] == desired["pair"]
-                and previous.get("replace", old)["serviceUID"] == old["serviceUID"]
-                and previous["worker"]["activation"] < desired["worker"]["activation"]
-                and previous["worker"]["controllerUID"] != desired["worker"]["controllerUID"],
+                and previous.get("replace", old)["serviceUID"] == old["serviceUID"],
                 "expected an exact predecessor on the same private gateway")
+        before, after = previous["worker"], desired["worker"]
+        if same_activation(previous, desired):
+            require(before != after and after == dict(before, process=after["process"])
+                    and handoff.matches(handoff.DIGEST, after["process"]),
+                    "only the process can change within a gateway activation")
+        else:
+            require(before["activation"] < after["activation"] and before["controllerUID"] != after["controllerUID"],
+                    "expected a later activation on a different controller")
     return pair
 
 
@@ -172,6 +184,39 @@ def receiver_window(policy, v, action):
     return None
 
 
+def verify_existing(v, pair, pair_hash, pins, policies, live):
+    grant, service = resources(v, pair, pair_hash)
+    policy = one((p for p in policies if handoff.obj_uid(p) == pins["networkPolicyUID"]), "previous gateway grant")
+    access.verify_grant(grant, policy)
+    # The Service retains its original name across all rotations.
+    service["metadata"] = dict(service["metadata"], name=live["metadata"]["name"])
+    verify_service(service, live)
+    return handoff.obj_uid(policy)
+
+
+def confirm_restart(v, pair, previous, pins, policies):
+    """A new process in the same Pod can be observed without moving its Service."""
+    pod, before = v["worker"], previous["worker"]
+    ids = {}
+    for name in ("edge", "caddy"):
+        current = handoff.pin_image(pod, name, before["revision"], before["digest"])
+        ids[name] = [current["id"]]
+        status = one((s for s in pod["status"]["containerStatuses"] if s["name"] == name), name)
+        last = status.get("lastState", {}).get("terminated", {})
+        if current["restarts"] > 0 and last.get("containerID") and last.get("finishedAt"):
+            require(front.timestamp(last["finishedAt"]) <= front.timestamp(current["started_at"]),
+                    "inconsistent gateway restart history")
+            ids[name].append(last["containerID"])
+    history = {handoff.worker_process_digest(edge, caddy) for edge in ids["edge"] for caddy in ids["caddy"]}
+    require(before["process"] in history,
+            "previous gateway process is absent from container history")
+    live = one((s for s in v["services"] if handoff.obj_uid(s) == pins["serviceUID"]), "existing gateway Service")
+    require(selected(live, v["local"], v["endpoints"]) == pod, "restarted gateway is not the sole ready endpoint")
+    grant_uid = verify_existing(v, pair, previous["pair"], pins, policies, live)
+    return {"service": live["metadata"]["name"], "serviceUID": handoff.obj_uid(live),
+            "networkPolicyUID": grant_uid, "pair": previous["pair"], "worker": worker_identity(v)}
+
+
 def predecessor(v, pair, previous, pins, policies):
     """Bind the live private endpoint to the very Worker the Guardian drained."""
     proof = workers.head(v, parking.Cluster(v))
@@ -186,13 +231,8 @@ def predecessor(v, pair, previous, pins, policies):
     require(identity == previous["worker"] and identity["podUID"] == journal["predecessor_worker_uid"]
             and identity["process"] == journal["predecessor_process"],
             "private Service did not select the drained Worker")
-    grant, service = resources(old, pair, previous["pair"])
-    policy = one((p for p in policies if handoff.obj_uid(p) == pins["networkPolicyUID"]), "previous gateway grant")
-    access.verify_grant(grant, policy)
-    # The Service retains its original identity across all rotations.
+    verify_existing(old, pair, previous["pair"], pins, policies, live)
     meta = live["metadata"]
-    service["metadata"] = dict(service["metadata"], name=meta["name"])
-    verify_service(service, live)
     return {"uid": meta["uid"], "name": meta["name"], "resourceVersion": meta["resourceVersion"],
             "owners": meta["ownerReferences"], "selector": live["spec"]["selector"], "drain": drain,
             "worker": identity, "pair": previous["pair"]}
@@ -254,24 +294,28 @@ def prepare(policy, state, views, tool, *, base, head, list_items):
     target = prior["workerTarget"]
     require(target["scope"] == "node" and target["slot"] == initial["active"]["active_slot"]
             and all(target[k] == val for k,val in key.items()), "unverified gateway controller")
-    grant, service = resources(initial, pair, desired["pair"])
     policies = list_items("networkpolicies", "-n", policy["namespace"])
     pin, _ = access.verified_policy(forward, policies, initial["worker"])
+    # Bind the stable identity of both public listeners and the independent
+    # witness. Timestamps and resource usage samples naturally change.
+    evidence = {k: row["witness"][k] for k in ("host", "proof", "body", "altSvc")}
+    plan = {"base":base, "head":head, "key":key, "desired":desired, "policy":pin,
+            "selection":row["selection"], "witness":evidence}
+    grant, service = resources(initial, pair, desired["pair"])
     former = window = None
     if "replace" in desired:
         window = sender_window(binding, time.time())
         require(window["state"] == "drained", "verify gateway sender withdrawal and wait for discovery expiry")
+        if same_activation(previous, desired):
+            confirmed = confirm_restart(initial, pair, previous, desired["replace"], policies)
+            collision_free(service, list_items("services", "-A"), {"uid": confirmed["serviceUID"]})
+            return {**plan, "confirmed": confirmed, "sender": window}
         former = predecessor(initial, pair, previous, desired["replace"], policies)
         service["metadata"] = dict(service["metadata"], name=former["name"])
     collision_free(service, list_items("services", "-A"), former)
     access.create({"grant":grant}, preview=True)
     select_receiver(service, former, preview=True)
-    # Bind the stable identity of both public listeners and the independent
-    # witness. Timestamps and resource usage samples naturally change.
-    evidence = {k: row["witness"][k] for k in ("host", "proof", "body", "altSvc")}
-    return {"base":base, "head":head, "key":key, "desired":desired, "policy":pin,
-            "selection":row["selection"], "witness":evidence, "grant":grant, "service":service, "former":former,
-            "sender":window}
+    return {**plan, "grant":grant, "service":service, "former":former, "sender":window}
 
 
 def publish(policy, state, args, plan, *, head, current, decide, list_items, write):
@@ -282,8 +326,11 @@ def publish(policy, state, args, plan, *, head, current, decide, list_items, wri
     view, caps = current(policy, key)
     row = decide(policy, view, caps, {}, args.probe)
     fresh = {"attempts": state["attempts"], "nodes": {uid: row}}
-    require(prepare(policy, fresh, {uid: view}, args.tool, base=plan["base"], head=head,
-                    list_items=list_items) == plan, "private access changed after archival")
+    observed = prepare(policy, fresh, {uid: view}, args.tool, base=plan["base"], head=head, list_items=list_items)
+    require(observed == plan, "private access changed after archival")
+    if "confirmed" in observed:
+        write(args.work/"gateway-selected.json", {**observed["confirmed"], "head": head})
+        return
     ns = policy["namespace"]
     desired, grant, service = plan["desired"], plan["grant"], plan["service"]
     binding = json.loads(PAIRING.read_bytes())

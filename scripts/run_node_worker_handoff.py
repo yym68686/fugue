@@ -223,9 +223,12 @@ def pin_image(pod, container, source, digest):
     return proc
 
 
+def worker_process_digest(edge_id, caddy_id):
+    return sha(("fugue-node-worker-process/v1\n" + edge_id + "\n" + caddy_id).encode())
+
+
 def worker_process(pod):
-    edge, caddy = (process(pod, c) for c in ("edge", "caddy"))
-    return sha(("fugue-node-worker-process/v1\n" + edge["id"] + "\n" + caddy["id"]).encode())
+    return worker_process_digest(process(pod, "edge")["id"], process(pod, "caddy")["id"])
 
 
 def predecessor_port(config, slot):

@@ -502,6 +502,9 @@ func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any, 
 			"headers": map[string]any{
 				"request": map[string]any{
 					"set": map[string][]string{
+						// The Worker authorizes the original authority, including when
+						// the local transport uses TLS with a different server name.
+						"Host":                            {"{http.request.hostport}"},
 						edgeClientProtocolHeader:          {"{http.request.proto}"},
 						"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
 						"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},

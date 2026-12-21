@@ -194,6 +194,100 @@ class PrivateReceiverTests(unittest.TestCase):
             self.assertEqual(access.receiver_window(self.policy, self.key, "handoff_worker"),
                              {"state": "gateway_evidence_unavailable", "error": "OSError"})
 
+    def test_restarted_receiver_requires_a_continuous_release_and_never_mutates_the_route(self):
+        pair = dict(receiver=self.key["node"], group=self.key["group"], sender_ip="100.64.0.1",
+                    receiver_ip="100.64.0.2", port=18200)
+        uid = self.key["nodeUID"]
+        peer = dict(action="bind-peer", pair=pair, members={"receiver":{"nodeUID":uid}})
+        self.binding["pair"] = access.digest(access.canonical(pair))
+        spec = copy.deepcopy(self.spec)
+        gateway.configure(spec, self.binding)
+        version = dict(revision="a"*40, digest="sha256:"+"b"*64)
+        image = "registry.example/worker@" + version["digest"]
+        started = "2026-01-01T02:00:00Z"
+        statuses = []
+        for c in spec["containers"]:
+            c["image"] = image
+            statuses.append(dict(name=c["name"], containerID=c["name"], imageID=image, ready=True, restartCount=0,
+                                 state={"running":{"startedAt":started}}))
+        caddy = statuses[1]
+        terminated = dict(containerID="old-caddy", finishedAt="2026-01-01T01:59:59Z")
+        caddy.update(restartCount=1, lastState={"terminated":terminated})
+        owner = dict(controller=True, kind="DaemonSet", apiVersion="apps/v1", name="worker", uid="controller")
+        labels = {NODE:self.key["node"], GROUP:self.key["group"], SLOT:"a", COMPONENT:"worker"}
+        meta = dict(uid="pod", name="worker-a", labels=labels, ownerReferences=[owner],
+                    annotations={"fugue.pro/source-commit":version["revision"]})
+        pod = dict(metadata=meta, spec=spec, status=dict(phase="Running", containerStatuses=statuses))
+        view = dict(self.key, namespace="test", active=dict(generation=11, active_slot="a"), worker=pod,
+                    local=[pod], versions={"worker":version})
+        worker = access.worker_identity(view)
+        old_process = access.handoff.worker_process_digest("edge", "old-caddy")
+        pins = dict(serviceUID="11223344-0000-0000-0000-abcdefabcdef",
+                    networkPolicyUID="11223344-1111-1111-1111-abcdefabcdef")
+        previous = dict(schema=access.SCHEMA, action="publish", generation=3, pair=self.binding["pair"],
+                        worker=dict(worker, process=old_process))
+        desired = dict(previous, generation=4, worker=worker, replace=pins)
+        with self.assertRaises(ValueError):
+            access.transition(previous, dict(previous, generation=4, worker=worker), peer)
+        for change in ({"podUID":"other"}, {"controllerUID":"other"}, {"digest":"sha256:"+"c"*64},
+                       {"revision":"d"*40}, {"process":old_process}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                access.transition(previous, dict(desired, worker=dict(worker, **change)), peer)
+
+        grant, service = access.resources(view, pair, desired["pair"])
+        grant["metadata"] = dict(grant["metadata"], uid=pins["networkPolicyUID"])
+        service["metadata"] = dict(service["metadata"], name="stable", uid=pins["serviceUID"])
+        endpoint = {"conditions":{"ready":True}, "targetRef":{"uid":meta["uid"]}}
+        view.update(services=[service], endpoints=[dict(
+            metadata=dict(labels={"kubernetes.io/service-name":"stable"}, ownerReferences=[dict(uid=pins["serviceUID"])]),
+            endpoints=[endpoint])])
+        row = dict(self.key, reason="verified", next="observe", capabilities={"workerAuthorities":True},
+                   selection="listeners", witness=dict(host="health.example.test", proof="root", body="ok", altSvc="h3"))
+        policy = dict(self.policy, namespace="test")
+        state = dict(nodes={uid:row}, attempts={})
+        release = dict(workerTarget=dict(self.key, scope="node", slot="a"))
+        head = "c"*40
+        receipts = {}
+
+        def inventory(kind, *args):
+            return {"services":[service], "networkpolicies":[grant]}[kind]
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            (path/"access").write_text(json.dumps(desired))
+            (path/"pairing").write_text(json.dumps(peer))
+            with (patch.object(access, "ACCESS", path/"access"), patch.object(access, "PAIRING", path/"pairing"),
+                  patch.object(access.subprocess, "check_output", return_value=json.dumps(previous).encode()),
+                  patch.object(access.release, "command", side_effect=lambda cmd:head if cmd[1]=="rev-parse" else str(path/"access")),
+                  patch.object(access.workers, "verified_worker", return_value=(release, {}, None)),
+                  patch.object(access.access, "verified_policy", return_value=({"uid":"policy"}, None)),
+                  patch.object(access, "sender_window", return_value={"state":"drained"}) as sender,
+                  patch.object(access.access, "create") as create_grant,
+                  patch.object(access, "select_receiver") as move_service):
+                plan = access.prepare(policy, state, {uid:view}, "reader", base="b"*40, head=head, list_items=inventory)
+                archived = json.loads(json.dumps(plan))
+
+                def observe():
+                    access.publish(policy, state, SimpleNamespace(work=path, probe="probe", tool="reader"), archived,
+                                   head=head, current=lambda *_:(view, row["capabilities"]), decide=lambda *_:row,
+                                   list_items=inventory, write=lambda name, result:receipts.update({name.name:result}))
+
+                source = grant["spec"]["ingress"][0]["from"][0]["ipBlock"]
+                for obj, change in [(caddy, {"lastState":{}}), (terminated, {"containerID":"unrelated"}),
+                                    (terminated, {"finishedAt":"2026-01-01T02:01:00Z"}),
+                                    (caddy, {"containerID":"changed-again"}), (caddy, {"ready":False}),
+                                    (caddy, {"imageID":"other"}), (endpoint["conditions"], {"ready":False}),
+                                    (source, {"cidr":"0.0.0.0/0"}), (service["metadata"], {"uid":"other"}),
+                                    (grant["metadata"], {"uid":"other"}), (sender.return_value, {"state":"busy"})]:
+                    with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
+                        observe()
+                self.assertFalse(receipts)
+                observe()
+                self.assertEqual(receipts, {"gateway-selected.json":dict(
+                    pins, worker=worker, head=head, service="stable", pair=previous["pair"])})
+                create_grant.assert_not_called()
+                move_service.assert_not_called()
+
     def test_private_service_moves_once_only_from_the_drained_receiver(self):
         pair = dict(receiver_ip="100.64.1.2", sender_ip="100.64.1.1", port=8443)
         binding = {"action": "bind-peer", "pair": pair}

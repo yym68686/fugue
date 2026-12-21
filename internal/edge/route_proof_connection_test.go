@@ -43,6 +43,9 @@ func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
 				continue
 			}
 			proxies++
+			headers := handler["headers"].(map[string]any)["request"].(map[string]any)["set"].(map[string]any)
+			testkit.Require(t, reflect.DeepEqual(headers["Host"], []any{"{http.request.hostport}"}),
+				"the original authority must reach the Worker independently of the transport", headers["Host"])
 			responses := handler["handle_response"].([]any)
 			response := responses[0].(map[string]any)
 			testkit.Require(t, !(len(responses) != 2 || !reflect.DeepEqual(response["match"], map[string]any{"status_code": []any{float64(400), float64(404), float64(503)}})), "drain affects successful proofs or unrelated statuses", response)
@@ -81,6 +84,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				handler := s.ProxyHandler()
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					testkit.Check(t, (r.ProtoMajor == 2) == h2, "fixture negotiated another HTTP version", r.Proto)
+					testkit.Check(t, r.Host == "app.example.test", "transport replaced the application authority", r.Host)
 					if r.URL.Path == "/stream" {
 						io.WriteString(w, "before\n")
 						w.(http.Flusher).Flush()

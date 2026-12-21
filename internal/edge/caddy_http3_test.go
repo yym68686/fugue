@@ -505,13 +505,20 @@ func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config,
 	mustNoErr(t, err)
 	mustNoErr(t, path.Probe(session))
 	mustNoErr(t, path.Switch())
-	resp := send("/after-path-switch")
-	body, err := io.ReadAll(resp.Body)
-	mustNoErr(t, err)
-	mustNoErr(t, resp.Body.Close())
-	if string(body) != "ok" {
-		t.Fatal("invalid response after migration")
+	// Switch schedules a change on the QUIC connection loop. The first
+	// stream can race it. Keep testing that stream while the download is
+	// active and check the new address on a separate, post-migration GET.
+	checkGET := func(path string) {
+		t.Helper()
+		resp := send(path)
+		body, err := io.ReadAll(resp.Body)
+		mustNoErr(t, err)
+		mustNoErr(t, resp.Body.Close())
+		if string(body) != "ok" {
+			t.Fatalf("invalid response for %s", path)
+		}
 	}
+	checkGET("/after-path-switch")
 	n, err := io.Copy(io.Discard, slow.Body)
 	mustNoErr(t, err)
 	if n != 32<<20 {
@@ -520,9 +527,18 @@ func exerciseHTTP3PathChange(t *testing.T, ctx context.Context, cfg *tls.Config,
 	if conn.LocalAddr().String() != second.Conn.LocalAddr().String() {
 		t.Fatal("path did not switch")
 	}
-	for _, tr := range []*quic.Transport{first, second} {
-		if !strings.Contains(logs.String(), "client_remote_addr="+tr.Conn.LocalAddr().String()+" protocol="+workerProtocol+" method=GET") {
-			t.Fatalf("missing migrated HTTP/3 address %s", tr.Conn.LocalAddr())
-		}
+	checkGET("/after-migration")
+	seen := func(tr *quic.Transport, path string) bool {
+		return strings.Contains(logs.String(), "client_remote_addr="+tr.Conn.LocalAddr().String()+
+			" protocol="+workerProtocol+" method=GET path="+path+" ")
+	}
+	if !seen(first, "/slow") {
+		t.Fatalf("initial stream did not record %s", first.Conn.LocalAddr())
+	}
+	if !seen(first, "/after-path-switch") && !seen(second, "/after-path-switch") {
+		t.Fatal("request during migration did not record either known client address")
+	}
+	if !seen(second, "/after-migration") {
+		t.Fatalf("post-migration request did not record %s", second.Conn.LocalAddr())
 	}
 }
