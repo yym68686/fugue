@@ -1,18 +1,18 @@
 {
   "schema": "fugue.edge-gateway-access/v1",
-  "generation": 4,
+  "generation": 5,
   "action": "publish",
   "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
   "worker": {
-    "podUID": "6f096aa4-a3f2-4bc2-beac-7986c35d9b7f",
-    "controllerUID": "9ec4c27f-8f6c-4b2b-a581-4ceccf2d14bc",
-    "process": "sha256:22138331954836898ab18438d337b9e14483fa8ed00714a0fc3a0841d1323905",
-    "activation": 935,
-    "revision": "041d1ef2b66fdc886ef513b79f11ab866853aecd",
-    "digest": "sha256:18126d6caaaad8e2a672c3bd502b31968e1c697764bd7de2037a0e0a9ee6cfd1"
+    "podUID": "c4282c31-b1ff-4691-85d3-26a3083d5020",
+    "controllerUID": "7715db9b-0565-4a79-9a91-3bffb8fdac5c",
+    "process": "sha256:8371afc831787ae50c9e659048255fcc21c85c92433b798dccfb1703a51d5ec2",
+    "activation": 936,
+    "revision": "2e605f1f3bd6f14301a8daffbf3a162749d33f92",
+    "digest": "sha256:b80e61cf7bc54fea3a33957593eae90ce9d4275be73b4a953d579ca25e69fd59"
   },
   "replace": {
-    "networkPolicyUID": "caf0c12f-9d59-4901-b99e-70402eeafd25",
+    "networkPolicyUID": "1a80b429-dbeb-40f2-bdef-6187d550c499",
     "serviceUID": "ddbe2ad6-4794-4bc3-bc4a-10e9b996ecef"
   }
 }
