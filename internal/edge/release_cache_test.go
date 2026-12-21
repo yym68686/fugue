@@ -16,6 +16,29 @@ import (
 	"fugue/internal/model"
 )
 
+func TestResponseTimingUsesOnlyCompletedHeaderIntervals(t *testing.T) {
+	obs := edgeProxyObservation{
+		DispatchWait: 2 * time.Millisecond, CacheLookup: time.Millisecond,
+		OriginWroteRequest: true, OriginRequestWrite: 3 * time.Millisecond,
+		Upstream: time.Second,
+	}
+	obs.initializeOriginTrace()
+	const local = "fugue_queue;dur=2.000, fugue_cache_lookup;dur=1.000"
+	if got := obs.serverTiming(true); got != local {
+		t.Fatalf("missing first byte must not fall back to total upstream duration in headers: %q", got)
+	}
+	if got := originResponseHeaderWait(obs); got != 997*time.Millisecond {
+		t.Fatalf("final log should still account for total wait, got %v", got)
+	}
+	obs.OriginTTFB = 11 * time.Millisecond
+	if got := obs.serverTiming(false); got != local {
+		t.Fatalf("cache hit exposed origin timing: %q", got)
+	}
+	if got := obs.serverTiming(true); got != local+", fugue_origin_wait;dur=8.000, fugue_origin_ttfb;dur=11.000" {
+		t.Fatalf("expected measured request-to-first-byte interval: %q", got)
+	}
+}
+
 func TestStableReleaseAssetCache(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int64

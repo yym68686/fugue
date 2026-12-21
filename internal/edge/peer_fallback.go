@@ -36,7 +36,7 @@ func configureEdgeHTTP1(transport *http.Transport) {
 	transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 }
 
-func (s *Service) peerFallbackAllowed(r *http.Request, observed edgeProxyObservation) bool {
+func (s *Service) peerFallbackAllowed(r *http.Request, observed *edgeProxyObservation) bool {
 	if !s.Config.PeerFallbackEnabled || r == nil ||
 		strings.TrimSpace(r.Header.Get(edgePeerFallbackHeader)) != "" ||
 		observed.Streaming || observed.Upload || observed.HealthProbe || observed.InternalWarmup ||

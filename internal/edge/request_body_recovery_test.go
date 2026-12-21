@@ -530,7 +530,7 @@ func TestBodyBufferRecoverySSEPostNeverUsesPeerFallback(t *testing.T) {
 	s, _ := recoveryService(t, cfg, "http://127.0.0.1:1")
 	r, _ := recoveryRequest([]byte(`{}`), "text/event-stream", "application/json")
 	for _, buffered := range []bool{false, true} {
-		testkit.Require(t, !s.peerFallbackAllowed(r, edgeProxyObservation{SSE: true, Streaming: true, Upload: true, RequestBodyBuffered: buffered}), "SSE POST became eligible for replay")
+		testkit.Require(t, !s.peerFallbackAllowed(r, &edgeProxyObservation{SSE: true, Streaming: true, Upload: true, RequestBodyBuffered: buffered}), "SSE POST became eligible for replay")
 	}
 	t.Log("RESULT peer fallback is forbidden for SSE/upload POST both before and after spooling")
 }

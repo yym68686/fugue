@@ -572,27 +572,6 @@ func (o *edgeProxyObservation) originTraceSnapshot() edgeProxyObservation {
 	return *o
 }
 
-func (o *edgeProxyObservation) originServerTimingSnapshot() edgeProxyObservation {
-	if o == nil {
-		return edgeProxyObservation{}
-	}
-	if o.originTraceMu != nil {
-		o.originTraceMu.RLock()
-		defer o.originTraceMu.RUnlock()
-	}
-	return edgeProxyObservation{
-		DispatchWait:       o.DispatchWait,
-		CacheLookup:        o.CacheLookup,
-		BeforeOrigin:       o.BeforeOrigin,
-		OriginAcquire:      o.OriginAcquire,
-		OriginDNS:          o.OriginDNS,
-		OriginWroteRequest: o.OriginWroteRequest,
-		OriginRequestWrite: o.OriginRequestWrite,
-		OriginConnect:      o.OriginConnect,
-		OriginTTFB:         o.OriginTTFB,
-	}
-}
-
 func (e statusError) Error() string {
 	if e.Body == "" {
 		return fmt.Sprintf("edge routes returned status %d", e.StatusCode)
@@ -1393,6 +1372,134 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&s.activeProxyRequests, 1)
 	defer atomic.AddInt64(&s.activeProxyRequests, -1)
 	startedAt := time.Now()
+	selection := s.selectProxy(w, r, clientProtocol, startedAt)
+	observed := selection.observed
+	// The request-body policy below can install and cancel an internal child
+	// context during cleanup. Only the incoming context proves client cancel.
+	clientContext := r.Context()
+	s.flows.observeProtocol(clientProtocol)
+	defer func() {
+		completed := observed.originTraceSnapshot()
+		completed.completePeerOutcome()
+		// ReverseProxy aborts the handler when copying an already-started
+		// response fails. Keep that panic intact, but retain its outcome even
+		// though the code after ServeHTTP is not reached. A canceled client
+		// must not be counted as an origin failure.
+		if errors.Is(clientContext.Err(), context.Canceled) &&
+			(completed.OriginResponseBodyErrorKind != "" || completed.ResponseWriteErrorKind != "") {
+			completed.ClientCanceled = true
+		}
+		completed.Duration = time.Since(startedAt)
+		if !selection.candidate && clientContext.Err() == nil && businessHTTPSRequest(r) {
+			s.recordBusinessSuccess(completed, startedAt)
+		}
+		if !selection.candidate && !selection.hosted {
+			s.recordOriginDispatch(completed)
+		}
+		if !completed.InternalWarmup {
+			s.recordProxyObservation(completed)
+		}
+		s.logProxyObservation(completed)
+		if s.Logger != nil && (completed.HealthProbe || completed.InternalWarmup) {
+			s.Logger.Printf("edge_request_audit request_source=%s probe_id=%s cache_warmup_id=%s hostname=%s target_ip=%s source_node=%s path=%s user_agent=%s reached_app=%t status=%d request_count=1", edgeRequestSourceForObservation(completed), logSafeValue(completed.HealthProbeID), logSafeValue(completed.CacheWarmupID), logSafeValue(completed.Host), logSafeValue(completed.HealthProbeTargetIP), logSafeValue(firstNonEmpty(completed.HealthProbeSource, s.Config.EdgeID)), logSafeValue(completed.Path), logSafeValue(completed.HealthProbeUserAgent), completed.HealthProbe && completed.OriginWroteRequest, completed.StatusCode)
+		}
+	}()
+
+	target, flow := s.admitProxy(w, r, selection)
+	if flow == nil {
+		return
+	}
+	defer flow.finish()
+	observed.DispatchWait = flow.wait
+	var releaseRequestBodyPolicy func()
+	// Body instrumentation can wrap http.NoBody. Determine eligibility from
+	// the original request before applying either wrapper.
+	_, directOrigin, bindingErr := s.originServiceDial(observed.Route, observed.ReleaseID, time.Now())
+	if bindingErr != nil {
+		recordEdgeOriginBindingError(bindingErr)
+		observed.OriginResolutionMode = "service_vip_rejected"
+		observed.StatusCode = http.StatusServiceUnavailable
+		observed.UpstreamError = bindingErr.Error()
+		observed.OriginTransportErrorKind = originTransportErrorKind(bindingErr)
+		http.Error(w, bindingErr.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	peerFallbackAllowed := s.gateway == nil && !directOrigin && !selection.hosted && s.peerFallbackAllowed(r, observed)
+	r, releaseRequestBodyPolicy, handled, policyStatus := s.applyEdgeRequestBodyPolicy(w, r, observed.Route)
+	if handled {
+		observed.StatusCode = policyStatus
+		return
+	}
+	if releaseRequestBodyPolicy != nil {
+		defer releaseRequestBodyPolicy()
+	}
+	observeEdgeProxyRequestBody(r, observed, flow)
+	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, observed)
+	observedWriter.flow = flow
+	if s.Config.CaddyHTTP3ExternalIngress || s.hostDiscovery != nil {
+		observedWriter.http3Discovery = s
+	}
+	observed.Proxied = true
+	if s.serveProxyCache(observedWriter, r, target, selection, flow) {
+		return
+	}
+	bufferedBody := false
+	if handled, status := s.bufferRequestBodyForOrigin(observedWriter, r, observed); handled {
+		observed.StatusCode = status
+		return
+	} else if observed.RequestBodyBuffered {
+		bufferedBody = true
+	}
+	if bufferedBody && r.Body != nil {
+		defer r.Body.Close()
+	}
+	flow.trackUpload(r)
+	if s.gateway == nil && s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, observed.Host, observed) {
+		return
+	}
+	proxy := s.newEdgeReverseProxy(observed.Host, target, observed.Route, observed, peerFallbackAllowed, selection.cache)
+	if transport, ok := proxy.Transport.(*edgeProxyTransport); ok {
+		transport.flow = flow
+	}
+	proxy.BufferPool = flow.responseBuffers(observed.SSE)
+	proxy.ServeHTTP(observedWriter, r)
+	if observed.ClientCanceled {
+		if observed.StatusCode == 0 {
+			observed.StatusCode = edgeStatusClientClosedRequest
+		}
+		return
+	}
+	if observed.UpstreamError != "" && !observedWriter.wroteHeader && peerFallbackAllowed {
+		if s.proxyPeerFallback(w, r, observed.Host, observed.Route, observed, flow) {
+			return
+		}
+		if r.Context().Err() != nil {
+			observed.ClientCanceled = true
+			observed.StatusCode = edgeStatusClientClosedRequest
+			return
+		}
+	}
+	if observed.UpstreamError != "" && !observedWriter.wroteHeader {
+		http.Error(observedWriter, "upstream app is unavailable", http.StatusBadGateway)
+		return
+	}
+	observed.StatusCode = observedWriter.statusCode()
+	observed.ResponseBytes = observedWriter.bytesWritten
+	s.finishProxyCache(observedWriter, selection)
+	if !observedWriter.wroteHeader && observed.WebSocket && observed.UpstreamError == "" {
+		observed.StatusCode = http.StatusSwitchingProtocols
+	}
+}
+
+// Keep route selection and cache work outside the lifetime of a streaming
+// handler. Only the chosen policy and observation are needed during copy.
+type proxySelection struct {
+	observed                   *edgeProxyObservation
+	cache                      *edgeHTTPCacheDecision
+	matched, candidate, hosted bool
+}
+
+func (s *Service) selectProxy(w http.ResponseWriter, r *http.Request, clientProtocol string, startedAt time.Time) proxySelection {
 	host := normalizeRouteHost(firstNonEmptyHeader(r, "X-Fugue-Edge-Route-Host", r.Host))
 	route, ok, fallbackHit, bundleVersion, publication := s.routeForRequestWithBundle(host, r.URL.Path)
 	edgeRequestID := edgeRequestIDForProxy(r)
@@ -1409,7 +1516,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if traceID != "" {
 		w.Header().Set(edgeTraceIDHeader, traceID)
 	}
-	observed := edgeProxyObservation{
+	observed := &edgeProxyObservation{
 		ReceivedAt:           startedAt.UTC(),
 		Host:                 host,
 		Route:                selectedRoute,
@@ -1459,77 +1566,52 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	observed.CachePolicyID = cacheDecision.PolicyID
 	observed.CacheKeyHash = cacheDecision.KeyHash
 	observed.AssetClass = cacheDecision.AssetClass
-	// The request-body policy below can install and cancel an internal child
-	// context during cleanup. Only the incoming context proves client cancel.
-	clientContext := r.Context()
-	s.flows.observeProtocol(clientProtocol)
-	defer func() {
-		completed := observed.originTraceSnapshot()
-		completed.completePeerOutcome()
-		// ReverseProxy aborts the handler when copying an already-started
-		// response fails. Keep that panic intact, but retain its outcome even
-		// though the code after ServeHTTP is not reached. A canceled client
-		// must not be counted as an origin failure.
-		if errors.Is(clientContext.Err(), context.Canceled) &&
-			(completed.OriginResponseBodyErrorKind != "" || completed.ResponseWriteErrorKind != "") {
-			completed.ClientCanceled = true
-		}
-		completed.Duration = time.Since(startedAt)
-		if !publication.Candidate && clientContext.Err() == nil && businessHTTPSRequest(r) {
-			s.recordBusinessSuccess(completed, startedAt)
-		}
-		if !publication.Candidate && publication.HostedDecision == "" {
-			s.recordOriginDispatch(completed)
-		}
-		if !completed.InternalWarmup {
-			s.recordProxyObservation(completed)
-		}
-		s.logProxyObservation(completed)
-		if s.Logger != nil && (completed.HealthProbe || completed.InternalWarmup) {
-			s.Logger.Printf("edge_request_audit request_source=%s probe_id=%s cache_warmup_id=%s hostname=%s target_ip=%s source_node=%s path=%s user_agent=%s reached_app=%t status=%d request_count=1", edgeRequestSourceForObservation(completed), logSafeValue(completed.HealthProbeID), logSafeValue(completed.CacheWarmupID), logSafeValue(completed.Host), logSafeValue(completed.HealthProbeTargetIP), logSafeValue(firstNonEmpty(completed.HealthProbeSource, s.Config.EdgeID)), logSafeValue(completed.Path), logSafeValue(completed.HealthProbeUserAgent), completed.HealthProbe && completed.OriginWroteRequest, completed.StatusCode)
-		}
-	}()
+	return proxySelection{observed: observed, cache: &cacheDecision, matched: ok, candidate: publication.Candidate, hosted: publication.HostedDecision != ""}
+}
 
-	if !ok {
+func (s *Service) admitProxy(w http.ResponseWriter, r *http.Request, selection proxySelection) (*url.URL, *edgeFlow) {
+	observed := selection.observed
+	clientContext := r.Context()
+	if !selection.matched {
 		observed.StatusCode = http.StatusNotFound
 		http.Error(w, "edge route not found", http.StatusNotFound)
-		return
+		return nil, nil
 	}
-	if !strings.EqualFold(strings.TrimSpace(selectedRoute.Status), model.EdgeRouteStatusActive) {
-		if decisionID := strings.TrimSpace(selectedRoute.DecisionID); decisionID != "" {
+	if !strings.EqualFold(strings.TrimSpace(observed.Route.Status), model.EdgeRouteStatusActive) {
+		if decisionID := strings.TrimSpace(observed.Route.DecisionID); decisionID != "" {
 			w.Header().Set(edgeRouteDecisionIDHeader, decisionID)
 		}
-		if bundleVersion != "" {
-			w.Header().Set(edgeRouteBundleVersionHeader, bundleVersion)
+		if observed.BundleVersion != "" {
+			w.Header().Set(edgeRouteBundleVersionHeader, observed.BundleVersion)
 		}
 		observed.StatusCode = http.StatusServiceUnavailable
-		message := strings.TrimSpace(selectedRoute.StatusReason)
+		message := strings.TrimSpace(observed.Route.StatusReason)
 		if message == "" {
 			message = "edge route is not active"
 		}
 		http.Error(w, message, http.StatusServiceUnavailable)
-		return
+		return nil, nil
 	}
-	target, err := url.Parse(strings.TrimSpace(selectedRoute.UpstreamURL))
+	target, err := url.Parse(strings.TrimSpace(observed.Route.UpstreamURL))
 	if err != nil || target.Scheme == "" || target.Host == "" {
 		observed.StatusCode = http.StatusServiceUnavailable
 		http.Error(w, "edge route upstream is unavailable", http.StatusServiceUnavailable)
-		return
+		return nil, nil
 	}
 	queueStart := time.Now()
 	shape := requestFlow(r)
-	shape.originKey = edgeOriginTransportKeyForRoute(selectedRoute, observed.ReleaseID)
-	if policy, ok := model.MatchEdgeRequestBodyPolicy(selectedRoute.RequestBodyPolicies, r.Method, r.URL.Path); ok {
+	shape.originKey = edgeOriginTransportKeyForRoute(observed.Route, observed.ReleaseID)
+	if policy, ok := model.MatchEdgeRequestBodyPolicy(observed.Route.RequestBodyPolicies, r.Method, r.URL.Path); ok {
 		shape.wait = min(shape.wait, time.Duration(policy.TimeoutSeconds)*time.Second/4)
 	}
-	flow, err := s.flows.acquireRequest(clientContext, selectedRoute.TenantID, shape)
+	flow, err := s.flows.acquireRequest(clientContext, observed.Route.TenantID, shape)
 	if err != nil {
 		observed.DispatchWait = time.Since(queueStart)
 		if clientContext.Err() != nil {
 			observed.StatusCode = edgeStatusClientClosedRequest
 			observed.ClientCanceled = true
 			w.WriteHeader(observed.StatusCode)
-			return
+			return nil, nil
 		}
 		observed.FlowRejected = true
 		errors.As(err, &observed.Rejection)
@@ -1537,118 +1619,58 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "edge temporarily busy", observed.StatusCode)
-		return
+		return nil, nil
 	}
-	defer flow.finish()
-	observed.DispatchWait = flow.wait
-	var releaseRequestBodyPolicy func()
-	// Body instrumentation can wrap http.NoBody. Determine eligibility from
-	// the original request before applying either wrapper.
-	_, directOrigin, bindingErr := s.originServiceDial(selectedRoute, observed.ReleaseID, time.Now())
-	if bindingErr != nil {
-		recordEdgeOriginBindingError(bindingErr)
-		observed.OriginResolutionMode = "service_vip_rejected"
-		observed.StatusCode = http.StatusServiceUnavailable
-		observed.UpstreamError = bindingErr.Error()
-		observed.OriginTransportErrorKind = originTransportErrorKind(bindingErr)
-		http.Error(w, bindingErr.Error(), http.StatusServiceUnavailable)
-		return
+	return target, flow
+}
+
+func (s *Service) serveProxyCache(w *edgeProxyObservationResponseWriter, r *http.Request, target *url.URL, selection proxySelection, flow *edgeFlow) bool {
+	observed, decision := selection.observed, selection.cache
+	if !decision.Enabled {
+		return false
 	}
-	peerFallbackAllowed := s.gateway == nil && !directOrigin && publication.HostedDecision == "" && s.peerFallbackAllowed(r, observed)
-	r, releaseRequestBodyPolicy, handled, policyStatus := s.applyEdgeRequestBodyPolicy(w, r, selectedRoute)
-	if handled {
-		observed.StatusCode = policyStatus
-		return
-	}
-	if releaseRequestBodyPolicy != nil {
-		defer releaseRequestBodyPolicy()
-	}
-	observeEdgeProxyRequestBody(r, &observed, flow)
-	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
-	observedWriter.flow = flow
-	if s.Config.CaddyHTTP3ExternalIngress || s.hostDiscovery != nil {
-		observedWriter.http3Discovery = s
-	}
-	observed.Proxied = true
-	if cacheDecision.Enabled {
-		cacheLookupStarted := time.Now()
-		entry, ok := s.edgeCacheLoad(cacheDecision, flow)
-		observed.CacheLookup = time.Since(cacheLookupStarted)
-		if ok {
-			if served, status, cacheStatus := s.edgeCacheServeIfFresh(observedWriter, cacheDecision, entry, edgeProxyServerTiming(observed, false)); served {
-				if cacheStatus == edgeCacheStatusStale {
-					s.edgeCacheRevalidateAsync(r, target, selectedRoute, observed.ReleaseID, cacheDecision, host)
-				}
-				observed.Proxied = false
-				observed.StatusCode = status
-				observed.CacheStatus = cacheStatus
-				observed.ResponseBytes = observedWriter.bytesWritten
-				return
+	started := time.Now()
+	entry, ok := s.edgeCacheLoad(*decision, flow)
+	observed.CacheLookup = time.Since(started)
+	if ok {
+		served, status, cacheStatus := s.edgeCacheServeIfFresh(w, *decision, entry, observed.serverTiming(false))
+		if served {
+			if cacheStatus == edgeCacheStatusStale {
+				s.edgeCacheRevalidateAsync(r, target, observed.Route, observed.ReleaseID, *decision, observed.Host)
 			}
-		}
-		s.captureCacheMiss(observedWriter, &cacheDecision)
-	}
-	bufferedBody := false
-	if handled, status := s.bufferRequestBodyForOrigin(observedWriter, r, &observed); handled {
-		observed.StatusCode = status
-		return
-	} else if observed.RequestBodyBuffered {
-		bufferedBody = true
-	}
-	if bufferedBody && r.Body != nil {
-		defer r.Body.Close()
-	}
-	flow.trackUpload(r)
-	if s.gateway == nil && s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, host, &observed) {
-		return
-	}
-	proxy := s.newEdgeReverseProxy(host, target, selectedRoute, &observed, peerFallbackAllowed, &cacheDecision)
-	if transport, ok := proxy.Transport.(*edgeProxyTransport); ok {
-		transport.flow = flow
-	}
-	proxy.BufferPool = flow.responseBuffers(observed.SSE)
-	proxy.ServeHTTP(observedWriter, r)
-	if observed.ClientCanceled {
-		if observed.StatusCode == 0 {
-			observed.StatusCode = edgeStatusClientClosedRequest
-		}
-		return
-	}
-	if observed.UpstreamError != "" && !observedWriter.wroteHeader && peerFallbackAllowed {
-		if s.proxyPeerFallback(w, r, host, selectedRoute, &observed, flow) {
-			return
-		}
-		if r.Context().Err() != nil {
-			observed.ClientCanceled = true
-			observed.StatusCode = edgeStatusClientClosedRequest
-			return
+			observed.Proxied = false
+			observed.StatusCode = status
+			observed.CacheStatus = cacheStatus
+			observed.ResponseBytes = w.bytesWritten
+			return true
 		}
 	}
-	if observed.UpstreamError != "" && !observedWriter.wroteHeader {
-		http.Error(observedWriter, "upstream app is unavailable", http.StatusBadGateway)
+	s.captureCacheMiss(w, decision)
+	return false
+}
+
+func (s *Service) finishProxyCache(w *edgeProxyObservationResponseWriter, selection proxySelection) {
+	observed, decision := selection.observed, selection.cache
+	if !decision.Enabled {
 		return
 	}
-	observed.StatusCode = observedWriter.statusCode()
-	observed.ResponseBytes = observedWriter.bytesWritten
-	if cacheDecision.Enabled {
-		if s.edgeCacheShouldStore(cacheDecision, observedWriter) {
-			if err := s.edgeCacheStore(cacheDecision, edgeHTTPCacheEntry{
-				Header:     observedWriter.headerSnapshot,
-				StatusCode: observedWriter.statusCode(),
-				Body:       observedWriter.body,
-				BodySize:   observedWriter.bytesWritten,
-			}); err != nil && s.Logger != nil {
-				s.Logger.Printf("edge http cache store failed; host=%s policy=%s key=%s error=%v", host, cacheDecision.PolicyID, cacheDecision.KeyHash, err)
-				observed.CacheStatus = edgeCacheStatusError
-			} else if observed.CacheStatus != edgeCacheStatusStale {
-				observed.CacheStatus = edgeCacheStatusMiss
-			}
-		} else if observed.CacheStatus == "" || observed.CacheStatus == edgeCacheStatusMiss {
+	if !s.edgeCacheShouldStore(*decision, w) {
+		if observed.CacheStatus == "" || observed.CacheStatus == edgeCacheStatusMiss {
 			observed.CacheStatus = edgeCacheStatusBypass
 		}
+		return
 	}
-	if !observedWriter.wroteHeader && observed.WebSocket && observed.UpstreamError == "" {
-		observed.StatusCode = http.StatusSwitchingProtocols
+	err := s.edgeCacheStore(*decision, edgeHTTPCacheEntry{
+		Header:     w.headerSnapshot,
+		StatusCode: w.statusCode(),
+		Body:       w.body,
+		BodySize:   w.bytesWritten,
+	})
+	if err != nil && s.Logger != nil {
+		s.Logger.Printf("edge http cache store failed; host=%s policy=%s key=%s error=%v", observed.Host, decision.PolicyID, decision.KeyHash, err)
+		observed.CacheStatus = edgeCacheStatusError
+	} else if observed.CacheStatus != edgeCacheStatusStale {
+		observed.CacheStatus = edgeCacheStatusMiss
 	}
 }
 
@@ -1924,7 +1946,7 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 				if strings.TrimSpace(observed.RequestID) == "" {
 					observed.RequestID = edgeRequestIDFromHeader(resp.Header)
 				}
-				addEdgeServerTiming(resp.Header, edgeProxyServerTiming(observed.originServerTimingSnapshot(), true))
+				addEdgeServerTiming(resp.Header, observed.serverTiming(true))
 			}
 			if resp == nil || cacheDecision == nil || !cacheDecision.Enabled {
 				return nil
@@ -3146,6 +3168,9 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	if err == nil {
 		resp, err = t.base.RoundTrip(req)
+		if _, paired := t.base.(*serviceGateway); paired && err == nil {
+			t.flow.confirmGatewayStream(resp)
+		}
 		if req.Context().Err() == nil {
 			if resp != nil {
 				t.flow.recordOrigin(resp.StatusCode, false)
@@ -5503,17 +5528,18 @@ func durationSeconds(value time.Duration) float64 {
 }
 
 func originResponseHeaderWait(observed edgeProxyObservation) time.Duration {
-	if !observed.OriginWroteRequest || observed.OriginRequestWrite <= 0 {
-		return 0
-	}
 	end := observed.OriginTTFB
 	if end <= 0 {
 		end = observed.Upstream
 	}
-	if end <= observed.OriginRequestWrite {
+	return originHeaderInterval(observed.OriginWroteRequest, observed.OriginRequestWrite, end)
+}
+
+func originHeaderInterval(wrote bool, start, end time.Duration) time.Duration {
+	if !wrote || start <= 0 || end <= start {
 		return 0
 	}
-	return end - observed.OriginRequestWrite
+	return end - start
 }
 
 func logSafeValue(value string) string {
@@ -5536,33 +5562,39 @@ func logSafeValue(value string) string {
 	return value
 }
 
-func edgeProxyServerTiming(observed edgeProxyObservation, proxied bool) string {
-	parts := make([]string, 0, 4)
-	if observed.DispatchWait > 0 {
-		parts = append(parts, edgeServerTimingMetric("fugue_queue", observed.DispatchWait))
+// Only the completed timing fields belong in response headers. Retain no
+// route, body or trace snapshot on the stack while proxying a long stream.
+func (o *edgeProxyObservation) serverTiming(proxied bool) string {
+	if o.originTraceMu != nil {
+		o.originTraceMu.RLock()
 	}
-	if observed.CacheLookup > 0 {
-		parts = append(parts, edgeServerTimingMetric("fugue_cache_lookup", observed.CacheLookup))
+	queue, lookup := o.DispatchWait, o.CacheLookup
+	origin := [...]struct {
+		name     string
+		duration time.Duration
+	}{
+		{"fugue_before_origin", o.BeforeOrigin},
+		{"fugue_origin_dns", o.OriginDNS},
+		{"fugue_origin_acquire", o.OriginAcquire},
+		{"fugue_origin_wait", originHeaderInterval(o.OriginWroteRequest, o.OriginRequestWrite, o.OriginTTFB)},
+		{"fugue_origin_connect", o.OriginConnect},
+		{"fugue_origin_ttfb", o.OriginTTFB},
+	}
+	if o.originTraceMu != nil {
+		o.originTraceMu.RUnlock()
+	}
+	parts := make([]string, 0, 2+len(origin))
+	if queue > 0 {
+		parts = append(parts, edgeServerTimingMetric("fugue_queue", queue))
+	}
+	if lookup > 0 {
+		parts = append(parts, edgeServerTimingMetric("fugue_cache_lookup", lookup))
 	}
 	if proxied {
-		for _, metric := range []struct {
-			name     string
-			duration time.Duration
-		}{
-			{"fugue_before_origin", observed.BeforeOrigin},
-			{"fugue_origin_dns", observed.OriginDNS},
-			{"fugue_origin_acquire", observed.OriginAcquire},
-			{"fugue_origin_wait", originResponseHeaderWait(observed)},
-		} {
+		for _, metric := range origin {
 			if metric.duration > 0 {
 				parts = append(parts, edgeServerTimingMetric(metric.name, metric.duration))
 			}
-		}
-		if observed.OriginConnect > 0 {
-			parts = append(parts, edgeServerTimingMetric("fugue_origin_connect", observed.OriginConnect))
-		}
-		if observed.OriginTTFB > 0 {
-			parts = append(parts, edgeServerTimingMetric("fugue_origin_ttfb", observed.OriginTTFB))
 		}
 	}
 	return strings.Join(parts, ", ")

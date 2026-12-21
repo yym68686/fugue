@@ -129,6 +129,21 @@ length and cancellation state even when the status was 200.
 The Worker path reserves the HAProxy response buffer as well as the Go
 working set until the response ends. A direct stream already accounts
 for its own proxy buffer. A standalone Worker has no proxy surcharge.
+
+Keep the initial 128 KiB Worker reservation for an advertised bodyless
+event stream until final response headers. A successful HTTP/2 read
+through the paired mTLS Service gateway can then use 48 KiB for the
+Worker plus 16 KiB for HAProxy. Require a bodyless GET or HEAD, status
+200 and an actual event stream. Ordinary Worker responses keep 64 KiB
+plus the applicable proxy buffer. Uploads release their extra charge
+only when their final outbound reader finishes.
+
+The smaller charge depends on returning from route selection, admission
+and cache lookup before copying the response. Recheck it when changing
+the retained call stack, Go toolchain or copy buffers. Compare live
+stacks and whole-cgroup memory under equal stream counts, then verify
+upload progress and rejection before dispatch under overload.
+
 When serving HAProxy, default the Go heap growth target to one eighth
 (12% rounded down). This bounds the target for transient allocations
 during bursts of rejected requests without assigning a fixed share of

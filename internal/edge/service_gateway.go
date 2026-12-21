@@ -260,16 +260,20 @@ type gatewayReadPool struct {
 	transport             *http.Transport
 }
 
+// Even an empty POST with an idempotency key stays on a fresh socket.
+// Upgrades require HTTP/1.1 and uploads must not share read-side credit.
+func gatewayRead(req *http.Request) bool {
+	if req == nil || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
+		return false
+	}
+	if req.Header.Get("Upgrade") != "" || req.ContentLength != 0 || len(req.TransferEncoding) != 0 {
+		return false
+	}
+	return req.Body == nil || req.Body == http.NoBody
+}
+
 func (g *serviceGateway) transportFor(req *http.Request, target gatewayTarget) *http.Transport {
-	// Even an empty POST with an idempotency key stays on a fresh socket.
-	// Upgrades require HTTP/1.1 and uploads must not share read-side credit.
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		return g.transport
-	}
-	if target.route.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService || req.Header.Get("Upgrade") != "" {
-		return g.transport
-	}
-	if req.ContentLength != 0 || len(req.TransferEncoding) != 0 || (req.Body != nil && req.Body != http.NoBody) {
+	if target.route.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService || !gatewayRead(req) {
 		return g.transport
 	}
 

@@ -50,18 +50,23 @@ func TestServiceGateway(t *testing.T) {
 	const serviceURL = "http://app.ns.svc.cluster.local:8080"
 	var calls atomic.Int64
 	finishStream := make(chan struct{})
+	finishPublic := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Host != "app.ns.svc.cluster.local:8080" || r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(gatewayProof) != "" {
 			t.Errorf("origin identity or private proof leaked: %s %s", r.Host, r.Header.Get(gatewayProof))
 		}
 		switch r.URL.Path {
-		case "/hold":
+		case "/hold", "/events":
+			done := finishStream
+			if r.URL.Path == "/events" {
+				done = finishPublic
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "first ")
 			w.(http.Flusher).Flush()
 			select {
-			case <-finishStream:
+			case <-done:
 				_, _ = io.WriteString(w, "last")
 			case <-r.Context().Done():
 			}
@@ -297,6 +302,38 @@ func TestServiceGateway(t *testing.T) {
 		_, fresh := request(http.MethodGet, "/empty", 204)
 		if fresh.Conn == current.Conn || fresh.Reused || dials.Load()-start != 6 {
 			t.Fatal("expired trust continued to serve new reads")
+		}
+	})
+
+	t.Run("steady charge requires a live multiplexed Service read", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		start := dials.Load()
+		// Exercise the public Worker writer and both sides of the TLS pair.
+		// Only the sender behind HAProxy can use the smaller steady charge.
+		sender.flows.mu.Lock()
+		sender.flows.streamBytes = eventBufferBytes
+		sender.flows.mu.Unlock()
+		req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, wsServer.URL+"/events", nil))(t)
+		req.Host = host
+		req.Header.Set("Accept", "text/event-stream")
+		public := testkit.Must(wsServer.Client().Do(req))(t)
+		defer public.Body.Close()
+		if public.StatusCode != http.StatusOK || public.Header.Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("expected a live event stream, got %d %q", public.StatusCode, public.Header.Get("Content-Type"))
+		}
+		sender.flows.mu.Lock()
+		reserved := sender.flows.activeBytes
+		sender.flows.mu.Unlock()
+		if reserved != (48<<10)+eventBufferBytes {
+			t.Fatalf("expected one multiplexed Worker stream, got %d bytes", reserved)
+		}
+		close(finishPublic)
+		if body := testkit.Must(io.ReadAll(public.Body))(t); string(body) != "first last" {
+			t.Fatalf("public stream interrupted: %q", body)
+		}
+		if n := dials.Load() - start; n != 1 {
+			t.Fatalf("expected one fresh Service dial, got %d", n)
 		}
 	})
 }

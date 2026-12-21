@@ -21,6 +21,46 @@ func uploadForTest(t *testing.T, c *edgeFlowControl, r *http.Request) *edgeFlow 
 	return flow
 }
 
+func TestGatewayStreamReservationAtFinalHeaders(t *testing.T) {
+	const event = "text/event-stream"
+	for _, tt := range []struct {
+		name, method, contentType string
+		proto, status             int
+		muxBytes                  int64
+		wantWorker                int64
+	}{
+		{"authenticated event read", "GET", event + "; charset=utf-8", 2, 200, eventBufferBytes, 48 << 10},
+		{"empty POST", "POST", event, 2, 200, eventBufferBytes, edgeFlowWorkingSet},
+		{"failed response", "GET", event, 2, 503, eventBufferBytes, edgeFlowWorkingSet},
+		{"ordinary response", "GET", "application/json", 2, 200, eventBufferBytes, edgeFlowWorkingSet},
+		{"dedicated socket", "GET", event, 1, 200, eventBufferBytes, edgeFlowWorkingSet},
+		{"standalone worker", "GET", event, 2, 200, 0, edgeFlowWorkingSet},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &edgeFlowControl{streamBytes: tt.muxBytes}
+			c.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 128 << 20} }
+			r := httptest.NewRequest(tt.method, "https://tenant.example.test/events", nil)
+			r.Header.Set("Accept", event)
+			f := uploadForTest(t, c, r)
+			resp := &http.Response{
+				Request: r, StatusCode: tt.status, ProtoMajor: tt.proto,
+				Header: http.Header{"Content-Type": {tt.contentType}},
+			}
+			f.confirmGatewayStream(resp)
+			if c.activeBytes != edgeStreamBytes+tt.muxBytes || c.dispatching != 1 {
+				t.Fatalf("premature release: reserved=%d dispatching=%d", c.activeBytes, c.dispatching)
+			}
+			f.headers()
+			f.headers()
+			if c.activeBytes != tt.wantWorker+tt.muxBytes || c.dispatching != 0 {
+				t.Fatalf("header accounting: reserved=%d want=%d dispatching=%d", c.activeBytes, tt.wantWorker+tt.muxBytes, c.dispatching)
+			}
+			f.finish()
+			checkFlowDrained(t, c)
+		})
+	}
+}
+
 func TestUploadReleaseTracksFinalReadAndNotResponse(t *testing.T) {
 	for _, size := range []int64{11, -1} {
 		c := fixedFlowControl(1, 4)

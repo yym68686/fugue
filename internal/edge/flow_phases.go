@@ -7,6 +7,28 @@ import (
 	"time"
 )
 
+// A bodyless event read only qualifies once the mTLS gateway actually
+// returned an H2 event stream. Dedicated upload sockets, HTTP/1.1 and
+// responses without event framing keep the full Worker charge. The smaller
+// steady charge takes effect at final headers, never during dispatch.
+func (f *edgeFlow) confirmGatewayStream(resp *http.Response) {
+	if f == nil || !f.responseOnly || resp == nil || !gatewayRead(resp.Request) {
+		return
+	}
+	if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusOK || !edgeResponseIsSSE(resp) {
+		return
+	}
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f.dispatching && c.streamBytes > 0 && f.steady == edgeFlowWorkingSet+c.streamBytes {
+		// Measured stack reduction with the bounded routing and cache frames.
+		// Keep the mux buffer, live copy charge and upload headroom intact.
+		const workerEventBytes = 48 << 10
+		f.steady = workerEventBytes + c.streamBytes
+	}
+}
+
 // Called by the final outbound reader, never by the client-to-disk spool.
 // The reverse proxy may receive a final response before finishing a POST,
 // or close the body asynchronously after the handler has returned.
