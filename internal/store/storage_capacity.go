@@ -320,6 +320,9 @@ func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app mo
 	if req == nil || app.Spec.PersistentStorage == nil || op.DesiredSource != nil || op.DesiredOriginSource != nil {
 		return ErrInvalidInput
 	}
+	if req.Adoption != nil {
+		return s.prepareAdoption(ctx, tx, app, op, *req.Adoption)
+	}
 	i := storageIntent(app)
 	if i.Desired.Reservation == "" {
 		return sc.Unsupported("existing unverified claim cannot be changed without adoption")

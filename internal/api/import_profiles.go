@@ -204,7 +204,9 @@ func (s *Server) normalizeImportedPersistentStorage(storage *model.AppPersistent
 	if err != nil || normalized == nil {
 		return normalized, err
 	}
-	if strings.TrimSpace(storage.Mode) == "" {
+	// Naming the access mode alone does not pin a storage class. Preserve
+	// omission through the same admission path as a direct deployment.
+	if strings.TrimSpace(storage.Mode) == "" || normalized.Mode == model.AppPersistentStorageModeMovableRWO && normalized.ClaimName == "" {
 		if storage.CapacityManaged() {
 			normalized.Mode = model.AppPersistentStorageModeMovableRWO
 			return normalized, nil

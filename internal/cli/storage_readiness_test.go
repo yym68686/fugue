@@ -56,3 +56,32 @@ func TestStorageReadinessIsReadOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageNodeAndAdoptionEvidenceCLI(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != "GET" {
+			t.Error("expected a read-only request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.RequestURI() {
+		case "/v1/admin/storage/elastic-readiness?node_name=node&runtime_id=shared":
+			_ = json.NewEncoder(w).Encode(map[string]any{"node_name": "node", "runtime_id": "shared", "observed_at": time.Now().UTC(), "longhorn_blockers": []string{"unknown"}})
+		case "/v1/admin/storage/apps/first/adoption?copy_peak_bytes=8192&target_pool_id=pool":
+			_ = json.NewEncoder(w).Encode(sc.AdoptionPlan{At: time.Now().UTC(), App: "first", Pool: "pool", Retain: true, Blockers: []sc.Blocker{*sc.Unsupported("unknown")}})
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{{"readiness", "shared", "--node", "node"}, {"adoption-preview", "first", "--target-pool-id", "pool", "--copy-peak-bytes", "8192"}} {
+		out, _, err := runCLICapture(append([]string{"--base-url", srv.URL, "--token", "test", "--json", "admin", "storage"}, args...)...)
+		if err != nil || !strings.Contains(out, "unknown") {
+			t.Fatalf("CLI evidence %s %v", out, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}

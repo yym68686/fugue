@@ -216,7 +216,9 @@ func TestProducerPolicyAPIRejectsInvalidModes(t *testing.T) {
 }
 
 func TestPlatformProducerBackgroundCancellationAndIndependentWriter(t *testing.T) {
-	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
+	const fixture = "producer-leadership"
+	state, server, _, _, _, _ := setupAppDomainTestServerWithDatabase(t, "example.test", newStoreTestDatabase(t, fixture))
+	observer := openStoreTestSQL(t, fixture)
 	started := make(chan struct{}, 1)
 	server.log = log.New(producerLeadershipLog{started}, "", 0)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -231,11 +233,23 @@ func TestPlatformProducerBackgroundCancellationAndIndependentWriter(t *testing.T
 	if acquired, err := state.WithAdvisoryLock(context.Background(), "unrelated-config-writer", nil); !acquired || err != nil {
 		t.Fatal("producer blocked unrelated writer", err)
 	}
+	var free bool
+	mustNoErr(t, observer.QueryRowContext(t.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, platformproducer.Actor).Scan(&free))
+	if free {
+		t.Fatal("running producer did not hold leadership")
+	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("canceled background producer did not stop")
+	}
+	// Canceling a pgx ping can close its socket asynchronously. Require
+	// PostgreSQL to release the lock to an independent session within 1s.
+	drain, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if _, err := observer.ExecContext(drain, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, platformproducer.Actor); err != nil {
+		t.Fatal("canceled producer still holds the database lock", err)
 	}
 	if acquired, err := state.WithAdvisoryLock(context.Background(), platformproducer.Actor, nil); !acquired || err != nil {
 		t.Fatal("canceled producer retained leadership", err)

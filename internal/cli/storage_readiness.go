@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,7 +12,7 @@ import (
 )
 
 func (c *CLI) newStorageReadinessCommand() *cobra.Command {
-	var require string
+	var require, node string
 	cmd := &cobra.Command{
 		Use:   "readiness RUNTIME_ID",
 		Short: "Check the effective storage policy and placement limits without changing allocations",
@@ -19,6 +21,20 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 			runtime := strings.TrimSpace(args[0])
 			if runtime == "" || runtime == "." || runtime == ".." || strings.Contains(runtime, "/") {
 				return fmt.Errorf("a runtime ID is required")
+			}
+			if node != "" {
+				if require != "" {
+					return fmt.Errorf("--node returns evidence for a specific device, omit --require-placement")
+				}
+				q := url.Values{"node_name": {node}, "runtime_id": {runtime}}
+				out, err := doOpenAPIQuery[map[string]any](client, opAdminGetElasticReadiness, q, nil)
+				if err != nil {
+					return err
+				}
+				if out["node_name"] != node || out["runtime_id"] != runtime || out["observed_at"] == nil {
+					return fmt.Errorf("inconsistent storage observation")
+				}
+				return c.writeJSON(out)
 			}
 			switch require {
 			case "", "volume_node", "account_node", "cross_node":
@@ -59,6 +75,41 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 			return nil
 		}),
 	}
+	cmd.Flags().StringVar(&node, "node", "", "Inspect local quota and Longhorn capacity evidence for a cluster node")
 	cmd.Flags().StringVar(&require, "require-placement", "", "Fail unless the active policy admits new assignments with the requested placement (volume_node, account_node, cross_node)")
+	return cmd
+}
+
+// Preview is the only adoption operation exposed as a convenience command.
+// The guarded write requires an explicit administrative evidence document.
+func (c *CLI) newStorageAdoptionPreviewCommand() *cobra.Command {
+	var pool string
+	var peak int64
+	cmd := &cobra.Command{Use: "adoption-preview APP_ID", Short: "Inspect the original claim and quote an offline elastic copy without modifying the application", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+		id := strings.TrimSpace(args[0])
+		if id == "" || id == "." || id == ".." || strings.Contains(id, "/") {
+			return fmt.Errorf("a single app ID is required")
+		}
+		q := url.Values{}
+		if pool != "" {
+			q.Set("target_pool_id", pool)
+		}
+		if cmd.Flags().Changed("copy-peak-bytes") {
+			if peak < sc.BlockUnit || peak > sc.MaxCapacity {
+				return fmt.Errorf("invalid copy peak")
+			}
+			q.Set("copy_peak_bytes", strconv.FormatInt(peak, 10))
+		}
+		v, err := doOpenAPIQuery[sc.AdoptionPlan](client, opAdminPreviewStorageAdoption, q, nil, id)
+		if err != nil {
+			return err
+		}
+		if v.App != id || v.At.IsZero() || !v.Retain || v.Pool != pool || v.Executable && (v.Digest == "" || len(v.Blockers) != 0 || !v.Source.Valid()) {
+			return fmt.Errorf("inconsistent migration preview")
+		}
+		return c.writeJSON(v)
+	})}
+	cmd.Flags().StringVar(&pool, "target-pool-id", "", "Exact approved V2 pool on the same node")
+	cmd.Flags().Int64Var(&peak, "copy-peak-bytes", 0, "Reviewed copy peak including metadata and growth")
 	return cmd
 }

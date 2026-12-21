@@ -2120,6 +2120,9 @@ func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string, scheduler
 		run.ErrorCode = "backup_backend_missing"
 		run.ErrorMessage = "backup backend is not configured"
 	}
+	if err := lockStorageBackup(ctx, tx, run); err != nil {
+		return model.BackupRun{}, err
+	}
 	if appID := managedPostgresBackupRunAppID(run); appID != "" {
 		if err := pgLockAppRowForBackupTx(ctx, tx, appID); err != nil {
 			return model.BackupRun{}, err
@@ -2226,6 +2229,9 @@ WHERE id = $1
 	candidate := model.NormalizeBackupRun(model.BackupRun{ID: id, AppID: appID, Target: target})
 	if err := validateManagedPostgresBackupRunIdentity(candidate); err != nil {
 		return model.BackupRun{}, ErrConflict
+	}
+	if err := lockStorageBackup(ctx, tx, candidate); err != nil {
+		return model.BackupRun{}, err
 	}
 	if managedPostgresBackupRunAppID(candidate) != "" {
 		if err := pgLockAppRowForBackupTx(ctx, tx, appID); err != nil {

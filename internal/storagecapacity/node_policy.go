@@ -226,7 +226,12 @@ func Pressure(o *Observation, previous string, recovering bool) (string, bool) {
 	return "normal", false
 }
 
+// A recent sample is not authoritative after the updater or its exact
+// device delegation has been detached. All grant and binding checks use this.
 func (p NodePool) Fresh(now time.Time) error {
+	if !p.Attached {
+		return Detached()
+	}
 	if p.State == "quarantined" || p.State == "retired" {
 		return Reject("storage_pool_quarantined", "node storage identity or enforcement is unavailable", "wait for operator verification")
 	}
@@ -243,9 +248,6 @@ func (p NodePool) Fresh(now time.Time) error {
 // Admit is shared by candidate filtering, assignment under lock and preview.
 // Only new thick devices debit the VG. Grants never reserve filesystem blocks.
 func (p NodePool) Admit(r RuntimePolicy, a Amount, startup int64, now time.Time) (int64, error) {
-	if !p.Attached {
-		return 0, Detached()
-	}
 	if p.Device.AccountOnly() || r.Contract == AccountContract {
 		return 0, AccountUnavailable("this device does not support individual grants")
 	}
@@ -280,7 +282,7 @@ func (p NodePool) CanGrow(startup int64) error {
 	if o.FreeInodes <= o.TotalInodes/10 || o.FreeInodes < 2 {
 		return Reject("storage_inode_exhausted", "insufficient free inodes", "remove files or ask the operator to expand capacity")
 	}
-	if p.Pressure == "blocked" || p.Pressure == "unknown" || startup < 0 || o.Free-o.FSTotal/10 < max(BlockUnit, startup) {
+	if p.Pressure == "blocked" || p.Pressure == "unknown" || startup < 0 || o.Free-o.FSTotal/10-p.CopyPeak < max(BlockUnit, startup) {
 		return Reject("storage_pool_insufficient", "shared storage cannot accept more write pressure", "free space or wait for storage capacity")
 	}
 	return nil

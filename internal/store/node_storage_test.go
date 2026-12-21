@@ -270,6 +270,16 @@ func TestNodeStorageCrossTenantAndCrossNode(t *testing.T) {
 	}
 	_, err := s.db.Exec(schemamigrate.StorageCapacitySQL)
 	mustNoErr(t, err)
+	_, err = s.db.Exec(`UPDATE fugue_node_updaters SET status='revoked' WHERE id=$1`, x.id)
+	mustNoErr(t, err)
+	usage = testkit.Must(s.StorageCapacityUsage(ctx, []model.App{a, b, c}))(t)
+	if len(usage) != 1 || usage[b.ID].Used == nil || *usage[b.ID].Used != 4096 {
+		t.Fatalf("withdrawn device affected the wrong claims: %+v", usage)
+	}
+	unknown := testkit.Must(s.TenantStorageCapacity(ctx, a.TenantID))(t)
+	if unknown.Budget.Unknown != 1 || unknown.Budget.Used != nil || unknown.Budget.Authorized != cap.Budget.Authorized {
+		t.Fatalf("withdrawn observation changed grants or reported stale use: %+v", unknown.Budget)
+	}
 }
 
 func TestNodeStorageUsageReadsOnlyPublishedEvidence(t *testing.T) {

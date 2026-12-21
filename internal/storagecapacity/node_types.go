@@ -95,6 +95,7 @@ type PoolUpdate struct {
 }
 
 type NodePool struct {
+	CopyPeak int64 `json:"-"`
 	// Read with the pool in the same database snapshot. Never trust these
 	// facts from an admin response or from an inventory payload.
 	Attached bool            `json:"-"`

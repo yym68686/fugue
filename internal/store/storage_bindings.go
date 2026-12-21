@@ -111,6 +111,7 @@ func finishProvisioningTx(ctx context.Context, tx *sql.Tx, tenant, claim string)
 // Only the journal executor supplies these facts. The HTTP request cannot
 // substitute a PVC name or a user-provided digest for the observed copy result.
 type StorageCutover struct {
+	Legacy         *sc.LegacySource
 	Source, Target sc.Binding
 	CopySHA256     string
 }
@@ -129,6 +130,9 @@ func (s *Store) CompleteStorageCapacity(expected model.Operation, app model.App,
 func finalizeStorageCapacityTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation, proof StorageCutover) error {
 	if op.DesiredSpec == nil || op.ConfigBaseSpec == nil || !finalizationIntentEqual(*op.ConfigBaseSpec, app.Spec) || op.DesiredSpec.PersistentStorage == nil {
 		return ErrConflict
+	}
+	if !app.Spec.PersistentStorage.CapacityManaged() {
+		return finalizeAdoption(ctx, tx, app, op, proof)
 	}
 	pool, err := readAppPool(ctx, tx, app, true)
 	if err != nil {

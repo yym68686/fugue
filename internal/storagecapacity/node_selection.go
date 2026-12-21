@@ -53,7 +53,7 @@ func (p RuntimePolicy) ResolveNew(tenant string, spec model.AppSpec, actor strin
 		return choice, nil
 	}
 	mode, _ := model.NormalizeAppPersistentStorageMode(ps.Mode)
-	if !IndependentWriter(spec) {
+	if !IndependentWriter(spec) || spec.Postgres != nil || ps.ClaimName != "" || ps.SharedSubPath != "" || ps.StoragePath != "" {
 		if explicit {
 			return choice, Unsupported("node storage needs an independent mounted single-writer volume without replication")
 		}

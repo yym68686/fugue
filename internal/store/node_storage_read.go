@@ -151,7 +151,9 @@ func (s *Store) AppStoragePool(ctx context.Context, app model.App) (sc.Pool, err
 }
 
 func (s *Store) ProtectedStorageClaims(ctx context.Context, tenant, app string) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT claim_name,coalesce(pvc_uid,'') FROM fugue_storage_bindings WHERE tenant_id=$1 AND app_id=$2 AND state<>'released'`, tenant, app)
+	rows, err := s.db.QueryContext(ctx, `SELECT claim_name,coalesce(pvc_uid,'') FROM fugue_storage_bindings WHERE tenant_id=$1 AND app_id=$2 AND state<>'released'
+ UNION ALL SELECT source_claim,source_pvc_uid FROM fugue_storage_adoptions
+ WHERE tenant_id=$1 AND app_id=$2 AND failed_at IS NULL AND released_at IS NULL`, tenant, app)
 	if err != nil {
 		return nil, err
 	}
@@ -214,11 +216,11 @@ func nodeStorageUsage(ctx context.Context, q sqlQueryer, apps []model.App, out m
 	// Drive lookups from the requested pairs. The partial unique index
 	// guarantees zero or one active binding. Keeping this bound explicit
 	// prevents a cold planner from scanning the input list for every binding.
-	rows, err := q.QueryContext(ctx, `SELECT `+nodeBindingColumns+`,d.device,d.snapshot,d.limits,d.state,d.pressure
+	rows, err := q.QueryContext(ctx, `SELECT `+nodeBindingColumns+`,d.device,d.snapshot,d.limits,d.state,d.pressure,u.id IS NOT NULL
  FROM unnest($1::text[],$2::text[]) AS a(tenant_id,app_id)
  CROSS JOIN LATERAL (SELECT * FROM fugue_storage_bindings
  WHERE tenant_id=a.tenant_id AND app_id=a.app_id AND layout_version=2 AND state='active' AND pv_uid IS NOT NULL
- LIMIT 1) b`+nodeBindingDomain, tenants, ids)
+ LIMIT 1) b`+nodeBindingDomain+nodeExecutorJoin, tenants, ids)
 	if err != nil {
 		return err
 	}
@@ -227,7 +229,7 @@ func nodeStorageUsage(ctx context.Context, q sqlQueryer, apps []model.App, out m
 	for rows.Next() {
 		var p sc.NodePool
 		var device, snapshot, limits []byte
-		r, err := scanBinding(rows, &device, &snapshot, &limits, &p.State, &p.Pressure)
+		r, err := scanBinding(rows, &device, &snapshot, &limits, &p.State, &p.Pressure, &p.Attached)
 		if err != nil {
 			return err
 		}
@@ -260,7 +262,7 @@ func tenantNodeCapacity(ctx context.Context, q sqlQueryer, bill model.TenantBill
 	result.Budget, result.Recovery = storageTotals(state, bill)
 	result.Legacy = result.Budget.Authorized - result.Recovery
 	used := result.Budget.Authorized
-	rows, err := q.QueryContext(ctx, `SELECT `+nodeBindingColumns+`,coalesce(d.state IN ('ready','draining','verifying') AND d.observed_at>=clock_timestamp()-interval '30 seconds',false)`+nodeBindingTables+`
+	rows, err := q.QueryContext(ctx, `SELECT `+nodeBindingColumns+`,coalesce(u.id IS NOT NULL AND d.state IN ('ready','draining','verifying') AND d.observed_at>=clock_timestamp()-interval '30 seconds',false)`+nodeBindingTables+nodeExecutorJoin+`
  WHERE b.tenant_id=$1 AND b.layout_version=2 AND b.state<>'released' ORDER BY b.volume_id,b.generation`, bill.TenantID)
 	if err != nil {
 		return result, err

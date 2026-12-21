@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	sc "fugue/internal/storagecapacity"
+	storagekube "fugue/internal/storagecapacity/kube"
 	"fugue/internal/store"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -148,7 +149,25 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err != nil {
 		return err
 	}
-	pool, err := s.Store.AppStoragePool(ctx, app)
+	if app.Spec.PersistentStorage == nil || op.DesiredSpec.PersistentStorage == nil {
+		return sc.RevisionChanged()
+	}
+	next := app
+	next.Spec = op.DesiredSpec.DeepCopy()
+	legacy := !app.Spec.PersistentStorage.CapacityManaged()
+	owner := app
+	var review sc.Adoption
+	if legacy {
+		review, err = s.Store.StorageAdoption(ctx, app, op.ID)
+		if err != nil {
+			return err
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, review.Approval.End)
+		defer cancel()
+		owner = next
+	}
+	pool, err := s.Store.AppStoragePool(ctx, owner)
 	if err != nil {
 		return err
 	}
@@ -160,11 +179,45 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err != nil {
 		return err
 	}
-	source, err := s.ensureCapacityClaim(ctx, c, app, scheduling, "")
-	if err != nil {
+	// Only the target is managed on first adoption. Never call a provisioning
+	// path for legacy media, even if the source has disappeared.
+	source := sc.Binding{}
+	proof := store.StorageCutover{}
+	verifySource := func(helper string) error {
+		if legacy {
+			observed, blocked := storagekube.InspectLegacy(ctx, func(ctx context.Context, path string, out any) error {
+				_, err := c.doJSON(ctx, http.MethodGet, path, nil, out)
+				return err
+			}, app, helper, op.ID)
+			if blocked != nil {
+				return blocked
+			}
+			if sc.Digest(observed) != sc.Digest(review.Source) || observed.UID != pool.Policy.NodeUID || pool.Node == nil || !pool.Node.Pool.Attached || !pool.Policy.AllowReplacement || pool.Node.Pool.ID != review.Approval.Pool {
+				return sc.RevisionChanged()
+			}
+			proof.Legacy = &observed
+			source = sc.Binding{Claim: observed.Claim, PVC: observed.PVC}
+			return nil
+		}
+		observed, err := s.ensureCapacityClaim(ctx, c, app, scheduling, "")
+		if err != nil {
+			return err
+		}
+		if source.PVC != "" && observed != source {
+			return sc.RevisionChanged()
+		}
+		source = observed
+		proof.Source = source
+		return nil
+	}
+	helper := ""
+	if legacy {
+		helper = movableRWOMigrationResourceNames(app, next.Spec.PersistentStorage.ClaimName).copyPod
+	}
+	if err = verifySource(helper); err != nil {
 		return err
 	}
-	proof := store.StorageCutover{Source: source, Target: source}
+	proof.Target = source
 	finish := func() error {
 		_, err := s.finalizeManagedOperation(ctx, op, model.OperationStatusCompleted, func() (model.Operation, error) { return s.Store.CompleteStorageCapacity(op, app, proof) })
 		return err
@@ -179,13 +232,12 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 		return err
 	}
 	ns := runtime.NamespaceForTenant(app.TenantID)
-	next := app
-	next.Spec = op.DesiredSpec.DeepCopy()
 	target, err := s.ensureCapacityClaim(ctx, c, next, scheduling, op.ID)
 	if err != nil {
 		return err
 	}
-	if target.PVC == source.PVC || target.ID != source.ID || target.Generation <= source.Generation {
+	if target.PVC == source.PVC || (!legacy && (target.ID != source.ID || target.Generation <= source.Generation)) ||
+		legacy && (target.Generation != 1 || target.Class() != sc.NodeElasticClass || target.Placement.Source != "adoption" || target.Limit != review.Source.Limit || target.PV == review.Source.PV) {
 		return sc.RevisionChanged()
 	}
 	name, obj := capacityCopyPod(ns, app, op.ID, source, target, scheduling)
@@ -197,22 +249,46 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
 		return err
 	}
-	pod, err := runCapacityPod(ctx, c, ns, name, obj, source.PVC+"/"+target.PVC, scheduling, s.movableRWOWaitTimeout())
-	if err != nil {
-		return fmt.Errorf("offline capacity copy: %w", err)
+	if legacy {
+		if err = verifySource(name); err != nil {
+			return err
+		}
+		if _, err = s.Store.StorageAdoption(ctx, app, op.ID); err != nil {
+			return err
+		}
 	}
-	proof.CopySHA256, err = movableRWOTransferDigest(ctx, c, ns, name, "copy")
-	if err != nil {
-		return err
+	var podUID string
+	var finished time.Time
+	if saved := review.Copy; saved != nil {
+		if saved.PVC != target.PVC || saved.PV != target.PV || saved.PodUID == "" || saved.Finished.IsZero() {
+			return sc.RevisionChanged()
+		}
+		proof.CopySHA256, finished, podUID = saved.Digest, saved.Finished, saved.PodUID
+	} else {
+		pod, err := runCapacityPod(ctx, c, ns, name, obj, source.PVC+"/"+target.PVC, scheduling, s.movableRWOWaitTimeout())
+		if err != nil {
+			return fmt.Errorf("offline capacity copy: %w", err)
+		}
+		proof.CopySHA256, err = movableRWOTransferDigest(ctx, c, ns, name, "copy")
+		if err != nil {
+			return err
+		}
+		if len(pod.Status.ContainerStatuses) != 1 || pod.Status.ContainerStatuses[0].State.Terminated == nil {
+			return sc.RevisionChanged()
+		}
+		finished = pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt.Time
+		if finished.IsZero() {
+			return sc.RevisionChanged()
+		}
+		podUID = string(pod.UID)
+		if legacy {
+			receipt := sc.CopyReceipt{PodUID: podUID, PVC: target.PVC, PV: target.PV, Digest: proof.CopySHA256, Finished: finished}
+			if err = s.Store.RecordAdoptionCopy(ctx, op, receipt); err != nil {
+				return err
+			}
+		}
 	}
-	if len(pod.Status.ContainerStatuses) != 1 || pod.Status.ContainerStatuses[0].State.Terminated == nil {
-		return sc.RevisionChanged()
-	}
-	finished := pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt.Time
-	if finished.IsZero() {
-		return sc.RevisionChanged()
-	}
-	if err := s.waitForCopyInventory(ctx, app, finished); err != nil {
+	if err := s.waitForCopyInventory(ctx, owner, finished); err != nil {
 		return err
 	}
 	for _, claim := range []string{source.Claim, target.Claim} {
@@ -220,10 +296,24 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 			return err
 		}
 	}
-	if after, err := s.ensureCapacityClaim(ctx, c, app, scheduling, ""); err != nil {
+	if legacy {
+		// A terminal copy is no longer a writer. Remove its mounts by UID and
+		// verify the fence before binding the application to the new PVC.
+		if err = c.deletePodWithUID(ctx, ns, name, podUID); err != nil {
+			return err
+		}
+		if err = waitForMovableRWOPodDeleted(ctx, c, ns, name); err != nil {
+			return err
+		}
+		if _, err = s.acquireAppFenceLease(ctx, c, app, op.ID); err != nil {
+			return err
+		}
+		if err = s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
+			return err
+		}
+	}
+	if err = verifySource(""); err != nil {
 		return err
-	} else if after != source {
-		return sc.RevisionChanged()
 	}
 	if after, err := s.ensureCapacityClaim(ctx, c, next, scheduling, op.ID); err != nil {
 		return err
@@ -234,8 +324,11 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err := finish(); err != nil {
 		return err
 	}
+	if legacy {
+		return nil
+	}
 	// Never reverse a committed cutover for best-effort helper cleanup.
-	if err := c.deletePodWithUID(ctx, ns, name, string(pod.UID)); err != nil && s.Logger != nil {
+	if err := c.deletePodWithUID(ctx, ns, name, podUID); err != nil && s.Logger != nil {
 		s.Logger.Printf("cleanup verified copy pod %s: %v", name, err)
 	}
 	return nil

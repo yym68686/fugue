@@ -166,16 +166,22 @@ type PoolFilter struct {
 	Limit                               int
 }
 
-const nodePoolSelect = `SELECT d.pool_id,d.domain_id,d.updater_id,d.device,d.state,d.revision,d.allocation_revision,
- d.limits,d.snapshot,d.published_seq,d.pressure,
- coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0),
- coalesce(a.reserved,0),coalesce(a.inodes,0),coalesce(a.used,0),coalesce(a.files,0),u.id IS NOT NULL
- FROM fugue_storage_node_pools d
- LEFT JOIN (` + storageExecutors + `) u ON u.id=d.updater_id AND u.cluster_node_name=d.device->>'node_name'
- AND (u.runtime_id='' OR u.runtime_id=d.runtime_id)
+// Pool inspection, app lists and tenant usage must all stop trusting
+// measurements when the original hardware delegation no longer applies.
+const nodeExecutorJoin = ` LEFT JOIN (` + storageExecutors + `) u ON u.id=d.updater_id AND u.cluster_node_name=d.device->>'node_name'
+ AND (u.runtime_id='' OR u.runtime_id=d.runtime_id) AND (u.authorized_device IS NULL OR u.authorized_device=d.device)
  AND EXISTS (SELECT 1 FROM fugue_runtimes rt WHERE rt.id=d.runtime_id AND rt.status='` + model.RuntimeStatusActive + `'
  AND rt.type='` + model.RuntimeTypeManagedShared + `' AND rt.access_mode='` + model.RuntimeAccessModePlatformShared + `')
  AND u.capabilities_json ? (CASE WHEN d.device->'capabilities' ? '` + sc.AccountTask + `' THEN '` + sc.AccountTask + `' ELSE '` + sc.GrantTask + `' END)
+`
+
+const nodePoolSelect = `SELECT d.pool_id,d.domain_id,d.updater_id,d.device,d.state,d.revision,d.allocation_revision,
+ d.limits,d.snapshot,d.published_seq,d.pressure,
+ coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0),
+ coalesce(a.reserved,0),coalesce(a.inodes,0),coalesce(a.used,0),coalesce(a.files,0),u.id IS NOT NULL,
+ coalesce((SELECT peak_bytes FROM fugue_storage_adoptions WHERE domain_id=d.domain_id AND failed_at IS NULL AND retained_at IS NULL),0)
+ FROM fugue_storage_node_pools d
+` + nodeExecutorJoin + `
  LEFT JOIN LATERAL (SELECT count(*) volumes, sum(limit_bytes) FILTER(WHERE reservation_bytes=0) logical,
  sum(reservation_bytes) reserved FROM fugue_storage_bindings
  WHERE domain_id=d.domain_id AND layout_version IN (2,3) AND state<>'released') t ON true
@@ -200,7 +206,7 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 		var p sc.NodePool
 		var device, limits, snapshot []byte
 		if err := rows.Scan(&p.ID, &p.Domain, &p.Updater, &device, &p.State, &p.Revision, &p.Allocation, &limits, &snapshot, &p.Sequence, &p.Pressure, &p.Logical, &p.Count, &p.Reserved, &p.Holds,
-			&p.Exposure.Bytes, &p.Exposure.Inodes, &p.Exposure.Used, &p.Exposure.Files, &p.Attached); err != nil {
+			&p.Exposure.Bytes, &p.Exposure.Inodes, &p.Exposure.Used, &p.Exposure.Files, &p.Attached, &p.CopyPeak); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(device, &p.Device); err != nil {
@@ -217,9 +223,6 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 		}
 		if !p.Device.VerifiedAllocation() {
 			p.Blockers = append(p.Blockers, *sc.AccountAllocationRequired())
-		}
-		if !p.Attached {
-			p.Blockers = append(p.Blockers, *sc.Detached())
 		}
 		if p.State != "ready" {
 			p.Blockers = append(p.Blockers, *sc.Reject("storage_pool_"+p.State, "pool does not admit new placements", "review pool identity and lifecycle"))

@@ -41,6 +41,22 @@ func TestNodeStorageReadOnlyAndAdminBoundary(t *testing.T) {
 		}
 	}
 	mustJSONRequest(t, server, "GET", "/v1/admin/storage/node-pools?limit=999", admin, nil, 400)
+	adopt := "/v1/admin/storage/apps/" + app.ID + "/adoption"
+	inspect := "/v1/admin/storage/elastic-readiness?node_name=worker&runtime_id=" + model.DefaultManagedRuntimeID
+	for _, path := range []string{adopt, inspect} {
+		mustJSONRequest(t, server, "GET", path, reader, nil, 403)
+		mustJSONRequest(t, server, "GET", path, admin, nil, 200)
+	}
+	got := mustJSONRequest(t, server, "GET", adopt, admin, nil, 200)
+	var plan sc.AdoptionPlan
+	if json.Unmarshal(got.Body.Bytes(), &plan) != nil || plan.Executable || plan.Digest != "" || len(plan.Blockers) == 0 || !plan.Retain || plan.Hash != model.AppSpecSHA256(app.Spec) {
+		t.Fatalf("legacy preview lacks blocker: %s", got.Body.String())
+	}
+	mustJSONRequest(t, server, "GET", adopt+"?copy_peak_bytes=1", admin, nil, 400)
+	mustJSONRequest(t, server, "GET", inspect+"&node_name=other", admin, nil, 400)
+	mustJSONRequest(t, server, "POST", adopt, admin, map[string]any{}, 403)
+	mustJSONRequest(t, server, "PUT", "/v1/admin/storage/delegations/nonexistent", admin, map[string]any{}, 403)
+	mustJSONRequest(t, server, "POST", "/v1/admin/storage/adoptions/nonexistent/settlement", admin, map[string]any{}, 403)
 	policyPath := "/v1/admin/storage/policies/" + model.DefaultManagedRuntimeID
 	mustJSONRequest(t, server, "PUT", policyPath, admin, map[string]any{}, 403)
 	_, config, err := s.CreateAPIKey(app.TenantID, "storage-review", []string{"platform.admin", "storage.configure"})
@@ -115,6 +131,28 @@ func TestNodeStorageGuaranteeAuthority(t *testing.T) {
 	} {
 		if err := authorizeStorageReservation(test.actor, test.old, test.next); (err == nil) != test.ok {
 			t.Fatalf("unexpected grant decision for %+v: %v", test, err)
+		}
+	}
+}
+
+func TestImportedMovableRWOClassSelection(t *testing.T) {
+	s := &Server{movableRWOStorageClass: "local"}
+	for _, tc := range []struct {
+		mode, class, want string
+		defaulted         bool
+	}{
+		{"", "", "local", true}, {"movable_rwo", "", "local", true}, {"movable_rwo", "pinned", "pinned", false}, {"dedicated_pvc", "", "", false},
+	} {
+		input := &model.AppPersistentStorageSpec{Mode: tc.mode, StorageClassName: tc.class, StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Path: "/data", Kind: "directory"}}}
+		normalized, err := s.normalizeImportedPersistentStorage(input, nil)
+		if err != nil || normalized == nil || normalized.StorageClassName != tc.want || normalized.DefaultedClass != tc.defaulted {
+			t.Fatalf("mode %q class %q: %+v %v", tc.mode, tc.class, normalized, err)
+		}
+		if tc.mode == "movable_rwo" {
+			direct := s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, model.AppSpec{PersistentStorage: input}).PersistentStorage
+			if direct.StorageClassName != normalized.StorageClassName || direct.DefaultedClass != normalized.DefaultedClass {
+				t.Fatal("import chose a different contract from deploy")
+			}
 		}
 	}
 }

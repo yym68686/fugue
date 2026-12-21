@@ -20,20 +20,23 @@ func authorizeStorageUpdater(ctx context.Context, q sqlQueryer, id, node, runtim
 // Keep reports and placement on the same definition of platform authority.
 // Selecting the relation in the pool query also covers revocation between
 // inventory samples, without making one authorization query per device.
-const storageExecutors = `SELECT u.id,u.cluster_node_name,u.runtime_id,u.capabilities_json
+const storageExecutors = `SELECT u.id,u.cluster_node_name,u.runtime_id,u.capabilities_json,NULL::jsonb AS authorized_device
  FROM fugue_node_updaters u
  JOIN fugue_machines m ON m.id=u.machine_id AND m.node_key_id=u.node_key_id AND m.cluster_node_name=u.cluster_node_name
  JOIN fugue_node_keys k ON k.id=u.node_key_id
  WHERE u.status='` + model.NodeUpdaterStatusActive + `' AND m.scope='` + model.MachineScopePlatformNode + `'
  AND m.status='` + model.RuntimeStatusActive + `' AND k.scope='` + model.NodeKeyScopePlatformNode + `'
  AND k.status='` + model.NodeKeyStatusActive + `'
- AND coalesce(u.tenant_id,'')='' AND m.tenant_id IS NULL AND k.tenant_id IS NULL`
+ AND coalesce(u.tenant_id,'')='' AND m.tenant_id IS NULL AND k.tenant_id IS NULL UNION ALL ` + delegatedStorageExecutors
 
 func authorizeStorageCapability(ctx context.Context, q sqlQueryer, id, node, runtime, capability string) error {
+	return authorizeStorageMedia(ctx, q, id, node, runtime, capability, nil)
+}
+func authorizeStorageMedia(ctx context.Context, q sqlQueryer, id, node, runtime, capability string, device []byte) error {
 	var ok bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+storageExecutors+`) u
  WHERE u.id=$1 AND u.cluster_node_name=$2 AND (u.runtime_id='' OR u.runtime_id=$3)
- AND u.capabilities_json ? $4)`, id, node, runtime, capability).Scan(&ok)
+ AND u.capabilities_json ? $4 AND (u.authorized_device IS NULL OR u.authorized_device=coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1))))`, id, node, runtime, capability, device).Scan(&ok)
 	if err != nil {
 		return err
 	}
@@ -120,7 +123,11 @@ func (s *Store) ReportStorageInventory(ctx context.Context, updater string, part
 	if d.AccountOnly() {
 		capability = sc.AccountTask
 	}
-	if err = authorizeStorageCapability(ctx, tx, updater, d.Node, d.Runtime, capability); err != nil {
+	rawDevice, err := json.Marshal(d)
+	if err != nil {
+		return r, err
+	}
+	if err = authorizeStorageMedia(ctx, tx, updater, d.Node, d.Runtime, capability, rawDevice); err != nil {
 		return r, err
 	}
 	if err = s.managedStorageRuntime(ctx, tx, d.Runtime, false); err != nil {

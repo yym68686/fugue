@@ -3613,6 +3613,12 @@ func (s *Store) pgUpdateOperationProgress(id, message string) (model.Operation, 
 // The caller has already checked the worker, runtime or actor against the
 // locked rows. A rejected operation must never outlive its audit trail.
 func (s *Store) persistUnsuccessfulOperationTx(ctx context.Context, tx *sql.Tx, app model.App, op model.Operation) error {
+	if op.Type == model.OperationTypeAppStorageCapacity && op.ConfigBaseSpec != nil && !op.ConfigBaseSpec.PersistentStorage.CapacityManaged() {
+		if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_adoptions SET failed_at=clock_timestamp()
+ WHERE operation_id=$1 AND retained_at IS NULL AND failed_at IS NULL`, op.ID); err != nil {
+			return err
+		}
+	}
 	if op.Type == model.OperationTypeAppStorageCapacity || firstStorageDeploy(op) {
 		// A controller may have created a target even if no PVC UID reached the ledger.
 		if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now()

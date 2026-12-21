@@ -41,12 +41,13 @@ type Spec struct {
 	Reservation Quantity `json:"storage_reservation,omitempty"`
 }
 type Request struct {
-	Size             Quantity `json:"storage_size,omitempty"`
-	Reservation      Quantity `json:"storage_reservation,omitempty"`
-	Revision         *int64   `json:"expected_binding_revision,omitempty"`
-	Digest           string   `json:"plan_digest,omitempty"`
-	AllowDowntime    bool     `json:"allow_downtime,omitempty"`
-	AllowReplacement bool     `json:"allow_replacement,omitempty"`
+	Adoption         *Adoption `json:"-"`
+	Size             Quantity  `json:"storage_size,omitempty"`
+	Reservation      Quantity  `json:"storage_reservation,omitempty"`
+	Revision         *int64    `json:"expected_binding_revision,omitempty"`
+	Digest           string    `json:"plan_digest,omitempty"`
+	AllowDowntime    bool      `json:"allow_downtime,omitempty"`
+	AllowReplacement bool      `json:"allow_replacement,omitempty"`
 }
 type Amount struct{ Limit, Reserved int64 }
 

@@ -53,9 +53,9 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 	ps.StorageReservation = a.Spec().Reservation
 	ps.StorageSize = a.Spec().Size
 	ps.DefaultedClass = false
-	if op != nil && op.Type == model.OperationTypeImport {
-		return true, nil
-	}
+	// Do not pay for a queued build when the chosen contract is already
+	// unavailable. Quote now and repeat on deploy without holding a grant.
+	importing := op != nil && op.Type == model.OperationTypeImport
 	logical, _, err := nodeTenantTotals(ctx, tx, app.TenantID)
 	if err != nil {
 		return true, err
@@ -64,7 +64,7 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 		return true, sc.Shortage("storage_budget_exceeded", a.Limit, p.Logical-logical)
 	}
 	var grant int64
-	intentOnly := app.Spec.Replicas == 0 || strings.TrimSpace(app.Spec.Image) == ""
+	intentOnly := app.Spec.Replicas == 0 || (!importing && strings.TrimSpace(app.Spec.Image) == "")
 	if !intentOnly {
 		grant, err = p.Initial(a, remainingStorage(*state, bill), 0)
 		if err != nil {
@@ -73,6 +73,9 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 		if _, err = eligibleNodePools(ctx, tx, p, a, now); err != nil {
 			return true, err
 		}
+	}
+	if importing {
+		return true, nil
 	}
 	id := model.NewID("vol")
 	ps.ClaimName = nodeClaimName(id, 1, a)

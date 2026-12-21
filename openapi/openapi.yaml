@@ -15635,6 +15635,149 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/delegations/{updater_id}:
+    put:
+      operationId: adminSetStorageDelegation
+      summary: Bind or revoke one owner-authorized internal shared quota device
+      description: Requires platform administration and explicit storage.configure. Binds one active internal cluster attachment and an exact device. It never authorizes private machines or enables deployment.
+      tags: [Admin]
+      x-fugue-handler: handleAdminSetStorageDelegation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: updater_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageDelegation"
+      responses:
+        '200':
+          description: Current evidence after the guarded update
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageDelegationReceipt"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/adoptions/{operation_id}/settlement:
+    post:
+      operationId: adminSettleStorageAdoption
+      summary: Record a pre-release baseline or verify a subsequent LocalPV inventory
+      description: Requires platform administration and explicit storage.configure. Never deletes or formats media. Baseline requires a retained source and a separate recovery and business review. Two later independent matching measurements and exact clearance are required to release only the old budget hold.
+      tags: [Admin]
+      x-fugue-handler: handleAdminSettleStorageAdoption
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: operation_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageAdoptionSettlement"
+      responses:
+        '200':
+          description: Current evidence after the guarded update
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageAdoptionReceipt"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/elastic-readiness:
+    get:
+      operationId: adminGetElasticReadiness
+      summary: Inspect node quota eligibility and Longhorn replica budgets without provisioning
+      tags: [Admin]
+      x-fugue-handler: handleAdminGetElasticReadiness
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: node_name
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - name: runtime_id
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Read-only evidence. Missing measurements are unknown. Replica headroom is never a placement approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageElasticReadiness"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/apps/{id}/adoption:
+    get:
+      operationId: adminPreviewStorageAdoption
+      summary: Inspect one legacy LocalPV and price a stopped same-node migration
+      tags: [Admin]
+      x-fugue-handler: handleAdminPreviewStorageAdoption
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - name: target_pool_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: copy_peak_bytes
+          in: query
+          description: Reviewed physical peak including metadata, sparse allocation and growth. Defaults to the full volume limit.
+          schema: { type: integer, format: int64, minimum: 4096 }
+      responses:
+        '200':
+          description: Source identity and blocking reasons. The operation never stops, starts or removes the source.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageAdoptionPlan"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: adminExecuteStorageAdoption
+      summary: Submit one reviewed offline copy to an existing project-quota pool and retain its source
+      description: Requires platform administration and explicit storage.configure. The evidence references must identify independent operator reviews of the exact plan.
+      tags: [Admin]
+      x-fugue-handler: handleAdminExecuteStorageAdoption
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageAdoptionConfirmation"
+      responses:
+        '202':
+          description: Existing or newly accepted capacity operation. Completion leaves the application stopped.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/admin/storage/node-pools:
     get:
       operationId: adminListStorageNodePools
@@ -26497,6 +26640,183 @@ components:
         device_digest: { type: string }
         limits: { $ref: "#/components/schemas/StoragePoolLimits" }
         evidence_reference: { type: string }
+    StorageDelegation:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, machine_id, node_key_id, owner_runtime_id, device, owner_evidence, state, expected_revision]
+      properties:
+        tenant_id: { type: string, minLength: 1 }
+        machine_id: { type: string, minLength: 1 }
+        node_key_id: { type: string, minLength: 1 }
+        owner_runtime_id: { type: string, minLength: 1 }
+        device: { $ref: "#/components/schemas/StorageDevice" }
+        owner_evidence: { type: string, minLength: 1, maxLength: 256 }
+        state: { type: string, enum: [approved, revoked] }
+        expected_revision: { type: integer, format: int64, minimum: 0 }
+    StorageDelegationReceipt:
+      type: object
+      additionalProperties: false
+      required: [updater_id, device_digest, state, revision]
+      properties:
+        updater_id: { type: string }
+        device_digest: { type: string }
+        state: { type: string }
+        revision: { type: integer, format: int64 }
+    StorageAdoptionSettlement:
+      type: object
+      additionalProperties: false
+      required: [stage, plan_digest, source_pvc_uid, source_pv_uid, evidence_reference, expected_reclaimed_bytes]
+      properties:
+        stage: { type: string, enum: [baseline, observe] }
+        plan_digest: { type: string, minLength: 64, maxLength: 64 }
+        source_pvc_uid: { type: string, minLength: 1 }
+        source_pv_uid: { type: string, minLength: 1 }
+        evidence_reference: { type: string, minLength: 1, maxLength: 256 }
+        expected_reclaimed_bytes: { type: integer, format: int64, minimum: 1 }
+        other_allocations_bytes: { type: integer, format: int64, minimum: 0 }
+        other_releases_bytes: { type: integer, format: int64, minimum: 0 }
+        confirm_release: { type: boolean }
+    StorageAdoptionReceipt:
+      type: object
+      additionalProperties: false
+      required: [operation_id, state, baseline_at, baseline_free_bytes, independent_observations]
+      properties:
+        operation_id: { type: string }
+        state: { type: string, enum: [retained, observing, released] }
+        baseline_at: { type: string, format: date-time }
+        baseline_free_bytes: { type: integer, format: int64 }
+        observed_at: { type: string, format: date-time }
+        observed_free_bytes: { type: integer, format: int64 }
+        independent_observations: { type: integer }
+        reclaimed_bytes: { type: integer, format: int64 }
+    StorageLonghornClass:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string }
+        data_engine: { type: string }
+        replicas: { type: integer }
+        reclaim_policy: { type: string }
+        binding_mode: { type: string }
+    StorageLonghornVolume:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string }
+        data_engine: { type: string }
+        access_mode: { type: string }
+        replicas: { type: integer }
+        node_name: { type: string }
+        state: { type: string }
+        robustness: { type: string }
+        actual_bytes: { type: integer, format: int64 }
+        logical_bytes: { type: integer, format: int64 }
+        snapshots: { type: integer }
+    StorageReplicaDisk:
+      type: object
+      additionalProperties: false
+      required: [node_name, disk_name, schedulable, blockers]
+      properties:
+        node_name: { type: string }
+        zone: { type: string }
+        disk_name: { type: string }
+        disk_uuid: { type: string }
+        schedulable: { type: boolean }
+        maximum_bytes: { type: integer, format: int64 }
+        available_bytes: { type: integer, format: int64 }
+        reserved_bytes: { type: integer, format: int64 }
+        scheduled_bytes: { type: integer, format: int64 }
+        physical_headroom_bytes: { type: integer, format: int64 }
+        logical_headroom_bytes: { type: integer, format: int64 }
+        scheduled_replicas: { type: integer, format: int64 }
+        blockers: { type: array, items: { type: string } }
+    StorageElasticReadiness:
+      type: object
+      additionalProperties: false
+      required: [observed_at, node_name, runtime_id, policy, local_pools, replica_disks, blockers, longhorn_blockers]
+      properties:
+        observed_at: { type: string, format: date-time }
+        node_name: { type: string }
+        node_uid: { type: string }
+        runtime_id: { type: string }
+        policy: { $ref: "#/components/schemas/StoragePolicyReview" }
+        local_pools: { type: array, items: { $ref: "#/components/schemas/StorageNodePool" } }
+        quota_class_verified: { type: boolean }
+        localpv_observed_at: { type: string, format: date-time }
+        localpv_size_bytes: { type: integer, format: int64 }
+        localpv_free_bytes: { type: integer, format: int64 }
+        localpv_required_free_bytes: { type: integer, format: int64 }
+        longhorn_node_ready: { type: boolean }
+        longhorn_csi_registered: { type: boolean }
+        minimal_available_percent: { type: integer, format: int64 }
+        over_provisioning_percent: { type: integer, format: int64 }
+        longhorn_classes: { type: array, items: { $ref: "#/components/schemas/StorageLonghornClass" } }
+        longhorn_volumes: { type: array, items: { $ref: "#/components/schemas/StorageLonghornVolume" } }
+        replica_disks: { type: array, items: { $ref: "#/components/schemas/StorageReplicaDisk" } }
+        longhorn_blockers: { type: array, items: { type: string } }
+        blockers: { type: array, items: { $ref: "#/components/schemas/StorageCapacityBlocker" } }
+    StorageLegacySource:
+      type: object
+      additionalProperties: false
+      required: [namespace, claim_name, storage_class, limit_bytes]
+      properties:
+        namespace: { type: string }
+        claim_name: { type: string }
+        pvc_uid: { type: string }
+        pv_name: { type: string }
+        pv_uid: { type: string }
+        storage_class: { type: string }
+        driver: { type: string }
+        volume_handle: { type: string }
+        filesystem: { type: string }
+        node_name: { type: string }
+        node_uid: { type: string }
+        reclaim_policy: { type: string }
+        limit_bytes: { type: integer, format: int64 }
+        pod_references: { type: integer }
+        attachment_references: { type: integer }
+    StorageAdoptionPlan:
+      type: object
+      additionalProperties: false
+      required: [observed_at, tenant_id, app_id, runtime_id, spec_hash, source, target_class, executable, requires_downtime, retain_source, requires_zero_cost_review, requires_recovery_drill, blockers]
+      properties:
+        observed_at: { type: string, format: date-time }
+        tenant_id: { type: string }
+        app_id: { type: string }
+        runtime_id: { type: string }
+        spec_hash: { type: string }
+        source: { $ref: "#/components/schemas/StorageLegacySource" }
+        target_pool_id: { type: string }
+        target_class: { type: string }
+        requires_zero_cost_review: { type: boolean }
+        requires_recovery_drill: { type: boolean }
+        device_digest: { type: string }
+        policy_revision: { type: integer, format: int64 }
+        pool_revision: { type: integer, format: int64 }
+        copy_peak_bytes: { type: integer, format: int64 }
+        grant_bytes: { type: integer, format: int64 }
+        budget_available_bytes: { type: integer, format: int64 }
+        executable: { type: boolean }
+        requires_downtime: { type: boolean }
+        retain_source: { type: boolean }
+        plan_digest: { type: string }
+        blockers: { type: array, items: { $ref: "#/components/schemas/StorageCapacityBlocker" } }
+    StorageAdoptionConfirmation:
+      type: object
+      additionalProperties: false
+      required: [plan_digest, target_pool_id, copy_peak_bytes, allow_downtime, retain_source, recovery_evidence, zero_cost_evidence, isolation_evidence, maintenance_ends_at]
+      properties:
+        plan_digest: { type: string, minLength: 64, maxLength: 64 }
+        target_pool_id: { type: string, minLength: 1, maxLength: 128 }
+        copy_peak_bytes: { type: integer, format: int64, minimum: 4096 }
+        allow_downtime: { type: boolean, enum: [true] }
+        retain_source: { type: boolean, enum: [true] }
+        recovery_evidence: { type: string, minLength: 1, maxLength: 256 }
+        zero_cost_evidence: { type: string, minLength: 1, maxLength: 256 }
+        isolation_evidence: { type: string, minLength: 1, maxLength: 256 }
+        maintenance_ends_at: { type: string, format: date-time }
     StorageNodePool:
       type: object
       additionalProperties: false

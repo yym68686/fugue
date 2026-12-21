@@ -18,8 +18,12 @@ var commandHelpDocOverrides = map[string]commandHelpDoc{
 		Example: "fugue admin storage overview\nfugue admin storage jobs run longhorn-reconcile --wait",
 	},
 	"fugue admin storage readiness": {
-		Long:    "Read the platform runtime policy, its placement scope and admission blockers. Use --require-placement for a fail-closed preflight. This check never allocates capacity or verifies an individual quote.",
-		Example: "fugue admin storage readiness runtime_managed_shared --json\nfugue admin storage readiness runtime_managed_shared --require-placement cross_node",
+		Long:    "Read the platform runtime policy, its placement scope and admission blockers. Use --require-placement for a fail-closed preflight. Use --node separately for read-only evidence about local and replicated storage. Neither check allocates capacity or verifies an individual quote.",
+		Example: "fugue admin storage readiness runtime_managed_shared --json\nfugue admin storage readiness runtime_managed_shared --require-placement cross_node\nfugue admin storage readiness runtime_managed_shared --node worker-a --json",
+	},
+	"fugue admin storage adoption-preview": {
+		Long:    "Read the bound source and blockers without changing storage. Select the exact target pool to quote an offline copy. A running application cannot receive an executable plan.",
+		Example: "fugue admin storage adoption-preview app_123 --json\nfugue admin storage adoption-preview app_123 --target-pool-id pool_123 --copy-peak-bytes 16777216 --json",
 	},
 	"fugue admin storage jobs": {
 		Long:    "Inspect durable maintenance jobs. Run creates a preview unless --confirm is explicitly supplied; execution repeats current reference and engine checks.",

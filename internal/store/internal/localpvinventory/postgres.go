@@ -128,6 +128,37 @@ ON CONFLICT (id) DO UPDATE SET
 	return out, nil
 }
 
+// LockNode reads one unambiguous snapshot and prevents a report from
+// superseding it until the caller commits its accounting decision. Never
+// skip a newer incomplete report in favor of an older, complete one.
+func (r Repository) LockNode(ctx context.Context, tx *sql.Tx, node string) (model.LocalPVInventory, error) {
+	var empty model.LocalPVInventory
+	if strings.TrimSpace(node) == "" {
+		return empty, ErrMissingIdentity
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+localPVInventoryColumns()+`
+ FROM fugue_localpv_inventories WHERE cluster_node_name=$1
+ ORDER BY observed_at DESC LIMIT 2 FOR SHARE`, node)
+	if err != nil {
+		return empty, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return empty, rows.Err()
+		}
+		return empty, sql.ErrNoRows
+	}
+	v, err := scanLocalPVInventory(rows)
+	if err != nil {
+		return empty, err
+	}
+	if rows.Next() {
+		return empty, sql.ErrNoRows
+	}
+	return v, rows.Err()
+}
+
 func (r Repository) List(filter model.LocalPVInventoryFilter) ([]model.LocalPVInventory, error) {
 	filter = normalizeLocalPVInventoryFilter(filter)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

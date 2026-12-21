@@ -2,8 +2,10 @@
 
 For a single quota shared across applications, see [workspace application storage](account-capacity.md). The per-volume grants below apply to layout 2.
 
-A shared managed runtime can select new independent volumes by policy. One
-platform worker owns one registered VG and one shared ext4 LV. Each elastic
+A shared managed runtime can select new independent volumes by policy. Each
+enrolled worker contributes one registered VG and one shared ext4 LV.
+An owner may explicitly delegate one eligible device on an internal shared
+worker. See [delegation, readiness and legacy adoption](legacy-adoption.md). Each elastic
 volume has its own PVC, project ID and grant. A fully reserved volume uses a
 separate linear LV in the same VG. Both classes use WaitForFirstConsumer
 and Retain. The [tenant pilot](capacity.md) keeps its own classes and equipment.
@@ -16,13 +18,14 @@ reads as disabled at revision zero. GET requests never create a pool.
 
 ```sh
 fugue admin storage readiness runtime_managed_shared --json
+fugue admin storage readiness runtime_managed_shared --node "$NODE" --json
 fugue api request GET /v1/admin/storage/node-pools --json
 fugue api request GET /v1/admin/storage/policies/runtime_managed_shared --json
 fugue api request GET "/v1/admin/storage/tenants/$TENANT/capacity" --json
 fugue app storage capacity plan "$APP" --json
 ```
 
-Use platform administration for the first three reads. The pool list accepts
+Use platform administration for the first four reads. The pool list accepts
 `runtime_id`, `node_uid`, `state`, `cursor` and `limit` (1–100). All V2 admin
 mutations additionally require explicit `storage.configure`. The [OpenAPI
 contract](../../openapi/openapi.yaml) defines request fields and responses.

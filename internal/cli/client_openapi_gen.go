@@ -257,11 +257,16 @@ var (
 	opPreflightKeyRotation                       = openAPIEndpoint{Method: "POST", Path: "/v1/admin/security/key-rotation", Field: "preflight"}
 	opAdminGetSSHFrontAcknowledgement            = openAPIEndpoint{Method: "GET", Path: "/v1/admin/ssh/front-acknowledgements/{edge_id}/{instance_uid}", Field: ""}
 	opGetAdminStorageOverview                    = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage", Field: ""}
+	opAdminSettleStorageAdoption                 = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/adoptions/{operation_id}/settlement", Field: ""}
+	opAdminPreviewStorageAdoption                = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/apps/{id}/adoption", Field: ""}
+	opAdminExecuteStorageAdoption                = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/apps/{id}/adoption", Field: ""}
 	opAdminGetStorageCapacityPool                = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/capacity-pools/{id}", Field: ""}
 	opAdminConfigureStorageCapacityPool          = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/capacity-pools/{id}", Field: ""}
 	opAdminConfirmStorageRelease                 = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/capacity-pools/{id}/release", Field: ""}
 	opGetCompilerInputArchiveBackend             = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/compiler-input-archive", Field: ""}
 	opEnableCompilerInputArchiveBackend          = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/compiler-input-archive", Field: ""}
+	opAdminSetStorageDelegation                  = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/delegations/{updater_id}", Field: ""}
+	opAdminGetElasticReadiness                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/elastic-readiness", Field: ""}
 	opListStorageMaintenanceJobs                 = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/jobs", Field: "jobs"}
 	opCreateStorageMaintenanceJob                = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/jobs", Field: ""}
 	opGetStorageMaintenanceJob                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/jobs/{job_id}", Field: ""}
