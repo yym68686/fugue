@@ -302,6 +302,30 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 	if err != nil {
 		return err
 	}
+	// Keep the exact acknowledged revision for the optional spec replacement.
+	// A failed conditional write must not trigger an unpinned repair.
+	if pinnedDeployment(obj) {
+		c.recordWrite(ctx, "apply_attempted", obj)
+		var response json.RawMessage
+		if err := c.applyObjectAtPathWithRetry(ctx, apiPath, obj, &response); err != nil {
+			return err
+		}
+		var applied kubeDeployment
+		if err := json.Unmarshal(response, &applied); err != nil {
+			return err
+		}
+		meta := objectMapField(obj, "metadata")
+		if applied.Metadata.UID == "" || applied.Metadata.UID != meta["uid"] ||
+			applied.Metadata.ResourceVersion == "" || applied.Metadata.Generation < 1 {
+			return errKubeConflict
+		}
+		meta["resourceVersion"] = applied.Metadata.ResourceVersion
+		meta["generation"] = applied.Metadata.Generation
+		if out != nil {
+			return json.Unmarshal(response, out)
+		}
+		return nil
+	}
 	if action, skip, err := c.shouldSkipApply(ctx, apiPath, obj); err != nil {
 		return err
 	} else if skip {
@@ -314,6 +338,18 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 		return err
 	}
 	return c.repairDeployment(ctx, apiPath, obj, out, err)
+}
+
+func deploymentWriteTests(obj map[string]any) []map[string]any {
+	meta := objectMapField(obj, "metadata")
+	return []map[string]any{
+		{"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
+	}
+}
+
+func pinnedDeployment(obj map[string]any) bool {
+	return isDeploymentObject(obj) && objectStringField(objectMapField(obj, "metadata"), "resourceVersion") != ""
 }
 
 func (c *kubeClient) shouldSkipApply(ctx context.Context, apiPath string, obj map[string]any) (string, bool, error) {
@@ -917,15 +953,23 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 	if err != nil {
 		return err
 	}
-	if canObserveManagedAppChild(ctx, obj) && isDeploymentObject(obj) {
-		if live, ok := managedAppWriteObservation(ctx).unchanged.LoadAndDelete(apiPath); ok &&
-			managedAppChildSpecEqual(live.(map[string]any), obj) {
-			c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
-			return nil
+	pinned := pinnedDeployment(obj)
+	observe := isDeploymentObject(obj) && canObserveManagedAppChild(ctx, obj)
+	var tests []map[string]any
+	if pinned || observe {
+		if observe && !pinned {
+			if live, ok := managedAppWriteObservation(ctx).unchanged.LoadAndDelete(apiPath); ok &&
+				managedAppChildSpecEqual(live.(map[string]any), obj) {
+				c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
+				return nil
+			}
 		}
 		current, found, err := c.getRawObject(ctx, apiPath)
 		if err != nil {
 			return err
+		}
+		if pinned && (!found || !sameDeploymentOwner(current, obj, c.namespace)) {
+			return errKubeConflict
 		}
 		if found {
 			preserveMovedProjectDeploymentSelectorFromLive(current, obj)
@@ -933,6 +977,17 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 				c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
 				return nil
 			}
+		}
+		if pinned {
+			// A revision annotation can bump generation on an already
+			// converged Deployment. Only a write needs the generation from
+			// apply. Fence that write with the latest observed version so
+			// intervening status reports are harmless and a stop wins.
+			generation := objectMapField(obj, "metadata")["generation"]
+			if generation == nil || !normalizedKubeValueEqual(objectMapField(current, "metadata")["generation"], generation) {
+				return errKubeConflict
+			}
+			tests = deploymentWriteTests(current)
 		}
 	} else if guardKubernetesNoopObject(obj) {
 		current, found, err := c.getRawObject(ctx, apiPath)
@@ -958,14 +1013,14 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 		}
 	}
 	spec = obj["spec"]
-	ops := []map[string]any{{
+	ops := append(tests, map[string]any{
 		"op":    "replace",
 		"path":  "/spec",
 		"value": spec,
-	}}
+	})
 	c.recordWrite(ctx, "replace_spec_attempted", obj)
 	_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
-	if err != nil && isDeploymentObject(obj) {
+	if err != nil && isDeploymentObject(obj) && !pinned {
 		name, _ := objectNameAndNamespace(c.namespace, obj)
 		if selectorRejected(deploymentCauses(err, apiPath, name)) {
 			current, _, readErr := c.getRawObject(ctx, apiPath)
@@ -974,22 +1029,16 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 			}
 			if ownedDeployment(current, obj, c.namespace) && preserveMovedProjectDeploymentSelectorFromLive(current, obj) {
 				ops[0]["value"] = obj["spec"]
-				meta := objectMapField(current, "metadata")
-				tests := []map[string]any{
-					{"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
-					{"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
-				}
-				_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", append(tests, ops...), nil)
+				_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", append(deploymentWriteTests(current), ops...), nil)
 			}
 		}
 	}
 	return err
 }
 
-// normalizeDeploymentStrategyForApply makes a Recreate strategy a complete
-// Kubernetes strategy object. Server-side apply merges omitted fields with the
-// live object, so leaving out rollingUpdate can otherwise produce the invalid
-// combination {type: Recreate, rollingUpdate: {...}} and a 422 response.
+// Recreate excludes rollingUpdate. A merge patch deletes this key on null.
+// Server-side apply alone cannot remove fields owned by another manager.
+// The exclusive writer handoff clears them before applying its next template.
 func normalizeDeploymentStrategyForApply(obj map[string]any) {
 	if strings.TrimSpace(objectStringField(obj, "apiVersion")) != "apps/v1" ||
 		strings.TrimSpace(objectStringField(obj, "kind")) != "Deployment" {

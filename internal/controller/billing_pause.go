@@ -122,8 +122,7 @@ func observeBillingPausePostgres(ctx context.Context, client *kubeClient, namesp
 }
 
 func billingPauseAppSelector(target store.BillingPauseTarget) string {
-	return runtime.FugueLabelAppID + "=" + target.ID + "," +
-		runtime.FugueLabelTenantID + "=" + target.TenantID + ",!" + runtime.FugueLabelBackingServiceID
+	return appWorkloadSelector(target.ID, target.TenantID)
 }
 
 func billingPauseAppDeploymentsStopped(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) (bool, error) {

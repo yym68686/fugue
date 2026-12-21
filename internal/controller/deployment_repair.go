@@ -22,16 +22,23 @@ func selectorRejected(causes []kubestatus.Cause) bool {
 // Admission identifies an invalid field, never the owner or the object to
 // remove. Verify the current managed identity before constructing any write.
 func ownedDeployment(live, desired map[string]any, namespace string) bool {
+	version := objectMapField(desired, "metadata")["resourceVersion"]
+	if version != nil && objectMapField(live, "metadata")["resourceVersion"] != version {
+		return false
+	}
+	return sameDeploymentOwner(live, desired, namespace)
+}
+
+func sameDeploymentOwner(live, desired map[string]any, namespace string) bool {
 	name, ns := objectNameAndNamespace(namespace, desired)
 	meta, want := objectMapField(live, "metadata"), objectMapField(desired, "metadata")
 	if !isDeploymentObject(live) || name == "" || ns == "" || meta["name"] != name || meta["namespace"] != ns ||
 		meta["deletionTimestamp"] != nil || !normalizedKubeValueEqual(meta["ownerReferences"], want["ownerReferences"]) {
 		return false
 	}
-	for _, field := range []string{"uid", "resourceVersion"} {
-		if objectStringField(meta, field) == "" || (want[field] != nil && meta[field] != want[field]) {
-			return false
-		}
+	if objectStringField(meta, "uid") == "" || objectStringField(meta, "resourceVersion") == "" ||
+		(want["uid"] != nil && meta["uid"] != want["uid"]) {
+		return false
 	}
 	have, need := objectStringMapValue(meta["labels"]), objectStringMapValue(want["labels"])
 	if need[runtime.FugueLabelManagedBy] != runtime.FugueLabelManagedByValue ||

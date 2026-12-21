@@ -262,6 +262,9 @@ func normalizeManagedDeploymentSpec(spec map[string]any) {
 		dropKubeDefault(pod, key, []any{})
 	}
 	dropKubeDefault(pod, "nodeSelector", map[string]any{})
+	for _, toleration := range mapSlice(pod["tolerations"]) {
+		dropKubeDefault(toleration, "value", "")
+	}
 	for _, volume := range mapSlice(pod["volumes"]) {
 		for _, source := range []string{"secret", "configMap", "projected", "downwardAPI"} {
 			dropKubeDefault(objectMapField(volume, source), "defaultMode", float64(0644))

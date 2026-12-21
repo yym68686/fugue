@@ -268,6 +268,13 @@ func appWorkloadPauseObserved(deployment map[string]any) bool {
 	return paused && generation > 0 && observed >= generation
 }
 
+// Match all revisions of this app, including Pods predating a rename,
+// without waiting for independently managed backing services.
+func appWorkloadSelector(appID, tenantID string) string {
+	return runtime.FugueLabelAppID + "=" + appID + "," +
+		runtime.FugueLabelTenantID + "=" + tenantID + ",!" + runtime.FugueLabelBackingServiceID
+}
+
 func appWorkloadOwnerMatches(metadata map[string]any, selector map[string]string) bool {
 	labels := objectStringMapValue(metadata["labels"])
 	for _, key := range []string{runtime.FugueLabelAppID, runtime.FugueLabelTenantID} {
