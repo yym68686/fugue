@@ -2,6 +2,7 @@
 package routebinding
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -46,4 +47,18 @@ func identitySet(values []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// StableUpstreamReplacement permits only release data to change. Both
+// the DNS handoff planner and the private Service hop enforce this rule.
+func StableUpstreamReplacement(before, after []model.EdgeRouteUpstream) bool {
+	if len(before) != 1 || len(after) != 1 {
+		return false
+	}
+	old, next := before[0], after[0]
+	if old.Status != model.EdgeRouteStatusActive || old.Role != model.AppReleaseRoleStable || old.ReleaseID == "" || next.ReleaseID == "" || old.UpstreamURL == "" || next.UpstreamURL == "" {
+		return false
+	}
+	old.ReleaseID, old.DeploymentGeneration, old.UpstreamURL = next.ReleaseID, next.DeploymentGeneration, next.UpstreamURL
+	return reflect.DeepEqual(old, next)
 }

@@ -249,7 +249,12 @@ func TestServiceGateway(t *testing.T) {
 			req.Header.Set("X-Fugue-Release-Role", "stable")
 			req.Header.Set("X-Fugue-Edge-App-Id", "app")
 			req.Header.Set("Idempotency-Key", "fixture")
-			resp := testkit.Must(gw.RoundTrip(req))(t)
+			selected, ok, _ := sender.currentRouteIndex().routeForHost(host)
+			if !ok {
+				t.Fatal("test sender has no published application")
+			}
+			transport := gatewayTransport{gateway: gw, generation: selected.RouteGeneration, decision: selected.DecisionID}
+			resp := testkit.Must(transport.RoundTrip(req))(t)
 			t.Cleanup(func() { _ = resp.Body.Close() })
 			if resp.StatusCode != status || got.Conn == nil || resp.TLS == nil {
 				t.Fatalf("%s %s status=%d, want authenticated %d", method, path, resp.StatusCode, status)

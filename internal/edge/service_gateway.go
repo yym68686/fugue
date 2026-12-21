@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fugue/internal/model"
@@ -28,7 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// A private hop between two Workers consuming the same signed publication.
+// A private hop bound to one sender and its signed group publication.
 // No origin URL is accepted on the wire. The peer certificate identifies
 // exactly one Edge in this group. There is no alternate dispatch on error.
 const gatewayProof = "X-Fugue-Service-Proof"
@@ -42,6 +43,7 @@ type serviceGateway struct {
 	reads      map[string]*gatewayReadPool
 	projection *routeProjection
 	observer   *hostObserver
+	published  atomic.Pointer[peerPublication]
 }
 
 type gatewayConfig struct {
@@ -174,7 +176,7 @@ type gatewayTarget struct {
 	role    string
 }
 
-// Both ends use the same index as public traffic. A Service address only
+// Both ends verify the exact decision for the sender. A Service address only
 // authorizes the final connection, never an instance connection pool.
 func (g *serviceGateway) target(host, path, release string, now time.Time) (gatewayTarget, error) {
 	s := g.service
@@ -184,13 +186,18 @@ func (g *serviceGateway) target(host, path, release string, now time.Time) (gate
 		match.proofDigest == "" || s.Config.Draining {
 		return gatewayTarget{}, originbinding.ErrInvalid
 	}
+	gen, active := s.cacheWarmupActivation()
+	if !active {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
+	match = g.peerRoute(idx, match, host, path, gen, now)
+	if match == nil {
+		return gatewayTarget{}, originbinding.ErrInvalid
+	}
 	route := match.route
 	if route.Status != model.EdgeRouteStatusActive || route.EdgeGroupID != s.Config.EdgeGroupID ||
 		s.routeExcluded(route) || slices.Contains(route.ExcludedEdgeIDs, g.peer) ||
 		route.RouteGeneration == "" || route.Hostname != host || s.originDirectApplication(route) {
-		return gatewayTarget{}, originbinding.ErrInvalid
-	}
-	if _, active := s.cacheWarmupActivation(); !active {
 		return gatewayTarget{}, originbinding.ErrInvalid
 	}
 	var role string
@@ -346,12 +353,21 @@ func (g *serviceGateway) closeIdleConnections() {
 	clear(g.reads)
 }
 
-func (g *serviceGateway) RoundTrip(req *http.Request) (*http.Response, error) {
+// Pin the actual selection, including policy-only changes where even the
+// release ID and Service address are identical. No caller header selects it.
+type gatewayTransport struct {
+	gateway              *serviceGateway
+	generation, decision string
+}
+
+func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	g := t.gateway
 	host, release := req.Header.Get("X-Fugue-Edge-Route"), req.Header.Get("X-Fugue-Release-Id")
 	target, err := g.target(host, req.URL.Path, release, time.Now())
 	if err == nil {
 		origin, _ := url.Parse(target.route.UpstreamURL)
-		if origin.Host != req.URL.Host || origin.Scheme != req.URL.Scheme ||
+		if t.generation != target.route.RouteGeneration || t.decision != target.route.DecisionID ||
+			origin.Host != req.URL.Host || origin.Scheme != req.URL.Scheme ||
 			req.Header.Get("X-Fugue-Edge-App-Id") != target.route.AppID || req.Header.Get("X-Fugue-Release-Role") != target.role {
 			err = originbinding.ErrInvalid
 		}

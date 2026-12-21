@@ -151,23 +151,41 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
+	previous := g.published.Load()
 	res, err := s.RouteBundleHTTPClient.Do(req)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
 	defer res.Body.Close()
+	recovered := false
 	if res.StatusCode == http.StatusNotModified && etag != "" && res.Header.Get("ETag") == etag {
 		if current, enabled := s.cacheWarmupActivation(); !enabled || current != gen {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		writePublicationHeaders(w, res)
-		w.WriteHeader(http.StatusNotModified)
-		return
+		if !g.missingPeer(previous, res) {
+			if !g.confirmPeer(previous, gen, res) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			writePublicationHeaders(w, res)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		req = req.Clone(req.Context())
+		req.Header.Del("If-None-Match")
+		res, err = s.RouteBundleHTTPClient.Do(req)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer res.Body.Close()
+		recovered = true
 	}
 	if res.StatusCode != http.StatusOK {
 		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+			g.denyPeer()
 			w.WriteHeader(res.StatusCode)
 			return
 		}
@@ -188,7 +206,15 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 		return
 	}
 	b.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(g.projection.signer, raw))
+	if !g.publishPeer(previous, gen, res.Header.Get("ETag"), b, pub) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	writePublicationHeaders(w, res)
+	if recovered && res.Header.Get("ETag") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(b)
 }

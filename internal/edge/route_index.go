@@ -24,6 +24,9 @@ type edgeRouteIndex struct {
 	byHost         map[string][]edgeIndexedRoute
 	hosted         map[string]*edgeRouteIndex // nil entry means reserved but currently unavailable
 	tlsAllowlist   []model.EdgeTLSAllowlistEntry
+
+	// Exact full publication authorized to overlap this gray projection.
+	gatewayPredecessor string
 }
 
 type edgeIndexedRoute struct {

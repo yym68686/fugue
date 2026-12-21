@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"fugue/internal/model"
+	"fugue/internal/routebinding"
 )
 
 // RouteTransition governs delivery order only. It grants no new serving
@@ -198,15 +199,7 @@ func EvaluateTransition(before, after model.EdgeRouteIntentSnapshot) RouteTransi
 		b := after.Routes[i]
 		a.Generation, a.DeploymentGeneration, a.CacheNamespace = b.Generation, b.DeploymentGeneration, b.CacheNamespace
 		if !reflect.DeepEqual(a.Upstreams, b.Upstreams) {
-			if a.TenantID == "" || a.AppID == "" || !model.EdgeRoutePolicyAllowsTraffic(a.RoutePolicy) || a.OriginStatus != model.EdgeRouteStatusActive || len(a.Upstreams) != 1 || len(b.Upstreams) != 1 {
-				return RouteTransition{Reason: AuthorityOrPolicyChanged}
-			}
-			old, next := a.Upstreams[0], b.Upstreams[0]
-			if old.Status != model.EdgeRouteStatusActive || old.Role != model.AppReleaseRoleStable || old.ReleaseID == "" || next.ReleaseID == "" || old.UpstreamURL == "" || next.UpstreamURL == "" {
-				return RouteTransition{Reason: AuthorityOrPolicyChanged}
-			}
-			old.ReleaseID, old.DeploymentGeneration, old.UpstreamURL = next.ReleaseID, next.DeploymentGeneration, next.UpstreamURL
-			if !reflect.DeepEqual(old, next) {
+			if a.TenantID == "" || a.AppID == "" || !model.EdgeRoutePolicyAllowsTraffic(a.RoutePolicy) || a.OriginStatus != model.EdgeRouteStatusActive || !routebinding.StableUpstreamReplacement(a.Upstreams, b.Upstreams) {
 				return RouteTransition{Reason: AuthorityOrPolicyChanged}
 			}
 			a.Upstreams = b.Upstreams

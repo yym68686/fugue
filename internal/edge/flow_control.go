@@ -673,12 +673,7 @@ func (f *edgeFlow) finish() {
 func (c *edgeFlowControl) releaseLocked(f *edgeFlow) {
 	f.clearPending()
 	f.endDispatchLocked()
-	if f.origin != nil {
-		f.origin.active--
-		if f.origin.active == 0 {
-			delete(f.owner.origins, f.originKey)
-		}
-	}
+	f.releaseOriginLocked()
 	delete(c.running, f)
 	c.active--
 	c.activeBytes -= f.cost

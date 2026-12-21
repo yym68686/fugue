@@ -1452,6 +1452,9 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if bufferedBody && r.Body != nil {
 		defer r.Body.Close()
+		if s.gateway != nil {
+			target = s.bufferedGatewayTarget(r, selection, flow, target)
+		}
 	}
 	flow.trackUpload(r)
 	if s.gateway == nil && s.originRelay != nil && s.originRelay.tryForward(observedWriter, r, observed.Host, observed) {
@@ -2840,7 +2843,7 @@ func (s *Service) newEdgeProxyTransport(observation *edgeProxyObservation) http.
 	base := http.RoundTripper(nil)
 	if s != nil {
 		if s.gateway != nil && observation != nil && observation.Route.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService {
-			base = s.gateway
+			base = gatewayTransport{gateway: s.gateway, generation: observation.Route.RouteGeneration, decision: observation.Route.DecisionID}
 		} else {
 			base = s.edgeProxyBaseForObservation(observation)
 		}
@@ -3168,7 +3171,7 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	if err == nil {
 		resp, err = t.base.RoundTrip(req)
-		if _, paired := t.base.(*serviceGateway); paired && err == nil {
+		if _, paired := t.base.(gatewayTransport); paired && err == nil {
 			t.flow.confirmGatewayStream(resp)
 		}
 		if req.Context().Err() == nil {
@@ -4613,6 +4616,9 @@ func (s *Service) recordSyncSuccess(bundle model.EdgeRouteBundle, etag string, n
 func (s *Service) recordSyncSuccessWithPublication(bundle model.EdgeRouteBundle, etag string, now time.Time, stale bool, publication routePublicationMetadata) {
 	index := buildEdgeRouteIndex(bundle, s.Config.EdgeGroupID, publication)
 	s.mu.Lock()
+	if s.gateway != nil && s.gateway.projection != nil {
+		index.gatewayPredecessor = gatewayPredecessor(s.routePublication, s.bundle, publication, bundle)
+	}
 	s.bundle = &bundle
 	s.attachHostedRoutes(index, bundle)
 	s.routeIndex.Store(index)

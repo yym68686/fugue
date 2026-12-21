@@ -544,6 +544,33 @@ then check signed publication, both protocols and real origin dispatch from
 the sender before restoring traffic. The public Worker activation alone
 does not transfer the private address.
 
+### Paired requests during a DNS handoff
+
+The public listener can remain on a confirmed full publication while the
+paired host already serves its gray successor. The receiver keeps one
+verified host publication in memory, separate from its public index. Only
+an exact predecessor in the same group and recovery epoch may overlap.
+A changed application must still have one active, stable, full-weight
+Service release with unchanged ownership, routing and request policy.
+The receiver checks the selected proof before queuing and again before
+the Service dial. Neither a request header nor a private publication can
+advance public selection, announce HTTP/3 or renew a lease.
+
+On a cold start the receiver first forwards the original conditional read.
+If the authority confirms a newer host checkpoint missing locally, it can
+obtain the signed body with one additional authenticated management GET.
+A 304 alone never supplies routes. Revocation, exclusion, a changed
+activation or expiry prevent dispatch on a retired proof.
+
+The host may move a completely spooled POST to the verified successor
+before its first send. The new origin must have dispatch capacity. The
+tenant keeps the existing memory and upload reservation. No request is
+retried after the first send, including one with an idempotency key.
+During a real switch, correlate the two route generations with the
+authority's held-reader and DNS confirmation times, application dispatch
+and completed transfer records. A public health probe alone cannot
+verify that the changed Service worked during the hold.
+
 ## Discovery after leaving the cluster
 
 Set `publicPeer` on the paired receiver's assignment to the sender's

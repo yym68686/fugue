@@ -176,14 +176,14 @@ type originPressure struct {
 }
 
 func (f *edgeFlow) recordOrigin(status int, transportFailed bool) {
-	if f == nil || f.origin == nil {
+	if f == nil {
 		return
 	}
 	c := f.control
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	o := f.origin
-	if !f.dispatching {
+	if !f.dispatching || o == nil {
 		return
 	}
 	if transportFailed || status == 503 || status == 429 {
@@ -205,7 +205,10 @@ func (c *edgeFlowControl) originBusyLocked(f *edgeFlow) bool {
 	if f.originKey == "" {
 		return false
 	}
-	o := f.owner.origins[f.originKey]
+	return busyOrigin(f.owner.origins[f.originKey])
+}
+
+func busyOrigin(o *originPressure) bool {
 	return o != nil && o.window > 0 && o.dispatching >= o.window
 }
 
@@ -224,6 +227,40 @@ func (c *edgeFlowControl) startOriginLocked(f *edgeFlow) {
 	o.active++
 	o.dispatching++
 	f.origin = o
+}
+
+// Transfer only the origin counters for an unsent, already admitted upload.
+// The same tenant keeps its queue position, memory charge and upload budget.
+func (f *edgeFlow) moveOrigin(key string) bool {
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !f.dispatching || f.origin == nil || key == "" {
+		return false
+	}
+	if f.originKey == key {
+		return true
+	}
+	if busyOrigin(f.owner.origins[key]) {
+		return false
+	}
+	f.origin.dispatching--
+	f.releaseOriginLocked()
+	f.originKey = key
+	c.startOriginLocked(f)
+	c.dispatchLocked()
+	return true
+}
+
+func (f *edgeFlow) releaseOriginLocked() {
+	if f.origin == nil {
+		return
+	}
+	f.origin.active--
+	if f.origin.active == 0 {
+		delete(f.owner.origins, f.originKey)
+	}
+	f.origin = nil
 }
 
 func (f *edgeFlow) endDispatchLocked() {
