@@ -152,7 +152,7 @@ class DrainObservation(unittest.TestCase):
     @patch.object(host.time, "sleep")
     def test_busy_listener_cannot_timeout_into_activation(self, sleep):
         with patch.object(host, "task", return_value=self.observation(requests=1)) as submit:
-            with self.assertRaisesRegex(ValueError, "has not drained"):
+            with self.assertRaisesRegex(ValueError, "has not drained .*tcp=0 quic=0 requests=1"):
                 self.inspect()
             self.assertEqual(submit.call_count, 3)
         self.assertEqual(sleep.call_count, 2)

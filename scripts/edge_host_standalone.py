@@ -130,6 +130,25 @@ def require_idle(live, activity):
     require(listener_idle(live, activity), "host listener has not drained")
 
 
+def verified_withdrawal(proof):
+    """Describe the inspected process at verification, never a permit to switch."""
+    selected = proof["selected"]
+    live = selected["live"]
+    inspections = proof["receipts"]
+    require(proof["action"] == "verify-host" and "admission" not in proof and inspections,
+            "missing withdrawn host verification")
+    inspection = inspections[-1]
+    result = inspection["result"]
+    require(selected["state"] in ("committed", "restored") and live["machine"] == proof["machine"]
+            and live["boot"] == proof["boot"] and not proof["public"]["announcement"]
+            and inspection["head"] == proof["head"] and inspection["action"] == "inspect-fence"
+            and result["state"] == "isolated" and result["observed"] == selected,
+            "unverified sender process or announcement")
+    activity = result["activity"]
+    return dict(idle=listener_idle(live, activity), tcp=activity["tcp"], quic=activity["quic"],
+                requests=activity["requests"], discoveryExpiresAtUnix=withdrawal_deadline(previous_leases(proof)))
+
+
 def withdrawn(status, isolated, anchor, coverage, now, *, leases=None):
     """Encode the manager contract in its exact Go struct order."""
     live, proof = status["live"], anchor["exit"]
@@ -215,7 +234,9 @@ class HostWindow:
                 check_cold(receipt["result"]["cold"], control["issued"])
             if self.intent["action"] != "switch-engine" or listener_idle(live, receipt["result"]["activity"]):
                 return receipt, status
-        raise ValueError("host listener has not drained")
+        activity = receipt["result"]["activity"]
+        raise ValueError(f"host listener has not drained (tcp={activity['tcp']} quic={activity['quic']} "
+                         f"requests={activity['requests']})")
 
     def stage(self, inputs, predecessor):
         inspected, control = self.submit("inspect-inputs", extra=dict(inputs=inputs))

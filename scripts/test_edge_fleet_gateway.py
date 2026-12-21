@@ -142,8 +142,15 @@ class PrivateReceiverTests(unittest.TestCase):
             self.assertNotEqual(fleet.fingerprint(action), fleet.fingerprint(dict(action, gatewaySender=later)))
             prior["leases"]["advertisement_expires"] = 301
             self.assertEqual(state(), "gateway_sender_cache_live")
-            for field, value in (("quic", 1), ("tcp", 1), ("requests", 1), ("draining", False),
-                                 ("invocation", "5"*32)):
+            for field in ("quic", "tcp", "requests"):
+                with self.subTest(field=field), patch.dict(activity, {field: 1}):
+                    observed = access.sender_window(binding, 500)
+                    self.assertEqual(observed["state"], "gateway_sender_draining")
+                    self.assertEqual(observed["withdrawal"][field], 1)
+                    self.assertFalse(observed["withdrawal"]["idle"])
+                    self.assertEqual(observed["deadline"], 301)
+            for field, value in (("quic", False), ("tcp", -1), ("requests", "0"),
+                                 ("draining", False), ("invocation", "5"*32)):
                 with self.subTest(field=field), patch.dict(activity, {field:value}):
                     with self.assertRaisesRegex(ValueError, "not drained"):
                         state()

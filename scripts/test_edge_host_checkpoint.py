@@ -212,6 +212,26 @@ class HostInventory(Fixture):
         self.assertNotIn("lastHostObservation", active)
         self.assertNotIn("checkpoint", snapshot, "an ordinary report must not carry a handoff receipt")
 
+    def test_withdrawn_verification_reports_counts_for_the_same_process_only(self):
+        selected = self.latest["selected"]
+        activity = dict(invocation="new-instance", draining=True, tcp=1, quic=0, requests=2)
+        inspection = dict(head=self.head, action="inspect-fence", result=dict(
+            state="isolated", observed=selected, activity=activity))
+        self.latest.update(action="verify-host", public=dict(at=12345, announcement=""),
+                           leases=dict(selection_gone=12345, advertisement_expires=12406, dns_expires=15946),
+                           receipts=[inspection])
+        for count in (1, 0):
+            activity.update(tcp=count, requests=2*count)
+            row = self.row.copy()
+            cp.report_history({"nodes": [row]}, "ns", self.repo, lambda *args: [self.stored()])
+            self.assertEqual(row["lastHostObservation"]["withdrawal"], dict(
+                idle=count == 0, tcp=count, quic=0, requests=2*count, discoveryExpiresAtUnix=15946))
+            self.assertEqual(row["state"], "held")
+        activity["invocation"] = "previous-listener"
+        cp.report_history({"nodes": [self.row]}, "ns", self.repo, lambda *args: [self.stored()])
+        self.assertNotIn("lastHostObservation", self.row)
+        self.assertEqual(self.row["hostEvidence"], "unverified")
+
     def test_tampering_identity_change_and_missing_evidence_cannot_assert_a_runtime(self):
         saved = self.stored()
         forged = deepcopy(saved)

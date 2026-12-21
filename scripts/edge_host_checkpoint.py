@@ -19,7 +19,7 @@ from scripts import reconcile_front_probe_transport as transport
 from scripts.edge_fleet import POLICY, require
 from scripts.edge_fleet_host import STANDALONE, transition
 from scripts.edge_gateway_pair import canonical
-from scripts.edge_host_standalone import exit_declaration
+from scripts.edge_host_standalone import exit_declaration, verified_withdrawal
 
 DOMAIN = b"fugue.edge-host-checkpoint/v1\n"
 LIMIT = 256 << 10
@@ -161,9 +161,12 @@ def last_observation(record, row):
             and live["machine"] == receipt["machine"] == row["machine"]
             and live["boot"] == receipt["boot"] != anchor["boot"], "different signed host observation")
     version = live["current"]
-    return dict(head=head, run=item["run"], action=receipt["action"], observedAtUnix=receipt["public"]["at"],
-                bootID=live["boot"], invocation=live["invocation"], engine=version["engine"],
-                revision=version["revision"], generation=version["generation"])
+    summary = dict(head=head, run=item["run"], action=receipt["action"], observedAtUnix=receipt["public"]["at"],
+                   bootID=live["boot"], invocation=live["invocation"], engine=version["engine"],
+                   revision=version["revision"], generation=version["generation"])
+    if receipt["action"] == "verify-host" and "admission" not in receipt:
+        summary["withdrawal"] = verified_withdrawal(receipt)
+    return summary
 
 
 def report_history(snapshot, namespace, repo, query):

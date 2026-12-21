@@ -869,7 +869,8 @@ class FleetTransitions(unittest.TestCase):
             self.assertEqual(loop.decide(p, v, caps, {}, None)["next"], "handoff_worker")
             read.assert_called_once()
             with patch.object(loop.private_access, "receiver_window") as window:
-                for state in ("gateway_sender_not_withdrawn", "gateway_sender_cache_live", "gateway_selection_pending"):
+                for state in ("gateway_sender_not_withdrawn", "gateway_sender_cache_live",
+                              "gateway_sender_draining", "gateway_selection_pending"):
                     window.return_value = {"state": state}
                     row = loop.decide(p, v, caps, {}, None)
                     self.assertEqual((row["reason"], row["next"]), (state, "wait_for_gateway"))

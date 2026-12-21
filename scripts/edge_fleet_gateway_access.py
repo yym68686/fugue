@@ -138,16 +138,11 @@ def sender_window(binding, now):
         return waiting
     selected = proof["selected"]
     live = selected["live"]
-    inspection = proof["receipts"][-1]
-    result = inspection["result"]
     host.check_target(selected, host.selection(intent, live["current"]["configuration"]))
-    require(selected["state"] in ("committed", "restored") and live["machine"] == intent["machine"]
-            and live["boot"] == proof["boot"] and not proof["public"]["announcement"]
-            and inspection["head"] == commit and inspection["action"] == "inspect-fence"
-            and result["state"] == "isolated" and result["observed"] == selected,
-            "unverified sender process or announcement")
-    host.require_idle(live, result["activity"])
-    deadline = host.withdrawal_deadline(host.previous_leases(proof))
+    withdrawal = host.verified_withdrawal(proof)
+    deadline = withdrawal["discoveryExpiresAtUnix"]
+    if not withdrawal["idle"]:
+        return dict(state="gateway_sender_draining", withdrawal=withdrawal, deadline=deadline, head=commit)
     return {"state": "drained" if now >= deadline else "gateway_sender_cache_live",
             "deadline": deadline, "head": commit, "receipt": digest(canonical(proof))}
 

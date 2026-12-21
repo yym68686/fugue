@@ -22,6 +22,10 @@ the retained cluster object. When a signed checkpoint matches that exact
 Node and exit, `lastHostObservation` gives the observed host boot, process,
 engine, generation, source, run and observation time. It describes the
 last recorded check, which may predate this push or a later reboot.
+For a withdrawn `verify-host`, its `withdrawal` field gives the observed
+TCP, QUIC and request counts, whether all three were idle, and the later
+discovery expiry in Unix seconds. The activity sample precedes the public
+probe. Expiry alone cannot prove that an active connection ended.
 `hostEvidence` reports an unavailable read or unverified record. A missing
 observation gives no information about who is serving. Always compare the
 current updater, public listener and process before any new handoff. The
@@ -497,6 +501,9 @@ that still admits traffic cannot qualify. A same-push host change must
 finish its own lane first. Fleet includes the receipt digest in its
 decision and checks again before dispatch. Missing observations remain
 blocked. A pending private selection protects the old slot from reclamation.
+The planner reports `gateway_sender_draining` for a valid busy observation.
+Read back activity on the same invocation before requesting a fresh
+`verify-host`. A missing or invalid observation still blocks rotation.
 After a host engine change, obtain a fresh withdrawn verification before
 rotating its paired receiver again.
 
