@@ -192,6 +192,7 @@ the original verified input digest, physical node and policy.
 | `quic_draining`, `memory_pressure` or `announcement_active` | Wait for current session and memory evidence. An advertised listener requires an explicit discovery withdrawal and drain before replacement. |
 | `listener_ahead_of_policy` | Confirm the newer image receipt and advance compatibility or the target. Do not roll back a newer runtime automatically. |
 | `prepare_blocked` or `unresolved_attempt` | Compare the archived plan and the live monitor or Guardian operation. A changed input can rearm preparation. An uncertain write requires evidence of its outcome before another write. |
+| `wait_for_public_witness` | An initial read of the public Worker publication timed out before submission. The next Fleet observation must obtain a fresh, matching HTTP/2 and HTTP/3 witness for the same receiver. This can reopen preparation once. It grants no authority to dispatch. |
 | `listener_egress_missing` | The HTTPS host port is still reserved, but its Pod peer changed. Review the pinned destination and the archived `grant.json`. The fleet can create one additional namespaced Pod grant after verifying both component records. |
 | `worker_ingress_missing` | The installed Worker must authorize the listener on its own HTTPS port. Correct the owning release before handoff. |
 | `announcement_pending` | Check listener readiness and the response decision below. Reinstalling an identical Worker cannot repair an expired route proof. |

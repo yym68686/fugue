@@ -361,12 +361,8 @@ def canary(actor, group, namespace):
 def publication(v, host, pinned=None):
     # The public Front already authenticates the current route publication.
     # Guardian verifies both Workers against that floor and the same live proof.
-    proof = front.proof(v["address"], host, "/")
-    require(proof["edge"] == v["node"] and proof["group"] == v["group"], "foreign serving publication")
-    version = proof["version"]
-    if pinned and pinned != version:
-        require(handoff.publication_advanced(pinned, version), "active publication regressed")
-    return pinned or version
+    proof = handoff.serving_publication(v["address"], host, "/", v["node"], v["group"], pinned)
+    return pinned or proof["version"]
 
 
 def handoff_config(policy, v, info, tool, *, pinned=None):

@@ -120,7 +120,8 @@ def status(v, caps):
 
 def public_state(policy, v, old, facts, probe):
     witness = old.get("witness")
-    if (not witness or old.get("selection") != facts["selection"] or old.get("activation") != facts["activation"]
+    if (not witness or old.get("next") == "wait_for_public_witness"
+            or old.get("selection") != facts["selection"] or old.get("activation") != facts["activation"]
             or old.get("capabilities") != facts["capabilities"] or old.get("reason") == "announcement_pending"
             or not 0 <= (front.now() - front.timestamp(witness["at"])).total_seconds() < STALE_WITNESS_SECONDS):
         witness = probe_public(policy, v, probe)
@@ -364,12 +365,21 @@ def release_observed(policy, v, row, attempt, tool):
     return True
 
 
+def preparation_hold(attempt):
+    wait = "wait_for_public_witness" if attempt.get("awaitPublicWitness") else "wait_for_changed_inputs"
+    return {"reason": "prepare_blocked", "next": wait, "detail": attempt["detail"]}
+
+
 def resume(policy, v, row, attempt, tool=None, *, state_uid=None):
     if not attempt or not v or attempt["phase"] == "verified":
         return row
     if attempt["phase"] == "prepare_blocked":
         if attempt.get("fingerprint") == fingerprint(row):
-            return {**row, "reason": "prepare_blocked", "next": "wait_for_changed_inputs", "detail": attempt["detail"]}
+            if attempt.get("awaitPublicWitness") and "predecessor" not in attempt and row["next"] == "handoff_worker":
+                witness = row.get("witness")
+                if witness and front.timestamp(witness["at"]) > front.timestamp(attempt["at"]):
+                    return row
+            return {**row, **preparation_hold(attempt)}
         attempt = attempt.get("predecessor")
         if not attempt:
             return row
@@ -624,11 +634,16 @@ def preparation_failed(state, uid, row, exc):
     blocked = {"action": row["next"], "phase": "prepare_blocked", "at": utc(),
                "fingerprint": fingerprint(row), "detail": detail}
     prior = state["attempts"].get(uid, {})
-    prior = prior.get("predecessor", prior)
-    if prior.get("phase") in ("applying", "blocked"):
-        blocked["predecessor"] = prior
+    predecessor = prior.get("predecessor", prior)
+    if predecessor.get("phase") in ("applying", "blocked"):
+        blocked["predecessor"] = predecessor
+    elif (isinstance(exc, handoff.PublicationTimeout) and row["next"] == "handoff_worker"
+          and prior.get("fingerprint") != blocked["fingerprint"]):
+        # Only the first missing read can be requalified. A second failure
+        # on these inputs needs a structural change, even with new samples.
+        blocked["awaitPublicWitness"] = True
     state["attempts"][uid] = blocked
-    row.update(reason="prepare_blocked", next="wait_for_changed_inputs", detail=detail, changedAt=utc())
+    row.update(preparation_hold(blocked), changedAt=blocked["at"])
 
 
 def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):

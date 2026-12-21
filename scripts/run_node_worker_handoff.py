@@ -937,25 +937,37 @@ def publication_advanced(previous, current):
     return new_sequence > sequence
 
 
+class PublicationTimeout(TimeoutError):
+    """The initial read of the public Worker publication returned no proof."""
+
+
+def serving_publication(address, host, path, node, group, floor=None):
+    try:
+        proof = front.proof(address, host, path)
+    except TimeoutError as exc:
+        raise PublicationTimeout("public Worker publication unavailable") from exc
+    require(proof["edge"] == node and proof["group"] == group, "foreign serving publication")
+    if floor is not None and proof["version"] != floor:
+        require(publication_advanced(floor, proof["version"]), "active publication regressed")
+    return proof
+
+
 def qualify_current_ingress(cluster, selected, guardian):
     """One new observation is allowed only across a proven publication advance."""
     cfg = cluster.config
     probe = cfg["probe"]
 
-    def public_proof():
-        proof = front.proof(cfg["front"]["address"], probe["host"], probe["path"])
-        require(proof["edge"] == cfg["node"] and proof["group"] == cfg["group"],
-                "foreign serving publication during qualification")
-        return proof
-
-    before = public_proof()
-    floor = cfg["candidate"]["bundleGeneration"]
-    require(before["version"] == floor or publication_advanced(floor, before["version"]),
-            "canary publication regressed below the declared Worker version")
+    address = cfg["front"]["address"]
+    before = serving_publication(address, probe["host"], probe["path"], cfg["node"], cfg["group"],
+                                 cfg["candidate"]["bundleGeneration"])
     try:
         return cluster.qualify_ingress(selected, guardian)
-    except GuardianCommandError:
-        after = public_proof()
+    except GuardianCommandError as refusal:
+        try:
+            after = serving_publication(address, probe["host"], probe["path"], cfg["node"], cfg["group"])
+        except PublicationTimeout as exc:
+            # Losing a later sample does not supersede a failed qualification.
+            raise refusal from exc
         if not publication_advanced(before["version"], after["version"]):
             raise
         # Never accept a stable split or substitute the outer samples for

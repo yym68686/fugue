@@ -725,6 +725,23 @@ class NodeWorkerDriverTests(unittest.TestCase):
             metrics.return_value["natural"] = 1
             driver.require_drain_mode(config, {}, env)
 
+    def test_only_the_first_public_read_timeout_can_request_a_fresh_fleet_observation(self):
+        cfg = independent_declaration()
+        cluster = driver.ActiveCluster(cfg)
+        prior = dict(version=cfg["candidate"]["bundleGeneration"], edge=cfg["node"], group=cfg["group"])
+        with (patch.object(driver.front, "proof", side_effect=TimeoutError()) as proof,
+              patch.object(cluster, "qualify_ingress") as check):
+            with self.assertRaises(driver.PublicationTimeout):
+                driver.qualify_current_ingress(cluster, {}, {})
+            proof.assert_called_once()
+            check.assert_not_called()
+        with (patch.object(driver.front, "proof", side_effect=[prior, TimeoutError()]),
+              patch.object(cluster, "qualify_ingress", side_effect=driver.GuardianCommandError()) as check):
+            with self.assertRaises(driver.GuardianCommandError) as result:
+                driver.qualify_current_ingress(cluster, {}, {})
+            self.assertIsInstance(result.exception.__cause__, driver.PublicationTimeout)
+            check.assert_called_once()
+
     def test_qualification_requires_convergence_after_a_forward_publication(self):
         cfg = independent_declaration()
         cluster = driver.ActiveCluster(cfg)

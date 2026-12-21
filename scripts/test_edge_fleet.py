@@ -364,6 +364,51 @@ class FleetPolicy(unittest.TestCase):
             self.assertEqual(loop.resume(policy(), view(), row, failed)["next"], "wait_for_changed_inputs")
             self.assertEqual(state["rotation"], [])
 
+    def test_first_publication_timeout_needs_a_new_protocol_witness_and_full_preparation(self):
+        key = dict(nodeUID="uid", node="edge", group="region")
+        witness = dict(at="2026-01-01T00:00:00+00:00", host=policy()["probe"]["host"],
+                       proof=version()["digest"], body="b"*64, altSvc=fleet.ANNOUNCEMENT)
+        row = dict(key, next="handoff_worker", reason="worker_ready", activation=7, selection="fixed",
+                   capabilities=capabilities(), witness=witness)
+        state = {"nodes": {"uid": dict(row)}, "attempts": {}, "rotation": []}
+        args = SimpleNamespace(phase="execute")
+        attempt = dict(action="handoff_worker", fingerprint=loop.fingerprint(row), config={})
+        when = datetime.datetime(2026, 1, 1, 0, 0, 3, tzinfo=datetime.timezone.utc)
+        with (tempfile.TemporaryDirectory() as folder, patch.object(loop, "recheck", return_value=attempt),
+              patch.object(loop.handoff, "run_independent", side_effect=loop.handoff.PublicationTimeout()),
+              patch.object(loop.front, "now", return_value=when), patch.object(loop, "store") as persist,
+              patch.object(loop, "report")):
+            args.work = Path(folder)
+            loop.write(args.work / "dispatch.json", {"key": key})
+            with self.assertRaises(TimeoutError):
+                loop.apply(policy(), state, None, args)
+            persist.assert_called_once()
+            saved = state["attempts"]["uid"]
+            self.assertEqual(saved["phase"], "prepare_blocked")
+            self.assertNotIn("submittedJournal", saved)
+            self.assertEqual(loop.resume(policy(), view(), row, saved)["next"], "wait_for_public_witness")
+            refreshed = dict(witness, at="2026-01-01T00:00:07+00:00")
+            with patch.object(loop, "probe_public", return_value=refreshed) as probe:
+                proof = loop.public_state(policy(), view(), state["nodes"]["uid"], row, "probe")
+                probe.assert_called_once()
+            next_row = dict(row, witness=proof)
+            self.assertEqual(loop.resume(policy(), view(), next_row, saved), next_row)
+            loop.preparation_failed(state, "uid", dict(next_row), loop.handoff.PublicationTimeout())
+            blocked = state["attempts"]["uid"]
+            self.assertEqual(loop.resume(policy(), view(), next_row, blocked)["next"], "wait_for_changed_inputs")
+
+    def test_a_transport_error_cannot_rearm_an_unconfirmed_write_or_unrelated_read(self):
+        row = dict(nodeUID="uid", next="handoff_worker", reason="worker_ready")
+        for prior, exc in (({}, TimeoutError()), ({}, ValueError("deadline")),
+                           ({"phase": "blocked"}, loop.handoff.PublicationTimeout())):
+            with self.subTest(prior=prior, error=type(exc).__name__):
+                state = {"attempts": {"uid": prior}}
+                loop.preparation_failed(state, "uid", dict(row), exc)
+                failed = state["attempts"]["uid"]
+                self.assertEqual(loop.resume(policy(), view(), row, failed)["next"], "wait_for_changed_inputs")
+                if prior:
+                    self.assertEqual(failed["predecessor"], prior)
+
     def test_uncertain_fleet_cas_never_dispatches_or_writes_a_second_status(self):
         key = dict(nodeUID="uid", node="edge", group="region")
         row = dict(key, next="handoff_worker", reason="worker_ready")
