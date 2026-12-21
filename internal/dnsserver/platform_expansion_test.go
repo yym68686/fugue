@@ -46,6 +46,55 @@ func expandedDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge, []dn
 	return old, bridge, facts, now
 }
 
+// Use the same two authenticated pools in reverse publication order. A
+// removal must use the smaller signed selector, never attach a new proof to
+// the larger retained one.
+func contractedDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge, []dnsReadinessFact, time.Time) {
+	t.Helper()
+	before, after, facts, now := expandedDNSFixture(t)
+	old := testkit.Must(buildDNSServingState(before.record, after.payload, "route", "dns-a", "edge-group-a", nil, now))(t)
+	after.payload = before.payload
+	return old, after, facts[:4], now
+}
+
+func TestDNSWithdrawalUsesOnlySurvivingSuccessorEndpoints(t *testing.T) {
+	old, bridge, facts, now := contractedDNSFixture(t)
+	host := old.payload.Plan.Records[0].Hostname
+	before, after := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
+	hosts := dnsLiveTransitionRecords(old, bridge, now)
+	if !hosts[host] {
+		t.Fatal("removing a physical target blocked recovery on the surviving set")
+	}
+	if len(compatibleDNSReleaseProbes(old, bridge)) != 0 {
+		t.Fatal("successor proof authorized the original three-target selector")
+	}
+	query := new(dns.Msg)
+	query.SetQuestion(dns.Fqdn(host), dns.TypeA)
+	build := func(observed []dnsReadinessFact) *dnsServingState {
+		return testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", observed, now))(t)
+	}
+	old.transition = newDNSRecordTransition(old, build(facts), hosts)
+	got := old.answer(query, "", now)
+	if len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != "8.8.8.8" {
+		t.Fatal("expected the surviving successor primary", got)
+	}
+	receipt := captureDecision(t, old, query, "", now)
+	if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched || receipt.AnswerPublication == nil || receipt.AnswerPublication.ArtifactID != bridge.candidate.Artifact.ID {
+		t.Fatal("missing exact successor provenance", replay, err)
+	}
+	if got := old.answer(query, "", now.Add(time.Minute)); got.Rcode != dns.RcodeServerFailure {
+		t.Fatal("expired authority answered a query", got)
+	}
+	facts[0].Ready = false
+	old.transition = newDNSRecordTransition(old, build(facts), hosts)
+	if got := old.answer(query, "", now); got.Rcode != dns.RcodeServerFailure {
+		t.Fatal("withdrawal reduced the signed quorum", got)
+	}
+	if !reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) || !reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload)) {
+		t.Fatal("withdrawal changed the signed artifacts")
+	}
+}
+
 func TestDNSExpansionUsesOnlyCommonEndpoints(t *testing.T) {
 	old, bridge, facts, now := expandedDNSFixture(t)
 	host := old.payload.Plan.Records[0].Hostname
@@ -81,7 +130,28 @@ func TestDNSExpansionUsesOnlyCommonEndpoints(t *testing.T) {
 	testkit.Require(t, reflect.DeepEqual(before, mustDNSJSON(t, old.payload)) && reflect.DeepEqual(after, mustDNSJSON(t, bridge.payload)), "changed signed payloads")
 }
 
-func TestDNSExpansionDoesNotRelaxRecordAuthority(t *testing.T) {
+func TestDNSPoolChangePreservesUnchangedIntent(t *testing.T) {
+	old, bridge, _, _ := contractedDNSFixture(t)
+	host := old.payload.Plan.Records[0].Hostname
+	// The declared addresses can include more than the currently
+	// eligible pool. A change in eligibility alone leaves them intact.
+	bridge.payload.Records = slices.Clone(old.payload.Records)
+	for _, direction := range []string{"withdrawal", "addition"} {
+		if !dnsTransitionRecords(old, bridge)[host] {
+			t.Fatal(direction, "blocked an identical declaration with a changed physical pool")
+		}
+		if len(compatibleDNSReleaseProbes(old, bridge)) != 0 {
+			t.Fatal(direction, "allowed the original selector to reuse a successor proof")
+		}
+		old.payload, bridge.payload = bridge.payload, old.payload
+	}
+	bridge.payload.Records[0].Values = []string{"192.0.2.31"}
+	if dnsTransitionRecords(old, bridge)[host] {
+		t.Fatal("a change unrelated to eligibility passed the intent comparison")
+	}
+}
+
+func TestDNSPoolChangeDoesNotRelaxRecordAuthority(t *testing.T) {
 	for _, scenario := range []string{"owner", "weight", "replacement", "group", "path", "quorum", "failure domain", "selector", "rule", "availability", "cell", "policy", "scope", "alias", "older"} {
 		t.Run(scenario, func(t *testing.T) {
 			old, bridge, _, now := expandedDNSFixture(t)
@@ -123,7 +193,11 @@ func TestDNSExpansionDoesNotRelaxRecordAuthority(t *testing.T) {
 				bridge.candidate.Release.ReleasedAt = now.Add(-time.Hour)
 			}
 			if dnsTransitionRecords(old, bridge)[host] {
-				t.Fatal("unexpected transition")
+				t.Fatal("pool expansion bypassed the record check")
+			}
+			old.payload, bridge.payload = bridge.payload, old.payload
+			if dnsTransitionRecords(old, bridge)[host] {
+				t.Fatal("pool withdrawal bypassed the record check")
 			}
 		})
 	}

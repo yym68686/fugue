@@ -726,6 +726,17 @@ record only after the assignment recheck. Missing or stale evidence,
 changed authority or a still split pool cannot promote a publication or
 extend an existing lease.
 
+During a withdrawal, compare the larger pool with the surviving addresses
+in the smaller one. Compare unchanged declarations intact, even when an
+address is no longer eligible. Each surviving endpoint must keep its
+identity, path requirements and weight. The record must keep the same
+owner, health quorum, failure domains and traffic constraints. A swap
+fails this comparison. Use the successor's own selector and live proof
+set when the old record cannot answer. A removed endpoint contributes
+no evidence to that answer. An incomplete publication cannot replace
+the durable checkpoint or renew its expiry. Verify the selected listener
+and actual public answers separately before handing off the Edge.
+
 A confirmed host can request a shadow observation when it has no serving
 assignment. The API verifies the registered boot, invocation and updater
 receipt and returns the complete route and TLS pair. The shadow credential

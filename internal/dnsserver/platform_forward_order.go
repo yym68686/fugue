@@ -11,13 +11,22 @@ import (
 // complete, exact proof quorum. A newly signed selection within the same physical
 // candidate pool need not wait for unrelated records to converge. This projection
 // is never used to attach successor proofs to the retained selector or checkpoint.
-func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig.DNSQueryView, oldRules, newRules map[string][]platformconfig.DNSAnswerRule, expansions map[string]map[string]bool) {
+func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig.DNSQueryView, oldRules, newRules map[string][]platformconfig.DNSAnswerRule, additions, withdrawals map[string]map[string]bool) {
 	for host, previous := range before {
 		next := after[host]
 		if len(previous) != len(next) {
 			continue
 		}
-		oldIndex, newIndex := indexDNSPhysicalRules(oldRules[host]), indexDNSPhysicalRules(newRules[host])
+		// Validate both original selectors. Make only the comparison of
+		// the larger view symmetric, never the direction of authorization.
+		extra := additions[host]
+		leftRules, rightRules := oldRules[host], newRules[host]
+		if len(withdrawals[host]) > 0 {
+			extra = withdrawals[host]
+			previous, next = next, previous
+			leftRules, rightRules = rightRules, leftRules
+		}
+		oldIndex, newIndex := indexDNSPhysicalRules(leftRules), indexDNSPhysicalRules(rightRules)
 		for i := range previous {
 			a, b := &previous[i], &next[i]
 			if a.NodeID != b.NodeID || a.Zone != b.Zone || a.EdgeGroupID != b.EdgeGroupID || len(a.Records) != 1 || len(b.Records) != 1 || a.Records[0].Type != b.Records[0].Type {
@@ -27,7 +36,7 @@ func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig
 			if left == nil || right == nil {
 				continue
 			}
-			if added := expansions[host]; len(added) > 0 {
+			if len(extra) > 0 {
 				// Validate both original selectors first. Complete candidate
 				// equality is checked after projection, including exact IDs,
 				// groups, weights and addresses.
@@ -35,15 +44,15 @@ func normalizeDNSForwardPhysicalOrders(before, after map[string][]platformconfig
 				if len(row.ScopedCandidates) > 0 || (row.Type != "A" && row.Type != "AAAA") {
 					continue
 				}
-				row.Candidates = slices.DeleteFunc(row.Candidates, func(c model.EdgeDNSAnswerCandidate) bool { return added[c.IP] })
-				row.Values = dnsSharedAddresses(row.Values, added)
+				row.Candidates = slices.DeleteFunc(row.Candidates, func(c model.EdgeDNSAnswerCandidate) bool { return extra[c.IP] })
+				row.Values = dnsSharedAddresses(row.Values, extra)
 			} else if !slices.Equal(left.OrderedEdgeIDs, right.OrderedEdgeIDs) {
 				continue
 			}
 			for _, pair := range []struct {
 				view  *platformconfig.DNSQueryView
 				rules []platformconfig.DNSAnswerRule
-			}{{a, oldRules[host]}, {b, newRules[host]}} {
+			}{{a, leftRules}, {b, rightRules}} {
 				policy := &pair.view.Records[0].AnswerPolicy
 				policy.PolicyKind, policy.PhysicalOrder, policy.PhysicalSelection = model.DNSAnswerPolicyKindPhysicalOrder, model.CloneDNSPhysicalOrder(left), nil
 				policy.RankingVersion, policy.RankingScope, policy.Reason = "", "", ""

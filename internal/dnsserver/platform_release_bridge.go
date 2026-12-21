@@ -63,13 +63,12 @@ func dnsReleaseCompatibilityForProof(old *dnsServingState, bridge *dnsReleaseBri
 	for _, probe := range newPlan.Probes {
 		nextProbes[probe.ID] = probe
 	}
-	nextRecords := make(map[string]platformconfig.DNSReadinessRecord, len(newPlan.Records))
-	for _, record := range newPlan.Records {
-		nextRecords[record.Hostname] = record
-	}
+	previousRecords := dnsBridgeRecords(oldPlan)
+	nextRecords := dnsBridgeRecords(newPlan)
 	if !retainSelection {
-		expansions := projectDNSExpansions(old.payload, nextRecords, newIntents)
-		normalizeDNSForwardPhysicalOrders(oldQueries, newQueries, oldRules, newRules, expansions)
+		additions := projectDNSExpansions(old.payload, nextRecords, oldIntents, newIntents)
+		withdrawals := projectDNSExpansions(bridge.payload, previousRecords, newIntents, oldIntents)
+		normalizeDNSForwardPhysicalOrders(oldQueries, newQueries, oldRules, newRules, additions, withdrawals)
 	}
 	normalizeDNSPhysicalOrders(oldQueries, newQueries, oldRules, newRules, !retainSelection)
 	if retainSelection {
@@ -83,17 +82,47 @@ func dnsReleaseCompatibilityForProof(old *dnsServingState, bridge *dnsReleaseBri
 		}
 	}
 	records := make(map[string]bool, len(oldPlan.Records))
-	for _, record := range oldPlan.Records {
-		if next, exists := nextRecords[record.Hostname]; exists && reflect.DeepEqual(record, next) &&
-			len(oldQueries[record.Hostname]) > 0 &&
-			reflect.DeepEqual(oldQueries[record.Hostname], newQueries[record.Hostname]) &&
-			reflect.DeepEqual(oldIntents[record.Hostname], newIntents[record.Hostname]) &&
-			reflect.DeepEqual(oldRules[record.Hostname], newRules[record.Hostname]) &&
-			reflect.DeepEqual(oldTraffic[record.Hostname], newTraffic[record.Hostname]) {
-			records[record.Hostname] = true
+	for host, record := range previousRecords {
+		if !retainSelection && !dnsRecordHasSharedProbes(record, allowed) {
+			continue
+		}
+		if next, exists := nextRecords[host]; exists && reflect.DeepEqual(record, next) &&
+			len(oldQueries[host]) > 0 &&
+			reflect.DeepEqual(oldQueries[host], newQueries[host]) &&
+			reflect.DeepEqual(oldIntents[host], newIntents[host]) &&
+			reflect.DeepEqual(oldRules[host], newRules[host]) &&
+			reflect.DeepEqual(oldTraffic[host], newTraffic[host]) {
+			records[host] = true
 		}
 	}
 	return allowed, records
+}
+
+func dnsBridgeRecords(plan *platformconfig.DNSReadinessPlan) map[string]platformconfig.DNSReadinessRecord {
+	records := make(map[string]platformconfig.DNSReadinessRecord, len(plan.Records))
+	for _, record := range plan.Records {
+		records[record.Hostname] = record
+	}
+	return records
+}
+
+// Compare the probe requirements of the common pool. A removed endpoint
+// cannot supply readiness or veto the surviving targets of the new selector.
+func dnsRecordHasSharedProbes(record platformconfig.DNSReadinessRecord, allowed map[string]bool) bool {
+	if len(record.Targets) == 0 {
+		return false
+	}
+	for _, target := range record.Targets {
+		if len(target.ProbeIDs) == 0 {
+			return false
+		}
+		for _, id := range target.ProbeIDs {
+			if !allowed[id] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // An unrelated record addition (for example a bounded TXT challenge) must not

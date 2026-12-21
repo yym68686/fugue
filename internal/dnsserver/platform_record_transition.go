@@ -200,23 +200,8 @@ func dnsTransitionRecords(old *dnsServingState, bridge *dnsReleaseBridge) map[st
 		return nil
 	}
 	projectHostedDNSPathTransition(old.payload, bridge.payload, previous.payload.Plan, next.payload.Plan)
-	allowed, records := dnsReleaseCompatibility(&previous, &next)
-	hosts := map[string]bool{}
-	for _, record := range previous.payload.Plan.Records {
-		complete := records[record.Hostname] && len(record.Targets) > 0
-		for _, target := range record.Targets {
-			if len(target.ProbeIDs) == 0 {
-				complete = false
-			}
-			for _, id := range target.ProbeIDs {
-				complete = complete && allowed[id]
-			}
-		}
-		if complete {
-			hosts[record.Hostname] = true
-		}
-	}
-	return hosts
+	_, records := dnsReleaseCompatibility(&previous, &next)
+	return records
 }
 
 // Global DNS stores a managed hostname as a hosted address RRset. A signed

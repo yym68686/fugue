@@ -1,31 +1,37 @@
 package dnsserver
 
 import (
+	"reflect"
 	"slices"
 	"time"
 
 	"fugue/internal/platformconfig"
 )
 
-// Compare an expanding global pool on its predecessor's addresses. The normal
-// comparison still checks every shared target, path, owner, weight, group,
-// policy and quorum. A replacement or removal cannot pass as an addition.
-// Only comparison copies are trimmed. This is never used for proof rebinding.
-func projectDNSExpansions(before dnsServingPayload, records map[string]platformconfig.DNSReadinessRecord, intents map[string][]platformconfig.DNSIntent) map[string]map[string]bool {
-	if before.Policy.PublicationRole != "" || before.CellDNSSource != nil || before.routeSources != nil {
+// Project the larger global pool onto the smaller for a forward-only
+// comparison. Apply this in either direction, one hostname at a time.
+// A replacement still fails exact target equality. Never trim a signed
+// plan, a query fact or the evidence used to renew a retained checkpoint.
+func projectDNSExpansions(base dnsServingPayload, records map[string]platformconfig.DNSReadinessRecord, baseIntents, intents map[string][]platformconfig.DNSIntent) map[string]map[string]bool {
+	if base.Policy.PublicationRole != "" || base.CellDNSSource != nil || base.routeSources != nil {
 		return nil
 	}
 	expansions := map[string]map[string]bool{}
-	for _, prior := range before.Plan.Records {
-		host := prior.Hostname
-		next := records[host]
-		added := dnsExpansionAddresses(prior, next)
+	for _, common := range base.Plan.Records {
+		host := common.Hostname
+		larger := records[host]
+		added := dnsExpansionAddresses(common, larger)
 		if len(added) == 0 {
 			continue
 		}
 		expansions[host] = added
-		next.Targets = slices.DeleteFunc(slices.Clone(next.Targets), func(t platformconfig.DNSReadinessTarget) bool { return added[t.Address] })
-		records[host] = next
+		larger.Targets = slices.DeleteFunc(slices.Clone(larger.Targets), func(t platformconfig.DNSReadinessTarget) bool { return added[t.Address] })
+		records[host] = larger
+		// Eligibility can change without changing the declared addresses.
+		// In that case keep both declarations intact.
+		if reflect.DeepEqual(baseIntents[host], intents[host]) {
+			continue
+		}
 		for i := range intents[host] {
 			intent := &intents[host][i]
 			if intent.Type == "A" || intent.Type == "AAAA" {
