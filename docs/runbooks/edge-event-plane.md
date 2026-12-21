@@ -301,6 +301,11 @@ prefix, wraparound and partial-read cases. The build statically links the
 filter, OpenSSL and Lua. A stock HAProxy binary cannot supply the required measurements.
 The published `edge-event-qualification-RUN-ATTEMPT` contains the source
 revision, checksums, toolchain, test events, manager results and archive.
+After packaging, the Linux manager test unpacks the final archive in a fresh
+directory with the installer's file allowlist. It checks the revision,
+architecture and file digests against the verified build. On macOS the
+packager disables AppleDouble entries. Undeclared files fail qualification.
+
 The following optional capacity experiment runs only on isolated loopback.
 Its JSON report lists rejected requests, missing or mismatched receipts,
 request count discrepancies and shutdown failures independently. An overload

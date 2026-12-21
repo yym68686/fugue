@@ -4,6 +4,7 @@
 set -euo pipefail
 report=${1:?supply a new evidence directory}
 mkdir "$report"
+report=$(cd "$report" && pwd)
 python3 -B tests/edge-event/test_reconcile.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -46,8 +47,9 @@ jq -se 'any(.[]; .Test == "TestEventPlaneLoopback" and .Action == "pass")
   and any(.[]; .Test == "TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease/valid-host" and .Action == "pass")
   and any(.[]; .Test == "TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease/valid-host-full" and .Action == "pass")
   and all(.[]; .Action != "skip" and .Action != "fail")' "$report/events.jsonl" >/dev/null
+bash scripts/package_edge_host.sh "$report" "$tmp/haproxy" "$arch"
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   --read-only --tmpfs /tmp:rw,nosuid,nodev --user "$(id -u):$(id -g)" --memory=128m \
+  -v "$report:/release:ro" -e FUGUE_TEST_HOST_PACKAGE=/release \
   -v "$tmp:/work:ro" "$image" /work/manager.test -test.v -test.timeout=45s \
   > "$report/manager.log"
-bash scripts/package_edge_host.sh "$report" "$tmp/haproxy" "$arch"

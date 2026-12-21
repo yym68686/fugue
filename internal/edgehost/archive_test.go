@@ -6,11 +6,46 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
+// The archive is created after the manager test binary is built. Verify the
+// actual bytes CI will publish using the same checks as a staged generation.
+func TestStageQualifiedArchive(t *testing.T) {
+	report := os.Getenv("FUGUE_TEST_HOST_PACKAGE")
+	if report == "" {
+		t.Skip("requires the completed host package")
+	}
+	file, err := os.Open(filepath.Join(report, "edge-host-linux-"+runtime.GOARCH+".tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	dir := t.TempDir()
+	if err := extract(dir, file); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := os.ReadFile(filepath.Join(report, "revision"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := VerifyPackage(dir, strings.TrimSpace(string(revision)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(report, "verified-manifest.sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != strings.TrimSpace(string(want)) {
+		t.Fatal("archive manifest differs from the verified build directory")
+	}
+}
+
 func TestStageChecksAllEntriesBeforeSelection(t *testing.T) {
-	for _, extra := range []string{"", "../outside", "bin/extra", "bin/haproxy", "authority/ca.pem", "link"} {
+	for _, extra := range []string{"", "../outside", "bin/extra", "bin/._haproxy", "bin/haproxy", "authority/ca.pem", "link"} {
 		t.Run("payload-"+filepath.Base(extra), func(t *testing.T) {
 			var buf bytes.Buffer
 			z := gzip.NewWriter(&buf)

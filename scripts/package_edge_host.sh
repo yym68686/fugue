@@ -28,13 +28,15 @@ if passed["haproxy"]!=parts["bin/haproxy"]:
 data={"schema":"fugue.edge-host-package/v1","revision":sys.argv[3],"arch":sys.argv[4],"files":parts}
 (root/"manifest.json").write_text(json.dumps(data,sort_keys=True,separators=(",",":"))+"\n")
 PY
-# Verify the complete package using the native build architecture.
+# Verify the build directory before sealing it. Qualification also exercises
+# the sealed archive with the Linux installer's strict extractor.
 if [[ $(go env GOARCH) == "$arch" ]]; then
   go run ./cmd/fugue-edge-host verify-package "$work" "$revision" > "$report/verified-manifest.sha256"
 else
   echo "host verifier architecture mismatch" >&2
   exit 1
 fi
-tar -czf "$report/edge-host-linux-$arch.tar.gz" -C "$work" manifest.json bin units
+# macOS tar otherwise adds undeclared AppleDouble files.
+COPYFILE_DISABLE=1 tar -czf "$report/edge-host-linux-$arch.tar.gz" -C "$work" manifest.json bin units
 cp "$work/manifest.json" "$report/manifest.json"
 (cd "$report" && sha256sum manifest.json "edge-host-linux-$arch.tar.gz") > "$report/package.sha256"
