@@ -32,7 +32,7 @@
         "name": "fugue-dns-us-e",
         "uid": "cc01882f-f230-4829-9f75-8c7717c03efb",
         "container": "dns",
-        "image": "ghcr.io/yym68686/fugue-edge@sha256:6d0a7a7c5cc20a2cde10f1bab8d55228606a8141f9aa3968004bdbe8eb3f85df",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:9c06159bc9dbe21cf527420ef3387aaa866b732a339aa9ea9ae394c45f6db872",
         "role": "dns"
       },
       "selector": {
@@ -188,12 +188,12 @@
     }
   ],
   "rotation": {
-    "component": "edge-client-dns-de-g",
-    "name": "fugue-dns-de-g",
-    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:ec6be3a180c46840104fe98df13b5e592ba218a8b0cc8e1a12b4282d2c478a32",
+    "component": "edge-client-dns-us-e",
+    "name": "fugue-dns-us-e",
+    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:6d0a7a7c5cc20a2cde10f1bab8d55228606a8141f9aa3968004bdbe8eb3f85df",
     "revision": "7ee60dc0db72f61ea096916cdeebc7eb17cbfde5",
-    "receiptDigest": "sha256:14072a48c8e3edb8454281e2acdf8ba01d3e041286a23605635b573b8e382f5b",
+    "receiptDigest": "sha256:f0e45cf1fef8fc9c2678c7af9bfe93840347852ac0540c210190d19f1e924857",
     "planDigest": "sha256:e9e54f97d729404a3b92a16c0a6d0071d3304c6b9b1b1361baf1165b05196b63",
-    "generation": 18
+    "generation": 43
   }
 }
