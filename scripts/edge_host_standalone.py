@@ -408,11 +408,13 @@ def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None
             api, repo, intent, snapshot, binding, manifest, base, head, history)
         inputs = launch_inputs(intent, current, binding, installed, repo)
     window = HostWindow(api, repo, head, intent, current, anchor["updater"], private)
+    listen = intent["listen"]
+    if action == "switch-engine":
+        traffic.prepare_switch(api, current, listen)
     before = window.begin(original, intent["fence"])
     prior = check_previous(intent, prev, before, anchor, repo, base, history)
     result = dict(head=head, machine=current["machine"], boot=current["bootID"], action=action,
                   detachment=anchor["head"], fence=intent["fence"], receipts=window.receipts)
-    listen = intent["listen"]
     admitted = action == "withdraw-host"
     if action == "verify-host":
         state = traffic.edge_state(api, current["node"], current["group"])
@@ -422,8 +424,10 @@ def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None
             # An admission proof alone says nothing about the retained cluster.
             window.inspect(original, anchor, before)
         return dict(result, **admitted_host(window, policy, snapshot, peer, anchor, binding["pair"], before))
-    traffic.exclusion(api, current, listen)
+    activating = action in ("start-worker", "switch-engine")
+    coverage_until = window.until - (HANDOFF_RESERVE + 2 * TASK_MINIMUM if activating else 60)
     if action == "return-cluster":
+        traffic.exclusion(api, current, listen)
         restored, _ = window.submit("return-cluster", extra=dict(fence=intent["fence"]))
         require(restored["result"]["state"] == "restore_requested" and
                 restored["result"]["observed"] == before and restored["result"]["fence"] == intent["fence"],
@@ -432,6 +436,10 @@ def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None
     if action == "switch-engine":
         leases = previous_leases(prior)
         require_expired(leases, time.time())
+        # A rollback may also start while maintain is queued. Reserve
+        # both preparation tasks and re-read after staging in coverage.
+        traffic.observe_dns(lambda: traffic.exclusion(api, current, listen),
+                            until=coverage_until - 2 * TASK_MINIMUM)
         target = window.stage(inputs, before)
     else:
         target = selection(intent, before["live"]["current"]["configuration"])
@@ -439,7 +447,7 @@ def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None
             target = anchor["inspection"]["result"]["staged"]
     ssh = anchor["inspection"]["result"]["ssh"]
     coverage = traffic.coverage(api, policy, snapshot, current, peer, listen, ssh, absent=True, detached=True,
-                                until=window.until - (135 if action in ("start-worker", "switch-engine") else 60))
+                                until=coverage_until)
     require(coverage["address"] == anchor["coverage"]["address"], "alternate changed")
     if action == "restore-host" and before["state"] == "stopped_during_handoff":
         require(before["live"].get("vacant") is True, "unexpected live listener")
@@ -455,7 +463,7 @@ def operate(api, doc, prev, snapshot, repo, base, head, private, *, history=None
         if status["live"]["current"]["engine"] == "off":
             return dict(result, selected=status, coverage=coverage, task=window.receipts[-1]["task"])
         target = status["live"]["current"]
-    elif action in ("start-worker", "switch-engine"):
+    elif activating:
         traffic.exclusion(api, current, listen)
         report = withdrawn(status, isolated, anchor, coverage, int(time.time()),
                            leases=leases if action == "switch-engine" else anchor["exit"])

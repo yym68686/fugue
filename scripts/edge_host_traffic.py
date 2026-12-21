@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 
+from scripts.bootstrap_cell_producer import selected
 from scripts.edge_fleet import ANNOUNCEMENT
 from scripts.edge_fleet_host import DIGEST
 from scripts.edge_gateway_pair import canonical
@@ -231,7 +232,7 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                 names=digest(canonical(sorted(names))))
 
 
-class DNSObservationPending(Exception):
+class DNSObservationPending(ValueError):
     """The selected publication has no complete fresh snapshot yet."""
 
 
@@ -305,12 +306,10 @@ def dns_snapshot(api, expected, row, listen, alternate, *, absent):
     return dict(plans=reports, consumers=digest(canonical(receipts))), set(servers.values())
 
 
-def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
-    """One bounded wait for the full read-only snapshot, never for a mutation."""
-    expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
-    require(expected, "no deployed DNS authority")
+def observe_dns(read, *, until=None, delays=(0, 20, 40, 45, 45, 45)):
+    """Retry whole DNS observations only. Never repeat an updater task or control write."""
     pending = None
-    for delay in (0, 20, 40, 45, 45, 45):
+    for delay in delays:
         if until is not None and time.time() + delay >= until:
             break
         if delay:
@@ -318,7 +317,7 @@ def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
             if until is not None and time.time() >= until:
                 break
         try:
-            result = dns_snapshot(api, expected, row, listen, alternate, absent=absent)
+            result = read()
         except ArtifactHTTPError as err:
             if err.status != 503:
                 raise
@@ -328,6 +327,8 @@ def dns_coverage(api, snapshot, row, listen, alternate, *, absent, until=None):
         else:
             require(until is None or time.time() < until, "DNS observation window expired")
             return result
+        if not delay:
+            print("Waiting for current DNS evidence", type(pending).__name__, flush=True)
     if pending is None:
         raise ValueError("DNS observation window expired")
     raise ValueError("incomplete current DNS coverage") from pending
@@ -341,17 +342,48 @@ def exclusion(api, row, listen, *, drained=True):
     state = api("GET", "/v1/edge/nodes/" + row["node"])["node"]
     intent = state["observation"]["dns_admission_intent"]
     require(state["id"] == row["node"] and state["edge_group_id"] == row["group"] and
-            state["public_ipv4"] == listen and state["draining"] is drained and not state.get("public_ipv6") and
-            maintenance_excludes(intent),
-            "verified maintenance exclusion required")
+            state["public_ipv4"] == listen and state["draining"] is drained and not state.get("public_ipv6"),
+            "maintenance exclusion identity or drain changed")
+    # Rollback can put the last good artifact back under a new full fence.
+    # Its previous verification cannot prove what is currently serving.
+    if (intent.get("state") == "suspended" and intent.get("reason") == "maintenance" and
+            intent.get("serving_evidence") == "not_evaluated"):
+        raise DNSObservationPending("maintenance exclusion awaiting serving evidence")
+    require(maintenance_excludes(intent), "verified maintenance exclusion required")
     return dict(reason=intent["reason"], confirmed=int(time.time()))
+
+
+def prepare_switch(api, row, listen):
+    """Avoid opening the short host window during an undecided DNS rollout."""
+    def ready():
+        exclusion(api, row, listen)
+        gray = selected(api, "global", "gray", "release_set").get("release")
+        full = selected(api, "global", "full", "release_set")["release"]
+        if (gray and gray["artifact_id"] != full["artifact_id"] and
+                moment(gray["released_at"]) > moment(full["released_at"])):
+            raise DNSObservationPending("waiting for gray promotion or rollback")
+
+    # A failed gray and the rollback full each have their own watch
+    # period. No task has been submitted and no proof carries forward.
+    observe_dns(ready, delays=(0, 20, 40, 45, 45, 45, 45, 45, 45))
+
+
+def dns_coverage(api, snapshot, row, listen, alternate, *, absent, drained=True, until=None):
+    expected = {r["node"] for r in snapshot["nodes"] if r["roles"]["dns"]}
+    require(expected, "no deployed DNS authority")
+
+    def read():
+        if absent:
+            exclusion(api, row, listen, drained=drained)
+        return dns_snapshot(api, expected, row, listen, alternate, absent=absent)
+
+    return observe_dns(read, until=until)
 
 
 def coverage(api, policy, snapshot, row, peer, listen, ssh, *, absent, detached=False, drained=True, until=None):
     """Bind the surviving SSH, DNS, TCP and QUIC paths to the alternate's live registration."""
-    if absent:
-        exclusion(api, row, listen, drained=drained)
-    dns, servers = dns_coverage(api, snapshot, row, listen, peer["node"], absent=absent, until=until)
+    dns, servers = dns_coverage(api, snapshot, row, listen, peer["node"], absent=absent,
+                                drained=drained, until=until)
     alternate = api("GET", "/v1/edge/nodes/" + peer["node"])["node"]
     address = alternate["public_ipv4"]
     require(alternate["id"] == peer["node"] and alternate["edge_group_id"] == peer["group"] and

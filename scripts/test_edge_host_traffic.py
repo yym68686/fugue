@@ -219,6 +219,106 @@ class Coverage(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 traffic.exclusion(read, self.row, self.address)
 
+    @patch.object(traffic.time, "sleep")
+    def test_wait_for_undecided_gray_before_starting_the_host_clock(self, sleep):
+        now = 0
+        intent = dict(state="suspended", reason="maintenance")
+        node = dict(id=self.row["node"], edge_group_id=self.row["group"], public_ipv4=self.address,
+                    draining=True, observation=dict(dns_admission_intent=intent))
+        reads = []
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def api(method, path):
+            self.assertEqual(method, "GET")
+            if path == "/v1/edge/nodes/" + self.row["node"]:
+                reads.append(now)
+                intent["serving_evidence"] = "excluded_from_verified_full"
+                if 88 <= now < 232:
+                    intent["serving_evidence"] = "not_evaluated"
+                return dict(node=node)
+            self.assertTrue(path.startswith("/v1/platform-state/artifacts/release_set?scope_key=global&channel="))
+            channel = path.split("=")[-1]
+            self.assertIn(channel, ("gray", "full"))
+            artifact = dict(artifact_kind="release_set", scope_key="global",
+                            id="candidate" if channel == "gray" else "previous")
+            at = -46 if channel == "gray" else (88 if now >= 88 else -322)
+            stamp = datetime.fromtimestamp(1900000000 + at, timezone.utc).isoformat()
+            release = dict(artifact, artifact_id=artifact["id"], release_channel=channel, released_at=stamp)
+            return dict(release=release, artifact=artifact)
+
+        sleep.side_effect = advance
+        traffic.prepare_switch(api, self.row, self.address)
+        self.assertEqual(reads, [0, 20, 60, 105, 150, 195, 240])
+        # The preflight has no authority if the declaration then changes.
+        intent["state"] = "allowed"
+        with self.assertRaisesRegex(ValueError, "verified maintenance"):
+            traffic.exclusion(api, self.row, self.address)
+
+    @patch.object(traffic.time, "sleep")
+    def test_rollback_needs_fresh_exclusion_and_fresh_dns_in_one_read(self, sleep):
+        now = 0
+        intent = dict(state="suspended", reason="maintenance", serving_evidence="not_evaluated")
+        node = dict(id=self.row["node"], edge_group_id=self.row["group"], public_ipv4=self.address,
+                    draining=True, observation=dict(dns_admission_intent=intent))
+        snapshot = dict(nodes=[dict(node="a", roles=dict(dns=True))])
+        reads = []
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def read(method, path):
+            self.assertEqual((method, path), ("GET", "/v1/edge/nodes/" + self.row["node"]))
+            reads.append(now)
+            if now >= 136:
+                intent["serving_evidence"] = "excluded_from_verified_full"
+            return dict(node=node)
+
+        sleep.side_effect = advance
+        with patch.object(traffic.time, "time", side_effect=lambda: now), \
+                patch.object(traffic, "dns_snapshot", side_effect=[
+                    traffic.DNSObservationPending("new assignment"), "verified"]) as observe:
+            result = traffic.dns_coverage(read, snapshot, self.row, self.address, self.alternate, absent=True)
+            self.assertEqual(result, "verified")
+            self.assertEqual(reads, [0, 20, 60, 105, 150, 195])
+            self.assertEqual(observe.call_count, 2)
+
+    @patch.object(traffic.time, "sleep")
+    def test_pending_maintenance_cannot_authorize_a_change_or_outlive_its_deadline(self, sleep):
+        intent = dict(reason="maintenance", state="suspended", serving_evidence="not_evaluated")
+        node = dict(id=self.row["node"], edge_group_id=self.row["group"], public_ipv4=self.address,
+                    draining=True, observation=dict(dns_admission_intent=intent))
+
+        def read(method, path):
+            self.assertEqual(method, "GET")
+            return dict(node=node)
+
+        def check():
+            return traffic.exclusion(read, self.row, self.address)
+
+        with self.assertRaises(traffic.DNSObservationPending):
+            check()
+        with patch.object(traffic.time, "time", return_value=100), self.assertRaisesRegex(ValueError, "incomplete"):
+            traffic.observe_dns(check, until=120)
+        sleep.assert_not_called()
+        for change in [dict(id="other"), dict(draining=False), dict(edge_group_id="other"),
+                       dict(public_ipv4=self.peer["address"]), dict(public_ipv6="2001:db8::1")]:
+            with self.subTest(change=change), patch.dict(node, change), self.assertRaisesRegex(ValueError, "identity"):
+                traffic.observe_dns(check)
+        for change in [dict(state="identity_conflict"), dict(reason="network_unavailable"),
+                       dict(serving_evidence="included_in_verified_full"), dict(serving_evidence="")]:
+            with self.subTest(change=change), patch.dict(intent, change), self.assertRaisesRegex(ValueError, "exclusion"):
+                traffic.observe_dns(check)
+        sleep.assert_not_called()
+
+        sleep.side_effect = lambda delay: intent.update(state="allowed")
+        with self.assertRaisesRegex(ValueError, "verified maintenance"):
+            traffic.observe_dns(check)
+        sleep.assert_called_once_with(20)
+
     def test_admitted_listener_keeps_maintenance_separate_from_drain(self):
         pair = dict(sender=self.row["node"], receiver=self.alternate, group=self.row["group"])
         common = dict(edge_group_id=pair["group"], healthy=True, draining=False,
@@ -236,15 +336,16 @@ class Coverage(unittest.TestCase):
         self.assertTrue(traffic.parity(read, pair, self.address, drained=False)["maintenance"])
         with self.assertRaises(ValueError):
             traffic.exclusion(read, self.row, self.address)
-        with patch.object(traffic, "dns_coverage", side_effect=TimeoutError) as check:
+        snapshot = dict(nodes=[dict(node="a", roles=dict(dns=True))])
+        with patch.object(traffic, "dns_snapshot", side_effect=TimeoutError) as check:
             with self.assertRaises(TimeoutError):
-                traffic.coverage(read, {}, {}, self.row, dict(node=self.alternate), self.address, {},
+                traffic.coverage(read, {}, snapshot, self.row, dict(node=self.alternate), self.address, {},
                                  absent=True, detached=True, drained=False)
             self.assertTrue(check.call_args.kwargs["absent"])
             control["serving_evidence"] = "included_in_verified_full"
             self.assertFalse(traffic.parity(read, pair, self.address, drained=False)["maintenance"])
             with self.assertRaisesRegex(ValueError, "exclusion"):
-                traffic.coverage(read, {}, {}, self.row, dict(node=self.alternate), self.address, {},
+                traffic.coverage(read, {}, snapshot, self.row, dict(node=self.alternate), self.address, {},
                                  absent=True, detached=True, drained=False)
             check.assert_called_once()
 

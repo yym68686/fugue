@@ -786,6 +786,18 @@ membership before proceeding with maintenance.
   changing assignment or a pending heartbeat discards the whole sample.
   The shared deadline reserves time for later handoff operations. No
   write or earlier stage is retried by the DNS reader.
+* Before opening a `switch-engine` window, Fleet waits for a newer,
+  different global gray to promote or roll back. This preflight has at
+  most nine reads of the maintenance state and 330 seconds of scheduled
+  waits. A rollback of the same artifact still needs serving evidence for
+  the new full release. Only a matching, suspended maintenance declaration
+  with `not_evaluated` evidence can wait for that proof. A different
+  identity, address, drain state or hold stops the operation.
+  The updater window starts separately. Fleet checks exclusion again
+  before staging, rechecks it with every DNS snapshot and requires an
+  immediate proof after inspecting the listener. Insufficient time or
+  missing proof at handoff leaves the current selection intact. Read
+  back the latest committed owner before issuing another declaration.
 * If staging succeeded and handoff has not begun, check the task history
   and the running invocation against the last committed selection. Submit
   `verify-host` for that live revision and generation. After a successful
