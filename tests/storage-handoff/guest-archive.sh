@@ -39,6 +39,13 @@ reader)
     umount /pool
     ;;
 restore)
+    # The backup writer is gone. Allow a reader that cannot write any
+    # repository locks. Cold recovery also enforces this at both the
+    # object endpoint and the underlying block device.
+    rest() { restic -o s3.bucket-lookup=path --no-cache --no-lock "$@"; }
+    rest check --read-data
+    rest snapshots --json > /tmp/index
+    jq -e --arg id "$1" 'length==3 and any(.[]; .id==$id and .paths==["/stable"] and .hostname=="volume-a")' /tmp/index || exit 72
     test "$(cat /sys/block/vda/serial)" = target
     test "$(cat /sys/block/vda/ro)" = 0
     test ! -e /stable
@@ -50,9 +57,6 @@ restore)
     chattr -p 19003 +P /archive/isolated
     setquota -P 19003 0 61440 0 5000 /archive
     quotaon -pP /archive | grep ' is on'
-    rest check --read-data
-    rest snapshots --json > /tmp/index
-    jq -e --arg id "$1" 'length==3 and any(.[]; .id==$id and .paths==["/stable"] and .hostname=="volume-a")' /tmp/index
     for point in $(jq -r '.[].id' /tmp/index); do
         rest ls --json "$point" > /tmp/listing
         jq -se '[.[]|select(.struct_type=="node")|.path] as $p | ($p|length>10) and all($p[]; . == "/stable" or startswith("/stable/")) and all($p[]; (contains("neighbor-b") or contains("neighbor-c") or contains("after-snapshot"))|not)' /tmp/listing
@@ -61,7 +65,7 @@ restore)
     # Restoration also runs as the service, subject to project quota.
     chmod 711 /archive
     setpriv --reuid=40001 --regid=40001 --clear-groups --no-new-privs --bounding-set=-all \
-        env HOME=/tmp restic -o s3.bucket-lookup=path --no-cache restore "$1" --target /archive/isolated --sparse --verify
+        env HOME=/tmp restic -o s3.bucket-lookup=path --no-cache --no-lock restore "$1" --target /archive/isolated --sparse --verify
     cd /archive/isolated/stable
     test "$(cat marker)" = before
     test "$(cat version)" = a2

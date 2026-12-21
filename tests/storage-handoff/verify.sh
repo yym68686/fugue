@@ -3,8 +3,8 @@
 # host devices, cluster access, credentials or writable host mounts.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ $# != 2 ]] || [[ $2 != capacity && $2 != handover && $2 != delayed ]]; then
-    echo 'usage: bash verify.sh LOCAL_DEBIAN_FIXTURE_IMAGE capacity|handover|delayed' >&2
+if [[ $# != 2 ]] || [[ $2 != capacity && $2 != handover && $2 != delayed && $2 != extents ]]; then
+    echo 'usage: bash verify.sh LOCAL_DEBIAN_FIXTURE_IMAGE capacity|handover|extents|delayed' >&2
     exit 2
 fi
 image=$(docker image inspect --format '{{.Id}}' "$1")

@@ -1,6 +1,6 @@
 """Competing writers share one enforced quota. Units here are KiB."""
 
-from harness import fact
+from harness import discard, fact
 
 
 def write(path, count, unit=256):
@@ -8,11 +8,31 @@ def write(path, count, unit=256):
     return f"dd if=/dev/zero of=/data/{path} bs={unit}K count={count // unit} oflag=dsync conv=fsync status=none"
 
 
+def open_unlinked(s, measure, baseline):
+    # Keep a real reference to a deleted inode. This control does not
+    # depend on the timing of an NFS client's CLOSE or writeback.
+    _, out = s.run(
+        """set -eu; cd /pool/services/a; test ! -e held; setpriv --reuid=40001 --regid=40001 --clear-groups --bounding-set=-all --no-new-privs dd if=/dev/zero of=held bs=4096 count=225 conv=fsync status=none; exec 7<held; rm held; sync -f .; test "$(stat -Lc %h /proc/self/fd/7)" = 0; stat -Lc 'HELD %b' /proc/self/fd/7; repquota -vPn /pool |grep '^#17001 '; exec 7<&-"""
+    )
+    retained = int(next(row for row in out if row.startswith("HELD ")).split()[1]) // 2
+    charge = int(next(row for row in out if row.startswith("#17001 ")).split()[2])
+    assert retained >= 900 and charge == baseline + retained
+    closed = measure(s)
+    assert closed == baseline
+    fact(
+        "unlinked",
+        baselineKiB=baseline,
+        openKiB=charge,
+        closedKiB=closed,
+        heldKiB=retained,
+    )
+
+
 def race(s, n, measure):
     a, b, c = n.values()
     baseline = measure(s)
+    open_unlinked(s, measure, baseline)
     limit, free = 61440, 2048
-    breaches = []
     # Reserve all but the last 2 MiB. Ask for the remainder twice.
     s.run(
         f"set -eu; fallocate -l {(limit - free - baseline) * 1024} /pool/services/a/filler; chown 40001:40001 /pool/services/a/filler"
@@ -51,16 +71,9 @@ def race(s, n, measure):
         )
         if used > limit or length > free * 1024:
             s.run("filefrag -v /pool/services/*/race")
-            breaches.append(
-                {
-                    "scenario": "race",
-                    "chargedKiB": charged,
-                    "availableKiB": free,
-                    "fileBytes": length,
-                }
-            )
+            raise AssertionError("race exceeded the remaining capacity")
         for vm in (x, y):
-            vm.run("rm /data/race && sync /data")
+            discard(vm, "race")
     assert measure(s) == limit - free
     a.run(write("solo", free, free))
     assert measure(s) == limit
@@ -71,13 +84,27 @@ def race(s, n, measure):
     assert measure(s) == limit - 8192
     b.run("set -eu; for i in $(seq 1 8);do " + write("reused.$i", 1024, 1024) + ";done")
     assert measure(s) == limit
-    b.run("rm /data/reused.* && sync /data")
+    discard(b, *(f"reused.{i}" for i in range(1, 9)))
+    discard(a, "solo", "filler")
     a.run(
-        "set -eu; rm /data/solo /data/filler; dd if=/dev/zero of=/data/payload bs=1M count=8 seek=12 conv=notrunc,fsync status=none"
+        "set -eu; dd if=/dev/zero of=/data/payload bs=1M count=8 seek=12 conv=notrunc,fsync status=none"
     )
     assert measure(s) == baseline
-    fact("reuse", limitKiB=limit, soloKiB=free, releasedByA=8192, writtenByB=8192, controller=False)
+    fact(
+        "reuse",
+        limitKiB=limit,
+        soloKiB=free,
+        releasedByA=8192,
+        writtenByB=8192,
+        controller=False,
+    )
 
+
+def fragmented(s, n, measure):
+    # The delayed-allocation control runs this check on fresh storage.
+    # No writer has a pending error from a previous quota rejection.
+    a, b, _ = n.values()
+    baseline, limit = measure(s), 61440
     # The fifth noncontiguous block may require an extent tree block.
     # Collect the kernel charge before evaluating the strict upper bound.
     s.run(
@@ -107,7 +134,14 @@ def race(s, n, measure):
         maximumDataKiB=20,
     )
     if used > limit:
-        breaches.append({"scenario": "extent_tree", "chargedKiB": used, "limitKiB": limit})
+        fact(
+            "quotaQualification",
+            strictLimitMet=False,
+            violations=[
+                {"scenario": "extent_tree", "chargedKiB": used, "limitKiB": limit}
+            ],
+        )
+        raise AssertionError("the observed quota charge exceeded the contract")
     probe, lines = b.run(write("probe", 4, 4), success=None)
     observed = measure(s)
     fact("lastPage", usedKiB=observed, rc=probe)
@@ -115,9 +149,7 @@ def race(s, n, measure):
         assert used == limit - 4 and probe == 0 and observed == limit
     else:
         assert probe != 0 and "quota" in str(lines).lower() and observed == used
-    b.run("rm -f /data/probe")
-    a.run("rm /data/pad /data/fragmented && sync /data")
+    discard(b, "probe")
+    discard(a, "pad", "fragmented")
     assert measure(s) == baseline
-    fact("quotaQualification", strictLimitMet=not breaches, violations=breaches)
-    if breaches:
-        raise AssertionError("the observed quota charge exceeded the contract")
+    fact("quotaQualification", strictLimitMet=True, violations=[])

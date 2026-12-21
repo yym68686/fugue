@@ -11,7 +11,7 @@ kernel = Path("/guest-version").read_text().strip()
 output = Path.cwd()
 (output / "synthetic-password").write_text(os.urandom(32).hex())
 for role in ("server", "client", "vault", "worker"):
-    server = role in ("server", "worker")
+    server = role in ("server", "worker", "vault")
     dest = output / role
     dest.mkdir()
     os.chdir(dest)

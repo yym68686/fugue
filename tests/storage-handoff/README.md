@@ -18,18 +18,21 @@ Run the suites sequentially on an otherwise idle host.
 cd tests/storage-handoff
 docker build --platform linux/arm64 -t storage-lab:local .
 bash verify.sh storage-lab:local capacity
+bash verify.sh storage-lab:local extents
 bash verify.sh storage-lab:local handover
 ```
 
-Both processes must exit zero. Retain the lines beginning with `FACT `,
+All three scenarios must exit zero. Retain the lines beginning with `FACT `,
 including the kernel, options, exact snapshot IDs and the final
 `complete` event. A timeout, missing evidence, failed check or interrupted
 process is inconclusive for deployment. The local credentials, peer keys
 and raw disks disappear with the test. Never run guest scripts on a node.
 
 To reproduce the rejected baseline separately, run
-`bash verify.sh storage-lab:local delayed`. It deliberately runs the same
-strict assertions with delayed allocation and exits nonzero on a violation.
+`bash verify.sh storage-lab:local delayed`. This runs the fragmented-write
+check on fresh storage with delayed allocation. It exits nonzero on a
+violation. Only a measured violation counts as a negative result. An error
+during setup, writeback or cleanup is inconclusive.
 On Linux 6.12 we observed a fifth noncontiguous 4 KiB write consume 8 KiB
 including metadata, moving the project charge from 61,436 to 61,444 KiB
 against a 61,440 KiB hard limit. Check the
@@ -41,7 +44,7 @@ It does not establish a universal bound on filesystem overhead.
 
 ## What the tests verify
 
-- Three independent Linux clients mount separate NFSv4.1 service roots.
+- Three independent Linux clients mount separate NFSv4 service roots.
   One storage kernel owns the ext4 device and the inherited project ID.
   Two clients may occupy the same underlying workspace only through their
   private exports. Each export has a single mapped non-root identity, a
@@ -54,7 +57,16 @@ It does not establish a universal bound on filesystem overhead.
   another. It checks committed blocks after failed writes, fragmented
   writes, quota enforcement and release without a controller. Short
   writes can consume space. An unlink alone cannot prove that space was
-  returned.
+  returned. A deleted file held open by the storage kernel remains
+  charged until close. Scratch files for successive races are truncated
+  explicitly and the starting balance is checked on the server.
+- The extents test uses NFSv4.2 ALLOCATE and synchronized markers to
+  exercise the 60 GiB and 100 GiB limits on a sparse 112 GiB guest disk.
+  It checks the surviving files after writer handoff and the peak space
+  for a separate 18 GiB restore. It measures allocated extents. Only the
+  smaller NFSv4.1 test writes the full payload. After an expected quota
+  error a client filesystem sync can still return an I/O error. The test
+  records it and checks cleanup on the server before counting any release.
 - Handover keeps an old client alive with a locked descriptor and a dirty
   shared mapping. An exclusive server-side journal binds the filesystem,
   service root, writer generation and boot. New authority is refused until
@@ -69,7 +81,7 @@ It does not establish a universal bound on filesystem overhead.
   image, and thaws it. Only the snapshot reader sees the temporary copy.
   It verifies the historical identity and exposes only the authorized
   read-only root to an unprivileged restic process. Three restore points
-  go to a separate in-memory S3 test double. A fresh guest with a single
+  go to a disk-backed S3 test double in a separate guest. A guest with a single
   empty disk and a connection only to the vault verifies the repository,
   selects the first point, restores as the service user and verifies the
   file digest, permissions, links, sparse allocation, project inheritance
@@ -79,6 +91,17 @@ It does not establish a universal bound on filesystem overhead.
   exclusive local QEMU process can establish that this writer exited.
   The test uses that fact to recover one member with a new peer and a
   higher generation. Other members remain blocked.
+- The cold restore starts after all guest kernels stop and the original
+  disk, snapshots and first recovery disk are gone. A fresh process uses
+  the saved catalog and its separately retained digest, the synthetic key
+  and the vault device mounted read-only. The digest is trusted by this
+  local supervisor only. The test rejects an untrusted catalog before
+  boot, then withholds data packs and requests an unknown snapshot.
+  Both failures must leave the target unformatted. A clean recovery
+  verifies the first point again. The vault must see no write requests
+  and its disk digest must remain unchanged. This exercises a cold data
+  restore in one test container. No external identity, provider durability
+  or cluster failover is implied.
 
 ## Release boundary
 
