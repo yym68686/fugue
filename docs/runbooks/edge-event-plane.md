@@ -320,6 +320,19 @@ bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h2-streams 10000 100 1h 
 bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h3-streams 10000 100 1h 150s 3
 ```
 
+The manual `edge-capacity-rehearsal` workflow on main runs those two
+profiles in separate hosted Linux VMs. Its `--fleet` mode reads the current
+HAProxy transition and downloads the exact qualifying Actions archive.
+It requires a successful main push, ancestor, run attempt and both digests.
+If that artifact is unavailable, the rehearsal stops. It never rebuilds a
+substitute. The default local mode still requires a same-commit package.
+Fleet mode assigns CPU 0 to Edge and CPUs 1–3 to the load generator and
+fixtures. Only loopback connects the two containers. Inspect both job
+conclusions and the retained numeric reports, including the harness and
+binary revisions. A clean receipt comparison alone cannot establish the
+latency or live-stream objective. This exercise has no production credentials
+or release effect.
+
 The last five arguments select flows, connection pools, hold time, ramp time
 and protocol. Use one pool per flow for independent connections. Each output
 directory must be new. Keep the fixture data private. The client, authority

@@ -1,0 +1,58 @@
+name: edge-capacity-rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  loopback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - protocol: 2
+            ramp: 120s
+          - protocol: 3
+            ramp: 150s
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Measure the declared Edge package with local fixtures only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTOCOL: ${{ matrix.protocol }}
+          RAMP: ${{ matrix.ramp }}
+        run: |
+          set -euo pipefail
+          test "$(nproc)" -ge 4
+          test "$(uname -m)" = x86_64
+          bash tests/edge-event/capacity.sh --fleet "$RUNNER_TEMP/lab" 10000 100 1h "$RAMP" "$PROTOCOL"
+      - name: Retain measurements without logs, credentials or fixture data
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: capacity-h${{ matrix.protocol }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/lab/harness
+            ${{ runner.temp }}/lab/revision
+            ${{ runner.temp }}/lab/source/package.sha256
+            ${{ runner.temp }}/lab/report.json
+            ${{ runner.temp }}/lab/mem
+            ${{ runner.temp }}/lab/*.stats
+            ${{ runner.temp }}/lab/client-code
+            ${{ runner.temp }}/lab/final
+            ${{ runner.temp }}/lab/drain-began
+            ${{ runner.temp }}/lab/drain-end

@@ -245,7 +245,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		workflowFiles = append(workflowFiles, entry.Name())
 	}
 	sort.Strings(workflowFiles)
-	testkit.Requiref(t, reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}), "legacy or parallel production workflow remains reachable: %v", workflowFiles)
+	testkit.Requiref(t, reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "edge-capacity-rehearsal.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}), "legacy or parallel production workflow remains reachable: %v", workflowFiles)
 	filename := "../../.github/workflows/ci.yml"
 	raw, err := os.ReadFile(filename)
 	mustNoErr(t, err)
@@ -350,7 +350,13 @@ func checkRehearsalIsolation(t *testing.T) {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
 	}
 	checkActionPins(t, rehearsal.Content[0])
-	for _, rehearsal := range []struct{ file, job string }{{"log-cohort-rehearsal.yml", "retained_log_handoff"}, {"node-file-rehearsal.yml", "isolated_file_operations"}, {"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"}} {
+	const capacity = "edge-capacity-rehearsal.yml"
+	for _, rehearsal := range []struct{ file, job string }{
+		{capacity, "loopback"},
+		{"log-cohort-rehearsal.yml", "retained_log_handoff"},
+		{"node-file-rehearsal.yml", "isolated_file_operations"},
+		{"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"},
+	} {
 		t.Run(rehearsal.file, func(t *testing.T) {
 			raw := testkit.Must(os.ReadFile("../../.github/workflows/" + rehearsal.file))(t)
 			var doc yaml.Node
@@ -363,9 +369,19 @@ func checkRehearsalIsolation(t *testing.T) {
 				t.Fatalf("rehearsal must use only its isolated workflow scope: %v", keys)
 			}
 			permissions := yamlMappingValue(t, root, "permissions")
-			if keys := yamlMappingKeys(t, permissions); !reflect.DeepEqual(keys, []string{"contents"}) ||
-				yamlMappingValue(t, permissions, "contents").Value != "read" {
-				t.Fatal("rehearsal requires only read access to the repository")
+			readOnly := []string{"contents"}
+			jobKeys := []string{"runs-on", "steps", "timeout-minutes"}
+			if rehearsal.file == capacity {
+				readOnly = []string{"actions", "contents"}
+				jobKeys = []string{"if", "runs-on", "steps", "strategy", "timeout-minutes"}
+			}
+			if keys := yamlMappingKeys(t, permissions); !reflect.DeepEqual(keys, readOnly) {
+				t.Fatalf("unexpected rehearsal permissions: %v", keys)
+			}
+			for _, scope := range readOnly {
+				if yamlMappingValue(t, permissions, scope).Value != "read" {
+					t.Fatalf("rehearsal requires read-only %s", scope)
+				}
 			}
 			triggers := yamlMappingValue(t, root, "on")
 			for _, event := range yamlMappingKeys(t, triggers) {
@@ -380,7 +396,13 @@ func checkRehearsalIsolation(t *testing.T) {
 				t.Fatalf("unexpected rehearsal jobs: %v", keys)
 			}
 			job := yamlMappingValue(t, jobs, rehearsal.job)
-			if keys := yamlMappingKeys(t, job); !reflect.DeepEqual(keys, []string{"runs-on", "steps", "timeout-minutes"}) ||
+			if rehearsal.file == capacity {
+				if !reflect.DeepEqual(yamlMappingKeys(t, triggers), []string{"workflow_dispatch"}) ||
+					yamlMappingValue(t, job, "if").Value != "github.ref == 'refs/heads/main'" {
+					t.Fatal("capacity measurement must be launched manually on main")
+				}
+			}
+			if keys := yamlMappingKeys(t, job); !reflect.DeepEqual(keys, jobKeys) ||
 				yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" ||
 				strings.Contains(string(raw), "secrets.") || strings.Contains(string(raw), "secrets[") {
 				t.Fatal("rehearsal may not receive production credentials, environments, or runners")
@@ -395,6 +417,8 @@ func checkRehearsalIsolation(t *testing.T) {
 					case "actions/checkout":
 						testkit.Require(t, yamlMappingValue(t, yamlMappingValue(t, step, "with"), "persist-credentials").Value == "false", "rehearsal checkout must not persist repository credentials")
 					case "actions/setup-go":
+					case "actions/upload-artifact":
+						testkit.Require(t, rehearsal.file == capacity, "only capacity measurements may be exported")
 					default:
 						t.Fatalf("unapproved action in isolated rehearsal: %s", action)
 					}
