@@ -31,8 +31,13 @@ import (
 
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
 	t.Helper()
+	return relayFixtureCertificatesUntil(t, now, now.Add(time.Hour))
+}
+
+func relayFixtureCertificatesUntil(t *testing.T, now, until time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
+	t.Helper()
 	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test relay CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test relay CA"}, NotBefore: now.Add(-time.Hour), NotAfter: until, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, ca, ca, pub, priv))(t)
 	root := testkit.Must(x509.ParseCertificate(der))(t)
 	pool := x509.NewCertPool()
@@ -40,7 +45,7 @@ func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *
 	return root, pool, func(name string, serial int64) tls.Certificate {
 		t.Helper()
 		pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: until, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 		leafDER := testkit.Must(x509.CreateCertificate(rand.Reader, tmpl, root, pub, priv))(t)
 		leaf := testkit.Must(x509.ParseCertificate(leafDER))(t)
 		return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: key, Leaf: leaf}

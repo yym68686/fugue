@@ -195,6 +195,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		route.Upstreams[0].UpstreamURL = route.UpstreamURL
 	}
 	b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(signing, keyID, "", "", nil), 2*time.Hour)
+	if time.Until(b.ValidUntil) <= ramp+soak {
+		t.Fatal("fixture authorization would expire before the end of the hold")
+	}
 	verifier := filepath.Join(dir, "verifier")
 	if service {
 		verifier = filepath.Join(t.TempDir(), "verifier")
@@ -639,7 +642,9 @@ func capacityServiceGateway(t *testing.T, origin, node, api, readerFile string, 
 	addr := netip.MustParseAddrPort(probe.Addr().String())
 	mustNoErr(t, probe.Close())
 	now := time.Now()
-	ca, _, leaf := relayFixtureCertificates(t, now)
+	// Cover the ramp and the entire hold. A one-hour peer identity
+	// expires before the final probes of a one-hour measurement.
+	ca, _, leaf := relayFixtureCertificatesUntil(t, now, b.ValidUntil)
 	receiver := gatewayConfig{Node: "receiver-a", Peer: node, Group: b.EdgeGroupID, Address: addr, PeerSAN: "sender.example.test", RouteHost: "receiver.example.test", Role: "receiver"}
 	sender := gatewayConfig{Node: node, Peer: receiver.Node, Group: b.EdgeGroupID, Address: addr, PeerSAN: receiver.RouteHost, RouteHost: receiver.RouteHost, Role: "sender"}
 	sink := NewService(config.EdgeConfig{EdgeID: receiver.Node, EdgeGroupID: receiver.Group}, log.New(io.Discard, "", 0))

@@ -133,6 +133,35 @@ func CheckHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSource
 	return result, err
 }
 
+// syncHostStartup keeps an installed host recoverable across an authority
+// outage without consuming systemd's restart budget. Preflight is a single
+// online check. Neither a failed poll nor a 304 renews the signed lease.
+func (s *Service) syncHostStartup(ctx context.Context, preflight bool) error {
+	for first := true; ; first = false {
+		err := s.SyncOnce(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if preflight && err != nil {
+			return fmt.Errorf("cold publication: %w", err)
+		}
+		if s.hostPublicationCurrent(time.Now()) {
+			return nil
+		}
+		if preflight {
+			return errors.New("cold publication: no current selected routes")
+		}
+		if first && s.Logger != nil {
+			s.Logger.Print("standalone Edge awaiting a current signed publication before opening listeners")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.syncInterval()):
+		}
+	}
+}
+
 func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceConfig, logger *log.Logger, engine, root, address string, check *HostCheck) error {
 	listen, err := netip.ParseAddrPort(address)
 	if err != nil || listen.Port() == 0 || listen.Addr().Zone() != "" || listen.Addr().Is4In6() || !filepath.IsAbs(root) || filepath.Clean(root) != root || cfg.EdgeID == "" || cfg.EdgeGroupID == "" || cfg.Draining || cfg.CachePath == "" ||
@@ -189,20 +218,15 @@ func runHost(ctx context.Context, cfg config.EdgeConfig, src RouteBundleSourceCo
 	if err := s.LoadCache(); err != nil {
 		return err
 	}
-	if err := s.SyncOnce(ctx); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if check != nil {
-			return fmt.Errorf("cold publication: %w", err)
-		}
-	}
 	if engine == "serve-haproxy" {
 		s.flows.streamBytes = eventBufferBytes
 	}
 	s.flows.sample = hostResources
 	if r := hostResources(); r.containerLimit <= 0 || r.containerUsed < 0 {
 		return errors.New("host requires a shared finite memory limit")
+	}
+	if err := s.syncHostStartup(ctx, check != nil); err != nil {
+		return err
 	}
 	now := time.Now()
 	certs, err := s.hostCertificates(ctx, root, now)

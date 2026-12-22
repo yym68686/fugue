@@ -98,6 +98,15 @@ replica or changes the billing contract.
 
 ## Authority and request handling
 
+An installed Worker or HAProxy host can restart from a still-current
+verified publication during an authority outage. With no current publication
+it waits at the configured sync interval before binding public listeners,
+starting discovery or reporting readiness. A signed expired cache retains
+its sequence floor. A 304 cannot renew it. Check the signed validity window
+and pinned authority path when the process is active without listeners.
+Release preflight still requires a successful online check from an empty
+cache. Local identity, cache verification and resource checks remain fatal.
+
 The host has pinned HTTPS bootstrap addresses and CAs for the Core API,
 signed group publication and DNS updates. No lookup may rely on the host's
 own Edge or DNS. The Worker and the HAProxy compatibility listener use the
@@ -343,7 +352,11 @@ bash tests/edge-event/capacity.sh /tmp/edge-result /tmp/h3-streams 10000 100 1h 
 ```
 
 The manual `edge-capacity-rehearsal` workflow on main runs those two
-profiles in separate hosted Linux VMs. Its `--fleet` mode reads the current
+profiles in separate hosted Linux VMs. The synthetic Service peer's
+certificate expires with its signed fixture publication. Check that the
+publication covers both ramp and hold before starting the measurement.
+
+The `--fleet` mode reads the current
 HAProxy transition and downloads the exact qualifying Actions archive.
 It requires a successful main push, ancestor, run attempt and both digests.
 If that artifact is unavailable, the rehearsal stops. It never rebuilds a

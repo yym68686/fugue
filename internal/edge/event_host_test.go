@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"net/netip"
 	"os"
@@ -25,11 +26,101 @@ import (
 	"testing/synctest"
 	"time"
 
+	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
+
+func startupHost(t *testing.T, fetch roundTripFunc) *Service {
+	t.Helper()
+	s := newTestEdgeControlCacheService(t, config.EdgeConfig{
+		APIURL: "https://api.example.invalid", EdgeToken: "fixture",
+		CachePath: filepath.Join(t.TempDir(), "routes.json"), SyncInterval: 15 * time.Second,
+	}, log.New(io.Discard, "", 0))
+	s.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})}
+	// The cache-only helper does not need a usable reader, but polling does.
+	mustNoErr(t, os.WriteFile(s.RouteBundleSource.TokenFile, []byte("test-route-reader-0123456789abcdef"), 0o600))
+	s.RouteBundleHTTPClient = &http.Client{Transport: fetch}
+	return s
+}
+
+func TestHostStartupRetainsExpiredSequenceUntilAuthorized(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		cached := testEdgeControlCacheFile("prior", 2, 0, start.Add(-time.Hour), 30*time.Minute)
+		calls := 0
+		s := startupHost(t, func(*http.Request) (*http.Response, error) {
+			calls++
+			w := httptest.NewRecorder()
+			switch calls {
+			case 1:
+				return nil, errors.New("offline")
+			case 2:
+				w.Header().Set("ETag", cached.ETag)
+				w.Header().Set(edgeControlGroupHeader, testCacheEdgeGroupID)
+				w.Header().Set(edgeControlGenerationHeader, cached.Bundle.Generation)
+				w.Header().Set(edgeControlPublicationHeader, "2")
+				w.Header().Set(edgeControlRecoveryEpochHeader, "0")
+				w.WriteHeader(http.StatusNotModified)
+			case 3, 4, 5:
+				seq := uint64(3)
+				// Still signed, but older than the cached publication.
+				if calls == 3 {
+					seq = 1
+				}
+				next := testEdgeControlCacheFile("next", seq, 0, time.Now(), time.Hour)
+				if calls == 4 {
+					next.Bundle.Routes[0].UpstreamURL = "https://tampered.invalid"
+				}
+				writeTestEdgeControlBundle(w, next.Bundle, testCacheEdgeGroupID, seq)
+			default:
+				t.Fatalf("startup failed to accept fresh routes after %d polls", calls)
+			}
+			return w.Result(), nil
+		})
+		writeTestCache(t, s.Config.CachePath, cached)
+		mustNoErr(t, s.LoadCache())
+		if s.hostPublicationCurrent(start) {
+			t.Fatal("expired route authorized before synchronization")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*s.syncInterval())
+		defer cancel()
+		mustNoErr(t, s.syncHostStartup(ctx, false))
+		pub, bundle := s.currentRoutePublicationAndBundle()
+		if calls != 5 || time.Since(start) != 4*s.syncInterval() || pub.PublicationSequence != 3 || bundle == nil || bundle.Generation != "next" || !s.hostPublicationCurrent(time.Now()) {
+			t.Fatalf("startup on poll %d after %s with sequence %d, want verified sequence 3 on fifth poll", calls, time.Since(start), pub.PublicationSequence)
+		}
+	})
+}
+
+func TestHostStartupColdPreflightAndOfflineRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		start := time.Now()
+		s := startupHost(t, func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("offline")
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := s.syncHostStartup(ctx, false); !errors.Is(err, context.DeadlineExceeded) || calls != 1 || time.Since(start) != time.Second {
+			t.Fatalf("empty cache must wait until canceled, got %v after %d fetches in %s", err, calls, time.Since(start))
+		}
+		writeTestCache(t, s.Config.CachePath, testEdgeControlCacheFile("valid", 2, 0, start, time.Hour))
+		mustNoErr(t, s.LoadCache())
+		mustNoErr(t, s.syncHostStartup(t.Context(), false))
+		if calls != 2 || time.Since(start) != time.Second {
+			t.Fatal("restart delayed despite a current verified cache")
+		}
+		if err := s.syncHostStartup(t.Context(), true); err == nil || calls != 3 || time.Since(start) != time.Second {
+			t.Fatalf("offline preflight must fail on its first fetch even with a current cache, got %v after %d fetches", err, calls)
+		}
+	})
+}
 
 func hostProxyDirectory(t *testing.T) string {
 	t.Helper()
