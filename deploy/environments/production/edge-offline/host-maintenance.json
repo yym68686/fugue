@@ -1,23 +1,23 @@
 {
   "schema": "fugue.edge-offline-reconfiguration/v1",
-  "generation": 14,
+  "generation": 15,
   "origin": "https://api.fugue.pro",
-  "producer_generation": "dedicated-edge-maintenance-producer-v14",
+  "producer_generation": "dedicated-edge-maintenance-producer-v15",
   "precondition": {
     "previous_policy": {
-      "artifact_id": "artifact_1797853150_3e596809df07",
-      "content_hash": "sha256:f7eb45b36f63b86d7be5490d2b4989eb4094bcb49799dfd40002d81d6a662910",
-      "release_id": "artifactrel_1797853170_687ac9462bda",
-      "fencing_token": 81
+      "artifact_id": "artifact_1797874429_178867646384",
+      "content_hash": "sha256:b016430e8e737014649e2ba972910904c1e479796b42ed3c107e072d89092a37",
+      "release_id": "artifactrel_1797874453_c7c9d1fd060c",
+      "fencing_token": 82
     },
     "serving_full": {
-      "artifact_id": "artifact_1797873713_45bc3c3bfaa4",
-      "content_hash": "sha256:430b12ef2605b4c65a39971e117b31ecf26e629bf2200c4cbd5c61c3ed365677",
-      "release_id": "artifactrel_1797873849_3440c25b011f",
-      "fencing_token": 12586
+      "artifact_id": "artifact_1797903655_79f9c9b7e43d",
+      "content_hash": "sha256:68786c6f8ad0b04b490a2a952cf5f53ab2499f3e0de96cfd92e19da53a3538ad",
+      "release_id": "artifactrel_1797903792_1fd124ceccde",
+      "fencing_token": 12639
     },
     "operation": "edge_offline",
-    "verification_evidence_hash": "sha256:b594c3041276ebb61e34108b447d266e26d46d6dbca92c8f0a6b38ddd018d7ef"
+    "verification_evidence_hash": "sha256:d18f715c5f9388a8ccb228ba743465d074ca3da9d6c75446ef599b1305003c9f"
   },
   "projection_policy": {
     "dns_authorities": [
@@ -7194,16 +7194,10 @@
         "record_kind": "custom-domain-target"
       }
     ],
-    "generation": "dedicated-edge-maintenance-v14",
+    "generation": "dedicated-edge-maintenance-v15",
     "max_stale_seconds": 86400,
     "minimum_healthy_edges": 1,
     "offline_edges": [
-      {
-        "edge_group_id": "edge-group-country-us",
-        "edge_id": "86eabf26-42a9-4f9d-998a-754115f8b829",
-        "public_ipv4": "154.51.41.196",
-        "reason": "maintenance"
-      },
       {
         "edge_group_id": "edge-group-country-us",
         "edge_id": "bwg",
