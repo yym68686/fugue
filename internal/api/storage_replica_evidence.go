@@ -50,7 +50,11 @@ func (o *storageReadiness) inspectLonghornVolumes(ctx context.Context, c *cluste
 		verified := false
 		for _, v := range classes.Items {
 			if v.Name == sc.NodeElasticClass {
-				verified = storagekube.ValidateClass(v, sc.Binding{Placement: sc.Placement{Class: sc.NodeElasticClass}}) == nil
+				if o.Policy.Current.RootNodeUID != "" {
+					verified = storagekube.ValidateRootClass(v, o.Node) == nil
+				} else {
+					verified = storagekube.ValidateClass(v, sc.Binding{Placement: sc.Placement{Class: sc.NodeElasticClass}}) == nil
+				}
 			}
 			if v.Provisioner != "driver.longhorn.io" {
 				continue

@@ -43,6 +43,7 @@ func capacityNode(ctx context.Context, c *kubeClient, policy sc.Policy, scheduli
 		return node, err
 	}
 	if node.Metadata.UID != policy.NodeUID || node.Metadata.Name != policy.Node || scheduling.NodeSelector[kubeHostnameLabelKey] != policy.Node ||
+		!policy.Root.MatchesHost(node.Status.NodeInfo.SystemUUID) ||
 		!nodeLabelsMatchSelector(node.Metadata.Labels, scheduling.NodeSelector) || !kubeNodeReady(node) || node.Spec.Unschedulable ||
 		kubeNodeConditionTrue(node.Status.Conditions, "DiskPressure") || !kubeTaintsTolerated(node.Spec.Taints, scheduling.Tolerations) {
 		return node, fmt.Errorf("enrolled storage node identity, readiness or placement changed")
@@ -192,7 +193,7 @@ func (s *Service) ensureCapacityClaim(ctx context.Context, c *kubeClient, app mo
 		return b, fmt.Errorf("recorded PVC is missing, refusing to provision empty storage")
 	}
 	if b.PV == "" {
-		if err := checkCapacityClass(ctx, c, b); err != nil {
+		if err := checkCapacityClass(ctx, c, b, pool.Policy); err != nil {
 			return b, err
 		}
 		if status == http.StatusNotFound {
@@ -260,11 +261,17 @@ func (s *Service) ensureCapacityClaim(ctx context.Context, c *kubeClient, app mo
 	}
 }
 
-func checkCapacityClass(ctx context.Context, c *kubeClient, b sc.Binding) error {
+func checkCapacityClass(ctx context.Context, c *kubeClient, b sc.Binding, policy sc.Policy) error {
 	var class storagev1.StorageClass
 	name := b.Class()
 	if _, err := c.doJSON(ctx, http.MethodGet, "/apis/storage.k8s.io/v1/storageclasses/"+url.PathEscape(name), nil, &class); err != nil {
 		return err
+	}
+	if policy.Root != nil {
+		if name != sc.NodeElasticClass {
+			return sc.RevisionChanged()
+		}
+		return storagekube.ValidateRootClass(class, policy.Node)
 	}
 	return storagekube.ValidateClass(class, b)
 }

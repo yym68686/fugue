@@ -36,7 +36,9 @@ func authorizeStorageMedia(ctx context.Context, q sqlQueryer, id, node, runtime,
 	var ok bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+storageExecutors+`) u
  WHERE u.id=$1 AND u.cluster_node_name=$2 AND (u.runtime_id='' OR u.runtime_id=$3)
- AND u.capabilities_json ? $4 AND (u.authorized_device IS NULL OR u.authorized_device=coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1))))`, id, node, runtime, capability, device).Scan(&ok)
+ AND u.capabilities_json ? $4
+ AND (u.capabilities_json ? 'root_project_v1' OR NOT (coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1),'{}'::jsonb) ? 'root_directory'))
+ AND (u.authorized_device IS NULL OR u.authorized_device=coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1))))`, id, node, runtime, capability, device).Scan(&ok)
 	if err != nil {
 		return err
 	}
@@ -99,7 +101,7 @@ func discoverNodeStorage(ctx context.Context, tx *sql.Tx, updater string, part s
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO fugue_storage_node_pools
  (domain_id,pool_id,runtime_id,updater_id,node_uid,vg_uuid,lv_uuid,filesystem_uuid,node_epoch,device)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, domain, id, d.Runtime, updater, d.NodeUID, d.VG, d.LV, d.FS, d.Epoch, raw)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$10)`, domain, id, d.Runtime, updater, d.NodeUID, d.VG, d.LV, d.FS, d.Epoch, raw)
 	if err != nil {
 		return "", mapDBErr(err)
 	}

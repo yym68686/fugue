@@ -27,6 +27,11 @@ def expand(env=os.environ):
         raise ValueError("pool growth must be between zero and 64 GiB")
     with open("/run/fugue-localpv-expand.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        config = "/etc/fugue/node-storage-v2.json"
+        if os.path.lexists(config):
+            with open(config) as source:
+                if "root_directory" in json.load(source):
+                    raise ValueError("root storage profile pins the legacy image size")
         with open(image, "rb") as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size not in (expected, target):

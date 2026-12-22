@@ -26569,6 +26569,11 @@ components:
           description: Exact workspace IDs in a pilot. Requires rollout_percent zero. An empty array selects nobody. Omit to use percentage selection. Exclusions, stage and freeze still apply. This never buys storage.
         excluded_tenants: { type: array, maxItems: 10000, uniqueItems: true, items: { type: string } }
         required_node_capabilities: { type: array, items: { type: string } }
+        root_node_uid:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Immutable Kubernetes node UID for a single-workspace root_project_v1 pilot. Requires zero rollout percent and shared_ceiling without reservations or replacements. Omit on dedicated media.
     StoragePolicyUpdate:
       type: object
       additionalProperties: false
@@ -26602,11 +26607,43 @@ components:
           type: array
           description: Runtime-level constraints on new placements for the reviewed policy. An empty list is not a per-tenant grant, a writer fence or approval for cross-node sharing.
           items: { $ref: "#/components/schemas/StorageCapacityBlocker" }
+    StorageRootDirectory:
+      type: object
+      additionalProperties: false
+      description: >-
+        Explicitly delegated ext4 directory on a worker root filesystem. The
+        physical identity includes the root UUID and directory inode. Only
+        one independent project is supported. No LV, full reservation,
+        account quota or adoption is permitted. The host reserve includes
+        platform and recovery space, separately from remaining loop growth.
+      required: [system_uuid_sha256, directory_inode, host_reserve_bytes, budget_bytes, inode_limit, legacy_image_inode, legacy_image_bytes]
+      properties:
+        system_uuid_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the lowercase canonical system UUID without a trailing newline. Must match the Kubernetes node and the host firmware. }
+        directory_inode: { type: integer, format: int64, minimum: 2 }
+        host_reserve_bytes: { type: integer, format: int64, minimum: 5368709120 }
+        budget_bytes: { type: integer, format: int64, minimum: 4096 }
+        inode_limit: { type: integer, format: int64, minimum: 2 }
+        legacy_image_inode: { type: integer, format: int64, minimum: 0 }
+        legacy_image_bytes: { type: integer, format: int64, minimum: 0 }
+    StorageRootUsage:
+      type: object
+      additionalProperties: false
+      required: [legacy_growth_bytes, used_bytes, used_inodes]
+      properties:
+        legacy_growth_bytes: { type: integer, format: int64, minimum: 0, description: Remaining unallocated blocks of the existing local volume image. }
+        used_bytes: { type: integer, format: int64, minimum: 0 }
+        used_inodes: { type: integer, format: int64, minimum: 0 }
     StorageDevice:
       type: object
       additionalProperties: false
+      description: >-
+        A dedicated linear LV unless root_directory is present. Directory
+        devices require root_project_v1 and ext4_nodelalloc capabilities,
+        a verified rw,prjquota,nodelalloc mount, an empty pv_uuids array and empty
+        vg_uuid and lv_uuid strings. No LVM identity is synthesized.
       required: [runtime_id, cluster_id, node_name, node_uid, node_epoch, pv_uuids, vg_uuid, lv_uuid, filesystem_uuid, device_number, driver_version, capabilities]
       properties:
+        root_directory: { $ref: "#/components/schemas/StorageRootDirectory" }
         runtime_id: { type: string }
         cluster_id: { type: string }
         node_name: { type: string }
@@ -26622,6 +26659,10 @@ components:
     StoragePoolLimits:
       type: object
       additionalProperties: false
+      description: >-
+        For root_directory, elastic_device_bytes equals measured filesystem
+        bytes, logical_bytes is bounded by the delegated budget, max_volumes
+        is one and inode_limit must match the approved directory.
       required: [logical_bytes, max_volumes, inode_limit, elastic_device_bytes]
       properties:
         logical_bytes: { type: integer, format: int64, minimum: 0 }
@@ -27033,8 +27074,13 @@ components:
     StoragePoolObservation:
       type: object
       additionalProperties: false
+      description: >-
+        Root directory observations require root_usage, quota enforcement,
+        no thick backing, zero LVM counters and the actual root filesystem
+        capacity and available space. Other devices omit root_usage.
       required: [node_uid, filesystem_uuid, vg_uuid, observed_at, filesystem_bytes, available_bytes, total_inodes, free_inodes, vg_bytes, vg_free_bytes, extent_bytes, quota_enforced, thick_verified, inventory_complete, elastic_device_bytes, volumes]
       properties:
+        root_usage: { $ref: "#/components/schemas/StorageRootUsage" }
         node_uid: { type: string }
         filesystem_uuid: { type: string }
         vg_uuid: { type: string }

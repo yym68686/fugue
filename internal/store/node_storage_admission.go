@@ -253,16 +253,19 @@ func (s *Store) AssignStorage(ctx context.Context, app model.App, b sc.Binding, 
 		}
 		return p.Fresh(time.Now().UTC())
 	}
-	if r.b.Placement.IntentOnly {
-		// A dormant intent has no prior admission or budget. Stopping new
-		// defaults preserves its contract. Freezing new allocation still wins.
+	// A root pilot may be withdrawn between quoting and node assignment.
+	// Never move that pending order to another profile or another node.
+	if r.b.Placement.IntentOnly || p.Device.Root != nil {
 		current, err := readRuntimeStoragePolicy(ctx, tx, r.b.Placement.Runtime)
 		if err != nil {
 			return err
 		}
-		if current.Freeze {
+		if current.Freeze || p.Device.Root != nil && (!current.AdmitsNew() || current.RootNodeUID != p.Device.NodeUID || !current.Eligible(app.TenantID)) {
 			return sc.Reject("storage_pool_draining", "new storage assignments are paused", "wait for an administrator to resume assignments")
 		}
+	}
+	if r.b.Placement.IntentOnly {
+		// Dormant intents have no prior admission or budget.
 		state, err := s.pgLoadTenantBillingStateTx(ctx, tx, app.TenantID)
 		if err != nil {
 			return err
@@ -298,6 +301,9 @@ func assignNodeBinding(ctx context.Context, tx *sql.Tx, p sc.NodePool, policy sc
 	}
 	var fs, id any
 	if b.Reserved == 0 {
+		if p.Device.Root != nil && (project < 10000 || project >= 1048576) {
+			return sc.Invalid("root directory project range exhausted")
+		}
 		fs = p.ID
 		id = project
 	}

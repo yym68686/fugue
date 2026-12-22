@@ -1,4 +1,6 @@
-# Use only with an approved, pre-mounted V2 VG and the node boot guard.
+# Requires a verified worker and boot guard. For a single-directory pilot
+# also set nodeStorage.rootPilotNodeName to the approved Kubernetes hostname.
+# Leaving that name unset requires a dedicated V2 VG.
 # Does not change application defaults, approve hardware, or create an LV.
 nodeStorage:
   enabled: true

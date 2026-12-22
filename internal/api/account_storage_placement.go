@@ -40,7 +40,7 @@ func (s *Server) checkAccountPlacement(ctx context.Context, c sc.AccountChange, 
 
 func (client *clusterNodeClient) verifyAccountLocation(ctx context.Context, c sc.AccountChange, scheduling runtime.SchedulingConstraints, confirm bool) error {
 	var node corev1.Node
-	if err := client.doJSON(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(c.Node), &node); err != nil || !accountNodeReady(node, c, scheduling) {
+	if err := client.doJSON(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(c.Node), &node); err != nil || !storageNodeReady(node, c.Node, c.NodeUID, scheduling) {
 		return sc.Reject("storage_account_placement_unavailable", "the selected storage location is unavailable for this runtime", "verify the node identity, placement and readiness")
 	}
 	var class storagev1.StorageClass
@@ -79,8 +79,8 @@ func (client *clusterNodeClient) verifyAccountLocation(ctx context.Context, c sc
 	return client.dryRunAccountClaim(ctx, c.Tenant)
 }
 
-func accountNodeReady(n corev1.Node, c sc.AccountChange, scheduling runtime.SchedulingConstraints) bool {
-	if c.NodeUID == "" || string(n.UID) != c.NodeUID || n.Name != c.Node || n.Labels[corev1.LabelHostname] != c.Node || n.DeletionTimestamp != nil || n.Spec.Unschedulable {
+func storageNodeReady(n corev1.Node, name, uid string, scheduling runtime.SchedulingConstraints) bool {
+	if uid == "" || string(n.UID) != uid || n.Name != name || n.Labels[corev1.LabelHostname] != name || n.DeletionTimestamp != nil || n.Spec.Unschedulable {
 		return false
 	}
 	for k, v := range scheduling.NodeSelector {

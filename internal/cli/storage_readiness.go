@@ -13,19 +13,22 @@ import (
 )
 
 func (c *CLI) newStorageReadinessCommand() *cobra.Command {
-	var require, node string
+	var require, node, pilot string
 	var requireDefault bool
 	cmd := &cobra.Command{
 		Use:   "readiness RUNTIME_ID",
 		Short: "Check the effective storage policy and placement limits without changing allocations",
 		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(_ *cobra.Command, args []string, client *Client) error {
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtime := strings.TrimSpace(args[0])
 			if runtime == "" || runtime == "." || runtime == ".." || strings.Contains(runtime, "/") {
 				return fmt.Errorf("a runtime ID is required")
 			}
 			if requireDefault && node == "" {
 				return fmt.Errorf("--require-elastic-default requires --node to verify the quota class and local pool")
+			}
+			if cmd.Flags().Changed("require-root-pilot") && (strings.TrimSpace(pilot) == "" || node == "" || requireDefault) {
+				return fmt.Errorf("--require-root-pilot requires a workspace ID and --node, without --require-elastic-default")
 			}
 			if node != "" {
 				if require != "" {
@@ -45,6 +48,9 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 				}
 				if requireDefault {
 					return evidence.requireElasticDefault()
+				}
+				if pilot != "" {
+					return evidence.requireElastic(pilot)
 				}
 				return nil
 			}
@@ -89,6 +95,7 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&node, "node", "", "Inspect local quota and Longhorn capacity evidence for a cluster node")
 	cmd.Flags().BoolVar(&requireDefault, "require-elastic-default", false, "Require automatic elastic selection for all eligible new single-writer volumes and a verified local quota pool on --node")
+	cmd.Flags().StringVar(&pilot, "require-root-pilot", "", "Require a single-workspace default on this node's verified root directory pool (workspace ID)")
 	cmd.Flags().StringVar(&require, "require-placement", "", "Fail unless the active policy admits new assignments with the requested placement (volume_node, account_node, cross_node)")
 	return cmd
 }
@@ -107,12 +114,21 @@ type nodeReadiness struct {
 }
 
 func (n nodeReadiness) requireElasticDefault() error {
+	return n.requireElastic("")
+}
+
+func (n nodeReadiness) requireElastic(workspace string) error {
 	r := n.Policy
 	p := r.Current
 	if p.Runtime != n.Runtime || p.Revision < 1 || p.Validate() != nil || r.Proposed != nil || r.EvaluatedAt.IsZero() ||
-		p.Contract != "shared_ceiling" || r.Placement != p.PlacementScope() || p.Stage != "default" || p.Freeze ||
-		p.Percent != 100 || p.Include != nil || len(p.Exclude) != 0 {
+		p.Contract != "shared_ceiling" || r.Placement != p.PlacementScope() || p.Stage != "default" || p.Freeze {
+		return fmt.Errorf("runtime %s has no verified elastic default", n.Runtime)
+	}
+	if workspace == "" && (p.Percent != 100 || p.Include != nil || len(p.Exclude) != 0) {
 		return fmt.Errorf("runtime %s does not default all eligible new volumes to elastic capacity", n.Runtime)
+	}
+	if workspace != "" && (p.RootNodeUID == "" || p.RootNodeUID != n.UID || !p.Eligible(workspace) || r.Ready != 1 || r.Eligible != 1) {
+		return fmt.Errorf("root directory pilot does not match this node and workspace")
 	}
 	if r.Eligible < 1 || r.Ready < 1 || r.Ready > r.Registered || r.Blockers == nil || len(r.Blockers) != 0 ||
 		!n.QuotaClass || n.UID == "" || n.Blockers == nil || len(n.Blockers) != 0 {
@@ -121,7 +137,14 @@ func (n nodeReadiness) requireElasticDefault() error {
 	for _, pool := range n.Local {
 		d := pool.Device
 		if pool.ID != "" && pool.State == "ready" && d.Runtime == n.Runtime && d.Node == n.Node && d.NodeUID == n.UID {
-			return nil
+			if workspace == "" && d.Root == nil {
+				return nil
+			}
+			if workspace != "" && d.Root != nil && d.Supports(p) && pool.ValidateLimits() == nil &&
+				pool.Count == 0 && pool.Logical == 0 && pool.Snapshot != nil && pool.Snapshot.Root != nil &&
+				pool.Fingerprint == sc.Digest(d) && pool.Snapshot.Validate(pool.LegacyPolicy(), n.At) == nil && pool.CanGrow(p.Startup) == nil {
+				return nil
+			}
 		}
 	}
 	return fmt.Errorf("no ready elastic pool for runtime %s on the observed node %s", n.Runtime, n.Node)

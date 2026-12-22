@@ -81,6 +81,13 @@ func (p RuntimePolicy) Validate() error {
 	if len(p.Exclude) > 10000 || len(p.Capabilities) > 32 || !distinct(p.Exclude) || !distinct(p.Capabilities) {
 		return Invalid("invalid or duplicate tenant exception or node capability")
 	}
+	if p.RootNodeUID != "" || slices.Contains(p.Capabilities, RootProject) {
+		if !identityPattern.MatchString(p.RootNodeUID) || !slices.Contains(p.Capabilities, RootProject) ||
+			p.Contract != "shared_ceiling" || p.AllowReplacement || p.AllowFull || p.Percent != 0 ||
+			len(p.Include) != 1 || len(p.Exclude) != 0 {
+			return Invalid("root storage requires one node UID, one workspace and a zero-reservation pilot")
+		}
+	}
 	return nil
 }
 
@@ -155,13 +162,19 @@ func (p RuntimePolicy) Reclaim(used, confirmed int64) (int64, error) {
 }
 
 func (d Device) Validate() error {
-	for _, id := range []string{d.Runtime, d.Cluster, d.Node, d.NodeUID, d.Epoch, d.VG, d.LV, d.FS, d.Device, d.Driver} {
+	for _, id := range []string{d.Runtime, d.Cluster, d.Node, d.NodeUID, d.Epoch, d.FS, d.Device, d.Driver} {
 		if !identityPattern.MatchString(id) {
 			return Invalid("incomplete node or media identity")
 		}
 	}
-	if !strings.Contains(d.Device, ":") || !slices.IsSorted(d.PVs) || len(d.PVs) == 0 || len(d.PVs) > 128 || !distinct(d.PVs) ||
-		!slices.IsSorted(d.Capabilities) || len(d.Capabilities) > 32 || !distinct(d.Capabilities) {
+	if !strings.Contains(d.Device, ":") || !slices.IsSorted(d.Capabilities) || len(d.Capabilities) > 32 || !distinct(d.Capabilities) {
+		return Invalid("canonical device number and node capabilities required")
+	}
+	if d.Root != nil {
+		return d.validateRoot()
+	}
+	if !identityPattern.MatchString(d.VG) || !identityPattern.MatchString(d.LV) || slices.Contains(d.Capabilities, RootProject) ||
+		!slices.IsSorted(d.PVs) || len(d.PVs) == 0 || len(d.PVs) > 128 || !distinct(d.PVs) {
 		return Invalid("canonical PV identities and node capabilities required")
 	}
 	return nil
@@ -186,7 +199,19 @@ func (d Device) Supports(p RuntimePolicy) bool {
 	if !d.VerifiedAllocation() {
 		return false
 	}
-	for _, c := range append([]string{"boot_guard", "ext4_project", "idmap", "linear_lv", GrantTask}, p.Capabilities...) {
+	backend := "linear_lv"
+	if d.Root != nil {
+		// Enrollment verifies device support before any placement
+		// policy is enabled. Admit applies the mandatory target pin.
+		if d.validateRoot() != nil || p.AllowFull || p.AllowReplacement ||
+			(p.RootNodeUID != "" && d.NodeUID != p.RootNodeUID) {
+			return false
+		}
+		backend = RootProject
+	} else if p.RootNodeUID != "" {
+		return false
+	}
+	for _, c := range append([]string{"boot_guard", "ext4_project", "idmap", backend, GrantTask}, p.Capabilities...) {
 		if !slices.Contains(d.Capabilities, c) {
 			return false
 		}
@@ -202,7 +227,7 @@ func (l PoolLimits) Validate() error {
 }
 
 func (p NodePool) LegacyPolicy() Policy {
-	return Policy{Node: p.Device.Node, NodeUID: p.Device.NodeUID, Runtime: p.Device.Runtime, Updater: p.Updater, FS: p.Device.FS, VG: p.Device.VG, Elastic: p.Limits.Device, Logical: p.Limits.Logical, MaxVolumes: p.Limits.MaxVolumes, Inodes: p.Limits.Inodes, Enabled: p.State == "ready", Revision: p.Revision}
+	return Policy{Node: p.Device.Node, NodeUID: p.Device.NodeUID, Runtime: p.Device.Runtime, Updater: p.Updater, FS: p.Device.FS, VG: p.Device.VG, Root: p.Device.Root, Elastic: p.Limits.Device, Logical: p.Limits.Logical, MaxVolumes: p.Limits.MaxVolumes, Inodes: p.Limits.Inodes, Enabled: p.State == "ready", Revision: p.Revision}
 }
 
 func Pressure(o *Observation, previous string, recovering bool) (string, bool) {
@@ -239,8 +264,13 @@ func (p NodePool) Fresh(now time.Time) error {
 	if o == nil {
 		return Stale(time.Time{})
 	}
-	if !o.Complete || !o.Quota || !o.Thick {
+	if !o.Complete || !o.Quota || (p.Device.Root == nil && !o.Thick) {
 		return Stale(o.At)
+	}
+	if p.Device.Root != nil {
+		if err := p.ValidateLimits(); err != nil {
+			return err
+		}
 	}
 	return o.Validate(p.LegacyPolicy(), now)
 }
@@ -259,6 +289,10 @@ func (p NodePool) Admit(r RuntimePolicy, a Amount, startup int64, now time.Time)
 	}
 	if p.State != "ready" || !p.Device.Supports(r) {
 		return 0, Unsupported("no compatible ready storage device at this node")
+	}
+	if p.Device.Root != nil && (a.Reserved != 0 || r.Contract != "shared_ceiling" ||
+		r.RootNodeUID != p.Device.NodeUID || !slices.Contains(r.Capabilities, RootProject)) {
+		return 0, Unsupported("a directory pool requires a scoped zero-reservation policy")
 	}
 	if p.Count >= p.Limits.MaxVolumes {
 		return 0, Reject("storage_pool_insufficient", "node volume limit reached", "select another eligible node or release retained volumes")
@@ -284,6 +318,9 @@ func (p NodePool) CanGrow(startup int64) error {
 	}
 	if p.Pressure == "blocked" || p.Pressure == "unknown" || startup < 0 || o.Free-o.FSTotal/10-p.CopyPeak < max(BlockUnit, startup) {
 		return Reject("storage_pool_insufficient", "shared storage cannot accept more write pressure", "free space or wait for storage capacity")
+	}
+	if p.Device.Root != nil {
+		return p.rootHeadroom()
 	}
 	return nil
 }

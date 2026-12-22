@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestRootPilotRestrictsTopologyAndOnlyPublishesDirectoryClass(t *testing.T) {
+	out := helmTemplate(t, "-f", "examples/node-storage.yaml", "--set", "nodeStorage.rootPilotNodeName=worker-a")
+	for _, scope := range []string{"name: fugue-elastic-ext4-v2", "key: kubernetes.io/hostname", `values: ["worker-a"]`,
+		"fugue-node-storage-claims", "fugue-node-storage-consumers", "has(object.spec.hostUsers)", "SYS_RESOURCE"} {
+		if !strings.Contains(out, scope) {
+			t.Fatalf("missing guard %s", scope)
+		}
+	}
+	for _, class := range []string{"name: fugue-reserved-lvm-v2", "name: fugue-account-ext4-v3"} {
+		if strings.Contains(out, class) {
+			t.Fatalf("unexpected class %s", class)
+		}
+	}
+}
+
 func TestNodeStorageClassesHaveOneQuotaWriter(t *testing.T) {
 	normal := helmTemplate(t)
 	enabled := helmTemplate(t, "-f", "examples/node-storage.yaml")

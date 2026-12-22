@@ -11,21 +11,22 @@ import (
 // One pilot pool per tenant, updater and node. Enrollment spends E once.
 // Immutable identity and limits keep prior grants intact when rollout closes.
 type Policy struct {
-	Tenant           string `json:"tenant_id"`
-	Node             string `json:"node_name"`
-	NodeUID          string `json:"node_uid"`
-	Runtime          string `json:"runtime_id"`
-	Updater          string `json:"updater_id"`
-	FS               string `json:"filesystem_uuid"`
-	VG               string `json:"vg_uuid"`
-	Elastic          int64  `json:"elastic_bytes"`
-	Logical          int64  `json:"logical_bytes"`
-	MaxVolumes       int64  `json:"max_volumes"`
-	Inodes           int64  `json:"inode_limit"`
-	Revision         int64  `json:"revision"`
-	Enabled          bool   `json:"enabled"`
-	DefaultElastic   bool   `json:"default_elastic"`
-	AllowReplacement bool   `json:"allow_replacement"`
+	Root             *RootDirectory `json:"-"`
+	Tenant           string         `json:"tenant_id"`
+	Node             string         `json:"node_name"`
+	NodeUID          string         `json:"node_uid"`
+	Runtime          string         `json:"runtime_id"`
+	Updater          string         `json:"updater_id"`
+	FS               string         `json:"filesystem_uuid"`
+	VG               string         `json:"vg_uuid"`
+	Elastic          int64          `json:"elastic_bytes"`
+	Logical          int64          `json:"logical_bytes"`
+	MaxVolumes       int64          `json:"max_volumes"`
+	Inodes           int64          `json:"inode_limit"`
+	Revision         int64          `json:"revision"`
+	Enabled          bool           `json:"enabled"`
+	DefaultElastic   bool           `json:"default_elastic"`
+	AllowReplacement bool           `json:"allow_replacement"`
 }
 
 func (p Policy) Validate() error {
@@ -57,29 +58,37 @@ type Volume struct {
 	InodesUsed *int64 `json:"inodes_used,omitempty"`
 }
 type Observation struct {
-	NodeUID     string    `json:"node_uid"`
-	FS          string    `json:"filesystem_uuid"`
-	VG          string    `json:"vg_uuid"`
-	At          time.Time `json:"observed_at"`
-	FSTotal     int64     `json:"filesystem_bytes"`
-	Free        int64     `json:"available_bytes"`
-	TotalInodes int64     `json:"total_inodes"`
-	FreeInodes  int64     `json:"free_inodes"`
-	VGTotal     int64     `json:"vg_bytes"`
-	VGFree      int64     `json:"vg_free_bytes"`
-	Extent      int64     `json:"extent_bytes"`
-	Device      int64     `json:"elastic_device_bytes"`
-	Complete    bool      `json:"inventory_complete"`
-	Quota       bool      `json:"quota_enforced"`
-	Thick       bool      `json:"thick_verified"`
-	Volumes     []Volume  `json:"volumes"`
+	Root        *RootUsage `json:"root_usage,omitempty"`
+	NodeUID     string     `json:"node_uid"`
+	FS          string     `json:"filesystem_uuid"`
+	VG          string     `json:"vg_uuid"`
+	At          time.Time  `json:"observed_at"`
+	FSTotal     int64      `json:"filesystem_bytes"`
+	Free        int64      `json:"available_bytes"`
+	TotalInodes int64      `json:"total_inodes"`
+	FreeInodes  int64      `json:"free_inodes"`
+	VGTotal     int64      `json:"vg_bytes"`
+	VGFree      int64      `json:"vg_free_bytes"`
+	Extent      int64      `json:"extent_bytes"`
+	Device      int64      `json:"elastic_device_bytes"`
+	Complete    bool       `json:"inventory_complete"`
+	Quota       bool       `json:"quota_enforced"`
+	Thick       bool       `json:"thick_verified"`
+	Volumes     []Volume   `json:"volumes"`
 }
 
 func (o Observation) Validate(p Policy, now time.Time) error {
 	if o.NodeUID != p.NodeUID || o.FS != p.FS || o.VG != p.VG || o.At.After(now.Add(2*time.Second)) || now.Sub(o.At) > FreshFor {
 		return Stale(o.At)
 	}
-	if o.Device != p.Elastic || o.FSTotal <= 0 || o.FSTotal > p.Elastic || o.Free < 0 || o.Free > o.FSTotal || o.TotalInodes <= 0 || o.FreeInodes < 0 || o.FreeInodes > o.TotalInodes || o.VGTotal <= 0 || o.VGFree < 0 || o.VGFree > o.VGTotal || o.Extent <= 0 || o.Extent > 1<<30 || o.Volumes == nil || len(o.Volumes) > 10000 {
+	if o.Device != p.Elastic || o.FSTotal <= 0 || o.FSTotal > p.Elastic || o.Free < 0 || o.Free > o.FSTotal || o.TotalInodes <= 0 || o.FreeInodes < 0 || o.FreeInodes > o.TotalInodes || o.Volumes == nil || len(o.Volumes) > 10000 {
+		return Invalid("invalid pool evidence")
+	}
+	if p.Root != nil {
+		if err := o.validateRoot(p.Root); err != nil {
+			return err
+		}
+	} else if o.Root != nil || o.VGTotal <= 0 || o.VGFree < 0 || o.VGFree > o.VGTotal || o.Extent <= 0 || o.Extent > 1<<30 {
 		return Invalid("invalid pool evidence")
 	}
 	pvc := map[string]bool{}

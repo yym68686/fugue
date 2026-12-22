@@ -46,7 +46,16 @@ func (part InventoryPart) Validate(now time.Time) error {
 	if o.NodeUID != part.Device.NodeUID || o.FS != part.Device.FS || o.VG != part.Device.VG || o.At.After(now.Add(2*time.Second)) || now.Sub(o.At) > FreshFor {
 		return Stale(o.At)
 	}
-	if o.Device < 1<<20 || o.Device > MaxCapacity || o.VGTotal > MaxCapacity || o.TotalInodes > MaxCapacity || o.VGTotal < o.Device || o.VGFree < 0 || o.VGFree > o.VGTotal-o.Device {
+	if o.Device < 1<<20 || o.Device > MaxCapacity || o.TotalInodes > MaxCapacity {
+		return Invalid("invalid physical storage counters")
+	}
+	if r := part.Device.Root; r != nil {
+		if part.Parts != 1 || part.Count > 1 {
+			return Invalid("directory inventory must be a single complete part")
+		}
+		return o.validateRoot(r)
+	}
+	if o.Root != nil || o.VGTotal > MaxCapacity || o.VGTotal < o.Device || o.VGFree < 0 || o.VGFree > o.VGTotal-o.Device {
 		return Invalid("invalid physical storage counters")
 	}
 	return nil
@@ -115,8 +124,11 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 			return all, err
 		}
 	}
-	if int64(len(o.Volumes)+len(all.Accounts)+len(all.Members)) != all.Count || !o.Quota || !o.Thick || !o.Complete {
+	if int64(len(o.Volumes)+len(all.Accounts)+len(all.Members)) != all.Count || !o.Quota || (p.Device.Root == nil && !o.Thick) || !o.Complete {
 		return all, Stale(o.At)
+	}
+	if p.Device.Root != nil && len(o.Volumes) == 0 && (o.Root == nil || o.Root.Bytes != 0 || o.Root.Inodes != 0) {
+		return all, Invalid("unattributed root project usage")
 	}
 	policy := p.LegacyPolicy()
 	if p.State == "discovered" {

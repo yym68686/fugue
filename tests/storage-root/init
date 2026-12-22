@@ -1,0 +1,28 @@
+#!/bin/sh
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C HOME=/root
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+terminal=/dev/ttyAMA0
+[ "$(uname -m)" != x86_64 ] || terminal=/dev/ttyS0
+exec <"$terminal" >"$terminal" 2>&1
+trap 'echo "FAIL $phase"; poweroff -f' EXIT
+set -eu
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t cgroup2 none /sys/fs/cgroup
+mkdir /sys/fs/cgroup/kubepods.slice
+. /load
+sleep .3
+test "$(cat /sys/block/vda/serial)" = FUGUE_DISPOSABLE
+test "$(cat /sys/block/vda/size)" = 83886080
+echo "kernel $(uname -r)"
+if [ "$phase" != create ] && [ "$phase" != rescue ]; then
+    opts=rw,prjquota
+    [ "$phase" = ordinary ] || opts=$opts,nodelalloc
+    mount -o "$opts" /dev/vda /data
+    exec /sbin/switch_root /data /bin/sh /guest-disk.sh "$phase"
+fi
+sh /guest-disk.sh "$phase"
+sync
+echo "PASS $phase"
+trap - EXIT
+poweroff -f

@@ -15,6 +15,21 @@ func CapacityPath(b sc.Binding) string {
 	return "/var/lib/fugue/pools/elastic/volumes/"
 }
 
+// ValidateRootClass binds the opt-in class to the same host as the policy
+// and pre-binding consumer. Never change Kubernetes' own default class.
+func ValidateRootClass(class storagev1.StorageClass, node string) error {
+	if node == "" || len(class.AllowedTopologies) != 1 || len(class.AllowedTopologies[0].MatchLabelExpressions) != 1 ||
+		class.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
+		class.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
+		return sc.RevisionChanged()
+	}
+	term := class.AllowedTopologies[0].MatchLabelExpressions[0]
+	if term.Key != corev1.LabelHostname || len(term.Values) != 1 || term.Values[0] != node {
+		return sc.RevisionChanged()
+	}
+	return ValidateClass(class, sc.Binding{Placement: sc.Placement{Class: sc.NodeElasticClass}})
+}
+
 // ValidateClass is used before quoting and again before creating a claim.
 func ValidateClass(class storagev1.StorageClass, b sc.Binding) error {
 	name := b.Class()

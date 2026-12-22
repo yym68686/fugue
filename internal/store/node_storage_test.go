@@ -26,6 +26,13 @@ func nodeFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 }
 func makeNodeFixture(t *testing.T, s *Store, name string, account bool) *storageNodeFixture {
 	t.Helper()
+	f := unreportedStorageNode(t, s, name, account)
+	f.enroll(t)
+	return f
+}
+
+func unreportedStorageNode(t *testing.T, s *Store, name string, account bool) *storageNodeFixture {
+	t.Helper()
 	f := &storageNodeFixture{s: s, id: "up-" + name}
 	for _, q := range []string{
 		`INSERT INTO fugue_node_keys(id,label,prefix,hash,scope,status,created_at,updated_at)
@@ -53,6 +60,10 @@ func makeNodeFixture(t *testing.T, s *Store, name string, account bool) *storage
 		o.Device = o.FSTotal
 		o.Free = 190 * storageGiB
 	}
+	return f
+}
+func (f *storageNodeFixture) enroll(t *testing.T) {
+	t.Helper()
 	f.report(t)
 	if f.pool.State != "discovered" {
 		t.Fatal(f.pool)
@@ -60,11 +71,13 @@ func makeNodeFixture(t *testing.T, s *Store, name string, account bool) *storage
 	f.transition(t, "verifying")
 	f.report(t)
 	f.transition(t, "ready")
-	return f
 }
 func (f *storageNodeFixture) transition(t *testing.T, state string) {
 	t.Helper()
 	limits := sc.PoolLimits{Device: f.part.Snapshot.Device, Logical: 500 * storageGiB, MaxVolumes: 100, Inodes: 10000}
+	if root := f.part.Device.Root; root != nil {
+		limits.Logical, limits.MaxVolumes, limits.Inodes = root.Budget, 1, root.Inodes
+	}
 	if f.part.Schema == 3 {
 		limits.Sellable = 160 * storageGiB
 		limits.SellableInodes = 60000

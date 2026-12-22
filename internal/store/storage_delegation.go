@@ -32,7 +32,8 @@ type StorageDelegationReceipt struct {
 // identities. Only their exact current attachment can exercise this delegation.
 // No runtime label, email address, or node name alone conveys authority.
 const delegatedStorageExecutors = `SELECT u.id,u.cluster_node_name,d.device->>'runtime_id' AS runtime_id,
- '["storage_grant_v2"]'::jsonb AS capabilities_json,d.device AS authorized_device
+ CASE WHEN d.device ? 'root_directory' THEN '["storage_grant_v2","root_project_v1"]'::jsonb
+ ELSE '["storage_grant_v2"]'::jsonb END AS capabilities_json,d.device AS authorized_device
  FROM fugue_storage_delegations d
  JOIN fugue_node_updaters u ON u.id=d.updater_id AND u.tenant_id=d.tenant_id AND u.machine_id=d.machine_id
   AND u.node_key_id=d.node_key_id AND u.runtime_id=d.owner_runtime_id AND u.cluster_node_name=d.device->>'node_name'
@@ -43,6 +44,7 @@ const delegatedStorageExecutors = `SELECT u.id,u.cluster_node_name,d.device->>'r
   AND owned.cluster_node_name=u.cluster_node_name AND owned.node_key_id=k.id
  JOIN fugue_runtimes target ON target.id=d.device->>'runtime_id'
  WHERE d.state='approved' AND u.status='active' AND u.capabilities_json ? 'storage_grant_v2'
+ AND (NOT (d.device ? 'root_directory') OR u.capabilities_json ? 'root_project_v1')
  AND m.scope='tenant-runtime' AND k.scope='tenant-runtime' AND m.status='active' AND k.status='active'
  AND m.connection_mode='cluster' AND owned.connection_mode='cluster' AND owned.type='managed-owned'
  AND owned.pool_mode='internal-shared' AND owned.status='active'

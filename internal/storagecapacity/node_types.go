@@ -41,6 +41,7 @@ type RuntimePolicy struct {
 	Include      PilotTenants `json:"included_tenants,omitzero"`
 	Exclude      []string     `json:"excluded_tenants,omitempty"`
 	Capabilities []string     `json:"required_node_capabilities,omitempty"`
+	RootNodeUID  string       `json:"root_node_uid,omitempty"`
 }
 
 type PolicyUpdate struct {
@@ -63,18 +64,19 @@ type PolicyReview struct {
 }
 
 type Device struct {
-	Runtime      string   `json:"runtime_id"`
-	Cluster      string   `json:"cluster_id"`
-	Node         string   `json:"node_name"`
-	NodeUID      string   `json:"node_uid"`
-	Epoch        string   `json:"node_epoch"`
-	PVs          []string `json:"pv_uuids"`
-	VG           string   `json:"vg_uuid"`
-	LV           string   `json:"lv_uuid"`
-	FS           string   `json:"filesystem_uuid"`
-	Device       string   `json:"device_number"`
-	Driver       string   `json:"driver_version"`
-	Capabilities []string `json:"capabilities"`
+	Root         *RootDirectory `json:"root_directory,omitempty"`
+	Runtime      string         `json:"runtime_id"`
+	Cluster      string         `json:"cluster_id"`
+	Node         string         `json:"node_name"`
+	NodeUID      string         `json:"node_uid"`
+	Epoch        string         `json:"node_epoch"`
+	PVs          []string       `json:"pv_uuids"`
+	VG           string         `json:"vg_uuid"`
+	LV           string         `json:"lv_uuid"`
+	FS           string         `json:"filesystem_uuid"`
+	Device       string         `json:"device_number"`
+	Driver       string         `json:"driver_version"`
+	Capabilities []string       `json:"capabilities"`
 }
 
 type PoolLimits struct {

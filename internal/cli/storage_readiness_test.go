@@ -111,6 +111,47 @@ func TestElasticDefaultReadinessRequiresActivePolicyAndLocalEvidence(t *testing.
 	}
 }
 
+func TestRootPilotUsesExactNodeWorkspaceAndHeadroom(t *testing.T) {
+	now := time.Now().UTC()
+	p := sc.Disabled("shared")
+	p.Revision, p.Contract, p.Stage = 2, "shared_ceiling", "default"
+	p.Include, p.Capabilities, p.RootNodeUID = sc.PilotTenants{"pilot"}, []string{sc.RootProject}, "uid"
+	d := sc.Device{Runtime: p.Runtime, Cluster: "cluster", Node: "node", NodeUID: "uid", Epoch: "epoch",
+		Device: "252:3", FS: "fs", Driver: sc.NodeDriver, PVs: []string{},
+		Root:         &sc.RootDirectory{HostID: "a23d006bb020a81dfd1afa15968e07dcae8a9e0016934b97496d839b8aac8fea", Directory: 9, Reserve: 11 << 30, Budget: 1 << 30, Inodes: 10000},
+		Capabilities: []string{"boot_guard", sc.EagerAllocation, "ext4_project", "idmap", sc.RootProject, sc.GrantTask}}
+	o := &sc.Observation{At: now, NodeUID: "uid", FS: "fs", Device: 40 << 30, FSTotal: 40 << 30, Free: 15 << 30,
+		FreeInodes: 50000, TotalInodes: 60000, Quota: true, Complete: true, Root: &sc.RootUsage{}, Volumes: []sc.Volume{}}
+	pool := sc.NodePool{ID: "pool", State: "ready", Device: d, Fingerprint: sc.Digest(d), Pressure: "normal", Snapshot: o,
+		Limits: sc.PoolLimits{MaxVolumes: 1, Device: o.Device, Inodes: d.Root.Inodes, Logical: d.Root.Budget}}
+	r := sc.PolicyReview{Current: p, Registered: 1, Ready: 1, Eligible: 1, EvaluatedAt: now}
+	r.Describe(p)
+	n := nodeReadiness{At: now, Runtime: p.Runtime, Node: d.Node, UID: d.NodeUID, Policy: r, QuotaClass: true, Local: []sc.NodePool{pool}, Blockers: []sc.Blocker{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "GET" || strings.Contains(req.URL.RawQuery, "pilot") {
+			t.Error("pilot check must be read-only and local")
+		}
+		_ = json.NewEncoder(w).Encode(n)
+	}))
+	defer srv.Close()
+	_, _, err := runCLICapture("--base-url", srv.URL, "--token", "test", "admin", "storage", "readiness", "shared", "--node", "node", "--require-root-pilot", "pilot", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.requireElasticDefault() == nil || n.requireElastic("other") == nil {
+		t.Fatal("scope leaked")
+	}
+	o.Free = 11 << 30
+	if n.requireElastic("pilot") == nil {
+		t.Fatal("missing headroom")
+	}
+	o.Free = 15 << 30
+	n.UID = "replaced"
+	if n.requireElastic("pilot") == nil {
+		t.Fatal("node was replaced")
+	}
+}
+
 func TestStorageNodeAndAdoptionEvidenceCLI(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

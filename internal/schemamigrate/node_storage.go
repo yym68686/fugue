@@ -1,6 +1,6 @@
 package schemamigrate
 
-// One approved VG and at most one elastic LV per node in this profile.
+// One approved volume group or explicitly delegated root directory per node.
 // A single domain row is the physical lock and publication pointer. Neither
 // devices nor reports reference a consuming tenant. Retired identities remain
 // reserved to prevent discovery of a clone as newly available capacity.
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS fugue_storage_node_pools (
  domain_id text PRIMARY KEY, pool_id text UNIQUE NOT NULL,
  runtime_id text NOT NULL REFERENCES fugue_runtimes(id),
  updater_id text UNIQUE NOT NULL, node_uid text UNIQUE NOT NULL,
- vg_uuid text UNIQUE NOT NULL, lv_uuid text UNIQUE NOT NULL, filesystem_uuid text UNIQUE NOT NULL,
+ vg_uuid text UNIQUE, lv_uuid text UNIQUE, filesystem_uuid text UNIQUE NOT NULL,
  node_epoch text NOT NULL, device jsonb NOT NULL,
  state text NOT NULL DEFAULT 'discovered' CHECK(state IN ('discovered','verifying','ready','draining','quarantined','retired')),
  revision bigint NOT NULL DEFAULT 1, allocation_revision bigint NOT NULL DEFAULT 0,
@@ -25,6 +25,18 @@ CREATE TABLE IF NOT EXISTS fugue_storage_node_pools (
  cleared_projects bigint[] NOT NULL DEFAULT '{}',
  UNIQUE(domain_id,pool_id), UNIQUE(domain_id,node_epoch,runtime_id)
 );
+-- A directory has no VG/LV identities. NULL retains independent uniqueness
+-- of real media across old and new installations. Never substitute a label.
+DO $node_media$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='fugue_storage_node_pools'::regclass AND conname='fugue_storage_media_kind') THEN
+   ALTER TABLE fugue_storage_node_pools
+     ALTER COLUMN vg_uuid DROP NOT NULL, ALTER COLUMN lv_uuid DROP NOT NULL,
+     ADD CONSTRAINT fugue_storage_media_kind CHECK (
+      CASE WHEN device ? 'root_directory' THEN vg_uuid IS NULL AND lv_uuid IS NULL
+      ELSE vg_uuid IS NOT NULL AND lv_uuid IS NOT NULL END);
+ END IF;
+END $node_media$;
 CREATE INDEX IF NOT EXISTS fugue_storage_pools_runtime ON fugue_storage_node_pools(runtime_id,state,pool_id);
 CREATE TABLE IF NOT EXISTS fugue_storage_devices (
  pv_uuid text PRIMARY KEY, domain_id text NOT NULL REFERENCES fugue_storage_node_pools(domain_id)

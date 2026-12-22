@@ -7,7 +7,63 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"fugue/internal/runtime"
+	sc "fugue/internal/storagecapacity"
 )
+
+func TestRootLocationRequiresIdentityPlacementAndClass(t *testing.T) {
+	d := sc.Device{Node: "worker", NodeUID: "first", Root: &sc.RootDirectory{HostID: "a23d006bb020a81dfd1afa15968e07dcae8a9e0016934b97496d839b8aac8fea"}}
+	placement := runtime.SchedulingConstraints{NodeSelector: map[string]string{"zone": "local"}}
+	for _, fault := range []string{"valid", "replacement", "wrong host", "wrong location", "unavailable", "class missing", "wrong directory", "other topology"} {
+		t.Run(fault, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected %s", r.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/nodes/worker":
+					uid, id, region, ready := "first", "01234567-89AB-CDEF-0123-456789ABCDEF", "local", "True"
+					switch fault {
+					case "replacement":
+						uid = "other"
+					case "wrong host":
+						id = "01234567-89ab-cdef-0123-456789abcdef0"
+					case "wrong location":
+						region = "elsewhere"
+					case "unavailable":
+						ready = "False"
+					}
+					fmt.Fprintf(w, `{"metadata":{"name":"worker","uid":%q,"labels":{"kubernetes.io/hostname":"worker","zone":%q}},"status":{"nodeInfo":{"systemUUID":%q},"conditions":[{"type":"Ready","status":%q},{"type":"DiskPressure","status":"False"}]}}`, uid, region, id, ready)
+				case "/apis/storage.k8s.io/v1/storageclasses/" + sc.NodeElasticClass:
+					if fault == "class missing" {
+						http.NotFound(w, r)
+						return
+					}
+					host := "worker"
+					if fault == "other topology" {
+						host = "other"
+					}
+					dir := sc.NodeRoot
+					if fault == "wrong directory" {
+						dir = "/var/lib/other"
+					}
+					config := fmt.Sprintf("- name: StorageType\n  value: hostpath\n- name: BasePath\n  value: %s\n", dir)
+					fmt.Fprintf(w, `{"metadata":{"name":%q,"annotations":{"cas.openebs.io/config":%q}},"provisioner":"openebs.io/local","volumeBindingMode":"WaitForFirstConsumer","reclaimPolicy":"Retain","allowedTopologies":[{"matchLabelExpressions":[{"key":"kubernetes.io/hostname","values":[%q]}]}]}`, sc.NodeElasticClass, config, host)
+				default:
+					t.Error(r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			c := &clusterNodeClient{client: srv.Client(), baseURL: srv.URL}
+			if err := c.verifyRootLocation(t.Context(), d, placement); (err == nil) != (fault == "valid") {
+				t.Fatalf("invalid pilot decision %s: %v", fault, err)
+			}
+		})
+	}
+}
 
 func TestReplicaDiskSeparatesSchedulingAndAvailableSpace(t *testing.T) {
 	n, a, r, s, minPct, over := int64(8000), int64(2048), int64(1000), int64(10500), int64(25), int64(200)

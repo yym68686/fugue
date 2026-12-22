@@ -266,6 +266,10 @@ func (s *Server) handleAdminGetElasticReadiness(w http.ResponseWriter, r *http.R
 			}
 			out.Local = pools.Items
 			for _, pool := range pools.Items {
+				if !pool.Device.Root.MatchesHost(node.Status.NodeInfo.SystemUUID) {
+					out.Blockers = append(out.Blockers, *sc.Detached())
+					continue
+				}
 				if _, err = pool.Admit(policy.Current, sc.Amount{Limit: policy.Current.Startup}, policy.Current.Startup, out.At); err != nil {
 					var b *sc.Blocker
 					if errors.As(err, &b) {

@@ -2,8 +2,11 @@
 
 For a single quota shared across applications, see [workspace application storage](account-capacity.md). The per-volume grants below apply to layout 2.
 
-A shared managed runtime can select new independent volumes by policy. Each
-enrolled worker contributes one registered VG and one shared ext4 LV.
+A shared managed runtime can select new independent volumes by policy. A
+dedicated worker contributes one registered VG and one shared ext4 LV.
+The [single-node directory pilot](root-directory-pilot.md) has its own
+enrollment and host protection steps for an existing ext4 root filesystem.
+Use one profile per worker.
 An owner may explicitly delegate one eligible device on an internal shared
 worker. See [delegation, readiness and legacy adoption](legacy-adoption.md). Each elastic
 volume has its own PVC, project ID and grant. A fully reserved volume uses a
@@ -65,7 +68,7 @@ admission. The existing hourly rate starts only on delivery or another already
 billable resource. Track VG extents separately under the physical domain lock.
 A grant does not preallocate filesystem blocks.
 
-**Prepare an isolated worker.** Validate the full driver, kernel, application
+**Prepare an isolated dedicated worker.** Validate the full driver, kernel, application
 UID and quota matrix before enabling any production policy.
 
 1. Use a drained platform K3s worker with verified machine and updater

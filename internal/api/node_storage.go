@@ -99,6 +99,16 @@ func (s *Server) handleAdminUpdateStoragePolicy(w http.ResponseWriter, r *http.R
 		httpx.WriteError(w, 400, "invalid policy update")
 		return
 	}
+	if body.Policy.RootNodeUID != "" && body.Policy.AdmitsNew() {
+		if body.Policy.Runtime != r.PathValue("runtime_id") || body.Policy.Validate() != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid directory pilot scope")
+			return
+		}
+		if err := s.checkRootPilot(r.Context(), body.Policy); err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+	}
 	result, err := s.store.ReviewStoragePolicy(r.Context(), r.PathValue("runtime_id"), &body)
 	if err != nil {
 		s.writeStoreError(w, err)

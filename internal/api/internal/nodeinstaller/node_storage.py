@@ -49,19 +49,23 @@ def trusted(path, directory=False):
 
 def read_policy():
     policy = json.loads(trusted(CONFIG).read_text())
-    require(policy["vg_name"] == VG_NAME and policy["driver_version"] == "openebs-4.5.0"
-            and policy["dedicated_v2"] is True and policy["boot_guard_verified"] is True
+    require(policy["driver_version"] == "openebs-4.5.0" and policy["boot_guard_verified"] is True
             and policy["user_namespaces_verified"] is True and policy["physical_backing_attested"] is True,
             "node storage profile is not approved")
     require(re.fullmatch(r"[A-Za-z0-9_-]{16,96}", policy["node_epoch"]), "invalid registration epoch")
     require(type(policy["inode_limit"]) is int and 1 < policy["inode_limit"] < 2**32, "invalid inode limit")
+    if "root_directory" in policy:
+        root_policy(policy)
+    else:
+        require(policy["vg_name"] == VG_NAME and policy["dedicated_v2"] is True,
+                "dedicated volume group required")
     if "account_v3" in policy:
         require(policy["account_v3"] is True and policy.get("directory_driver_verified") is True,
                 "dedicated account directory driver is not approved")
     # A device fingerprint is immutable. Existing v70 journals retain
     # their old capabilities and can report inventory, but cannot attest
     # a new mount profile without an independently approved registration.
-    policy["_eager_allocation"] = False
+    policy["_eager_allocation"] = "root_directory" in policy
     if policy.get("account_v3"):
         policy["_eager_allocation"] = True
         if STATE.exists():
@@ -72,7 +76,10 @@ def read_policy():
 
 
 def media(policy):
-    device, number = mount_identity(ROOT, policy)
+    device, number = mount_identity(control_mount(policy), policy)
+    if "root_directory" in policy:
+        quota(device, 0, allow_empty=True)
+        return device, *root_media(policy, number)
     base = trusted(ROOT / "volumes", True)
     require(base.stat().st_dev == number and ROOT.stat().st_dev != Path("/").stat().st_dev
             and os.statvfs(ROOT).f_frsize == 4096, "incorrect dedicated volume root or allocation unit")
@@ -122,6 +129,8 @@ def entry_fd(uid):
         st = os.fstat(fd)
         require(st.st_dev == ROOT.stat().st_dev and not os.path.ismount(path)
                 and os.path.samestat(st, path.lstat()), "wrong project directory or mount")
+        if st.st_dev == ROOT_MOUNT.stat().st_dev:
+            same_root_mount(path)
         return fd, st
     except Exception:
         os.close(fd)
@@ -145,6 +154,9 @@ def validate_command(state, payload, policy):
             and int(payload["inode_limit"]) == policy["inode_limit"]
             and 0 < target <= 2**60 and target % 4096 == 0 and 0 <= prior <= 2**60 and prior % 4096 == 0,
             "unsafe quota target")
+    if "root_directory" in policy:
+        require(10000 <= project < 1048576 and prior <= target <= policy["root_directory"]["budget_bytes"],
+                "invalid root project or ceiling")
     return project, revision, prior, target
 
 
@@ -202,6 +214,9 @@ def execute_grant(state, policy, payload):
     device, identity, _ = media(policy)
     require(identity == state["identity"], "storage epoch changed")
     uid = payload["pvc_uid"]
+    if "root_directory" in policy:
+        base = check_directory(policy["root_directory"])
+        require(os.listdir(base) == ["pvc-" + uid], "only one root project permitted")
     fd, st = entry_fd(uid)
     try:
         backend = backend_id(identity, project, st.st_ino)
@@ -237,6 +252,8 @@ def execute_grant(state, policy, payload):
             expected = (prior, target) if saved and not saved["complete"] else (prior,)
             require(current == project and flags & PROJECT_INHERIT and q.hard * 1024 in expected
                     and q.soft == q.isoft == 0 and q.ihard == policy["inode_limit"], "prior quota drift")
+        if "root_directory" in policy and target > prior:
+            check_root_growth(policy["root_directory"], q)
         if target < prior:
             forbid_writers(fd, uid)
             q = quota(device, project)
@@ -249,9 +266,10 @@ def execute_grant(state, policy, payload):
             struct.pack_into("=I", attrs, 12, project)
             fcntl.ioctl(fd, FSSETXATTR, attrs)
             os.fsync(fd)
-        run("setquota", "-P", str(project), "0", str(target // 1024), "0", str(policy["inode_limit"]), str(ROOT))
+        mount = control_mount(policy)
+        run("setquota", "-P", str(project), "0", str(target // 1024), "0", str(policy["inode_limit"]), str(mount))
         read_result(device, fd, project, target, policy["inode_limit"])
-        require(mount_identity(ROOT, policy)[0] == device and
+        require(mount_identity(mount, policy)[0] == device and
                 os.path.samestat(st, (ROOT / "volumes" / ("pvc-" + uid)).lstat()), "directory changed")
         record["complete"] = True
         persist(path, record)
@@ -315,7 +333,9 @@ def inventory(state, policy, *, boot=False):
 
 
 def snapshot(data, policy, device, identity, observed):
-    require(mount_identity(ROOT, policy)[0] == device, "changed mount during snapshot")
+    if "root_directory" in policy:
+        data["root_usage"] = root_usage(data, policy["root_directory"])
+    require(mount_identity(control_mount(policy), policy)[0] == device, "changed mount during snapshot")
     fs = os.statvfs(ROOT)
     data.update(node_uid=identity["node_uid"], filesystem_uuid=identity["filesystem_uuid"],
                 observed_at=observed.isoformat().rstrip("0").rstrip(".") + "Z" if observed.microsecond else observed.isoformat()+"Z",
@@ -385,6 +405,8 @@ def cycle(state, policy):
     capability = ACCOUNT_TASK if account else "storage_grant_v2"
     prefix = r"storage(?:account|member)" if account else "storagegrant"
     execute = execute_account if account else execute_grant
+    if "root_directory" in policy:
+        execute = root_grant
     pending = request(f"tasks?capability={capability}&limit=16")["tasks"]
     for item in pending:
         require(item["type"] == capability and re.fullmatch(prefix + r"_[0-9]+_[0-9a-f]+", item["id"]),
@@ -400,24 +422,25 @@ def cycle(state, policy):
         request(path + "/complete", dict(status="completed", message="storage readback verified"))
 
 
-def notify_ready():
+def notify_manager(message):
     address = os.environ["NOTIFY_SOCKET"]
     if address.startswith("@"):
         address = "\0" + address[1:]
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
-        sock.sendto(b"READY=1", address)
+        sock.sendto(message, address)
 
 
 def check_live_mount(root_fd, device, policy):
     # Recheck the live mount without running the full LVM inventory. The file
     # descriptor pins the approved filesystem even after a lazy unmount.
     root = os.fstat(root_fd)
-    require(os.path.samestat(root, ROOT.stat()) and not os.statvfs(ROOT).f_flag & os.ST_RDONLY,
-            "dedicated mount lost")
-    require(device.stat().st_rdev == root.st_dev, "dedicated device changed")
+    mount = control_mount(policy)
+    require(os.path.samestat(root, mount.stat()) and not os.statvfs(mount).f_flag & os.ST_RDONLY,
+            "storage mount lost")
+    require(device.stat().st_rdev == root.st_dev, "storage device changed")
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         fields = line.split()
-        if fields[4] == str(ROOT):
+        if fields[4] == str(mount):
             require(fields[2] == f"{os.major(root.st_dev)}:{os.minor(root.st_dev)}"
                     and fields[3] == "/" and fields[-3] == "ext4",
                     "unexpected storage mount")
@@ -425,40 +448,51 @@ def check_live_mount(root_fd, device, policy):
             # Project zero is never assigned to a guest. Its usage record
             # tests that the kernel still supplies project quota evidence.
             quota(device, 0, allow_empty=True)
+            if "root_directory" in policy:
+                check_pod_group()
+                with (STATE / "grant.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_SH)
+                    check_root_projects(device, policy["root_directory"])
             return
     raise ValueError("missing dedicated mount")
 
 
-def fence(root_fd, reason):
+def fence(root_fd, reason, *, host=False):
     # FIFREEZE on the pinned, preverified V2 filesystem only. No path
     # lookup, recursive unmount, device removal, or automatic thaw.
     try:
         persist(STATE / "fenced", dict(reason=reason, at=int(time.time())))
     finally:
-        fcntl.ioctl(root_fd, 0xc0045877, 0)
+        if host or os.fstat(root_fd).st_dev == Path("/").stat().st_dev:
+            freeze_pods()
+        else:
+            fcntl.ioctl(root_fd, 0xc0045877, 0)
 
 
 def watch(policy, state, device):
-    root_fd = os.open(ROOT, os.O_DIRECTORY | os.O_NOFOLLOW)
+    host = "root_directory" in policy
+    root_fd = os.open(control_mount(policy), os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         require(os.fstat(root_fd).st_dev == device.stat().st_rdev
-                and os.fstat(root_fd).st_dev != Path("/").stat().st_dev, "unexpected storage root")
+                and (os.fstat(root_fd).st_dev == Path("/").stat().st_dev) == host, "unexpected storage root")
         inventory(state, policy, boot=True)
         check_live_mount(root_fd, device, policy)
-        notify_ready()
+        notify_manager(b"READY=1")
         while True:
             time.sleep(2)
             try:
                 check_live_mount(root_fd, device, policy)
                 require(not (STATE / "fenced").exists(), "storage isolation requested")
-            except (OSError, ValueError) as exc:
-                fence(root_fd, type(exc).__name__)
+                if host:
+                    notify_manager(b"WATCHDOG=1")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                fence(root_fd, type(exc).__name__, host=host)
                 raise
     finally:
         os.close(root_fd)
 
 
-def install_guard():
+def install_guard(host=False):
     # Registration is an explicit operator action on a prepared worker.
     # No unit is installed by ordinary updater refresh or heartbeat.
     unit_dir = Path("/etc/systemd/system")
@@ -505,6 +539,16 @@ Unit=fugue-node-storage.service
 [Install]
 WantedBy=timers.target
 """}
+    if host:
+        # The slice can otherwise appear only after the first Pod starts.
+        # Failure of the observer itself must also contain existing writers.
+        guard = unit_dir / "fugue-node-storage-guard.service"
+        units[guard] = units[guard].replace("[Unit]\n", """[Unit]
+Requires=kubepods.slice
+After=kubepods.slice fugue-lvm-localpv-loop.service
+""") + """WatchdogSec=90
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" != success ]; then echo 1 > /sys/fs/cgroup/kubepods.slice/cgroup.freeze; touch /var/lib/fugue-node-updater/storage-v2/fenced; fi'
+"""
     for path, content in units.items():
         if path.exists():
             require(trusted(path).read_text() == content, "conflicting storage guard configuration")
@@ -515,15 +559,34 @@ WantedBy=timers.target
     run("systemctl", "enable", "--now", "fugue-node-storage.timer")
 
 
+def register_storage(policy):
+    require(run("systemctl", "show", "k3s-agent.service", "-p", "LoadState", "--value") == "loaded"
+            and run("systemctl", "show", "k3s-agent.service", "-p", "ActiveState", "--value") == "inactive",
+            "registration requires a stopped K3s worker")
+    _, identity, _ = media(policy)
+    host = "root_directory" in policy
+    if host:
+        run("setquota", "--version")
+        run("repquota", "--version")
+        check_root_growth(policy["root_directory"], ProjectQuota())
+    state = journal(identity, not STATE.exists())
+    if host:
+        inventory(state, policy, boot=True)
+    install_guard(host)
+
+
 def storage_main(mode):
     policy = read_policy()
-    device, identity, _ = media(policy)
     if mode == "storage-register":
-        require(run("systemctl", "show", "k3s-agent.service", "-p", "LoadState", "--value") == "loaded"
-                and run("systemctl", "show", "k3s-agent.service", "-p", "ActiveState", "--value") == "inactive",
-                "registration requires a stopped K3s worker")
-        install_guard()
-    state = journal(identity, mode == "storage-register" and not STATE.exists())
+        if "root_directory" in policy:
+            with open("/run/fugue-localpv-expand.lock", "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                register_storage(policy)
+        else:
+            register_storage(policy)
+        return
+    device, identity, _ = media(policy)
+    state = journal(identity)
     if mode == "storage-watch":
         watch(policy, state, device)
         return

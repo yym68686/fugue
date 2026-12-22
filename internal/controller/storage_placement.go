@@ -379,7 +379,8 @@ func (p *storagePlacement) rejectionDetail(node kubeNode) *storagePlacementRejec
 	}
 	if p.nodePools != nil {
 		candidate, ok := p.nodePools[node.Metadata.Name]
-		if !ok || candidate.Device.NodeUID != node.Metadata.UID || kubeNodeConditionTrue(node.Status.Conditions, "DiskPressure") {
+		if !ok || candidate.Device.NodeUID != node.Metadata.UID || !candidate.Device.Root.MatchesHost(node.Status.NodeInfo.SystemUUID) ||
+			kubeNodeConditionTrue(node.Status.Conditions, "DiskPressure") {
 			return &storagePlacementRejection{code: "storage_pool_unavailable", message: "no eligible node storage pool", detail: "node storage identity, pressure or capacity does not match the claim"}
 		}
 	}

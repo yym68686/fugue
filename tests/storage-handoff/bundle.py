@@ -5,12 +5,14 @@ import lzma
 import os
 import shutil
 import subprocess as sp
+import sys
 from pathlib import Path
 
 kernel = Path("/guest-version").read_text().strip()
 output = Path.cwd()
 (output / "synthetic-password").write_text(os.urandom(32).hex())
-for role in ("server", "client", "vault", "worker"):
+roles = ("root",) if sys.argv[1:] == ["--root-project"] else ("server", "client", "vault", "worker")
+for role in roles:
     server = role in ("server", "worker", "vault")
     dest = output / role
     dest.mkdir()
@@ -116,6 +118,16 @@ for role in ("server", "client", "vault", "worker"):
         ]
     if server:
         cmds += ["blkid", "df", "filefrag"]
+    if role == "root":
+        cmds = ("dash mount umount switch_root findmnt blkid losetup lvm dmsetup truncate mkfs.ext4 e2fsck "
+                "tune2fs setquota repquota chattr lsattr python3").split()
+
+    def dependencies(exe):
+        for dep in sp.run(["ldd", exe], stdout=sp.PIPE, text=True, check=True).stdout.splitlines():
+            for part in dep.split():
+                if part.startswith("/"):
+                    copy(part)
+
     for cmd in cmds:
         # Keep one implementation per command across both PATH and
         # direct exec. No BusyBox alternative for these tools.
@@ -128,10 +140,18 @@ for role in ("server", "client", "vault", "worker"):
                 continue
             raise RuntimeError(cmd)
         copy(exe, ("sbin/" if "/sbin/" in exe else "bin/") + cmd)
-        for dep in sp.run(["ldd", exe], stdout=sp.PIPE, text=True, check=True).stdout.splitlines():
-            for part in dep.split():
-                if part.startswith("/"):
-                    copy(part)
+        dependencies(exe)
+    if role == "root":
+        python = Path(os.__file__).parent
+        shutil.copytree(python, python.relative_to("/"), ignore=shutil.ignore_patterns("__pycache__"))
+        for ext in (python / "lib-dynload").glob("*.so"):
+            dependencies(ext)
+        src = Path("/src")
+        reader = (src / "storage_capacity_observer.py").read_text().split("def inventory_projects(")[0]
+        executor = [reader] + [(src / name).read_text() for name in (
+            "node_storage_account.py", "node_storage_root.py", "node_storage.py")]
+        Path("bin/worker.py").write_text("\n".join(executor))
+        copy("/lab/check.py", "bin/check.py")
     # BusyBox ash prefers its compiled-in utilities to iproute2 and
     # util-linux, even with sbin first in PATH. Use a normal POSIX shell.
     Path("bin/sh").unlink()
@@ -171,6 +191,10 @@ for role in ("server", "client", "vault", "worker"):
     mods = ["virtio_mmio", "virtio_net", "wireguard"] + (
         ["virtio_blk", "ext4", "quota_v2", "nfsd"] if server else ["nfsv4"]
     )
+    if role == "root":
+        mods = ["virtio_mmio", "virtio_blk", "ext4", "quota_v2", "loop", "dm_mod"]
+        if kernel.endswith("-amd64"):
+            mods[0] = "virtio_pci"
     order = []
     for mod in mods:
         for line in sp.check_output(

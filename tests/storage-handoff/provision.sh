@@ -6,7 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=45 update
 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=75 -y install --no-install-recommends \
  qemu-system-arm qemu-utils cpio zstd kmod busybox-static python3 e2fsprogs nfs-kernel-server nfs-common rpcbind \
- quota attr wireguard-tools file restic jq procps xz-utils util-linux coreutils libcap2-bin iproute2 udev lz4
+ quota attr wireguard-tools file restic jq procps xz-utils util-linux coreutils libcap2-bin iproute2 udev lz4 lvm2
 cd /tmp
 kernel=$(apt-cache depends linux-image-arm64 |awk '/^[ ]*Depends: linux-image-[0-9]/{print $2;exit}')
 test -n "$kernel"

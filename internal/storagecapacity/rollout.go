@@ -80,7 +80,7 @@ func (p RuntimePolicy) Expands(previous RuntimePolicy) bool {
 	if !p.AdmitsNew() {
 		return false
 	}
-	if !previous.AdmitsNew() || p.Contract != previous.Contract || p.Percent > previous.Percent {
+	if !previous.AdmitsNew() || p.Contract != previous.Contract || p.Percent > previous.Percent || p.RootNodeUID != previous.RootNodeUID {
 		return true
 	}
 	if p.Stage == "default" && previous.Stage != "default" {

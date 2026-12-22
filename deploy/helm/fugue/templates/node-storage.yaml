@@ -1,8 +1,12 @@
 {{- if and .Values.nodeStorage.accountEnabled (not .Values.nodeStorage.enabled) }}
 {{- fail "account storage requires the nodeStorage admission policies" }}
 {{- end }}
+{{- $rootNode := .Values.nodeStorage.rootPilotNodeName | default "" }}
+{{- if and $rootNode (or (not .Values.nodeStorage.enabled) .Values.nodeStorage.accountEnabled (gt (len $rootNode) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $rootNode))) }}
+{{- fail "a directory pilot requires one node hostname and only the V2 directory class" }}
+{{- end }}
 {{- if .Values.nodeStorage.enabled }}
-{{- if not (and .Values.openebs.enabled .Values.openebs.engines.local.hostpath.enabled .Values.openebs.engines.local.lvm.enabled (index .Values.openebs "localpv-provisioner" "enabled")) }}
+{{- if not (and .Values.openebs.enabled .Values.openebs.engines.local.hostpath.enabled (or $rootNode .Values.openebs.engines.local.lvm.enabled) (index .Values.openebs "localpv-provisioner" "enabled")) }}
 {{- fail "nodeStorage needs the Hostpath and LVM LocalPV provisioners" }}
 {{- end }}
 {{- $controller := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
@@ -23,11 +27,18 @@ metadata:
       - name: BasePath
         value: /var/lib/fugue/pools/shared-v2/volumes
 provisioner: openebs.io/local
+{{- if $rootNode }}
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: kubernetes.io/hostname
+        values: [{{ $rootNode | quote }}]
+{{- end }}
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Retain
 allowVolumeExpansion: false
 ---
 {{- end }}
+{{- if not $rootNode }}
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -42,6 +53,7 @@ parameters:
   thinProvision: "no"
   fsType: "ext4"
 ---
+{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

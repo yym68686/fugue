@@ -9,10 +9,15 @@ import (
 )
 
 func TestDelegatedStorageRequiresExactInternalHost(t *testing.T) {
+	t.Run("dedicated", func(t *testing.T) { testDelegatedStorage(t, nodeFixture) })
+	t.Run("directory", func(t *testing.T) { testDelegatedStorage(t, rootFixture) })
+}
+
+func testDelegatedStorage(t *testing.T, fixture func(*testing.T, *Store, string) *storageNodeFixture) {
 	ctx := t.Context()
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "owner")
-	n := nodeFixture(t, s, "compute")
+	n := fixture(t, s, "compute")
 	// Simulate rebinding this machine to an owner runtime. The platform
 	// attachment must stop authorizing it before a delegation exists.
 	for _, stmt := range []string{
@@ -57,6 +62,14 @@ func TestDelegatedStorageRequiresExactInternalHost(t *testing.T) {
 	}
 	check(true)
 	n.report(t)
+	if n.part.Device.Root != nil {
+		_, err = s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["storage_grant_v2"]' WHERE id=$1`, n.id)
+		mustNoErr(t, err)
+		check(false)
+		_, err = s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["storage_grant_v2","root_project_v1"]' WHERE id=$1`, n.id)
+		mustNoErr(t, err)
+		check(true)
+	}
 	if err = authorizeStorageCapability(ctx, s.db, n.id, "compute", req.Device.Runtime, sc.AccountTask); err == nil {
 		t.Fatal("delegation covered other capabilities")
 	}

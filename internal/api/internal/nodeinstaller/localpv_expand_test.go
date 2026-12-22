@@ -32,6 +32,13 @@ with m.patch('builtins.open',m.mock_open()), m.patch.object(fcntl,'flock'), m.pa
     # Interrupted after allocation: a retry adopts the exact target image.
     info.st_size=24*gib;info.st_blocks=24*gib//512;actions.clear();expand(env)
     assert any(a[0]=='pvresize' for a in actions)
+    # Growth of the sparse legacy image would compete with delegated bytes.
+    actions.clear()
+    with m.patch.object(os.path,'lexists',return_value=True), m.patch.object(json,'load',return_value={"root_directory":{}}):
+        try: expand(env)
+        except ValueError as exc: assert "pins" in str(exc)
+        else: raise AssertionError("changed size under a directory delegation")
+    assert not actions
     # Space checks fail before *any* host mutation.
     fs.f_bavail=1;actions.clear()
     try: expand(env)

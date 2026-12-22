@@ -120,7 +120,7 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 	if policy.Contract != "shared_ceiling" || !policy.Select(app.TenantID, true) || !policy.AllowReplacement || policy.Freeze {
 		return finish(sc.Unsupported("runtime is not accepting reviewed offline replacements for this workspace"))
 	}
-	if pool.Device.Node != source.Node || pool.Device.NodeUID != source.UID || pool.Device.Runtime != v.Runtime || pool.Device.AccountOnly() {
+	if pool.Device.Node != source.Node || pool.Device.NodeUID != source.UID || pool.Device.Runtime != v.Runtime || pool.Device.AccountOnly() || pool.Device.Root != nil {
 		return finish(sc.Unsupported("target must be a distinct verified V2 pool on the source node and runtime"))
 	}
 	// Even after the copy stops consuming peak space, business acceptance

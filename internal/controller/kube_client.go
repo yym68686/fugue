@@ -108,6 +108,9 @@ type kubeNode struct {
 	Status struct {
 		Conditions  []kubeNodeCondition `json:"conditions,omitempty"`
 		Allocatable map[string]string   `json:"allocatable,omitempty"`
+		NodeInfo    struct {
+			SystemUUID string `json:"systemUUID,omitempty"`
+		} `json:"nodeInfo,omitempty"`
 	} `json:"status"`
 }
 

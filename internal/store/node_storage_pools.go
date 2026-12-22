@@ -94,7 +94,8 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 			cohort = append(cohort, id)
 		}
 		if (was || will) && (was != will || current.Stage != proposed.Stage || current.Contract != proposed.Contract ||
-			current.AllowFull != proposed.AllowFull || current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
+			current.RootNodeUID != proposed.RootNodeUID || current.AllowFull != proposed.AllowFull ||
+			current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
 			result.Changed++
 		}
 	}
@@ -170,6 +171,7 @@ type PoolFilter struct {
 // measurements when the original hardware delegation no longer applies.
 const nodeExecutorJoin = ` LEFT JOIN (` + storageExecutors + `) u ON u.id=d.updater_id AND u.cluster_node_name=d.device->>'node_name'
  AND (u.runtime_id='' OR u.runtime_id=d.runtime_id) AND (u.authorized_device IS NULL OR u.authorized_device=d.device)
+ AND (NOT (d.device ? 'root_directory') OR u.capabilities_json ? 'root_project_v1')
  AND EXISTS (SELECT 1 FROM fugue_runtimes rt WHERE rt.id=d.runtime_id AND rt.status='` + model.RuntimeStatusActive + `'
  AND rt.type='` + model.RuntimeTypeManagedShared + `' AND rt.access_mode='` + model.RuntimeAccessModePlatformShared + `')
  AND u.capabilities_json ? (CASE WHEN d.device->'capabilities' ? '` + sc.AccountTask + `' THEN '` + sc.AccountTask + `' ELSE '` + sc.GrantTask + `' END)
@@ -235,6 +237,11 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 			p.Pressure = "unknown"
 		} else if p.Pressure == "blocked" {
 			p.Blockers = append(p.Blockers, *sc.Reject("storage_pool_insufficient", "elastic admission paused at the watermark", "expand or recover shared space"))
+		} else if p.Device.Root != nil {
+			var blocker *sc.Blocker
+			if errors.As(p.CanGrow(sc.BlockUnit), &blocker) {
+				p.Blockers = append(p.Blockers, *blocker)
+			}
 		}
 		out = append(out, p)
 	}
@@ -304,7 +311,7 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 	}
 	if p.State == "discovered" && u.State == "verifying" {
 		p.Limits = u.Limits
-		if err := p.Limits.Validate(); err != nil {
+		if err := p.ValidateLimits(); err != nil {
 			return p, err
 		}
 	} else if u.Limits != p.Limits {
@@ -346,6 +353,11 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 		}
 		if !verified || p.Pressure == "unknown" || p.Pressure == "blocked" {
 			return p, sc.Stale(p.Snapshot.At)
+		}
+		if p.Device.Root != nil {
+			if err := p.CanGrow(sc.BlockUnit); err != nil {
+				return p, err
+			}
 		}
 	case "draining":
 		if p.State != "ready" {

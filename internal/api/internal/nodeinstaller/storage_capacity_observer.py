@@ -41,7 +41,7 @@ def require_storage_options(policy, options):
     require("rw" in options and "prjquota" in options, "ext4 project quota enforcement is required")
     if policy.get("_eager_allocation"):
         require("nodelalloc" in options and "delalloc" not in options,
-                "account storage requires allocation at write time")
+                "this storage profile requires allocation at write time")
 
 
 def mount_identity(root, policy):

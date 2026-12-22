@@ -62,6 +62,53 @@ print(json.dumps(next(shards(state,obs,{payload["pvc_uid"]:2},[]))))
 	}
 }
 
+func TestRootProfileRequiresExplicitApprovalAndNeverFreezesRoot(t *testing.T) {
+	cmd := exec.Command("python3", "-I", "-")
+	cmd.Stdin = strings.NewReader(strings.Split(nodeStoragePython(), "if __name__ ==")[0] + `
+with tempfile.TemporaryDirectory() as root:
+    STATE = Path(root)
+    CONFIG = STATE / "node-storage.json"
+    PRODUCT_UUID = STATE / "firmware"
+    PRODUCT_UUID.write_text("01234567-89AB-CDEF-0123-456789ABCDEF\n")
+    trusted = lambda path, *args: path
+    profile = dict(inode_limit=512, node_epoch="a"*20, driver_version="openebs-4.5.0",
+                   boot_guard_verified=True, physical_backing_attested=True, user_namespaces_verified=True,
+                   directory_driver_verified=True, pod_fence_verified=True, exclusive_project_ids_verified=True)
+    r = dict(system_uuid_sha256=host_identity(), directory_inode=30, host_reserve_bytes=11<<30,
+             budget_bytes=1<<30, inode_limit=512, legacy_image_inode=0, legacy_image_bytes=0)
+    profile.update(root_directory=r)
+    CONFIG.write_text(json.dumps(profile))
+    assert control_mount(read_policy()) == Path("/")
+    assert read_policy()["_eager_allocation"]
+    require_storage_options(read_policy(), ["rw", "prjquota", "nodelalloc"])
+    for bad in (["rw", "prjquota"], ["rw", "prjquota", "delalloc", "nodelalloc"]):
+        try: require_storage_options(read_policy(), bad)
+        except ValueError: continue
+        raise AssertionError(bad)
+    for change in [dict(root_directory=None),dict(account_v3=True),dict(vg_name=VG_NAME),dict(dedicated_v2=True),
+                   dict(pod_fence_verified=False),dict(exclusive_project_ids_verified=False),
+                   dict(user_namespaces_verified=False),dict(inode_limit=513),
+                   dict(root_directory=dict(r,legacy_image_bytes=1)),dict(root_directory=dict(r,system_uuid_sha256="0"*64))]:
+        CONFIG.write_text(json.dumps(dict(profile, **change)))
+        try: read_policy()
+        except ValueError: continue
+        raise AssertionError(change)
+    actions=[]
+    freeze_pods=lambda:actions.append("pods")
+    fcntl.ioctl=lambda *args:actions.append("ioctl")
+    fd=os.open("/",os.O_RDONLY)
+    try:
+        fence(fd, "same device fallback")
+        fence(fd, "explicit", host=True)
+    finally:
+        os.close(fd)
+    assert actions==["pods","pods"] and (STATE/"fenced").exists()
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("root profile: %s %v", out, err)
+	}
+}
+
 func TestAccountAllocationProofSurvivesUpgrade(t *testing.T) {
 	// Run the same Python the installer emits against synthetic journals.
 	// The test never opens a host device or touches the real profile.

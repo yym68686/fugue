@@ -25,7 +25,7 @@ func storageTask(ctx context.Context, q sqlQueryer, id, updater string) (model.N
 	var domain, pool, epoch, uid, fs, volume, pvc, backend, vg, lv string
 	var generation, revision, target, confirmed, project int64
 	err := q.QueryRowContext(ctx, `SELECT b.grant_task_id,d.updater_id,d.runtime_id,d.device->>'node_name',
- d.domain_id,d.pool_id,d.node_epoch,d.node_uid,d.filesystem_uuid,d.vg_uuid,d.lv_uuid,b.volume_id,b.generation,b.pvc_uid,
+ d.domain_id,d.pool_id,d.node_epoch,d.node_uid,d.filesystem_uuid,coalesce(d.vg_uuid,''),coalesce(d.lv_uuid,''),b.volume_id,b.generation,b.pvc_uid,
  coalesce(b.backend_id,''),b.project_id,b.grant_revision,b.target_bytes,b.confirmed_bytes,(d.limits->>'inode_limit')::bigint,
  b.created_at,b.grant_claimed_at,b.grant_completed_at,coalesce(b.grant_error,'')
  FROM fugue_storage_bindings b JOIN fugue_storage_node_pools d ON d.domain_id=b.domain_id
@@ -253,6 +253,11 @@ func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id str
 	var target int64
 	policy := rec.policy
 	if app.Spec.Replicas == 0 {
+		// The dedicated-volume writer scan is not suitable on the host
+		// filesystem. Retain and charge the last confirmed grant on stop.
+		if p.Device.Root != nil {
+			return nil
+		}
 		// The executor also requires no writer mounts and a synced, covered usage
 		// sample. Re-starts are fenced by PendingDecrease until readback arrives.
 		if app.Status.CurrentReplicas != 0 {
