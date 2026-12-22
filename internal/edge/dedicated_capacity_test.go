@@ -211,7 +211,19 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(edgetransfer.Ack{Digest: eventHash(data)})
+		case "/v1/edge/nodes/" + s.Config.EdgeID + "/desired-state":
+			_ = json.NewEncoder(w).Encode(edgeDesiredStateEnvelope{DesiredState: edgeDesiredState{
+				EdgeID: s.Config.EdgeID, EdgeGroupID: s.Config.EdgeGroupID, WorkloadMode: "dynamic",
+			}})
 		case "/v1/edge/heartbeat":
+			var heartbeat struct {
+				Draining *bool `json:"draining"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&heartbeat); err != nil || heartbeat.Draining == nil || *heartbeat.Draining {
+				t.Error("capacity lab requires an admitted Edge heartbeat")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(204)
 			select {
 			case start <- struct{}{}:
@@ -229,7 +241,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	defer control.Close()
 	write("core.pem", []byte(ctrl))
 	api := "https://" + net.JoinHostPort(apiName, strconv.Itoa(control.Listener.Addr().(*net.TCPAddr).Port))
-	write("env", []byte("FUGUE_API_URL="+api+"\nFUGUE_EDGE_ROUTE_BUNDLE_URL="+api+edgeControlBundlePath+"\n"))
+	write("env", []byte("FUGUE_EDGE_WORKLOAD_MODE=dynamic\nFUGUE_API_URL="+api+"\nFUGUE_EDGE_ROUTE_BUNDLE_URL="+api+edgeControlBundlePath+"\n"))
 	select {
 	case <-start:
 	case <-time.After(65 * time.Second):

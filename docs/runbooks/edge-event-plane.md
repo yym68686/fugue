@@ -310,6 +310,9 @@ The following optional capacity experiment runs only on isolated loopback.
 Its JSON report lists rejected requests, missing or mismatched receipts,
 request count discrepancies and shutdown failures independently. An overload
 run can reject work and still expose a separate abnormal process exit.
+An aborted transfer always fails the load objective. Its receipt is checked
+against the bytes the proxy actually forwarded, even when the upload ended
+before the declared content length or before any upstream response headers.
 
 ```sh
 bash tests/edge-event/qualify.sh /tmp/edge-result
@@ -321,6 +324,10 @@ The last five arguments select flows, connection pools, hold time, ramp time
 and protocol. Use one pool per flow for independent connections. Each output
 directory must be new. Keep the fixture data private. The client, authority
 and test upstream are outside the 1 CPU, 967 MiB, zero-swap Edge cgroup.
+The simulated control plane returns the installed Edge identity and workload
+mode. The client waits for a heartbeat with an explicit inactive drain flag.
+This prevents withdrawal signals from closing pooled connections during a
+reuse measurement.
 This measures one route with authorized direct HTTP/2 origin multiplexing.
 Report the actual number of connections, live and completed streams,
 rejections, resets, memory including shutdown, POST latency distribution

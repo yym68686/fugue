@@ -8,6 +8,27 @@ import sys
 import tarfile
 
 
+def matches_terminal(fact, row):
+    if not row or row["phase"] not in ("ok", "abort"):
+        return False
+    if row["response_forwarded"] != fact["bytes_out"]:
+        return False
+    if row["phase"] == "ok":
+        return (fact["status_code"] == row["http_status"] == 200
+                and row["request_forwarded"] == fact["bytes_in"])
+
+    # A partial upload keeps its declared length in bytes_in. The filter
+    # reports only bytes forwarded. A missing origin status becomes 502 in
+    # finishStream, including when the request stopped before the headers.
+    summary = json.loads(fact["summary_json"])
+    if fact["bytes_in"] > 0 and "request_body_read_bytes" not in summary:
+        return False
+    actual = summary.get("request_body_read_bytes", 0)
+    status = row.get("http_status") or 502
+    return (0 <= actual <= fact["bytes_in"] and actual == row["request_forwarded"]
+            and status == fact["status_code"])
+
+
 def reconcile(directory):
     latest = {}
 
@@ -46,6 +67,7 @@ def reconcile(directory):
     facts = set()
     journal_failures = set()
     rejected = 0
+    aborted = 0
     mismatched = 0
     with gzip.open(directory / "edge.gz", "rt") as stream:
         for line in stream:
@@ -57,7 +79,7 @@ def reconcile(directory):
                 continue
             if obj.get("event_type") != "request_fact":
                 continue
-            if obj["status_code"] == 503:
+            if obj["status_code"] == 503 and obj.get("trace_id") not in latest:
                 rejected += 1
                 continue
             identifier = obj["trace_id"]
@@ -65,8 +87,9 @@ def reconcile(directory):
                 raise ValueError("duplicate terminal fact")
             facts.add(identifier)
             row = latest.get(identifier)
-            if (not row or row["phase"] != "ok" or obj["status_code"] != 200 or row["http_status"] != 200
-                    or row["request_forwarded"] != obj["bytes_in"] or row["response_forwarded"] != obj["bytes_out"]):
+            if row and row["phase"] == "abort":
+                aborted += 1
+            if not matches_terminal(obj, row):
                 mismatched += 1
     result = json.loads((directory / "input/result").read_text())
     stats = (directory / "final").read_text().splitlines()
@@ -76,7 +99,7 @@ def reconcile(directory):
     gap = result["n"] + result["post"] - len(facts) - rejected
     check = {"withdrawn": len(withdrawn), "journalFailures": len(journal_failures), "countGap": gap,
              "transactions": len(facts), "phases": Counter(u["phase"] for u in latest.values()),
-             "rejected": rejected, "mismatched": mismatched, "peakBytes": int(stats[-3])}
+             "rejected": rejected, "aborted": aborted, "mismatched": mismatched, "peakBytes": int(stats[-3])}
     running, code, killed = stats[-1].split()
     events = dict(line.split() for line in stats[:-3])
     if running not in ("true", "false") or killed not in ("true", "false"):
@@ -90,6 +113,8 @@ def reconcile(directory):
         failures.append("request_count")
     if rejected:
         failures.append("rejected")
+    if aborted:
+        failures.append("aborted")
     if shutdown["running"] or shutdown["exitCode"] or shutdown["oomKilled"] or shutdown["oomKills"]:
         failures.append("shutdown")
     print(json.dumps({"accounting": check, "client": result, "shutdown": shutdown,

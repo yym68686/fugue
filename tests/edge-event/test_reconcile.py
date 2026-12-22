@@ -66,6 +66,34 @@ class TestCapacityReport(unittest.TestCase):
                 })
                 self.assertEqual(report["failures"], ["rejected", "shutdown"] if code else ["rejected"])
 
+    def test_aborted_upload_counts_actual_bytes_and_fails_the_load_goal(self):
+        event = {"event_type": "request_fact", "trace_id": "3" * 32, "status_code": 502,
+                 "bytes_in": 1024, "bytes_out": 0, "summary_json": '{"request_body_read_bytes":64}'}
+        row = {"transaction": event["trace_id"], "sequence": 2, "phase": "abort",
+               "request_forwarded": 64, "response_forwarded": 0}
+        report = self.failed_report(event=event, row=row)
+        self.assertEqual(report["failures"], ["aborted"])
+        self.assertEqual(report["accounting"]["aborted"], 1)
+        self.assertEqual(report["accounting"]["mismatched"], 0)
+        for invalid in (dict(row, request_forwarded=1024), dict(row, response_forwarded=1),
+                        dict(row, http_status=200)):
+            with self.subTest(receipt=invalid):
+                report = self.failed_report(event=event, row=invalid)
+                self.assertEqual(report["failures"], ["receipts", "aborted"])
+        report = self.failed_report(event=dict(event, summary_json="{}"), row=dict(row, request_forwarded=0))
+        self.assertEqual(report["failures"], ["receipts", "aborted"])
+
+    def test_aborted_stream_preserves_the_received_status(self):
+        for status in (200, 503):
+            with self.subTest(status=status):
+                event = {"event_type": "request_fact", "trace_id": "4" * 32, "status_code": status,
+                         "bytes_in": 0, "bytes_out": 64, "summary_json": "{}"}
+                row = {"transaction": event["trace_id"], "sequence": 3, "phase": "abort",
+                       "http_status": status, "request_forwarded": 0, "response_forwarded": 64}
+                report = self.failed_report(event=event, row=row)
+                self.assertEqual(report["failures"], ["aborted"])
+                self.assertEqual(report["accounting"]["rejected"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
