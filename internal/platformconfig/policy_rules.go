@@ -41,6 +41,18 @@ type TrafficPolicyConstraint struct {
 	StickyCookie         string `json:"sticky_cookie,omitempty"`
 }
 
+func projectTrafficSelection(p model.AppTrafficPolicy) TrafficPolicyConstraint {
+	return TrafficPolicyConstraint{TenantID: p.TenantID, UnavailableCandidate: "stable", ID: p.ID, AppID: p.AppID, Mode: p.Mode, StableReleaseID: p.StableReleaseID, CandidateReleaseID: p.CandidateReleaseID, StableWeight: p.StableWeight, CandidateWeight: p.CandidateWeight, StickyHeader: p.StickyHeader, StickyCookie: p.StickyCookie}
+}
+
+// MatchesSelection compares only fields controlled by the live application policy.
+// The fallback on an unavailable candidate belongs to the compiler policy.
+func (r TrafficPolicyConstraint) MatchesSelection(p model.AppTrafficPolicy) bool {
+	live := projectTrafficSelection(p)
+	live.UnavailableCandidate = r.UnavailableCandidate
+	return r == live
+}
+
 func ProjectPolicySnapshot(base PolicySnapshot, routePolicies []model.EdgeRoutePolicy, trafficPolicies []model.AppTrafficPolicy, generation string) (PolicySnapshot, error) {
 	out := NormalizePolicySnapshot(base)
 	out.Generation = strings.TrimSpace(generation)
@@ -57,7 +69,7 @@ func ProjectPolicySnapshot(base PolicySnapshot, routePolicies []model.EdgeRouteP
 		out.RouteConstraints = append(out.RouteConstraints, RoutePolicyConstraint{ID: p.ID, Hostname: strings.Trim(strings.ToLower(strings.TrimSpace(p.Hostname)), "."), AppID: p.AppID, TenantID: p.TenantID, MatchScope: matchScope, EdgeGroupID: p.EdgeGroupID, ExcludedEdgeIDs: append([]string(nil), p.ExcludedEdgeIDs...), ExcludedEdgeGroupIDs: append([]string(nil), p.ExcludedEdgeGroupIDs...), ExclusionReason: p.ExclusionReason, ExclusionExpiresAt: p.ExclusionExpiresAt, ExclusionOwnerDigest: p.ExclusionOwnerDigest, ExclusionGeneration: p.ExclusionGeneration, ExclusionFence: p.ExclusionFence, MinHealthyEdgeNodes: p.MinHealthyEdgeNodes, RoutePolicy: p.RoutePolicy, Enabled: p.Enabled})
 	}
 	for _, p := range trafficPolicies {
-		out.TrafficConstraints = append(out.TrafficConstraints, TrafficPolicyConstraint{TenantID: p.TenantID, UnavailableCandidate: "stable", ID: p.ID, AppID: p.AppID, Mode: p.Mode, StableReleaseID: p.StableReleaseID, CandidateReleaseID: p.CandidateReleaseID, StableWeight: p.StableWeight, CandidateWeight: p.CandidateWeight, StickyHeader: p.StickyHeader, StickyCookie: p.StickyCookie})
+		out.TrafficConstraints = append(out.TrafficConstraints, projectTrafficSelection(p))
 	}
 	out = NormalizePolicySnapshot(out)
 	if err := ValidatePolicySnapshot(out); err != nil {

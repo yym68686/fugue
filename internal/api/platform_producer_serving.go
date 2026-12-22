@@ -158,7 +158,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return handled, err
 	}
 	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
-		changed, err := s.pendingReplicaChange(ctx, policy, authority.ID, state)
+		changed, err := s.pendingRouteIntentChange(ctx, policy, authority.ID, state)
 		if err != nil {
 			return true, err
 		}
@@ -375,6 +375,6 @@ func (s *Server) releaseSetHasExpiredRetainedTraffic(parent model.PlatformArtifa
 	return false
 }
 
-func (s *Server) pendingReplicaChange(ctx context.Context, policy platformproducer.Policy, authority string, state producedTrafficState) (bool, error) {
-	return s.store.PendingReplicaTransitionChanged(ctx, policy, authority, state.full, state.gray, state.fullArtifact, state.grayArtifact, state.lkg)
+func (s *Server) pendingRouteIntentChange(ctx context.Context, policy platformproducer.Policy, authority string, state producedTrafficState) (bool, error) {
+	return s.store.PendingRouteIntentChanged(ctx, policy, authority, state.full, state.gray, state.fullArtifact, state.grayArtifact, state.lkg)
 }

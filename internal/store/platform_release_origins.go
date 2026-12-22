@@ -170,20 +170,37 @@ func (s *Store) CheckPendingRouteOrigins(ctx context.Context, parent model.Platf
 }
 
 func (s *Store) pendingRouteTargets(ctx context.Context, db platformStateDB, parent model.PlatformArtifact, lock bool) ([]apprelease.RouteServiceTarget, error) {
-	id, err := releaseSetMemberID(parent, model.PlatformArtifactKindEdgeRouteBundle)
+	child, err := s.pendingRouteMember(ctx, db, parent, lock, nil)
 	if err != nil {
 		return nil, err
 	}
-	child, err := pgGetPlatformArtifactForUpdate(ctx, db, id, lock)
+	return platformReleaseRouteTargets(child, nil)
+}
+
+func (s *Store) pendingRouteMember(ctx context.Context, db platformStateDB, parent model.PlatformArtifact, lock bool, state *storeProjection) (model.PlatformArtifact, error) {
+	id, err := releaseSetMemberID(parent, model.PlatformArtifactKindEdgeRouteBundle)
 	if err != nil {
-		return nil, err
+		return model.PlatformArtifact{}, err
+	}
+	// Producer admission has already locked and loaded the candidate's members.
+	var child model.PlatformArtifact
+	if state != nil {
+		if i := platformArtifactIndex(state.PlatformArtifacts, id); i >= 0 {
+			child = state.PlatformArtifacts[i]
+		}
+	}
+	if child.ID == "" {
+		child, err = pgGetPlatformArtifactForUpdate(ctx, db, id, lock)
+		if err != nil {
+			return model.PlatformArtifact{}, err
+		}
 	}
 	if child.ID != id || child.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle ||
 		child.ScopeKey != parent.ScopeKey || child.Metadata["release_set_generation"] != parent.Generation ||
 		child.Status != model.PlatformArtifactStatusValidated || s.VerifyPlatformArtifactIntegrity(child) != nil {
-		return nil, ErrConflict
+		return model.PlatformArtifact{}, ErrConflict
 	}
-	return platformReleaseRouteTargets(child, nil)
+	return child, nil
 }
 
 func reboundOriginError(id string, err error) error {

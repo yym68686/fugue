@@ -342,7 +342,7 @@ func (s *Server) canRefreshReplicaBaseline(ctx context.Context, policy platformp
 	if err != nil || ref == nil || *ref != prior || !platformproducer.ValidDigest(trial.Metadata[isolatedBaselineInput]) {
 		return false, err
 	}
-	stale, err := s.pendingReplicaChange(ctx, policy, authority, state)
+	stale, err := s.pendingRouteIntentChange(ctx, policy, authority, state)
 	if err != nil || !stale {
 		return false, err
 	}

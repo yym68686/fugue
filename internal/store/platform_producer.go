@@ -77,7 +77,7 @@ type platformProducerReleaseGuard struct {
 	ObsoleteGrayHash      string
 	ReboundOriginHash     string
 	// Set only in a local copy after locking the actual changing apps.
-	replacedReplicaGrayID string
+	replacedIntentGrayID string
 }
 
 func (s *Store) ReleaseProducedPlatformArtifact(id, policyReleaseID, previousReleaseID string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
@@ -422,7 +422,7 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		}
 	}
 	trace.advance(producerGuardReadSources)
-	if guard.Phase == model.PlatformArtifactReleaseChannelGray && (policy.PublicationRole == platformconfig.PublicationRoleCellRoutes || replicaProjection(policy)) {
+	if guard.Phase == model.PlatformArtifactReleaseChannelGray && (policy.PublicationRole == platformconfig.PublicationRoleCellRoutes || businessRouteProjection(policy)) {
 		gray, ok := producerActivePublication(state, parent.ScopeKey, model.PlatformArtifactReleaseChannelGray)
 		full, haveFull := producerActivePublication(state, parent.ScopeKey, model.PlatformArtifactReleaseChannelFull)
 		if ok && haveFull && gray.ArtifactID != parent.ID && gray.ReleasedAt.After(full.ReleasedAt) && gray.VerificationState == model.PlatformArtifactVerificationStateServingUnverified {
@@ -518,9 +518,9 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		}
 		state.PlatformReleaseLanes = upsertPlatformReleaseLane(state.PlatformReleaseLanes, lane)
 	}
-	if replicaProjection(policy) && (guard.Phase == model.PlatformArtifactReleaseChannelGray || guard.Phase == model.PlatformArtifactReleaseChannelFull) {
+	if businessRouteProjection(policy) && (guard.Phase == model.PlatformArtifactReleaseChannelGray || guard.Phase == model.PlatformArtifactReleaseChannelFull) {
 		checked := *guard
-		checked.replacedReplicaGrayID, err = s.checkReplicaPublication(ctx, tx, state, parent, policy, guard)
+		checked.replacedIntentGrayID, err = s.checkRouteIntentPublication(ctx, tx, state, parent, policy, guard)
 		if err != nil {
 			return err
 		}

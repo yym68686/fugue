@@ -164,12 +164,8 @@ func verifyCompilerOriginalSources(parent model.PlatformArtifact, keys bundleaut
 			}
 			digest = lineage.IntentDigest
 		} else {
-			var policy platformconfig.PolicySnapshot
-			if decodeCompilerSourceContent(a.Content, &policy) != nil || policy.SchemaVersion != platformconfig.SchemaVersion || platformconfig.ValidatePolicySnapshot(policy) != nil {
-				return nil, ErrConflict
-			}
-			if !compilerSourceMatches(a, policy, policy.Scope, policy.Generation, "policy_digest", lineage.PolicyDigest) {
-				return nil, ErrConflict
+			if _, err = verifiedCompilerPolicy(a, lineage.PolicyDigest); err != nil {
+				return nil, err
 			}
 			digest = lineage.PolicyDigest
 		}
@@ -187,6 +183,15 @@ func verifiedCompilerIntent(a model.PlatformArtifact, digest string) (platformco
 		return platformconfig.PlatformIntent{}, ErrConflict
 	}
 	return intent, nil
+}
+
+func verifiedCompilerPolicy(a model.PlatformArtifact, digest string) (platformconfig.PolicySnapshot, error) {
+	var policy platformconfig.PolicySnapshot
+	if decodeCompilerSourceContent(a.Content, &policy) != nil || policy.SchemaVersion != platformconfig.SchemaVersion ||
+		platformconfig.ValidatePolicySnapshot(policy) != nil || !compilerSourceMatches(a, policy, policy.Scope, policy.Generation, "policy_digest", digest) {
+		return platformconfig.PolicySnapshot{}, ErrConflict
+	}
+	return policy, nil
 }
 
 func compilerSourceMatches(a model.PlatformArtifact, value any, scope, generation, key, expected string) bool {

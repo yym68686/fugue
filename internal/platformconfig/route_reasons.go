@@ -77,6 +77,13 @@ func recordRouteBlocks(artifact *model.PlatformArtifact, routes []CompiledRoute)
 	return nil
 }
 
+// Only typed evidence may authorize early replacement of a gray. The compiler
+// writes an empty object for negative observations without a policy block.
+func HasTypedRouteBlocks(child model.PlatformArtifact) bool {
+	data, ok := child.Metadata[routeBlocksMetadata]
+	return ok && data != "{}"
+}
+
 // TrafficDecisionRoutes is for verified artifacts. It decodes onto a copy
 // without rewriting the signed payload, provenance or digest.
 func TrafficDecisionRoutes(child model.PlatformArtifact) ([]CompiledRoute, error) {

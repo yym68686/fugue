@@ -154,7 +154,7 @@ func (s *Server) recheckWithdrawalApps(ctx context.Context, next model.PlatformA
 		app, ok := targets[rule.AppID]
 		r := releases[rule.StableReleaseID]
 		p := stable[rule.AppID]
-		if !ok || p.ID != rule.ID || p.StableReleaseID != rule.StableReleaseID || p.Mode != rule.Mode || p.CandidateReleaseID != rule.CandidateReleaseID || p.StableWeight != rule.StableWeight || p.CandidateWeight != rule.CandidateWeight || p.StickyCookie != rule.StickyCookie || p.StickyHeader != rule.StickyHeader || r.ID == "" || r.AppID != app.ID || r.TenantID != app.TenantID {
+		if !ok || !rule.MatchesSelection(p) || r.ID == "" || r.AppID != app.ID || r.TenantID != app.TenantID {
 			return fmt.Errorf("%w: app=%s stable selection changed", errObsoleteWithdrawal, rule.AppID)
 		}
 		checked[app.ID] = p

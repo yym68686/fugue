@@ -25,6 +25,12 @@ type replicaIntentFixture struct {
 
 func setupReplicaIntent(t *testing.T) replicaIntentFixture {
 	t.Helper()
+	return setupReplicaIntentWithStatus(t, model.EdgeRouteStatusActive)
+}
+
+func setupReplicaIntentWithStatus(t *testing.T, status string) replicaIntentFixture {
+	t.Helper()
+	t.Helper()
 	app, release, _ := releaseReadinessFixture(t, false)
 	app.Status = model.AppStatus{Phase: "deployed", LastOperationID: "activation"}
 	server, input, full, fixture := retainedTrafficAPIFixture(t, func(input *platformconfig.CompileRequest) {
@@ -35,6 +41,10 @@ func setupReplicaIntent(t *testing.T) replicaIntentFixture {
 		mustNoErr(t, err)
 		input.RuntimeSnapshot.Origins = []platformconfig.OriginObservation{{Ref: route.OriginRef, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive, ObservedAt: *input.RuntimeSnapshot.CapturedAt}}
 		observation := &input.RuntimeSnapshot.Releases[0]
+		observation.Status = status
+		if status == model.EdgeRouteStatusUnavailable {
+			observation.StatusReason = platformconfig.ManagedHandoffReleaseReason
+		}
 		observation.ID, observation.UpstreamURL, observation.RuntimeID = release.ID, release.UpstreamURL, release.RuntimeID
 		input.Policy.TrafficConstraints[0].StableReleaseID = release.ID
 		other := &input.Intent.Routes[1]
@@ -421,5 +431,198 @@ func TestReplicaIntentRecompilesThroughProducer(t *testing.T) {
 	reportServingProducerAPI(t, f.server, latest, full.full)
 	if f.next(t, full.full).lkg.ArtifactID != latest.ID {
 		t.Fatal("corrected route failed final verification")
+	}
+}
+
+func (f replicaIntentFixture) selectStable(t *testing.T, id string) {
+	t.Helper()
+	_, r, _ := releaseReadinessFixture(t, false)
+	r.ID = id
+	p := model.AppTrafficPolicy{ID: "traffic-a", TenantID: f.app.TenantID, AppID: f.app.ID, StableReleaseID: r.ID, Mode: model.AppTrafficModeSingle, StableWeight: 100}
+	persistHandoffBusiness(t, f.db, store.RouteBusinessSnapshot{Releases: []model.AppRelease{r}, TrafficPolicies: []model.AppTrafficPolicy{p}})
+}
+
+func TestReplicaIntentBlockedSelectionChangedBeforeGray(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	candidate := f.shadow(t, true, "a")
+	old := f.state(t)
+	f.selectStable(t, "new-stable")
+	if err := f.stage(t, candidate); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("published the previous stable release's unavailability after the stable selection changed: %v", err)
+	}
+	if after := f.state(t); after.gray.ID != old.gray.ID || after.full.ID != old.full.ID {
+		t.Fatal("a rejected withdrawal advanced a serving lane")
+	}
+}
+
+func TestReplicaIntentBlockedSelectionChangedDuringGray(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	blocked := f.shadow(t, true, "b")
+	mustNoErr(t, f.stage(t, blocked))
+	before := f.state(t)
+	reportServingProducerAPI(t, f.server, blocked, before.gray)
+	f.selectStable(t, "new-stable")
+	handled, err := f.server.reconcilePendingProducedTraffic(t.Context(), f.policy, f.authority)
+	mustNoErr(t, err)
+	if handled {
+		t.Fatal("waiting for or promoting gray after a stable change instead of recapturing")
+	}
+	after := f.state(t)
+	if after.gray.ID != before.gray.ID || after.full.ID != before.full.ID || after.lkg.ArtifactID != f.baseline.ID {
+		t.Fatal("recapture changed the serving lanes")
+	}
+	f.input.Policy.TrafficConstraints[0].StableReleaseID = "new-stable"
+	obs := &f.input.RuntimeSnapshot.Releases[0]
+	obs.ID, obs.Status, obs.StatusReason = "new-stable", model.EdgeRouteStatusActive, ""
+	ready := f.shadow(t, true, "c")
+	mustNoErr(t, f.stage(t, ready))
+	fresh := f.state(t)
+	if fresh.gray.ArtifactID != ready.ID || fresh.full.ID != before.full.ID || fresh.gray.FencingToken <= before.gray.FencingToken {
+		t.Fatal("expected fresh gray, not an immediate promotion or old full rollback")
+	}
+	reportServingProducerAPI(t, f.server, ready, fresh.gray)
+	full := f.next(t, fresh.gray)
+	if full.full.ArtifactID != ready.ID || full.lkg.ArtifactID != f.baseline.ID {
+		t.Fatal("candidate skipped full validation")
+	}
+	reportServingProducerAPI(t, f.server, ready, full.full)
+	if f.next(t, full.full).lkg.ArtifactID != ready.ID {
+		t.Fatal("ready successor never verified")
+	}
+}
+
+func TestReplicaIntentBlockedSelectionCannotBecomeFull(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	stale := f.shadow(t, true, "2")
+	mustNoErr(t, f.stage(t, stale))
+	before := f.state(t)
+	reportServingProducerAPI(t, f.server, stale, before.gray)
+	_, err := f.db.Exec("UPDATE fugue_platform_artifact_releases SET released_at=released_at-interval '2 seconds' WHERE released_at <= (SELECT released_at FROM fugue_platform_artifact_releases WHERE id=$1)", before.gray.ID)
+	mustNoErr(t, err)
+	f.selectStable(t, "next-stable")
+	_, _, _, _, err = f.server.store.ReleaseProducedTrafficArtifactContext(t.Context(), stale.ID, f.authority.ID, model.PlatformArtifactReleaseChannelFull, before.full.ID, before.full.ID, before.lkg.ArtifactID, "", platformProducerPrincipal())
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("a signed obsolete block passed the full gate: %v", err)
+	}
+	if after := f.state(t); after.full.ID != before.full.ID || after.lkg.ArtifactID != before.lkg.ArtifactID {
+		t.Fatal("stale block became the rollback baseline")
+	}
+}
+
+func TestReplicaIntentBlockedSelectionDefersDuringPolicyUpdate(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	candidate := f.shadow(t, true, "3")
+	tx, err := f.db.Begin()
+	mustNoErr(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec("UPDATE fugue_app_traffic_policies SET updated_at=now() WHERE app_id=$1", f.app.ID)
+	mustNoErr(t, err)
+	if err := f.stage(t, candidate); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("concurrent deployment did not defer publication: %v", err)
+	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, f.stage(t, candidate))
+	current := f.state(t)
+	reportServingProducerAPI(t, f.server, candidate, current.gray)
+	full := f.next(t, current.gray)
+	if full.full.ArtifactID != candidate.ID {
+		t.Fatal("genuine unavailability should propagate")
+	}
+}
+
+func TestReplicaIntentBlockedCannotReplaceWithSupersededRecovery(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	blocked := f.shadow(t, true, "4")
+	mustNoErr(t, f.stage(t, blocked))
+	before := f.state(t)
+	f.selectStable(t, "new-stable")
+	f.input.Policy.TrafficConstraints[0].StableReleaseID = "new-stable"
+	obs := &f.input.RuntimeSnapshot.Releases[0]
+	obs.ID, obs.Status, obs.StatusReason = "new-stable", model.EdgeRouteStatusActive, ""
+	ready := f.shadow(t, true, "5")
+	f.selectStable(t, "another-stable")
+	if err := f.stage(t, ready); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("another change did not fence recovery: %v", err)
+	}
+	f.replicas(t, 0)
+	if err := f.stage(t, ready); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("recovery overrode explicit stop: %v", err)
+	}
+	if after := f.state(t); after.gray.ID != before.gray.ID || after.full.ID != before.full.ID {
+		t.Fatal("obsolete recovery moved serving lanes")
+	}
+	f.input.Policy.TrafficConstraints[0].StableReleaseID = "another-stable"
+	obs.ID = "another-stable"
+	off := f.shadow(t, false, "6")
+	mustNoErr(t, f.stage(t, off))
+	if f.state(t).gray.ArtifactID != off.ID {
+		t.Fatal("explicit stop lost while recovering gray")
+	}
+}
+
+func TestReplicaIntentBlockedSelectionCannotUndoDenial(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	blocked := f.shadow(t, true, "1")
+	mustNoErr(t, f.stage(t, blocked))
+	before := f.state(t)
+	f.selectStable(t, "new-stable")
+	f.input.Policy.TrafficConstraints[0].StableReleaseID = "new-stable"
+	r := f.input.Intent.Routes[0]
+	f.input.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{ID: "revoked", Hostname: r.Hostname, TenantID: r.TenantID, AppID: r.AppID, Enabled: false, RoutePolicy: model.EdgeRoutePolicyEnabled}}
+	obs := &f.input.RuntimeSnapshot.Releases[0]
+	obs.ID, obs.Status, obs.StatusReason = "new-stable", model.EdgeRouteStatusActive, ""
+	denied := f.shadow(t, true, "2")
+	mustNoErr(t, f.stage(t, denied))
+	st := f.state(t)
+	if st.gray.ArtifactID != denied.ID || st.full.ID != before.full.ID {
+		t.Fatal("updated denial did not enter ordinary gray")
+	}
+	child, err := f.server.consumerAssignmentChild(st.grayArtifact, model.PlatformArtifactKindEdgeRouteBundle)
+	mustNoErr(t, err)
+	routes, err := platformconfig.TrafficDecisionRoutes(child)
+	mustNoErr(t, err)
+	for _, route := range routes {
+		if route.AppID == r.AppID {
+			if route.Enabled || len(route.Upstreams) != 0 || route.Status != model.EdgeRouteStatusDisabled {
+				t.Fatal("new stable selection bypassed route denial")
+			}
+			return
+		}
+	}
+	t.Fatal("missing blocked app")
+}
+
+func TestReplicaIntentBlockedSelectionRecapturesAcrossProducer(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	blocked := f.shadow(t, true, "7")
+	mustNoErr(t, f.stage(t, blocked))
+	before := f.state(t)
+	f.selectStable(t, "new-stable")
+	reached := errors.New("fresh capture reached")
+	_, err := f.server.reconcilePlatformConfigurationWithCapture(t.Context(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
+		return platformIntentProjectionResponse{}, reached
+	})
+	if !errors.Is(err, reached) {
+		t.Fatalf("failed to recapture across producer: %v", err)
+	}
+	if after := f.state(t); after.gray.ID != before.gray.ID || after.full.ID != before.full.ID || after.lkg.ArtifactID != before.lkg.ArtifactID {
+		t.Fatal("failed recapture moved serving lanes")
+	}
+}
+
+func TestReplicaIntentImportedBlockAlongsideManagedRoute(t *testing.T) {
+	f := setupReplicaIntentWithStatus(t, model.EdgeRouteStatusUnavailable)
+	// The imported app has no replica binding. Another managed app in the
+	// same capture must not change how that legacy block is interpreted.
+	f.input.Intent.Routes[0].OriginRef = ""
+	f.input.RuntimeSnapshot.Origins = f.input.RuntimeSnapshot.Origins[1:]
+	blocked := f.shadow(t, true, "8")
+	mustNoErr(t, f.stage(t, blocked))
+	st := f.state(t)
+	f.selectStable(t, "other-stable")
+	stale, err := f.server.pendingRouteIntentChange(t.Context(), f.policy, f.authority.ID, st)
+	mustNoErr(t, err)
+	if stale {
+		t.Fatal("unbound imported route authorized early gray replacement")
 	}
 }

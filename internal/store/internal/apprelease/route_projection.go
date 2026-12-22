@@ -19,6 +19,16 @@ func RouteTrafficPolicies(ctx context.Context, tx *sql.Tx) ([]model.AppTrafficPo
 	return readRows(ctx, tx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies`, scanAppTrafficPolicy)
 }
 
+// SelectedRoutePolicies follows the same application order as the publication
+// guard. A concurrent deploy should postpone this capture, never stall the lane.
+func SelectedRoutePolicies(ctx context.Context, db rowsQueryer, ids []string, lock bool) ([]model.AppTrafficPolicy, error) {
+	q := "SELECT " + appTrafficPolicySelectColumns + " FROM fugue_app_traffic_policies WHERE app_id=ANY($1::text[]) ORDER BY app_id"
+	if lock {
+		q += " FOR SHARE NOWAIT"
+	}
+	return readRows(ctx, db, q, scanAppTrafficPolicy, ids)
+}
+
 type RouteServingIdentity struct {
 	AppID, TenantID, OperationID, StableReleaseID string
 }

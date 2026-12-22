@@ -176,9 +176,9 @@ func validateProducerServingPhase(state *storeProjection, parent model.PlatformA
 				return fail("another gray publication is still active")
 			}
 			old := state.PlatformArtifacts[i]
-			replicaChanged := guard.replacedReplicaGrayID != "" && guard.replacedReplicaGrayID == gray.ID
+			intentChanged := guard.replacedIntentGrayID != "" && guard.replacedIntentGrayID == gray.ID
 			timedOut := CanReplaceTimedOutGray(policy, guard.PolicyReleaseID, full, gray, old, lkg, now)
-			if (!replicaChanged && !timedOut) ||
+			if (!intentChanged && !timedOut) ||
 				!platformsafety.EvaluateArtifactIntegrity(old, keys).Pass || old.Status != model.PlatformArtifactStatusValidated ||
 				old.Metadata[platformproducer.SourceDigestMetadata] == parent.Metadata[platformproducer.SourceDigestMetadata] ||
 				!now.Before(shadow.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second)) {
