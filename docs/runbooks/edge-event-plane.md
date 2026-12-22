@@ -663,8 +663,12 @@ The public listener can remain on a confirmed full publication while the
 paired host already serves its gray successor. The receiver keeps one
 verified host publication in memory, separate from its public index. Only
 an exact predecessor in the same group and recovery epoch may overlap.
-A changed application must still have one active, stable, full-weight
-Service release with unchanged ownership, routing and request policy.
+Both versions must keep the application's ownership, canonical Service,
+port, routing and request policy. A direct Service can change deployment
+generation and the associated cache namespace without acquiring a release
+ID. For weighted routes, only a single active, stable, full-weight
+release may be replaced. Switching between these forms requires the
+two readers to converge first.
 The receiver checks the selected proof before queuing and again before
 the Service dial. Neither a request header nor a private publication can
 advance public selection, announce HTTP/3 or renew a lease.

@@ -386,7 +386,8 @@ func compileGatewayBinding(t *testing.T, route model.EdgeRouteBinding, snapshot 
 	intent := model.EdgeRouteIntent{Generation: route.RouteGeneration, Hostname: route.Hostname, PathPrefix: route.PathPrefix, RouteKind: route.RouteKind,
 		TenantID: route.TenantID, AppID: route.AppID, TargetGroupMode: model.EdgeRouteIntentGroupModeAllGroups, RoutePolicy: route.RoutePolicy,
 		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: route.UpstreamURL, ServicePort: route.ServicePort,
-		Upstreams: route.Upstreams, OriginStatus: route.Status}
+		Upstreams: route.Upstreams, OriginStatus: route.Status,
+		DeploymentGeneration: route.DeploymentGeneration, CacheNamespace: route.CacheNamespace}
 	source := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Generation: snapshot, GeneratedAt: now, Routes: []model.EdgeRouteIntent{intent}}
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: state, Ledger: state}
 	batch, err := compiler.Reconcile(t.Context(), source, []string{group})

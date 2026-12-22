@@ -39,26 +39,36 @@ func gatewayPredecessor(prior routePublicationMetadata, before *model.EdgeRouteB
 	return before.Version
 }
 
-// The outer binding holds the canonical Service. Only its single, active
-// stable release may change deployment, address or release ID. Compare all
-// other fields so new policy fields fail closed by default.
-func stableServiceChange(a, b model.EdgeRouteBinding) bool {
+// A direct Service has no release selection. Its address must stay fixed
+// across a deployment. Only an explicit stable release may move between
+// Service addresses. Return the selection for an unsent buffered request.
+func stableServiceSuccessor(a, b model.EdgeRouteBinding) (model.EdgeRouteUpstream, bool) {
+	var selected model.EdgeRouteUpstream
 	if a.TenantID == "" || a.AppID == "" || a.Status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(a.RoutePolicy) ||
 		a.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService || a.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService ||
 		a.RouteGeneration == "" || b.RouteGeneration == "" || a.DecisionID == "" || b.DecisionID == "" ||
-		!routebinding.StableUpstreamReplacement(a.Upstreams, b.Upstreams) {
-		return false
+		a.RouteKind == model.EdgeRouteKindControlPlaneAPI || a.RouteKind == "control-plane-mesh" {
+		return selected, false
 	}
-	old, next := a.Upstreams[0], b.Upstreams[0]
-	if old.Weight != 100 || old.OriginBinding != nil || a.RouteKind == model.EdgeRouteKindControlPlaneAPI || a.RouteKind == "control-plane-mesh" {
-		return false
+	if len(a.Upstreams) == 0 && len(b.Upstreams) == 0 {
+		if a.UpstreamURL == "" || a.DeploymentGeneration == "" || b.DeploymentGeneration == "" || a.DeploymentGeneration == b.DeploymentGeneration {
+			return selected, false
+		}
+	} else {
+		if !routebinding.StableUpstreamReplacement(a.Upstreams, b.Upstreams) {
+			return selected, false
+		}
+		old, next := a.Upstreams[0], b.Upstreams[0]
+		if old.Weight != 100 || old.OriginBinding != nil || (old == next && a.DeploymentGeneration == b.DeploymentGeneration) {
+			return selected, false
+		}
+		selected = next
 	}
-	if old == next && a.DeploymentGeneration == b.DeploymentGeneration {
-		return false
-	}
+	// Compare every other field, including the canonical Service, so new
+	// policy fields fail closed by default.
 	a.Upstreams, a.DeploymentGeneration, a.CacheNamespace = b.Upstreams, b.DeploymentGeneration, b.CacheNamespace
 	a.RouteGeneration, a.DecisionID = b.RouteGeneration, b.DecisionID
-	return reflect.DeepEqual(a, b)
+	return selected, reflect.DeepEqual(a, b)
 }
 
 func (g *serviceGateway) publishPeer(previous *peerPublication, gen uint64, etag string, b model.EdgeRouteBundle, p routePublicationMetadata) bool {
@@ -119,7 +129,10 @@ func (g *serviceGateway) peerRoute(idx *edgeRouteIndex, item *edgeIndexedRoute, 
 	if next.proofDigest == item.proofDigest && next.route.RouteGeneration == item.route.RouteGeneration && next.route.DecisionID == item.route.DecisionID {
 		return item
 	}
-	if projected.gatewayPredecessor == "" || projected.gatewayPredecessor != idx.bundleVersion || !stableServiceChange(item.route, next.route) {
+	if projected.gatewayPredecessor == "" || projected.gatewayPredecessor != idx.bundleVersion {
+		return nil
+	}
+	if _, ok := stableServiceSuccessor(item.route, next.route); !ok {
 		return nil
 	}
 	return next
@@ -139,10 +152,13 @@ func (s *Service) bufferedGatewayTarget(r *http.Request, selection proxySelectio
 		return target
 	}
 	item, fallback, owner := idx.match(o.Host, r.URL.Path)
-	if item == nil || owner != idx || fallback || !stableServiceChange(*o.NetworkRoute, item.route) {
+	if item == nil || owner != idx || fallback {
 		return target
 	}
-	upstream := item.route.Upstreams[0]
+	upstream, ok := stableServiceSuccessor(*o.NetworkRoute, item.route)
+	if !ok {
+		return target
+	}
 	next, err := s.gateway.target(o.Host, r.URL.Path, upstream.ReleaseID, time.Now())
 	if err != nil || next.route.DecisionID != item.route.DecisionID || next.route.RouteGeneration != item.route.RouteGeneration {
 		return target

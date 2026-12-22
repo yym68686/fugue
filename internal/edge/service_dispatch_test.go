@@ -28,6 +28,7 @@ import (
 const (
 	dispatchGroup   = "edge-group-test"
 	dispatchHost    = "tenant.example.test"
+	directHost      = "direct.example.test"
 	dispatchService = "http://service.ns.svc.cluster.local:8080"
 )
 
@@ -51,8 +52,14 @@ func dispatchBundle(t *testing.T, seq uint64, gray bool, release, service string
 		Upstreams: []model.EdgeRouteUpstream{{UpstreamURL: service, ReleaseID: release, DeploymentGeneration: release, Role: model.AppReleaseRoleStable, Weight: 100, Status: model.EdgeRouteStatusActive, RuntimeID: "runtime",
 			UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, ServicePort: 8080}}}
 	binding := compileGatewayBinding(t, route, name)
+	// A single group publication can carry a weighted release replacement
+	// and a new deployment behind an unchanged, unweighted Service.
+	direct := route
+	direct.Hostname, direct.RouteKind = directHost, model.EdgeRouteKindPlatformDomain
+	direct.Upstreams = nil
+	direct.DeploymentGeneration, direct.CacheNamespace = release, "cache-"+release
 	b := model.EdgeRouteBundle{TrafficRelease: meta, Issuer: "fugue-edge-control", EdgeGroupID: dispatchGroup, GeneratedAt: time.Now().UTC().Truncate(time.Second),
-		Generation: name, Version: groupPublicationVersion(name, seq, 1), Routes: []model.EdgeRouteBinding{binding}}
+		Generation: name, Version: groupPublicationVersion(name, seq, 1), Routes: []model.EdgeRouteBinding{binding, compileGatewayBinding(t, direct, name)}}
 	if seq > 1 {
 		b.PreviousGeneration = "version-" + strconv.FormatUint(seq-1, 10)
 	}
@@ -112,10 +119,22 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	var calls atomic.Int32
 	receiver.proxyBase = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
-		data, err := io.ReadAll(r.Body)
-		r.Body.Close()
+		var data []byte
+		var err error
+		if r.Body != nil {
+			data, err = io.ReadAll(r.Body)
+			r.Body.Close()
+		}
 		if err != nil || r.Header.Get(gatewayProof) != "" || r.Header.Get("X-Fugue-Edge-App-Id") != "app" {
 			t.Error("invalid private dispatch")
+		}
+		if r.Header.Get("X-Fugue-Edge-Route") == directHost {
+			if r.Header.Get("X-Fugue-Release-ID") != "" || r.Header.Get("X-Fugue-Release-Role") != "" || r.URL.Host != "service.ns.svc.cluster.local:8080" {
+				t.Error("direct Service acquired a release or changed address")
+			}
+			if r.URL.Path == "/restricted" {
+				return &http.Response{StatusCode: 403, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("app denied"))}, nil
+			}
 		}
 		payload := strings.Join([]string{r.Header.Get("X-Fugue-Release-ID"), r.URL.Host, string(data)}, "|")
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}, nil
@@ -160,25 +179,32 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 			sender.recordSyncSuccessWithPublication(published, res.Header.Get("ETag"), time.Now(), false, p)
 		}
 	}
-	call := func(code int, body string) {
+	checkDispatch := func(req *http.Request, status int, body string, count int32) {
 		t.Helper()
 		start := calls.Load()
-		req := httptest.NewRequest("POST", "https://"+dispatchHost+"/upload", strings.NewReader("exactly-once"))
-		req.Header.Set("Idempotency-Key", "single")
 		w := httptest.NewRecorder()
 		sender.ProxyHandler().ServeHTTP(w, req)
-		want := int32(0)
+		if w.Code != status || w.Body.String() != body || calls.Load()-start != count {
+			t.Fatalf("%s %s: got %d %q (%d origin calls), want %d %q (%d calls)", req.Method, req.URL, w.Code, w.Body.String(), calls.Load()-start, status, body, count)
+		}
+	}
+	call := func(code int, body string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "https://"+dispatchHost+"/upload", strings.NewReader("exactly-once"))
+		req.Header.Set("Idempotency-Key", "single")
+		var count int32
 		if code == 200 {
-			want = 1
+			count = 1
 		}
-		if w.Code != code || w.Body.String() != body || calls.Load()-start != want {
-			t.Fatalf("dispatch: got %d %q (%d origin calls), want %d %q (%d calls)", w.Code, w.Body.String(), calls.Load()-start, code, body, want)
-		}
+		checkDispatch(req, code, body, count)
 	}
 	const priorOK = "prior|service.ns.svc.cluster.local:8080|exactly-once"
 	const nextOK = "updated|next.ns.svc.cluster.local:8080|exactly-once"
+	page := func() *http.Request { return httptest.NewRequest("GET", "https://"+directHost+"/", nil) }
+	const directOK = "|service.ns.svc.cluster.local:8080|"
 	project(&previous, "", 200)
 	call(200, priorOK)
+	checkDispatch(page(), 200, directOK, 1)
 	held := receiver.currentRouteIndex()
 	// Switch while the client is still writing to the local spool. No
 	// origin request (or receipt) exists before the upload completes.
@@ -203,6 +229,9 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 		t.Errorf("first POST across rollover: %d %q, %d origin calls", w.Code, w.Body, calls.Load()-start)
 	}
 	call(200, nextOK)
+	checkDispatch(page(), 200, directOK, 1)
+	checkDispatch(httptest.NewRequest("GET", "https://"+directHost+"/restricted", nil), 403, "app denied", 1)
+	checkDispatch(httptest.NewRequest("POST", "https://"+directHost+"/upload", strings.NewReader("payload")), 200, directOK+"payload", 1)
 	if receiver.currentRouteIndex() != held {
 		t.Fatal("a private read advanced the public listener")
 	}
@@ -216,6 +245,7 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	}
 	project(nil, "", 403)
 	call(403, "")
+	checkDispatch(page(), 403, "", 0)
 	project(&next, strconv.Quote(next.Version), 304)
 	call(200, nextOK)
 	project(&next, "", 200)
@@ -225,6 +255,7 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	gateway.published.Store(nil)
 	project(&next, strconv.Quote(next.Version), 304)
 	call(200, nextOK)
+	checkDispatch(page(), 200, directOK, 1)
 	saved := gateway.published.Load()
 	late := *saved
 	late.activation++
@@ -272,6 +303,7 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	call(200, nextOK)
 	receiver.recordSyncSuccessWithPublication(next, "", time.Now(), false, dispatchMetadata(next))
 	call(200, nextOK)
+	checkDispatch(page(), 200, directOK, 1)
 	rollback := dispatchBundle(t, 3, false, "prior", dispatchService)
 	receiver.recordSyncSuccessWithPublication(rollback, "", time.Now(), false, dispatchMetadata(rollback))
 	call(403, "")
@@ -293,7 +325,20 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 		receiver.recordSyncSuccessWithPublication(full, "", time.Now(), false, dispatchMetadata(full))
 		project(&full, "", 200)
 	}
-
+	// Finish buffering a direct POST after the sender advances but while
+	// the receiver's public listener still holds the previous publication.
+	gray := dispatchBundle(t, 8, true, "newest", nextService)
+	upload := httptest.NewRequest("POST", "https://"+directHost+"/upload", &switchReader{func() {
+		if _, _, active := sender.bodyBuffer.stats(); active != 1 {
+			t.Error("direct upload was not buffered")
+			return
+		}
+		project(&gray, "", 200)
+	}, strings.NewReader("once")})
+	upload.ContentLength = 4
+	upload.Header.Set("Content-Type", "application/json")
+	upload.Header.Set("Accept", "text/event-stream")
+	checkDispatch(upload, 200, directOK+"once", 1)
 }
 
 type switchReader struct {
@@ -309,14 +354,45 @@ func (r *switchReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-// The host and public listener do not share a clock or a connection. Test
-// changes to each source of authority independently of the HTTP scenario.
+func TestGatewayDirectServiceChange(t *testing.T) {
+	prior := dispatchBundle(t, 1, false, "previous", dispatchService)
+	next := dispatchBundle(t, 2, true, "updated", dispatchService)
+	old, updated := prior.Routes[1], next.Routes[1]
+	if selection, ok := stableServiceSuccessor(old, updated); !ok || selection != (model.EdgeRouteUpstream{}) {
+		t.Fatalf("expected the same Service without a release selection, got %+v, ok=%v", selection, ok)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*model.EdgeRouteBinding)
+	}{
+		{"service", func(r *model.EdgeRouteBinding) { r.UpstreamURL = "http://other.ns.svc.cluster.local:8080" }},
+		{"port", func(r *model.EdgeRouteBinding) { r.ServicePort++ }},
+		{"owner", func(r *model.EdgeRouteBinding) { r.TenantID = "other" }},
+		{"policy", func(r *model.EdgeRouteBinding) { r.CachePolicyID = "restricted" }},
+		{"cache only", func(r *model.EdgeRouteBinding) { r.DeploymentGeneration = old.DeploymentGeneration }},
+		{"missing deployment", func(r *model.EdgeRouteBinding) { r.DeploymentGeneration = "" }},
+		{"weighted", func(r *model.EdgeRouteBinding) { r.Upstreams = next.Routes[0].Upstreams }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := updated
+			tc.change(&r)
+			if _, ok := stableServiceSuccessor(old, r); ok {
+				t.Fatal("unexpected direct Service handoff")
+			}
+			if _, ok := stableServiceSuccessor(r, old); ok {
+				t.Fatal("unexpected reverse handoff")
+			}
+		})
+	}
+}
+
+// Check each source of authority independently of the HTTP scenario.
 func TestGatewayOverlapScope(t *testing.T) {
 	prior := dispatchBundle(t, 1, false, "release", dispatchService)
 	next := dispatchBundle(t, 2, true, "release", "http://next.ns.svc.cluster.local:8080")
 	a, b := dispatchMetadata(prior), dispatchMetadata(next)
 	old, updated := prior.Routes[0], next.Routes[0]
-	if gatewayPredecessor(a, &prior, b, next) != prior.Version || !stableServiceChange(old, updated) {
+	if selected, ok := stableServiceSuccessor(old, updated); !ok || selected != updated.Upstreams[0] || gatewayPredecessor(a, &prior, b, next) != prior.Version {
 		t.Fatal("fixture is not an eligible Service replacement")
 	}
 	for _, tc := range []struct {
@@ -343,7 +419,7 @@ func TestGatewayOverlapScope(t *testing.T) {
 			r := updated
 			r.Upstreams = append([]model.EdgeRouteUpstream(nil), updated.Upstreams...)
 			tc.change(&r)
-			if stableServiceChange(old, r) {
+			if _, ok := stableServiceSuccessor(old, r); ok {
 				t.Fatal("policy change treated as deployment replacement")
 			}
 		})
