@@ -31,6 +31,41 @@ class TestCapacityReport(unittest.TestCase):
                 reconcile(root)
             return json.loads(output.getvalue())
 
+    def test_service_joins_origin_by_edge_id_and_both_byte_counts(self):
+        for case in ("ok", "wrong-id", "wrong-body", "wrong-reply", "no-write", "unexpected-receipt"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "input").mkdir()
+                (root / "input/result").write_text('{"n":1,"post":1}')
+                origins = {"read": [0, 24], "send": [1456108, 10]}
+                if case == "wrong-id":
+                    origins["unknown"] = origins.pop("read")
+                if case == "wrong-body":
+                    origins["send"][0] -= 1
+                if case == "wrong-reply":
+                    origins["read"][1] -= 1
+                (root / "input/origin.json").write_text(json.dumps(origins))
+                receipts = int(case == "unexpected-receipt")
+                (root / "final").write_text(f"oom_kill 0\n2048\n{receipts}\nfalse 0 false\n")
+                with gzip.open(root / "edge.gz", "wt") as log:
+                    for key, method, sent, received in (("read", "GET", 0, 24), ("send", "POST", 1456108, 10)):
+                        summary = {"edge_request_id": key, "origin_wrote_request": case != "no-write",
+                                   "request_body_read_bytes": sent, "request_body_complete": True}
+                        event = {"event_type": "request_fact", "method": method, "trace_id": "trace-" + key,
+                                 "origin_connected": True, "bytes_in": sent, "bytes_out": received,
+                                 "summary_json": json.dumps(summary), "status_code": 200}
+                        log.write(json.dumps(event) + "\n")
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    if case == "ok":
+                        reconcile(root, "service")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "service_dispatch"):
+                            reconcile(root, "service")
+                report = json.loads(out.getvalue())
+                self.assertEqual(report["accounting"]["transactions"], 2)
+                self.assertEqual(report["failures"], [] if case == "ok" else ["service_dispatch"])
+
     def test_withdrawal_is_neither_a_dispatch_nor_an_unresolved_grant(self):
         for phase, up, expected in (
             ("withdrawn", 0, ["rejected"]),

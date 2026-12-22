@@ -30,7 +30,7 @@ def matches_terminal(fact, row):
             and status == fact["status_code"])
 
 
-def reconcile(directory):
+def instance_receipts(directory):
     latest = {}
 
     def observe(item):
@@ -59,6 +59,29 @@ def reconcile(directory):
                     raise ValueError("invalid journal checksum")
                 for item in json.loads(data):
                     observe(item)
+    return latest
+
+
+def service_match(fact, summary, origin):
+    # The Service path emits Worker request facts. Only direct instance
+    # dispatches have transfer receipts. Use the receiver's application to
+    # check each forwarded byte count and origin request ID independently.
+    if not (fact["status_code"] == 200 and fact["origin_connected"] and
+            summary.get("origin_wrote_request") and not fact.get("error_type") and
+            origin == [fact["bytes_in"], fact["bytes_out"]]):
+        return False
+    if fact["method"] == "POST":
+        return (origin == [1456108, 10] and summary.get("request_body_complete") and
+                summary.get("request_body_read_bytes") == origin[0])
+    return fact["method"] == "GET" and origin[0] == 0 and origin[1] > 0
+
+
+def reconcile(directory, route="instance"):
+    if route not in ("instance", "service"):
+        raise ValueError("unknown capacity path")
+    service = route == "service"
+    latest = {} if service else instance_receipts(directory)
+    origins = json.loads((directory / "input/origin.json").read_text()) if service else {}
     # No pool was used when the private handoff was withdrawn. Require
     # an explicit, zero-byte terminal. Missing counters are not zeroes.
     withdrawn = {key for key, row in latest.items()
@@ -66,6 +89,7 @@ def reconcile(directory):
                  and row.get("request_forwarded") == row.get("response_forwarded") == 0
                  and row.get("http_status", 0) == 0}
     facts = set()
+    dispatches = set()
     rejection_reasons = Counter()
     rejection_limits = Counter()
     journal_failures = set()
@@ -95,6 +119,15 @@ def reconcile(directory):
             if identifier in facts:
                 raise ValueError("duplicate terminal fact")
             facts.add(identifier)
+            if service:
+                summary = json.loads(obj["summary_json"])
+                dispatch = summary["edge_request_id"]
+                if not dispatch or dispatch in dispatches:
+                    raise ValueError("invalid or repeated Service dispatch ID")
+                dispatches.add(dispatch)
+                if not service_match(obj, summary, origins.get(dispatch)):
+                    mismatched += 1
+                continue
             row = latest.get(identifier)
             if row and row["phase"] == "abort":
                 aborted += 1
@@ -116,7 +149,11 @@ def reconcile(directory):
     shutdown = {"running": running == "true", "exitCode": int(code), "oomKilled": killed == "true",
                 "oomKills": int(events["oom_kill"])}
     failures = []
-    if mismatched or facts != set(latest) - withdrawn or journal_failures.intersection(latest):
+    if service:
+        check["originResponses"] = len(origins)
+        if mismatched or dispatches != set(origins) or int(stats[-2]) != 0 or journal_failures:
+            failures.append("service_dispatch")
+    elif mismatched or facts != set(latest) - withdrawn or journal_failures.intersection(latest):
         failures.append("receipts")
     if gap:
         failures.append("request_count")
@@ -126,7 +163,7 @@ def reconcile(directory):
         failures.append("aborted")
     if shutdown["running"] or shutdown["exitCode"] or shutdown["oomKilled"] or shutdown["oomKills"]:
         failures.append("shutdown")
-    print(json.dumps({"accounting": check, "client": result, "shutdown": shutdown,
+    print(json.dumps({"route": route, "accounting": check, "client": result, "shutdown": shutdown,
                       "rejectionReasons": rejection_reasons, "rejectionLimits": rejection_limits,
                       "failures": failures}, sort_keys=True))
     if failures:
@@ -134,4 +171,4 @@ def reconcile(directory):
 
 
 if __name__ == "__main__":
-    reconcile(Path(sys.argv[1]))
+    reconcile(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "instance")

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -27,15 +28,19 @@ import (
 	"time"
 
 	"fugue/internal/bundleauth"
+	"fugue/internal/config"
 	"fugue/internal/edgetransfer"
 	"fugue/internal/lkgcache"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/quic-go/quic-go/http3"
 )
 
+const capacityServiceAddress = "app.ns.svc.cluster.local:8080"
+
 // Run only with the isolated Linux network and an empty fixture directory.
 // This process serves signed publications and the upstream, and owns every
-// downstream. Only the system under test is in the 1-CPU 967 MiB cgroup.
+// downstream. Only the system under test is in the 1-CPU Edge cgroup.
 func TestDedicatedEdgeCapacity(t *testing.T) {
 	if os.Getenv("FUGUE_ISOLATED_CAPACITY_LAB") != "1" {
 		t.Skip("opt in to isolated capacity lab")
@@ -52,6 +57,11 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	soak := testkit.Must(time.ParseDuration(os.Getenv("HOLD")))(t)
 	ramp := testkit.Must(time.ParseDuration(os.Getenv("RAMP")))(t)
 	wire := os.Getenv("PROTO")
+	service := os.Getenv("CAPACITY_ROUTE") == "service"
+	originHost, originProto := "origin.example.test", 2
+	if service {
+		originHost, originProto = capacityServiceAddress, 1
+	}
 	probeInterval := 15 * time.Second
 	if interval := os.Getenv("PROBE_INTERVAL"); interval != "" {
 		probeInterval = testkit.Must(time.ParseDuration(interval))(t)
@@ -73,7 +83,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		mustNoErr(t, lkgcache.AtomicWriteFile(filepath.Join(dir, path), raw, 0600))
 	}
 	var ready, origin, early, wrong, duplicates, handshakes, peak, readouts, probes atomic.Int64
-	var seen, arrivals sync.Map
+	var seen, arrivals, observed sync.Map
 	type arrival struct{ headers, read time.Time }
 	var finish sync.Once
 	release := make(chan struct{})
@@ -83,10 +93,30 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		if _, used := seen.LoadOrStore(r.URL.Path, true); used {
 			duplicates.Add(1)
 		}
-		if r.Header.Get("X-Fugue-Release-Id") != "release-a" || r.Header.Get(edgeRequestIDHeader) == "" || r.ProtoMajor != 2 || r.Host != "origin.example.test" {
+		if r.Header.Get("X-Fugue-Release-Id") != "release-a" || r.Header.Get(edgeRequestIDHeader) == "" || r.ProtoMajor != originProto || r.Host != originHost || r.Header.Get(gatewayProof) != "" {
 			wrong.Add(1)
 			w.WriteHeader(403)
 			return
+		}
+		// Count only fully written responses. Each ID must also appear
+		// exactly once in the Edge facts with the same byte counts.
+		var responseBytes int
+		emit := func(data string) bool {
+			size, err := io.WriteString(w, "data: "+data+"\n\n")
+			responseBytes += size
+			if err == nil {
+				w.(http.Flusher).Flush()
+			}
+			return err == nil
+		}
+		complete := func() {
+			if !service {
+				return
+			}
+			id := r.Header.Get(edgeRequestIDHeader)
+			if _, reused := observed.LoadOrStore(id, [2]int{int(r.ContentLength), responseBytes}); reused {
+				duplicates.Add(1)
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if r.Method == http.MethodPost {
@@ -99,7 +129,10 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 				return
 			}
 			probes.Add(1)
-			_, _ = io.WriteString(w, "data: ok\n\n")
+			if n, err := io.WriteString(w, "data: ok\n\n"); err == nil {
+				responseBytes = n
+				complete()
+			}
 			return
 		}
 		origin.Add(1)
@@ -110,13 +143,6 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 				break
 			}
 		}
-		emit := func(s string) bool {
-			_, err := io.WriteString(w, "data: "+s+"\n\n")
-			if err == nil {
-				w.(http.Flusher).Flush()
-			}
-			return err == nil
-		}
 		if !emit("start") {
 			early.Add(1)
 			return
@@ -126,7 +152,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		for {
 			select {
 			case <-release:
-				emit("end")
+				if emit("end") {
+					complete()
+				}
 				return
 			case <-r.Context().Done():
 				early.Add(1)
@@ -140,9 +168,13 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		}
 	}))
 	leaf, priv := testCaddyTLSKeyPairAt(t, "instance-a.origin.example.test", time.Now().Add(-time.Hour), time.Now().Add(4*time.Hour))
-	server.EnableHTTP2 = true
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(leaf), []byte(priv)))(t)}}
-	server.StartTLS()
+	if service {
+		server.Start()
+	} else {
+		server.EnableHTTP2 = true
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{testkit.Must(tls.X509KeyPair([]byte(leaf), []byte(priv)))(t)}}
+		server.StartTLS()
+	}
 	defer server.Close()
 	defer closeAll()
 	ca := []byte(leaf + "\n")
@@ -152,23 +184,40 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	b.Issuer = "fugue-edge-control"
 	b.Generation = "capacity"
 	b.Version = groupPublicationVersion(b.Generation, 1, 0)
+	var readerFile, readerKey string
+	if service {
+		readerFile, readerKey = writeInventoryProducerKeyringFixture(t, b.EdgeGroupID)
+		route := &b.Routes[0]
+		route.RuntimeEdgeGroupID = b.EdgeGroupID
+		route.UpstreamKind = model.EdgeRouteUpstreamKindKubernetesService
+		route.UpstreamScope = model.EdgeRouteUpstreamScopeLocalService
+		route.UpstreamURL, route.ServicePort = "http://"+capacityServiceAddress, 8080
+		route.Upstreams[0].UpstreamURL = route.UpstreamURL
+	}
 	b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(signing, keyID, "", "", nil), 2*time.Hour)
-	write("endpoint.pub", k.Public().(ed25519.PublicKey))
-	write("ca.pem", ca)
-	write("reader", []byte(reader))
-	writeEdgeVerifierKeyring(t, filepath.Join(dir, "verifier"), b.EdgeGroupID, keyID, []byte(signing))
+	verifier := filepath.Join(dir, "verifier")
+	if service {
+		verifier = filepath.Join(t.TempDir(), "verifier")
+	}
+	writeEdgeVerifierKeyring(t, verifier, b.EdgeGroupID, keyID, []byte(signing))
 	for name, value := range map[string]string{"edge_id": s.Config.EdgeID, "edge_group_id": s.Config.EdgeGroupID, "instance_uid": "lab-owner", "slot": "a", "release_epoch": strings.Repeat("a", 40)} {
 		write("identity/"+name, []byte(value))
 	}
-	mustNoErr(t, os.Mkdir(filepath.Join(dir, "leases"), 0700))
-	renew := func() {
-		ep := g.Endpoint
-		ep.Issued = time.Now()
-		ep.Until = ep.Issued.Add(12 * time.Minute)
-		grant := signEventGrant(t, ep, k)
-		write("leases/endpoints.json", testkit.Must(json.Marshal([]eventGrant{grant}))(t))
+	var renew func()
+	if !service {
+		write("endpoint.pub", k.Public().(ed25519.PublicKey))
+		write("ca.pem", ca)
+		write("reader", []byte(reader))
+		mustNoErr(t, os.Mkdir(filepath.Join(dir, "leases"), 0700))
+		renew = func() {
+			ep := g.Endpoint
+			ep.Issued = time.Now()
+			ep.Until = ep.Issued.Add(12 * time.Minute)
+			grant := signEventGrant(t, ep, k)
+			write("leases/endpoints.json", testkit.Must(json.Marshal([]eventGrant{grant}))(t))
+		}
+		renew()
 	}
-	renew()
 	cert, secret := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(4*time.Hour))
 	root := x509.NewCertPool()
 	root.AppendCertsFromPEM([]byte(cert))
@@ -176,7 +225,11 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	control := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case edgeControlBundlePath:
-			if r.Header.Get("Authorization") != "Bearer "+reader {
+			allowed := r.Header.Get("Authorization") == "Bearer "+reader
+			if service {
+				allowed = isProjectedReader(readerKey, s.Config.EdgeID, b.EdgeGroupID, r) && r.URL.Query().Get("edge_id") == s.Config.EdgeID && r.URL.Query().Get("edge_group_id") == b.EdgeGroupID
+			}
+			if !allowed {
 				w.WriteHeader(403)
 				return
 			}
@@ -191,6 +244,11 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(b)
 		case "/v1/edge/transfer-receipts":
+			if service {
+				t.Error("Service route used the instance receipt endpoint")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			data, err := io.ReadAll(r.Body)
 			var batch edgetransfer.Batch
 			if err != nil || json.Unmarshal(data, &batch) != nil || !batch.Valid() {
@@ -241,7 +299,11 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	defer control.Close()
 	write("core.pem", []byte(ctrl))
 	api := "https://" + net.JoinHostPort(apiName, strconv.Itoa(control.Listener.Addr().(*net.TCPAddr).Port))
-	write("env", []byte("FUGUE_EDGE_WORKLOAD_MODE=dynamic\nFUGUE_API_URL="+api+"\nFUGUE_EDGE_ROUTE_BUNDLE_URL="+api+edgeControlBundlePath+"\n"))
+	routeEnv := "FUGUE_EDGE_ROUTE_BUNDLE_URL=" + api + edgeControlBundlePath + "\n"
+	if service {
+		routeEnv = capacityServiceGateway(t, server.Listener.Addr().String(), s.Config.EdgeID, api, readerFile, b, verifier, write)
+	}
+	write("env", []byte("FUGUE_EDGE_WORKLOAD_MODE=dynamic\nFUGUE_API_URL="+api+"\n"+routeEnv))
 	select {
 	case <-start:
 	case <-time.After(65 * time.Second):
@@ -457,7 +519,7 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		if rounds%4 == 0 {
 			t.Logf("steady elapsed=%s active=%d probes=%d ok=%d lost=%d", time.Since(began), ready.Load(), index, probes.Load(), early.Load())
 		}
-		if time.Now().After(nextRenew) {
+		if renew != nil && time.Now().After(nextRenew) {
 			renew()
 			nextRenew = time.Now().Add(5 * time.Minute)
 		}
@@ -481,6 +543,17 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		series[k] = stats(v)
 	}
 	data := map[string]any{"n": n, "pools": count, "proto": wire, "connections": handshakes.Load(), "peak": peak.Load(), "min_live": slowest, "opened": opened.Load(), "completed": completed.Load(), "reject": rejected.Load(), "failed": failed.Load(), "premature": early.Load(), "duplicate": duplicates.Load(), "wrong": wrong.Load(), "origin": origin.Load(), "post": index, "post_received": probes.Load(), "post_failed": unsuccessful, "probes_us": series, "sse_us": stats(lats), "pings": readouts.Load(), "steady_seconds": held.Seconds(), "probe_interval": probeInterval.String()}
+	if service {
+		// Origin-side IDs are fixture-only. Publish aggregate counts.
+		server.Close()
+		byID := make(map[string][2]int)
+		observed.Range(func(k, v any) bool {
+			byID[k.(string)] = v.([2]int)
+			return true
+		})
+		write("origin.json", testkit.Must(json.Marshal(byID))(t))
+		data["origin_responses"] = len(byID)
+	}
 	report, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
@@ -524,4 +597,51 @@ func labUDPDrops(t *testing.T) map[string]int64 {
 		}
 	}
 	return drops
+}
+
+// The receiver, its upstream and the authority run outside the Edge cgroup.
+// The host gets only the peer identity and public verifier. It cannot contact
+// the original publishing authority with the receiver's credentials.
+func capacityServiceGateway(t *testing.T, origin, node, api, readerFile string, b model.EdgeRouteBundle, verifier string, write func(string, []byte)) string {
+	t.Helper()
+	probe := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
+	addr := netip.MustParseAddrPort(probe.Addr().String())
+	mustNoErr(t, probe.Close())
+	now := time.Now()
+	ca, _, leaf := relayFixtureCertificates(t, now)
+	receiver := gatewayConfig{Node: "receiver-a", Peer: node, Group: b.EdgeGroupID, Address: addr, PeerSAN: "sender.example.test", RouteHost: "receiver.example.test", Role: "receiver"}
+	sender := gatewayConfig{Node: node, Peer: receiver.Node, Group: b.EdgeGroupID, Address: addr, PeerSAN: receiver.RouteHost, RouteHost: receiver.RouteHost, Role: "sender"}
+	sink := NewService(config.EdgeConfig{EdgeID: receiver.Node, EdgeGroupID: receiver.Group}, log.New(io.Discard, "", 0))
+	sink.RouteBundleSource = RouteBundleSourceConfig{URL: api + edgeControlBundlePath, BootstrapIP: "127.0.0.1", BootstrapCAFile: "/lab/core.pem", VerifierKeyringFile: verifier}
+	sink.InventoryProducer.IdentityKeyringFile = readerFile
+	sink.recordSyncSuccess(b, "", now, false)
+	tr := newDefaultEdgeProxyTransport().(*http.Transport)
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != capacityServiceAddress {
+			return nil, fmt.Errorf("unexpected Service destination %q", address)
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", origin)
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	sink.proxyBase = tr
+	sinkDir := writeGatewayFixture(t, ca, receiver, leaf(sender.PeerSAN, 2))
+	hostDir := writeGatewayFixture(t, ca, sender, leaf(receiver.PeerSAN, 3))
+	pub, key := testkit.Must2(ed25519.GenerateKey(nil))(t)
+	mustNoErr(t, os.WriteFile(filepath.Join(sinkDir, "route-signing.seed"), key.Seed(), 0600))
+	mustNoErr(t, sink.installRouteBundleBootstrap())
+	peer, listener, err := sink.configureGateway(sinkDir)
+	mustNoErr(t, err)
+	go func() {
+		if err := peer.ServeTLS(listener, "", ""); err != nil && err != http.ErrServerClosed {
+			t.Errorf("capacity receiver: %v", err)
+		}
+	}()
+	t.Cleanup(func() { _ = peer.Close() })
+	for _, name := range []string{"gateway.json", "identity.pem", "ca.pem"} {
+		write("pair/"+name, testkit.Must(os.ReadFile(filepath.Join(hostDir, name)))(t))
+	}
+	write("pair/projection.pub", pub)
+	uri := "https://" + net.JoinHostPort(sender.RouteHost, strconv.Itoa(int(addr.Port()))) + edgeControlBundlePath
+	pin := eventHash(testkit.Must(os.ReadFile(filepath.Join(hostDir, "gateway.json")))(t))
+	return "FUGUE_EDGE_SERVICE_GATEWAY_DIR=/lab/pair\nFUGUE_EDGE_GATEWAY_SHA256=" + pin + "\nFUGUE_EDGE_ROUTE_BUNDLE_URL=" + uri + "\n"
 }

@@ -3,6 +3,16 @@ name: edge-capacity-rehearsal
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: Use the selected fleet package or the latest published candidate
+        type: choice
+        options: [fleet, published]
+        default: fleet
+      route:
+        description: Direct instance streams or paired Service streams
+        type: choice
+        options: [instance, service]
+        default: instance
       independent:
         description: Use one connection per stream instead of 100 shared pools
         type: boolean
@@ -39,17 +49,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROTOCOL: ${{ matrix.protocol }}
           RAMP: ${{ matrix.ramp }}
+          SOURCE: ${{ inputs.source }}
+          CAPACITY_ROUTE: ${{ inputs.route }}
           INDEPENDENT: ${{ inputs.independent }}
         run: |
           set -euo pipefail
           test "$(nproc)" -ge 4
           test "$(uname -m)" = x86_64
+          case "$SOURCE" in fleet|published) ;; *) exit 2 ;; esac
+          streams=10000
           pools=100
+          if [[ "$CAPACITY_ROUTE" == service ]]; then
+            streams=5000
+            export PROBE_INTERVAL=5s
+          fi
           if [[ "$INDEPENDENT" == true ]]; then
-            pools=10000
+            pools=$streams
             RAMP=300s
           fi
-          bash tests/edge-event/capacity.sh --fleet "$RUNNER_TEMP/lab" 10000 "$pools" 1h "$RAMP" "$PROTOCOL"
+          bash tests/edge-event/capacity.sh "--$SOURCE" "$RUNNER_TEMP/lab" "$streams" "$pools" 1h "$RAMP" "$PROTOCOL"
       - name: Retain measurements without logs, credentials or fixture data
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

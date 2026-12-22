@@ -355,7 +355,23 @@ binary revisions. A clean receipt comparison alone cannot establish the
 latency or live-stream objective. This exercise has no production credentials
 or release effect.
 
-Select the manual `independent` input for 10,000 separate connections per
+Use `source: published` to qualify the latest package before activation.
+The checkout determines the revision from the last package declaration.
+The job requires the exact successful push, checks the original qualification
+archive, and compares it to the published release. The default `fleet`
+source continues to select the host transition.
+
+Use `route: service` to measure 5,000 streams at 512 MiB, including
+the Worker, a paired mTLS receiver and a fresh connection for each
+Service request. The receiver and synthetic origin run on the load
+generator. A probe round runs every five seconds. Match each Edge
+fact with the origin's request ID and byte counts. Service paths do
+not generate instance transfer receipts. Only aggregates leave the
+fixture. The same H2/H3 first-byte limits and one-hour hold apply.
+This measurement does not establish capacity for 10,000 Service streams.
+
+Select the manual `independent` input for one connection per stream
+(10,000 direct or 5,000 Service) on each
 protocol. Each profile ramps for five minutes and holds for one hour. The
 client verifies a new connection for every SSE in this profile. Probes are
 counted separately. The `resources` artifact samples Unix time and cgroup
