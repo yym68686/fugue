@@ -333,6 +333,18 @@ binary revisions. A clean receipt comparison alone cannot establish the
 latency or live-stream objective. This exercise has no production credentials
 or release effect.
 
+Select the manual `independent` input for 10,000 separate connections per
+protocol. Each profile ramps for five minutes and holds for one hour. The
+client verifies a new connection for every SSE in this profile. Probes are
+counted separately. The `resources` artifact samples Unix time and cgroup
+`bytes` (anonymous, file, kernel, socket) every 30 seconds, with separate
+rows for each process name and open descriptor count (-1 if unavailable).
+Kernel counters can overlap. Use `memory.current` for the total. A successful
+multiplexed profile does not qualify the independent profile. For pre-dispatch
+503 facts, `rejectionReasons` describes the rejection (e.g. queue deadline)
+and `rejectionLimits` records the resource under pressure at that decision.
+Zero-byte withdrawals and journal failures are counted separately.
+
 The last five arguments select flows, connection pools, hold time, ramp time
 and protocol. Use one pool per flow for independent connections. Each output
 directory must be new. Keep the fixture data private. The client, authority

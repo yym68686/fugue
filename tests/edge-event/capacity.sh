@@ -80,6 +80,26 @@ test -s "$out/input/env" || exit 1
 docker run -d --network "container:$client" --user "$id" --cap-drop ALL --memory 967m --memory-swap 967m --cpus 1 --cpuset-cpus="$edge_cpu" --ulimit nofile=65536:65536 -v "$tools:/tools:ro" -v "$out/input:/lab:ro" -v "$out/input/identity:/var/run/fugue/edge-identity:ro" \
  --env-file "$out/input/env" -e FUGUE_EDGE_INSTANCE_LEASE_DIR=/lab/leases -e FUGUE_EDGE_TOKEN=lab-simulation -e FUGUE_EDGE_CORE_BOOTSTRAP_IP=127.0.0.1 -e FUGUE_EDGE_CORE_BOOTSTRAP_CA_FILE=/lab/core.pem -e FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP=127.0.0.1 -e FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE=/lab/core.pem -e FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE=/lab/reader -e FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE=/lab/verifier -e FUGUE_EDGE_ROUTES_CACHE_PATH=/tmp/state/routes.json -e FUGUE_EDGE_AUTONOMY_WAL_PATH=/tmp/state/autonomy.wal -e FUGUE_EDGE_REQUEST_BODY_BUFFER_PATH=/tmp/state/req -e FUGUE_EDGE_ASSET_CACHE_PATH=/tmp/state/http -e PATH=/tools:/usr/bin:/bin -e GOMAXPROCS=1 "$img" /tools/fugue-edge serve-haproxy /lab 127.0.0.1:18443 >"$out/edge-id"
 edge=$(cat "$out/edge-id")
+docker exec -i "$edge" sh -s >"$out/resources" <<'SAMPLE' &
+cd /sys/fs/cgroup
+while :; do
+  now=$(date +%s)
+  awk -v t="$now" '{v[$1]=$2} END{print t,"bytes",v["anon"],v["file"],v["kernel"],v["sock"]}' memory.stat
+  for dir in /proc/[0-9]*; do
+    # Short-lived samplers can exit between the glob and the read.
+    read -r role 2>/dev/null <"$dir/comm" || continue
+    case "$role" in
+      fugue-edge|haproxy)
+        # Do not grant extra capabilities to read protected /proc entries.
+        count=-1
+        if [ -r "$dir/fd" ]; then count=$(ls -1 "$dir/fd" | wc -l); fi
+        echo "$now $role $count"
+        ;;
+    esac
+  done
+  sleep 30
+done
+SAMPLE
 docker exec "$edge" sh -c 'cd /sys/fs/cgroup; cat memory.max memory.swap.max cpu.max; while :;do echo "$(date +%s) $(cat memory.current) $(cat memory.peak) $(awk "/^(sock|anon|file|kernel) / {print \$2}" memory.stat|xargs) $(awk "/^usage_usec/ {print \$2}" cpu.stat) $(cat pids.current)"; sleep 5; done' >"$out/mem" 2>&1 &
 for role in "$edge" "$client";do
  docker exec "$role" sh -c 'while :;do date +%s; grep "^Udp:" /proc/net/snmp; grep -E "^usage_usec|^nr_throttled|^throttled_usec" /sys/fs/cgroup/cpu.stat; if test -r /sys/fs/cgroup/cpu.pressure; then head -1 /sys/fs/cgroup/cpu.pressure; fi; cat /sys/fs/cgroup/memory.current; sleep 10;done' >"$out/$role.stats" 2>&1 &

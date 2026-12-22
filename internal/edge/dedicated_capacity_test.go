@@ -487,6 +487,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	}
 	t.Logf("RESULT %s", report)
 	write("result", report)
+	if count == n && handshakes.Load() != int64(n) {
+		t.Errorf("independent streams require %d distinct connections, got %d", n, handshakes.Load())
+	}
 	for _, key := range []string{"h2_new", "h2_reused", "h3_new", "h3_reused"} {
 		bucket := stats(timings[key])
 		if bucket["n"] == 0 || bucket["p99"] >= 1_000_000 || bucket["max"] >= 2_000_000 {

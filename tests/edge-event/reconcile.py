@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tarfile
 
@@ -65,6 +66,8 @@ def reconcile(directory):
                  and row.get("request_forwarded") == row.get("response_forwarded") == 0
                  and row.get("http_status", 0) == 0}
     facts = set()
+    rejection_reasons = Counter()
+    rejection_limits = Counter()
     journal_failures = set()
     rejected = 0
     aborted = 0
@@ -80,6 +83,12 @@ def reconcile(directory):
             if obj.get("event_type") != "request_fact":
                 continue
             if obj["status_code"] == 503 and obj.get("trace_id") not in latest:
+                capacity = json.loads(obj.get("summary_json") or "{}").get("edge_capacity") or {}
+                for field, counts in (("reason", rejection_reasons), ("limit", rejection_limits)):
+                    label = capacity.get(field)
+                    if not isinstance(label, str) or not re.fullmatch("[a-z_]{1,40}", label):
+                        label = "unclassified"
+                    counts[label] += 1
                 rejected += 1
                 continue
             identifier = obj["trace_id"]
@@ -118,6 +127,7 @@ def reconcile(directory):
     if shutdown["running"] or shutdown["exitCode"] or shutdown["oomKilled"] or shutdown["oomKills"]:
         failures.append("shutdown")
     print(json.dumps({"accounting": check, "client": result, "shutdown": shutdown,
+                      "rejectionReasons": rejection_reasons, "rejectionLimits": rejection_limits,
                       "failures": failures}, sort_keys=True))
     if failures:
         raise ValueError("failed capacity checks " + ", ".join(failures))

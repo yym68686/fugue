@@ -66,6 +66,19 @@ class TestCapacityReport(unittest.TestCase):
                 })
                 self.assertEqual(report["failures"], ["rejected", "shutdown"] if code else ["rejected"])
 
+    def test_queue_deadline_reports_the_underlying_limit_without_raw_details(self):
+        capacity = {"reason": "queue_deadline", "limit": "process_memory", "active": 42}
+        event = {"event_type": "request_fact", "status_code": 503,
+                 "summary_json": json.dumps({"edge_capacity": capacity})}
+        report = self.failed_report(event=event)
+        self.assertEqual(report["rejectionReasons"], {"queue_deadline": 1})
+        self.assertEqual(report["rejectionLimits"], {"process_memory": 1})
+        self.assertEqual(report["failures"], ["rejected"])
+        capacity["limit"] = "unexpected free text"
+        event["summary_json"] = json.dumps({"edge_capacity": capacity})
+        report = self.failed_report(event=event)
+        self.assertEqual(report["rejectionLimits"], {"unclassified": 1})
+
     def test_aborted_upload_counts_actual_bytes_and_fails_the_load_goal(self):
         event = {"event_type": "request_fact", "trace_id": "3" * 32, "status_code": 502,
                  "bytes_in": 1024, "bytes_out": 0, "summary_json": '{"request_body_read_bytes":64}'}
@@ -93,6 +106,8 @@ class TestCapacityReport(unittest.TestCase):
                 report = self.failed_report(event=event, row=row)
                 self.assertEqual(report["failures"], ["aborted"])
                 self.assertEqual(report["accounting"]["rejected"], 0)
+                self.assertEqual(report["rejectionReasons"], {})
+                self.assertEqual(report["rejectionLimits"], {})
 
 
 if __name__ == "__main__":
