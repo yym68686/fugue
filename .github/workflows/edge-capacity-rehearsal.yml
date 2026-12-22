@@ -13,6 +13,11 @@ on:
         type: choice
         options: [instance, service]
         default: instance
+      protocol:
+        description: Run both background protocols or isolate a measurement
+        type: choice
+        options: [both, h2, h3]
+        default: both
       independent:
         description: Use one connection per stream instead of 100 shared pools
         type: boolean
@@ -30,11 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - protocol: 2
-            ramp: 120s
-          - protocol: 3
-            ramp: 150s
+        protocol: ${{ fromJSON(inputs.protocol == 'h2' && '[2]' || inputs.protocol == 'h3' && '[3]' || '[2,3]') }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -48,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROTOCOL: ${{ matrix.protocol }}
-          RAMP: ${{ matrix.ramp }}
+          RAMP: ${{ matrix.protocol == 2 && '120s' || '150s' }}
           SOURCE: ${{ inputs.source }}
           CAPACITY_ROUTE: ${{ inputs.route }}
           INDEPENDENT: ${{ inputs.independent }}

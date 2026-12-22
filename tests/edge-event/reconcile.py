@@ -1,5 +1,6 @@
 """Check the closed-loop fixture's final per-transaction byte observations."""
 from collections import Counter
+from datetime import datetime
 import gzip
 import hashlib
 import json
@@ -76,6 +77,19 @@ def service_match(fact, summary, origin):
     return fact["method"] == "GET" and origin[0] == 0 and origin[1] > 0
 
 
+def admission_timing(event):
+    # Export fixed numeric fields only, never the transaction ID or log.
+    result = {}
+    for name in ("acquire_ms", "journal_ms", "recheck_ms"):
+        value = event.get(name)
+        if type(value) is int and value >= 0:
+            result[name] = value
+    if event.get("observed_at"):
+        observed = datetime.fromisoformat(event["observed_at"].replace("Z", "+00:00"))
+        result["observed_ms"] = int(observed.timestamp() * 1000)
+    return result
+
+
 def reconcile(directory, route="instance"):
     if route not in ("instance", "service"):
         raise ValueError("unknown capacity path")
@@ -93,6 +107,7 @@ def reconcile(directory, route="instance"):
     rejection_reasons = Counter()
     rejection_limits = Counter()
     journal_failures = set()
+    admission = {}
     rejected = 0
     aborted = 0
     mismatched = 0
@@ -101,8 +116,11 @@ def reconcile(directory, route="instance"):
             if not line.startswith("{"):
                 continue
             obj = json.loads(line)
-            if obj.get("event_type") == "edge_transfer_admission" and obj["outcome"] == "journal_failed":
-                journal_failures.add(obj["transaction"])
+            if obj.get("event_type") == "edge_transfer_admission":
+                key = obj["transaction"]
+                if obj["outcome"] == "journal_failed":
+                    journal_failures.add(key)
+                admission[key] = admission_timing(obj)
                 continue
             if obj.get("event_type") != "request_fact":
                 continue
@@ -133,6 +151,19 @@ def reconcile(directory, route="instance"):
                 aborted += 1
             if not matches_terminal(obj, row):
                 mismatched += 1
+    # A proxy can also return an unclaimed offer without triggering
+    # the policy server's slow-admission log. Preserve this distinction.
+    for key in withdrawn:
+        row = latest[key]
+        timing = admission.setdefault(key, {})
+        if row.get("started") and row.get("updated"):
+            start = datetime.fromisoformat(row["started"].replace("Z", "+00:00"))
+            end = datetime.fromisoformat(row["updated"].replace("Z", "+00:00"))
+            timing["start_ms"] = int(start.timestamp() * 1000)
+            timing["elapsed_ms"] = int((end - start).total_seconds() * 1000)
+    for key, timing in admission.items():
+        timing["withdrawn"] = key in withdrawn
+        timing["journal_failed"] = key in journal_failures
     result = json.loads((directory / "input/result").read_text())
     stats = (directory / "final").read_text().splitlines()
     # Even a fully accounted rejection fails the load objective. A failed
@@ -164,6 +195,7 @@ def reconcile(directory, route="instance"):
     if shutdown["running"] or shutdown["exitCode"] or shutdown["oomKilled"] or shutdown["oomKills"]:
         failures.append("shutdown")
     print(json.dumps({"route": route, "accounting": check, "client": result, "shutdown": shutdown,
+                      "admissionTimings": list(admission.values()),
                       "rejectionReasons": rejection_reasons, "rejectionLimits": rejection_limits,
                       "failures": failures}, sort_keys=True))
     if failures:

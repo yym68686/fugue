@@ -383,6 +383,18 @@ multiplexed profile does not qualify the independent profile. For pre-dispatch
 and `rejectionLimits` records the resource under pressure at that decision.
 Zero-byte withdrawals and journal failures are counted separately.
 
+For a failed measurement, compare client.probe_exceptions with
+admissionTimings and the two cgroups' *.stats samples. Exceptions include
+failed uploads and successful probes with first body latency of at least
+250 ms. Start times are Unix milliseconds. Elapsed fields use the unit in
+their suffix. Missing or zero timestamps can indicate an unobserved step.
+A withdrawal is a pre-dispatch outcome. Its presence alone cannot establish
+a disk stall or an admission deadline. Compare journal_ms with the event
+duration and look for concurrent I/O or memory stalls. The reports omit
+transaction IDs, payloads and raw logs. Selecting one background protocol
+keeps all four upload cases and the same thresholds. It only measures that
+protocol. Use both protocols for the full qualification.
+
 The last five arguments select flows, connection pools, hold time, ramp time
 and protocol. Use one pool per flow for independent connections. Each output
 directory must be new. Keep the fixture data private. The client, authority

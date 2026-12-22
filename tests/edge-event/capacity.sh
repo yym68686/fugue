@@ -135,7 +135,21 @@ done
 SAMPLE
 docker exec "$edge" sh -c 'cd /sys/fs/cgroup; cat memory.max memory.swap.max cpu.max; while :;do echo "$(date +%s) $(cat memory.current) $(cat memory.peak) $(awk "/^(sock|anon|file|kernel) / {print \$2}" memory.stat|xargs) $(awk "/^usage_usec/ {print \$2}" cpu.stat) $(cat pids.current)"; sleep 5; done' >"$out/mem" 2>&1 &
 for role in "$edge" "$client";do
- docker exec "$role" sh -c 'while :;do date +%s; grep "^Udp:" /proc/net/snmp; grep -E "^usage_usec|^nr_throttled|^throttled_usec" /sys/fs/cgroup/cpu.stat; if test -r /sys/fs/cgroup/cpu.pressure; then head -1 /sys/fs/cgroup/cpu.pressure; fi; cat /sys/fs/cgroup/memory.current; sleep 10;done' >"$out/$role.stats" 2>&1 &
+ docker exec -i "$role" sh -s >"$out/$role.stats" 2>&1 <<'SAMPLE' &
+cd /sys/fs/cgroup
+while :; do
+  date +%s
+  grep "^Udp:" /proc/net/snmp
+  grep -E "^usage_usec|^nr_throttled|^throttled_usec" cpu.stat
+  if test -r cpu.pressure; then head -1 cpu.pressure; fi
+  for file in memory.pressure io.pressure; do
+    if test -r "$file"; then awk -v name="$file" '{print name,$0}' "$file"; fi
+  done
+  awk '{print "memory.events",$0}' memory.events
+  cat memory.current
+  sleep 10
+done
+SAMPLE
 done
 sleep 2
 if [ "$(docker inspect "$edge" --format '{{.State.Running}}')" != true ];then exit 1;fi

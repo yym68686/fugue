@@ -79,6 +79,24 @@ class TestCapacityReport(unittest.TestCase):
                 self.assertEqual(report["failures"], expected)
                 self.assertEqual(report["accounting"]["transactions"], 0)
 
+    def test_withdrawal_correlates_admission_without_exporting_identifiers(self):
+        row = {"transaction": "9" * 32, "phase": "withdrawn", "sequence": 2,
+               "request_forwarded": 0, "response_forwarded": 0,
+               "started": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:03.200Z"}
+        event = {"event_type": "edge_transfer_admission", "outcome": "withdrawn",
+                 "transaction": row["transaction"], "acquire_ms": 1, "journal_ms": 3198,
+                 "recheck_ms": "untrusted text", "detail": "untrusted text",
+                 "observed_at": row["updated"]}
+        expected = {"start_ms": 1767225600000, "elapsed_ms": 3200,
+                    "withdrawn": True, "journal_failed": False}
+        report = self.failed_report(row=row)
+        self.assertEqual(report["admissionTimings"], [expected])
+        report = self.failed_report(event=event, row=row)
+        self.assertEqual(report["failures"], ["rejected"])
+        self.assertEqual(report["admissionTimings"], [
+            dict(expected, journal_ms=3198, acquire_ms=1, observed_ms=1767225603200)])
+        self.assertNotIn(row["transaction"], json.dumps(report))
+
     def test_failed_journal_still_rejects_the_request_and_preserves_uncertainty(self):
         key = "1" * 32
         event = {"event_type": "edge_transfer_admission", "outcome": "journal_failed", "transaction": key}

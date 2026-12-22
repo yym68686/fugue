@@ -414,6 +414,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 	}
 	timings := map[string][]int64{}
 	var unsuccessful int
+	// Retain only numeric timings for slow or failed synthetic probes.
+	// Keep failed attempts out of the successful latency percentiles.
+	var exceptions []map[string]any
 	probePools := map[string]http.RoundTripper{wire: pools[0]}
 	for _, proto := range []string{"2", "3"} {
 		if proto != wire {
@@ -457,6 +460,26 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		r.GetBody = nil
 		r.Host = host
 		r.Header.Set("Accept", "text/event-stream")
+		var status int
+		var first int64
+		var okBody bool
+		var origin arrival
+		defer func() {
+			if okBody && first < 250000 {
+				return
+			}
+			event := map[string]any{
+				"start_ms": at.UnixMilli(), "elapsed_us": time.Since(at).Microseconds(),
+				"protocol": h, "fresh": fresh, "reused": reused.Load(), "status": status,
+				"ok": okBody, "connected_us": connected.Load(), "wrote_us": up.Load(),
+				"first_us": first,
+			}
+			if !origin.headers.IsZero() {
+				event["origin_us"] = origin.headers.Sub(at).Microseconds()
+				event["read_us"] = origin.read.Sub(at).Microseconds()
+			}
+			exceptions = append(exceptions, event)
+		}()
 		res, err := c.RoundTrip(r)
 		if err != nil {
 			unsuccessful++
@@ -466,8 +489,14 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		defer res.Body.Close()
 		buf := make([]byte, 1)
 		_, err = io.ReadFull(res.Body, buf)
-		first := time.Since(at).Microseconds()
+		if err == nil {
+			first = time.Since(at).Microseconds()
+		}
+		status = res.StatusCode
 		rest, e := io.ReadAll(res.Body)
+		if got, ok := arrivals.LoadAndDelete(r.URL.Path); ok {
+			origin = got.(arrival)
+		}
 		if e != nil || err != nil || string(append(buf, rest...)) != "data: ok\n\n" || res.StatusCode != 200 || strconv.Itoa(res.ProtoMajor) != h {
 			unsuccessful++
 			t.Logf("probe %d status=%d err=%v", index, res.StatusCode, err)
@@ -477,11 +506,10 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		if reused.Load() {
 			key = "h" + h + "_reused"
 		}
-		got, ok := arrivals.LoadAndDelete(r.URL.Path)
-		if !ok {
+		if origin.headers.IsZero() {
 			t.Fatalf("missing origin timestamps for probe %d", index)
 		}
-		origin := got.(arrival)
+		okBody = true
 		headers, read := origin.headers.Sub(at).Microseconds(), origin.read.Sub(at).Microseconds()
 		timings[key+"_connected"] = append(timings[key+"_connected"], connected.Load())
 		timings[key+"_origin"] = append(timings[key+"_origin"], headers)
@@ -543,6 +571,9 @@ func TestDedicatedEdgeCapacity(t *testing.T) {
 		series[k] = stats(v)
 	}
 	data := map[string]any{"n": n, "pools": count, "proto": wire, "connections": handshakes.Load(), "peak": peak.Load(), "min_live": slowest, "opened": opened.Load(), "completed": completed.Load(), "reject": rejected.Load(), "failed": failed.Load(), "premature": early.Load(), "duplicate": duplicates.Load(), "wrong": wrong.Load(), "origin": origin.Load(), "post": index, "post_received": probes.Load(), "post_failed": unsuccessful, "probes_us": series, "sse_us": stats(lats), "pings": readouts.Load(), "steady_seconds": held.Seconds(), "probe_interval": probeInterval.String()}
+	if len(exceptions) > 0 {
+		data["probe_exceptions"] = exceptions
+	}
 	if service {
 		// Origin-side IDs are fixture-only. Publish aggregate counts.
 		server.Close()
