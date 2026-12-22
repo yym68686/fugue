@@ -453,6 +453,72 @@ func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *tes
 	testkit.Requiref(t, !(!strings.Contains(message, "zero-downtime rollout blocked") || !strings.Contains(message, "candidate-1") || strings.Contains(message, "node-a") || !strings.Contains(message, "224Mi memory") || !strings.Contains(message, "512Mi memory") || strings.Contains(message, "CPU")), "expected actionable memory-only capacity message, got %q", message)
 }
 
+func TestDeploymentRolloutReadyWaitsForObservedScale(t *testing.T) {
+	t.Parallel()
+	zero, one := 0, 1
+	var d kubeDeployment
+	d.Metadata.Generation = 7
+	d.Status.ObservedGeneration = 7
+	d.Status.Conditions = []runtime.ManagedAppCondition{{Type: "Progressing", Status: "False", Reason: "ProgressDeadlineExceeded"}}
+
+	wait := func(target int, phase string) {
+		t.Helper()
+		ready, message, err := deploymentRolloutReady(d, true, target, "workload", "", "")
+		if ready || err != nil || message == "" {
+			t.Fatalf("%s should wait, got ready=%v message=%q error=%v", phase, ready, message, err)
+		}
+	}
+	wait(0, "no declared replica count")
+	d.Spec.Replicas = &one
+	wait(0, "stop requested before the spec write")
+	d.Spec.Replicas = &zero
+	d.Metadata.Generation++
+	wait(0, "previous rollout timed out")
+	d.Status.ObservedGeneration = d.Metadata.Generation
+	d.Status.Replicas = 1
+	wait(0, "last replica draining")
+	d.Status.Conditions = append(d.Status.Conditions, runtime.ManagedAppCondition{Type: "ReplicaFailure", Status: "True", Reason: "FailedDelete"})
+	ready, _, err := deploymentRolloutReady(d, true, 0, "workload", "", "")
+	if ready || err == nil || !strings.Contains(err.Error(), "FailedDelete") {
+		t.Fatalf("current replica failure hidden by prior rollout: ready=%v error=%v", ready, err)
+	}
+	d.Status.Conditions[1].Status = "False"
+	d.Status.Replicas = 0
+	ready, _, err = deploymentRolloutReady(d, true, 0, "workload", "unused", "unused")
+	if !ready || err != nil {
+		t.Fatalf("observed stop must finish even with prior rollout failure: ready=%v error=%v", ready, err)
+	}
+	wait(1, "resume requested before the spec write")
+	d.Spec.Replicas = &one
+	d.Metadata.Generation++
+	wait(1, "resuming with old status")
+	d.Status.ObservedGeneration = d.Metadata.Generation
+	ready, _, err = deploymentRolloutReady(d, true, 1, "workload", "", "")
+	if ready || err == nil || !strings.Contains(err.Error(), "ProgressDeadlineExceeded") {
+		t.Fatalf("current rollout failure missing: ready=%v error=%v", ready, err)
+	}
+}
+
+func TestManagedAppStatusWaitsForCurrentDeploymentConditions(t *testing.T) {
+	t.Parallel()
+	app := model.App{Spec: model.AppSpec{Replicas: 1}}
+	var managed runtime.ManagedAppObject
+	var d kubeDeployment
+	d.Metadata.Generation = 4
+	d.Status.ObservedGeneration = 3
+	d.Status.Replicas = 1
+	d.Status.Conditions = []runtime.ManagedAppCondition{{Type: "Progressing", Status: "False"}}
+	status := buildManagedAppStatus(managed, app, d, true, nil, nil)
+	if status.Phase != runtime.ManagedAppPhaseProgressing {
+		t.Fatalf("previous generation set current phase to %q", status.Phase)
+	}
+	d.Status.ObservedGeneration = d.Metadata.Generation
+	status = buildManagedAppStatus(managed, app, d, true, nil, nil)
+	if status.Phase != runtime.ManagedAppPhaseError {
+		t.Fatalf("expected current rollout failure, got %q", status.Phase)
+	}
+}
+
 func TestDeploymentRolloutReadyRequiresExpectedRelease(t *testing.T) {
 	t.Parallel()
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-new", Replicas: 1}}

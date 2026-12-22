@@ -1099,26 +1099,19 @@ func deploymentRolloutReady(deployment kubeDeployment, found bool, desiredReplic
 	expectedReleaseKey = strings.TrimSpace(expectedReleaseKey)
 	expectedImage = strings.TrimSpace(expectedImage)
 
-	if desiredReplicas <= 0 {
-		if !found {
+	if !found {
+		if desiredReplicas <= 0 {
 			return true, "deployment removed", nil
 		}
-		if hasDeploymentFailureCondition(deployment.Status.Conditions) {
-			return false, "", fmt.Errorf("deployment %s scale down failed: %s", deploymentName, deploymentFailureMessage(deployment.Status.Conditions))
-		}
-		if deployment.Status.ObservedGeneration < deployment.Metadata.Generation {
-			return false, fmt.Sprintf("waiting for deployment %s observed generation %d/%d", deploymentName, deployment.Status.ObservedGeneration, deployment.Metadata.Generation), nil
-		}
-		if deployment.Status.Replicas == 0 && deployment.Status.ReadyReplicas == 0 && deployment.Status.AvailableReplicas == 0 && deployment.Status.UpdatedReplicas == 0 && deployment.Status.UnavailableReplicas == 0 {
-			return true, "deployment scaled to zero", nil
-		}
-		return false, fmt.Sprintf("waiting for deployment %s scale down (replicas=%d ready=%d available=%d)", deploymentName, deployment.Status.Replicas, deployment.Status.ReadyReplicas, deployment.Status.AvailableReplicas), nil
-	}
-
-	if !found {
 		return false, fmt.Sprintf("waiting for deployment %s to be created", deploymentName), nil
 	}
-	if expectedImage != "" {
+	if desiredReplicas <= 0 && (deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 0) {
+		return false, fmt.Sprintf("waiting for deployment %s replica target zero", deploymentName), nil
+	}
+	if desiredReplicas > 0 && deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == 0 {
+		return false, fmt.Sprintf("waiting for deployment %s to resume", deploymentName), nil
+	}
+	if desiredReplicas > 0 && expectedImage != "" {
 		currentImage := deploymentPrimaryContainerImage(deployment)
 		if currentImage != expectedImage {
 			if currentImage == "" {
@@ -1127,7 +1120,7 @@ func deploymentRolloutReady(deployment kubeDeployment, found bool, desiredReplic
 			return false, fmt.Sprintf("waiting for deployment %s image %s to be applied (current=%s)", deploymentName, expectedImage, currentImage), nil
 		}
 	}
-	if expectedReleaseKey != "" {
+	if desiredReplicas > 0 && expectedReleaseKey != "" {
 		currentReleaseKey := deploymentReleaseKey(deployment)
 		if currentReleaseKey != expectedReleaseKey {
 			if currentReleaseKey == "" {
@@ -1136,11 +1129,24 @@ func deploymentRolloutReady(deployment kubeDeployment, found bool, desiredReplic
 			return false, fmt.Sprintf("waiting for deployment %s release %s to be applied (current=%s)", deploymentName, expectedReleaseKey, currentReleaseKey), nil
 		}
 	}
-	if hasDeploymentFailureCondition(deployment.Status.Conditions) {
-		return false, "", fmt.Errorf("deployment %s rollout failed: %s", deploymentName, deploymentFailureMessage(deployment.Status.Conditions))
-	}
+	// A successful spec write and the Deployment controller's observation
+	// are separate events. The previous revision's conditions can remain
+	// visible between them.
 	if deployment.Status.ObservedGeneration < deployment.Metadata.Generation {
 		return false, fmt.Sprintf("waiting for deployment %s observed generation %d/%d", deploymentName, deployment.Status.ObservedGeneration, deployment.Metadata.Generation), nil
+	}
+	failure, failed := deploymentFailure(deployment.Status.Conditions, desiredReplicas > 0)
+	if desiredReplicas <= 0 {
+		if failed {
+			return false, "", fmt.Errorf("deployment %s scale down failed: %s", deploymentName, failure)
+		}
+		if managedDeploymentStatusAtZero(deployment, found) {
+			return true, "deployment scaled to zero", nil
+		}
+		return false, fmt.Sprintf("waiting for deployment %s scale down (replicas=%d ready=%d available=%d)", deploymentName, deployment.Status.Replicas, deployment.Status.ReadyReplicas, deployment.Status.AvailableReplicas), nil
+	}
+	if failed {
+		return false, "", fmt.Errorf("deployment %s rollout failed: %s", deploymentName, failure)
 	}
 	if deployment.Status.UpdatedReplicas < desiredReplicas {
 		return false, fmt.Sprintf("waiting for deployment %s updated replicas %d/%d", deploymentName, deployment.Status.UpdatedReplicas, desiredReplicas), nil

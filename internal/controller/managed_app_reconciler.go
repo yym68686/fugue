@@ -1989,6 +1989,7 @@ func buildManagedAppStatus(managed runtime.ManagedAppObject, app model.App, depl
 		podFailureMessage, _ = managedAppPodProblems(pods, nil)
 	}
 
+	failure, failed := deploymentFailure(deployment.Status.Conditions, app.Spec.Replicas > 0)
 	switch {
 	case app.Spec.Replicas <= 0:
 		status.Phase = runtime.ManagedAppPhaseDisabled
@@ -2010,9 +2011,9 @@ func buildManagedAppStatus(managed runtime.ManagedAppObject, app model.App, depl
 	case deployment.Status.Replicas == 0:
 		status.Phase = runtime.ManagedAppPhasePending
 		status.Message = fmt.Sprintf("deployment created; waiting for replicas (desired=%d)", app.Spec.Replicas)
-	case hasDeploymentFailureCondition(deployment.Status.Conditions):
+	case failed && deployment.Status.ObservedGeneration >= deployment.Metadata.Generation:
 		status.Phase = runtime.ManagedAppPhaseError
-		status.Message = deploymentFailureMessage(deployment.Status.Conditions)
+		status.Message = failure
 	case podSchedulingBlockMessage != "":
 		status.Phase = runtime.ManagedAppPhaseProgressing
 		status.Message = podSchedulingBlockMessage
@@ -2121,35 +2122,27 @@ func managedAppStatusEquivalent(left, right runtime.ManagedAppStatus) bool {
 }
 
 func hasDeploymentFailureCondition(conditions []runtime.ManagedAppCondition) bool {
-	for _, condition := range conditions {
-		switch strings.TrimSpace(condition.Type) {
-		case "ReplicaFailure":
-			if strings.EqualFold(strings.TrimSpace(condition.Status), "True") {
-				return true
-			}
-		case "Progressing":
-			if strings.EqualFold(strings.TrimSpace(condition.Status), "False") {
-				return true
-			}
-		}
-	}
-	return false
+	_, failed := deploymentFailure(conditions, true)
+	return failed
 }
 
-func deploymentFailureMessage(conditions []runtime.ManagedAppCondition) string {
+// Progressing describes rolling out a revision. Its last value can survive
+// scaling to zero, including after every replica has gone. Replica failures
+// (for example a failed deletion) still apply during shutdown.
+func deploymentFailure(conditions []runtime.ManagedAppCondition, checkProgress bool) (string, bool) {
 	for _, condition := range conditions {
 		switch strings.TrimSpace(condition.Type) {
 		case "ReplicaFailure":
 			if strings.EqualFold(strings.TrimSpace(condition.Status), "True") {
-				return managedAppConditionMessage(condition, "deployment replica failure")
+				return managedAppConditionMessage(condition, "deployment replica failure"), true
 			}
 		case "Progressing":
-			if strings.EqualFold(strings.TrimSpace(condition.Status), "False") {
-				return managedAppConditionMessage(condition, "deployment rollout failed")
+			if checkProgress && strings.EqualFold(strings.TrimSpace(condition.Status), "False") {
+				return managedAppConditionMessage(condition, "deployment rollout failed"), true
 			}
 		}
 	}
-	return "deployment reported a failed condition"
+	return "", false
 }
 
 func managedAppConditionMessage(condition runtime.ManagedAppCondition, fallback string) string {
@@ -2536,10 +2529,11 @@ func buildManagedBackingServiceStatus(previous runtime.ManagedAppStatus, deploym
 		return out
 	}
 	out.ReadyInstances = maxInt(status.Status.ReadyReplicas, status.Status.AvailableReplicas)
+	failure, failed := deploymentFailure(status.Status.Conditions, true)
 	switch {
-	case hasDeploymentFailureCondition(status.Status.Conditions):
+	case failed:
 		out.Phase = model.ManagedPostgresRuntimePhaseError
-		out.Message = deploymentFailureMessage(status.Status.Conditions)
+		out.Message = failure
 	case managedBackingServiceReady(status, found):
 		out.Phase = model.ManagedPostgresRuntimePhaseActive
 		out.Message = fmt.Sprintf("backing service deployment %s ready", strings.TrimSpace(deployment.ResourceName))
