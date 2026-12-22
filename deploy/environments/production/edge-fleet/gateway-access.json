@@ -1,18 +1,18 @@
 {
   "schema": "fugue.edge-gateway-access/v1",
-  "generation": 5,
+  "generation": 6,
   "action": "publish",
   "pair": "e2f0f0a5025e366ff193a3aae49d13843ccca72e45a7419a301ccf72559c51e0",
   "worker": {
     "podUID": "c4282c31-b1ff-4691-85d3-26a3083d5020",
     "controllerUID": "7715db9b-0565-4a79-9a91-3bffb8fdac5c",
-    "process": "sha256:8371afc831787ae50c9e659048255fcc21c85c92433b798dccfb1703a51d5ec2",
+    "process": "sha256:b52578dffc8603511d984f9e3d7f4cce6b9424e33015a720d5f4d6fc01925664",
     "activation": 936,
     "revision": "2e605f1f3bd6f14301a8daffbf3a162749d33f92",
     "digest": "sha256:b80e61cf7bc54fea3a33957593eae90ce9d4275be73b4a953d579ca25e69fd59"
   },
   "replace": {
-    "networkPolicyUID": "1a80b429-dbeb-40f2-bdef-6187d550c499",
-    "serviceUID": "ddbe2ad6-4794-4bc3-bc4a-10e9b996ecef"
+    "serviceUID": "ddbe2ad6-4794-4bc3-bc4a-10e9b996ecef",
+    "networkPolicyUID": "3d7b01fb-4852-4912-9a25-237742e99a08"
   }
 }
