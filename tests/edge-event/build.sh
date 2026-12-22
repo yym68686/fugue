@@ -20,6 +20,8 @@ printf '%s  %s\n' \
     "d478ddd04d53e56b804cc51d1b117151673017f68b5be4ed7aaae18357d4dbce" "$src/src/mux_h2.c" \
     "c09398d0d852841a95035f4aab3e1222ab3941058cc6d13b4eaaad94dbb5526e" "$src/src/h3.c" | sha256sum -c -
 # Scope the changes to the pinned upstream sources and verify each result.
+(cd "$src" && patch -p1) < "$(dirname "$0")/h2-response-credit.patch"
+printf '%s  %s\n' "99c6a416eeff46e23758b4d5069d48feb736e80f8cc809fe8585363bdf3c28fa" "$src/src/mux_h2.c" | sha256sum -c -
 (cd "$src" && patch -p1) < "$(dirname "$0")/soft-stop.patch"
 printf '%s  %s\n' "d6f44e255fafec64d4c31fcd4a24d673994e57272c0c61ec4b13235cb00f8e3b" "$src/src/haproxy.c" | sha256sum -c -
 (cd "$src" && patch -p1) < "$(dirname "$0")/quic-reassembly.patch"

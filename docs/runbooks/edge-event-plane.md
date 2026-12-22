@@ -268,6 +268,28 @@ can stop uploads indefinitely. Adjacent updates still owned by the mux
 share one frame. The initial limit, RFC 9000 section 4.6 ceiling and POST retry
 policy are unchanged.
 
+The [backend HTTP/2 change](../../tests/edge-event/h2-response-credit.patch)
+keeps a slow response from taking all receive slots on a shared Worker or
+origin socket. Reading DATA from that socket used to grant fresh credit
+even while the previous bytes remained in the mux. A full queue then
+blocked unrelated streams, including responses to completed uploads.
+Only return stream credit when its queue drains. Budget the unspent
+window, headers and trailers through stream destruction. New streams
+share the remaining slots or use another pooled connection. With the
+pinned defaults a socket has 200 slots and an initial reservation of four
+per response. These are claims on the existing pool, allocated on demand.
+They do not cap the number of streams across the host.
+
+Qualification pauses a 32 MiB response on HTTP/2 and requires a heartbeat
+on an already open HTTP/3 stream through the same Worker before resuming
+and checking all bytes. Retire the change when upstream provides the
+same isolation under load. Check the public connection separately.
+Multiple unread responses can exhaust the client's QUIC MAX_DATA even
+if their individual streams have room. Until that client reads, cancels
+or grants more credit, a completed upload on that connection can still
+wait for its response. Do not retry it or raise the server's receive
+window to compensate.
+
 [Early response handling](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.1)
 also needs the peer's final request size. After the HTTP consumer detaches,
 release the request buffers, send STOP_SENDING for an unfinished upload
