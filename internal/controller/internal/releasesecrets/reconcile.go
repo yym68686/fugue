@@ -110,12 +110,9 @@ func restoreAppReleaseFileSecrets(ctx context.Context, cluster Cluster, readRele
 	volumes := mapSlice(nestedObjectValue(dep, "spec", "template", "spec", "volumes"))
 	missing := make(map[string]struct{})
 	for _, volume := range volumes {
-		volumeName := objectStringField(volume, "name")
-		name := objectStringField(objectMapField(volume, "secret"), "secretName")
-		if volumeName == runtime.AppFilesVolumeName || strings.HasPrefix(volumeName, runtime.AppFilesVolumeName+"-") {
-			if _, exists := known[name]; !exists && name != "" {
-				missing[name] = struct{}{}
-			}
+		name := FileSecretName(volume)
+		if _, exists := known[name]; !exists && name != "" {
+			missing[name] = struct{}{}
 		}
 	}
 	if len(missing) == 0 {
@@ -211,25 +208,40 @@ func releaseFileSecretRecoveryAllowed(app model.App, namespace string, release m
 		objectStringMapValue(nestedObjectValue(dep, "spec", "template", "metadata", "annotations"))[runtime.FugueAnnotationReleaseKey] == b.ReleaseKey
 }
 
+// FileSecretName identifies a declarative file projection by the workload's
+// actual volume, including secondary chunks. Other Secret volumes stay separate.
+func FileSecretName(volume map[string]any) string {
+	name := objectStringField(volume, "name")
+	if name != runtime.AppFilesVolumeName && !strings.HasPrefix(name, runtime.AppFilesVolumeName+"-") {
+		return ""
+	}
+	return objectStringField(objectMapField(volume, "secret"), "secretName")
+}
+
 func releaseFileSecretVolumeMatches(volumes []map[string]any, volumeName, secretName string, data map[string]string) bool {
 	for _, volume := range volumes {
-		if volume["name"] != volumeName {
-			continue
+		if volume["name"] == volumeName {
+			return FileVolumeMatches(volume, secretName, data)
 		}
-		secret := objectMapField(volume, "secret")
-		items := mapSlice(secret["items"])
-		if secret["secretName"] != secretName || len(items) != len(data) {
-			return false
-		}
-		seen := make(map[string]bool, len(items))
-		for _, item := range items {
-			key := objectStringField(item, "key")
-			if _, ok := data[key]; !ok || seen[key] || item["path"] != key {
-				return false
-			}
-			seen[key] = true
-		}
-		return true
 	}
 	return false
+}
+
+// FileVolumeMatches checks that a file Secret supplies exactly the rendered
+// projection. Both ordinary reconciliation and retained revisions use it.
+func FileVolumeMatches(volume map[string]any, secretName string, data map[string]string) bool {
+	secret := objectMapField(volume, "secret")
+	items := mapSlice(secret["items"])
+	if secret["secretName"] != secretName || len(items) != len(data) {
+		return false
+	}
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		key := objectStringField(item, "key")
+		if _, ok := data[key]; !ok || seen[key] || item["path"] != key {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
 }

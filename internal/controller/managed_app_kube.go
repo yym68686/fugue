@@ -811,6 +811,10 @@ func (c *kubeClient) applyObjects(ctx context.Context, objects []map[string]any)
 	if err := c.prepareAppServiceWorkloads(ctx, objects); err != nil {
 		return err
 	}
+	files, err := appFileProjections(objects)
+	if err != nil {
+		return err
+	}
 
 	objectsByPhase := make(map[int][]map[string]any)
 	phases := make([]int, 0)
@@ -824,14 +828,14 @@ func (c *kubeClient) applyObjects(ctx context.Context, objects []map[string]any)
 	sort.Ints(phases)
 
 	for _, phase := range phases {
-		if err := c.applyObjectBatch(ctx, objectsByPhase[phase]); err != nil {
+		if err := c.applyObjectBatch(ctx, objectsByPhase[phase], files); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *kubeClient) applyObjectBatch(ctx context.Context, objects []map[string]any) error {
+func (c *kubeClient) applyObjectBatch(ctx context.Context, objects []map[string]any, files fileProjections) error {
 	if len(objects) == 0 {
 		return nil
 	}
@@ -844,7 +848,7 @@ func (c *kubeClient) applyObjectBatch(ctx context.Context, objects []map[string]
 	}
 	if limit <= 1 {
 		for _, obj := range objects {
-			if err := c.applyObject(ctx, obj, nil); err != nil {
+			if err := c.applyChildObject(ctx, obj, files); err != nil {
 				return err
 			}
 		}
@@ -870,7 +874,7 @@ launch:
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if err := c.applyObject(batchCtx, obj, nil); err != nil {
+			if err := c.applyChildObject(batchCtx, obj, files); err != nil {
 				once.Do(func() {
 					firstErr = err
 					cancel()
