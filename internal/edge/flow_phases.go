@@ -44,6 +44,12 @@ func (f *edgeFlow) uploadDone() {
 }
 
 func (f *edgeFlow) releaseUploadLocked() {
+	if f.uploading {
+		if f.dispatching && f.origin != nil {
+			f.origin.uploading--
+		}
+		f.uploading = false
+	}
 	floor := f.steady
 	if f.cost <= floor {
 		return
@@ -62,8 +68,12 @@ type edgeUploadBody struct {
 	sawEOF    bool
 }
 
+func hasUploadBody(r *http.Request) bool {
+	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 && !edgeRequestIsWebSocket(r)
+}
+
 func (f *edgeFlow) trackUpload(r *http.Request) {
-	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 || edgeRequestIsWebSocket(r) {
+	if !hasUploadBody(r) {
 		return
 	}
 	r.Body = &edgeUploadBody{ReadCloser: r.Body, flow: f, remaining: r.ContentLength}

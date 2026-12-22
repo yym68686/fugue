@@ -200,6 +200,16 @@ The limit is reported as `upload_headroom` when that is the binding
 constraint. Existing streams drain normally. The reserve never overrides
 a node, file, process, transport or origin limit.
 
+Origin feedback applies to one tenant, upstream and release. A transport
+failure, 429 or 503 can reduce its dispatch window while earlier requests
+are still sending bodies. After one sampling interval, if all dispatches
+blocking the reduced window are still uploading, allow one waiting or new
+request to check for recovery. It consumes the normal process, tenant and
+memory allowances. Never replay the request that failed. A successful
+response grows the window as usual. A failed or canceled recovery delays
+the next attempt. Upload completion, final headers, an unsent change of
+origin and cancellation release their respective counters exactly once.
+
 Size the waiting area from one sixteenth of measured free headroom,
 up to 4 MiB. Bytes already charged to active streams cannot fund empty
 waiting slots. If the allowance shrinks below current occupancy, keep

@@ -175,6 +175,7 @@ func (p *eventPlane) admit(ctx context.Context, body string) (string, int) {
 	// Only the mux owns a request buffer. Retain the extra reservation
 	// until its filter has observed EOM, including on an early response.
 	if length > 0 {
+		q.uploading = true
 		q.bytes += eventBufferBytes
 	}
 	stream := &eventStream{pool: pool, start: now, client: fields[5], method: method, path: uri,

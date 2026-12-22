@@ -73,6 +73,7 @@ type edgeFlow struct {
 	writeStarted atomic.Int64
 	readStarted  atomic.Int64
 	slowUpload   bool
+	uploading    bool
 	responseOnly bool
 	pendingBytes int64
 	cacheBytes   int64
@@ -390,11 +391,12 @@ type flowRequest struct {
 	originKey    string
 	bytes        int64
 	wait         time.Duration
+	uploading    bool
 	responseOnly bool
 }
 
 func requestFlow(r *http.Request) flowRequest {
-	q := flowRequest{bytes: edgeFlowWorkingSet, wait: time.Second}
+	q := flowRequest{bytes: edgeFlowWorkingSet, wait: time.Second, uploading: hasUploadBody(r)}
 	sse := edgeRequestWantsSSE(r)
 	if edgeRequestIsWebSocket(r) || r.ContentLength < 0 || r.ContentLength > edgeLargeUploadBytes {
 		q.bytes = edgeLargeUploadBytes
@@ -489,7 +491,7 @@ func (c *edgeFlowControl) acquireRequest(ctx context.Context, tenant string, q f
 		q.steady = edgeFlowWorkingSet + c.streamBytes
 		q.bytes += c.streamBytes
 	}
-	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, responseOnly: q.responseOnly, steady: q.steady}
+	flow := &edgeFlow{originKey: q.originKey, control: c, owner: owner, cost: q.bytes, uploading: q.uploading, responseOnly: q.responseOnly, steady: q.steady}
 	// Waiting behind other long streams can fill a tenant's entire queue
 	// without bringing admission closer. Leave that queue available.
 	if c.needsHeadroomLocked(flow) {

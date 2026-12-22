@@ -171,8 +171,9 @@ func (c *edgeFlowControl) tuneWindowLocked(slow int) {
 // Congestion is scoped to an exact tenant, origin and rollout. Each entry
 // exists only while its grant or a response from this origin is still live.
 type originPressure struct {
-	active, dispatching, window int
-	recoverAt                   time.Time
+	active, dispatching, uploading, window int
+	recoverAt                              time.Time
+	recovery                               *edgeFlow
 }
 
 func (f *edgeFlow) recordOrigin(status int, transportFailed bool) {
@@ -189,11 +190,19 @@ func (f *edgeFlow) recordOrigin(status int, transportFailed bool) {
 	if transportFailed || status == 503 || status == 429 {
 		now := time.Now()
 		if !now.Before(o.recoverAt) {
-			o.window = max(1, o.dispatching/2)
+			// A second failure can arrive while earlier grants are still
+			// sending their bodies. It must never increase a reduced limit.
+			reduced := max(1, o.dispatching/2)
+			if o.window == 0 || reduced < o.window {
+				o.window = reduced
+			}
 			o.recoverAt = now.Add(edgeFlowSampleInterval)
 			c.originReductions++
 		}
 	} else if status >= 200 && status < 400 && o.window != 0 {
+		if o.recovery == f {
+			o.recovery = nil
+		}
 		o.window++
 		if o.window >= c.window {
 			o.window = 0
@@ -209,7 +218,17 @@ func (c *edgeFlowControl) originBusyLocked(f *edgeFlow) bool {
 }
 
 func busyOrigin(o *originPressure) bool {
-	return o != nil && o.window > 0 && o.dispatching >= o.window
+	if o == nil || o.window == 0 || o.dispatching < o.window {
+		return false
+	}
+	// Uploads held across a reduction can outnumber the new window.
+	// They cannot signal recovery until their bodies finish. Permit one
+	// new request after cooldown only if every pending dispatch is still
+	// uploading. The global, tenant and byte limits still apply.
+	if o.recovery != nil || o.dispatching != o.uploading {
+		return true
+	}
+	return time.Now().Before(o.recoverAt)
 }
 
 func (c *edgeFlowControl) startOriginLocked(f *edgeFlow) {
@@ -224,9 +243,31 @@ func (c *edgeFlowControl) startOriginLocked(f *edgeFlow) {
 		o = &originPressure{}
 		f.owner.origins[f.originKey] = o
 	}
+	if o.window > 0 && o.dispatching >= o.window {
+		o.recovery = f
+	}
 	o.active++
 	o.dispatching++
+	if f.uploading {
+		o.uploading++
+	}
 	f.origin = o
+}
+
+func (f *edgeFlow) endOriginDispatchLocked() {
+	if f.origin == nil {
+		return
+	}
+	if f.origin.recovery == f {
+		f.origin.recovery = nil
+		// A cancellation or non-successful response is not evidence
+		// of recovery. Rate-limit another attempt even without feedback.
+		f.origin.recoverAt = time.Now().Add(edgeFlowSampleInterval)
+	}
+	f.origin.dispatching--
+	if f.uploading {
+		f.origin.uploading--
+	}
 }
 
 // Transfer only the origin counters for an unsent, already admitted upload.
@@ -244,7 +285,7 @@ func (f *edgeFlow) moveOrigin(key string) bool {
 	if busyOrigin(f.owner.origins[key]) {
 		return false
 	}
-	f.origin.dispatching--
+	f.endOriginDispatchLocked()
 	f.releaseOriginLocked()
 	f.originKey = key
 	c.startOriginLocked(f)
@@ -270,9 +311,7 @@ func (f *edgeFlow) endDispatchLocked() {
 	f.dispatching = false
 	f.owner.dispatching--
 	f.control.dispatching--
-	if f.origin != nil {
-		f.origin.dispatching--
-	}
+	f.endOriginDispatchLocked()
 	f.setSlowUploadLocked(false)
 }
 
