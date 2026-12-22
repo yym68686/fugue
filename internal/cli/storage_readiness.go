@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 	var require, node string
+	var requireDefault bool
 	cmd := &cobra.Command{
 		Use:   "readiness RUNTIME_ID",
 		Short: "Check the effective storage policy and placement limits without changing allocations",
@@ -22,19 +24,29 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 			if runtime == "" || runtime == "." || runtime == ".." || strings.Contains(runtime, "/") {
 				return fmt.Errorf("a runtime ID is required")
 			}
+			if requireDefault && node == "" {
+				return fmt.Errorf("--require-elastic-default requires --node to verify the quota class and local pool")
+			}
 			if node != "" {
 				if require != "" {
 					return fmt.Errorf("--node returns evidence for a specific device, omit --require-placement")
 				}
 				q := url.Values{"node_name": {node}, "runtime_id": {runtime}}
-				out, err := doOpenAPIQuery[map[string]any](client, opAdminGetElasticReadiness, q, nil)
+				out, err := doOpenAPIQuery[json.RawMessage](client, opAdminGetElasticReadiness, q, nil)
 				if err != nil {
 					return err
 				}
-				if out["node_name"] != node || out["runtime_id"] != runtime || out["observed_at"] == nil {
+				var evidence nodeReadiness
+				if json.Unmarshal(out, &evidence) != nil || evidence.Node != node || evidence.Runtime != runtime || evidence.At.IsZero() {
 					return fmt.Errorf("inconsistent storage observation")
 				}
-				return c.writeJSON(out)
+				if err := c.writeJSON(out); err != nil {
+					return err
+				}
+				if requireDefault {
+					return evidence.requireElasticDefault()
+				}
+				return nil
 			}
 			switch require {
 			case "", "volume_node", "account_node", "cross_node":
@@ -76,8 +88,43 @@ func (c *CLI) newStorageReadinessCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&node, "node", "", "Inspect local quota and Longhorn capacity evidence for a cluster node")
+	cmd.Flags().BoolVar(&requireDefault, "require-elastic-default", false, "Require automatic elastic selection for all eligible new single-writer volumes and a verified local quota pool on --node")
 	cmd.Flags().StringVar(&require, "require-placement", "", "Fail unless the active policy admits new assignments with the requested placement (volume_node, account_node, cross_node)")
 	return cmd
+}
+
+// Keep the original JSON for the caller. The server evaluates allocation
+// pressure and device attachment, which are not public fields on a pool.
+type nodeReadiness struct {
+	Runtime    string          `json:"runtime_id"`
+	Node       string          `json:"node_name"`
+	UID        string          `json:"node_uid"`
+	At         time.Time       `json:"observed_at"`
+	Policy     sc.PolicyReview `json:"policy"`
+	QuotaClass bool            `json:"quota_class_verified"`
+	Local      []sc.NodePool   `json:"local_pools"`
+	Blockers   []sc.Blocker    `json:"blockers"`
+}
+
+func (n nodeReadiness) requireElasticDefault() error {
+	r := n.Policy
+	p := r.Current
+	if p.Runtime != n.Runtime || p.Revision < 1 || p.Validate() != nil || r.Proposed != nil || r.EvaluatedAt.IsZero() ||
+		p.Contract != "shared_ceiling" || r.Placement != p.PlacementScope() || p.Stage != "default" || p.Freeze ||
+		p.Percent != 100 || p.Include != nil || len(p.Exclude) != 0 {
+		return fmt.Errorf("runtime %s does not default all eligible new volumes to elastic capacity", n.Runtime)
+	}
+	if r.Eligible < 1 || r.Ready < 1 || r.Ready > r.Registered || r.Blockers == nil || len(r.Blockers) != 0 ||
+		!n.QuotaClass || n.UID == "" || n.Blockers == nil || len(n.Blockers) != 0 {
+		return fmt.Errorf("elastic storage admission on node %s is blocked or unverified", n.Node)
+	}
+	for _, pool := range n.Local {
+		d := pool.Device
+		if pool.ID != "" && pool.State == "ready" && d.Runtime == n.Runtime && d.Node == n.Node && d.NodeUID == n.UID {
+			return nil
+		}
+	}
+	return fmt.Errorf("no ready elastic pool for runtime %s on the observed node %s", n.Runtime, n.Node)
 }
 
 // Preview is the only adoption operation exposed as a convenience command.

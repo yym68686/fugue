@@ -57,6 +57,60 @@ func TestStorageReadinessIsReadOnly(t *testing.T) {
 	}
 }
 
+func TestElasticDefaultReadinessRequiresActivePolicyAndLocalEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*nodeReadiness)
+	}{
+		{"ready", nil},
+		{"explicit only", func(n *nodeReadiness) { n.Policy.Current.Stage = "explicit" }},
+		{"observe", func(n *nodeReadiness) { n.Policy.Current.Stage = "observe" }},
+		{"partial rollout", func(n *nodeReadiness) { n.Policy.Current.Percent = 99 }},
+		{"pilot", func(n *nodeReadiness) {
+			n.Policy.Current.Percent = 0
+			n.Policy.Current.Include = sc.PilotTenants{"one"}
+		}},
+		{"exclusion", func(n *nodeReadiness) { n.Policy.Current.Exclude = []string{"one"} }},
+		{"frozen", func(n *nodeReadiness) { n.Policy.Current.Freeze = true }},
+		{"preview", func(n *nodeReadiness) { n.Policy.Proposed = &n.Policy.Current }},
+		{"no cohort", func(n *nodeReadiness) { n.Policy.Eligible = 0 }},
+		{"missing policy evidence", func(n *nodeReadiness) { n.Policy.Blockers = nil }},
+		{"incomplete node evidence", func(n *nodeReadiness) { n.Blockers = nil }},
+		{"pressure", func(n *nodeReadiness) { n.Blockers = []sc.Blocker{{Code: "storage_pool_insufficient"}} }},
+		{"unverified quota", func(n *nodeReadiness) { n.QuotaClass = false }},
+		{"other node ready", func(n *nodeReadiness) { n.Local = nil }},
+		{"reused node name", func(n *nodeReadiness) { n.Local[0].Device.NodeUID = "previous" }},
+		{"other runtime", func(n *nodeReadiness) { n.Local[0].Device.Runtime = "elsewhere" }},
+		{"draining", func(n *nodeReadiness) { n.Local[0].State = "draining" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			p := sc.Disabled("shared")
+			p.Revision, p.Contract, p.Stage, p.Percent = 2, "shared_ceiling", "default", 100
+			r := sc.PolicyReview{Current: p, Registered: 1, Ready: 1, Eligible: 2, EvaluatedAt: now}
+			r.Describe(p)
+			device := sc.Device{Runtime: p.Runtime, Node: "node", NodeUID: "uid"}
+			n := nodeReadiness{Runtime: p.Runtime, Node: device.Node, UID: device.NodeUID, At: now, Policy: r, QuotaClass: true,
+				Local: []sc.NodePool{{ID: "pool", State: "ready", Device: device}}, Blockers: []sc.Blocker{}}
+			if tc.change != nil {
+				tc.change(&n)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method != "GET" || req.URL.RequestURI() != "/v1/admin/storage/elastic-readiness?node_name=node&runtime_id=shared" {
+					t.Errorf("unexpected request %s %s", req.Method, req.URL)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(n)
+			}))
+			defer srv.Close()
+			out, _, err := runCLICapture("--base-url", srv.URL, "--token", "test", "admin", "storage", "readiness", "shared", "--node", "node", "--require-elastic-default", "--json")
+			if (err != nil) != (tc.change != nil) || !strings.Contains(out, "quota_class_verified") {
+				t.Fatalf("unexpected readiness result: err=%v output=%.250s", err, out)
+			}
+		})
+	}
+}
+
 func TestStorageNodeAndAdoptionEvidenceCLI(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

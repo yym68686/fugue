@@ -19,13 +19,14 @@ reads as disabled at revision zero. GET requests never create a pool.
 ```sh
 fugue admin storage readiness runtime_managed_shared --json
 fugue admin storage readiness runtime_managed_shared --node "$NODE" --json
+fugue admin storage readiness runtime_managed_shared --node "$NODE" --require-elastic-default --json
 fugue api request GET /v1/admin/storage/node-pools --json
 fugue api request GET /v1/admin/storage/policies/runtime_managed_shared --json
 fugue api request GET "/v1/admin/storage/tenants/$TENANT/capacity" --json
 fugue app storage capacity plan "$APP" --json
 ```
 
-Use platform administration for the first four reads. The pool list accepts
+Use platform administration for runtime, pool and tenant reads. The pool list accepts
 `runtime_id`, `node_uid`, `state`, `cursor` and `limit` (1–100). All V2 admin
 mutations additionally require explicit `storage.configure`. The [OpenAPI
 contract](../../openapi/openapi.yaml) defines request fields and responses.
@@ -38,6 +39,14 @@ reservations are unsupported. Child workloads cannot buy guarantees. The
 V2 limit must be a positive multiple of 4 KiB. Only single-writer independent
 `dedicated_pvc` and `movable_rwo` application volumes qualify. Exclude shared
 RWX, managed databases, replication, existing workspaces and external claims.
+
+For an import that will start a service, Fugue checks the logical limit,
+available write budget and eligible pools before queuing a build. A new
+app keeps its claim identity without a grant during the build. An existing
+app adding its first volume keeps the intent on the import operation.
+Assignment rechecks capacity under lock. If the pool stops admitting new
+volumes, restore eligibility before retrying. A stopped app can keep a
+zero-replica intent without an initial write grant.
 
 `GET /v1/apps/{id}/storage/capacity?view=allocation` distinguishes the requested
 limit L, guaranteed backing R, observed use U, confirmed write limit G and
@@ -126,6 +135,16 @@ and `legacy` makes no claim about a new layout.
 A successful `--require-placement account_node` or `--require-placement
 volume_node` checks runtime admission only. It never orders storage or
 establishes cross-node support.
+
+For rollout verification use `--node "$NODE" --require-elastic-default` on
+each intended placement. It requires an active `shared_ceiling` default
+at 100% with no pilot or exclusions, new allocations open, a verified
+quota class and a ready pool for the observed node UID. A missing or
+blocked device, a preview, `observe` and `explicit` fail the check.
+The JSON still contains the node evidence when the check fails.
+This verifies selection and local prerequisites. Separately verify the
+actual requested limit, `runtime_default` binding, zero reservation, PVC
+identity, write grant, restart, billing and restore before expansion.
 
 | Stage | Gate before proceeding |
 | --- | --- |

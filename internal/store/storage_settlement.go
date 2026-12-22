@@ -131,18 +131,24 @@ func (s *Store) SettleStorageAdoption(ctx context.Context, operation string, r A
 	if target.ID != volume || target.Generation != 1 || target.State != "active" || target.Placement.Source != "adoption" {
 		return m.Receipt, sc.RevisionChanged()
 	}
-	if _, err = current.VerifyBinding(target, time.Now().UTC()); err != nil {
-		return m.Receipt, err
-	}
 	sample, err := s.localPVInventory().LockNode(ctx, tx, source.Node)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return m.Receipt, err
+	}
+	// Retention and release are stamped by PostgreSQL. Evaluate both
+	// inventories on that same clock after acquiring the last row lock.
+	// Transaction start time can predate the report we just locked.
+	var now time.Time
+	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return m.Receipt, err
+	}
+	if _, err = current.VerifyBinding(target, now); err != nil {
 		return m.Receipt, err
 	}
 	vg, updater, inventory := sample.VGName, sample.ReportedByNodeUpdaterID, sample.ID
 	at, size, free := sample.ObservedAt, sample.PVSizeBytes, sample.PVFreeBytes
 	present := slices.Contains(sample.LVNames, source.Handle) || slices.Contains(sample.LVNames, source.PVName)
 	valid := vg != "" && inventory != "" && updater == p.Updater && updater != "" && sample.LVCount == len(sample.LVNames)
-	now := time.Now().UTC()
 	fresh := at.After(retained) && !at.After(now) && localpvsafety.IsFresh(at, now, localpvsafety.DefaultInventoryTTL)
 	if !valid || !fresh || size <= 0 || size > sc.MaxCapacity || free < 0 || free > size || present != (r.Stage == "baseline") {
 		return m.Receipt, sc.Reject("storage_reclaim_unverified", "source LV identity or complete current inventory unavailable", "verify the original driver, LV and updater after business acceptance")

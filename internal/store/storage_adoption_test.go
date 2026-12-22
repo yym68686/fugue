@@ -157,7 +157,17 @@ func TestLegacyAdoptionCutover(t *testing.T) {
 	if _, err = settle(); err == nil {
 		t.Fatal("accepted an unrelated inventory reporter")
 	}
-	_, err = s.db.Exec(`UPDATE fugue_localpv_inventories SET reported_by_node_updater_id=$1 WHERE id='sample'`, n.id)
+	_, err = s.db.Exec(`UPDATE fugue_localpv_inventories SET reported_by_node_updater_id=$1, observed_at=clock_timestamp()+interval '1 minute' WHERE id='sample'`, n.id)
+	mustNoErr(t, err)
+	if _, err = settle(); err == nil {
+		t.Fatal("accepted a future report inside the general inventory skew allowance")
+	}
+	_, err = s.db.Exec(`UPDATE fugue_localpv_inventories SET observed_at=(SELECT retained_at FROM fugue_storage_adoptions WHERE operation_id=$1) WHERE id='sample'`, op.ID)
+	mustNoErr(t, err)
+	if _, err = settle(); err == nil {
+		t.Fatal("accepted a sample that did not follow retention")
+	}
+	_, err = s.db.Exec(`UPDATE fugue_localpv_inventories SET observed_at=clock_timestamp() WHERE id='sample'`)
 	mustNoErr(t, err)
 	if got := testkit.Must(settle())(t); got.Count != 0 || got.State != "retained" {
 		t.Fatal(got)

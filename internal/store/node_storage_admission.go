@@ -37,8 +37,13 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 	if p.Contract == sc.AccountContract && p.Stage == "observe" && p.Eligible(app.TenantID) {
 		observeAccountMember(ctx, tx, p, app, actor, now)
 	}
+	var grant int64
+	var candidates int
+	if err == nil && decision.Source != "" {
+		grant, candidates, err = quoteNewNodeStorage(ctx, tx, p, decision.Amount, app, remainingStorage(*state, bill), now)
+	}
 	if decision.Shadow {
-		observeStorageDecision(ctx, tx, p, decision, app.TenantID, remainingStorage(*state, bill), now, err)
+		observeStorageDecision(ctx, p, decision, grant, candidates, err)
 		if sc.NodeClass(ps.StorageClassName) {
 			return true, sc.Unsupported("node storage is observation only")
 		}
@@ -53,29 +58,14 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 	ps.StorageReservation = a.Spec().Reservation
 	ps.StorageSize = a.Spec().Size
 	ps.DefaultedClass = false
-	// Do not pay for a queued build when the chosen contract is already
-	// unavailable. Quote now and repeat on deploy without holding a grant.
-	importing := op != nil && op.Type == model.OperationTypeImport
-	logical, _, err := nodeTenantTotals(ctx, tx, app.TenantID)
-	if err != nil {
-		return true, err
-	}
-	if a.Limit > p.Logical-logical {
-		return true, sc.Shortage("storage_budget_exceeded", a.Limit, p.Logical-logical)
-	}
-	var grant int64
-	intentOnly := app.Spec.Replicas == 0 || (!importing && strings.TrimSpace(app.Spec.Image) == "")
-	if !intentOnly {
-		grant, err = p.Initial(a, remainingStorage(*state, bill), 0)
-		if err != nil {
-			return true, err
-		}
-		if _, err = eligibleNodePools(ctx, tx, p, a, now); err != nil {
-			return true, err
-		}
-	}
-	if importing {
+	// Imports adding a first volume to an existing app persist the decision
+	// on the operation. New app imports persist it on a dormant binding.
+	if op != nil && op.Type == model.OperationTypeImport {
 		return true, nil
+	}
+	intentOnly := app.Spec.Replicas == 0 || strings.TrimSpace(app.Spec.Image) == ""
+	if intentOnly {
+		grant = 0
 	}
 	id := model.NewID("vol")
 	ps.ClaimName = nodeClaimName(id, 1, a)
@@ -91,25 +81,35 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 	return true, state.loadStorageLedger(ctx, tx, []string{app.TenantID})
 }
 
+// Quote a requested start even before an import has produced its image.
+// The quote never holds capacity. Assignment rechecks under the pool lock.
+func quoteNewNodeStorage(ctx context.Context, tx *sql.Tx, p sc.RuntimePolicy, a sc.Amount, app *model.App, free int64, now time.Time) (int64, int, error) {
+	logical, _, err := nodeTenantTotals(ctx, tx, app.TenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if a.Limit > p.Logical-logical {
+		return 0, 0, sc.Shortage("storage_budget_exceeded", a.Limit, p.Logical-logical)
+	}
+	if app.Spec.Replicas == 0 {
+		return 0, 0, nil
+	}
+	grant, err := p.Initial(a, free, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	pools, err := eligibleNodePools(ctx, tx, p, a, now)
+	return grant, len(pools), err
+}
+
 // The shadow branch never persists a spec, hold, or task. Its aggregate
 // diagnostic uses bounded identifiers and no tenant, app or device names.
-func observeStorageDecision(ctx context.Context, tx *sql.Tx, p sc.RuntimePolicy, d sc.Selection, tenant string, free int64, now time.Time, decisionErr error) {
+func observeStorageDecision(ctx context.Context, p sc.RuntimePolicy, d sc.Selection, grant int64, candidates int, decisionErr error) {
 	reason := "eligible"
-	var grant int64
-	var candidates []sc.NodePool
 	if d.Skip {
 		reason = "incompatible"
-	} else if decisionErr == nil {
-		var logical int64
-		logical, _, decisionErr = nodeTenantTotals(ctx, tx, tenant)
-		if decisionErr == nil && d.Amount.Limit > p.Logical-logical {
-			reason = "storage_budget_exceeded"
-		} else if decisionErr == nil {
-			grant, decisionErr = p.Initial(d.Amount, free, 0)
-			if decisionErr == nil {
-				candidates, decisionErr = eligibleNodePools(ctx, tx, p, d.Amount, now)
-			}
-		}
+	} else if decisionErr == nil && grant == 0 {
+		reason = "intent_only"
 	}
 	if decisionErr != nil {
 		reason = "unavailable"
@@ -118,7 +118,7 @@ func observeStorageDecision(ctx context.Context, tx *sql.Tx, p sc.RuntimePolicy,
 			reason = blocker.Code
 		}
 	}
-	slog.InfoContext(ctx, "node storage shadow decision", "runtime", p.Runtime, "revision", p.Revision, "source", d.Source, "result", reason, "candidates", len(candidates), "initial_bytes", grant)
+	slog.InfoContext(ctx, "node storage shadow decision", "runtime", p.Runtime, "revision", p.Revision, "source", d.Source, "result", reason, "candidates", candidates, "initial_bytes", grant)
 }
 
 func eligibleNodePools(ctx context.Context, q sqlQueryer, p sc.RuntimePolicy, a sc.Amount, now time.Time) ([]sc.NodePool, error) {
@@ -126,7 +126,7 @@ func eligibleNodePools(ctx context.Context, q sqlQueryer, p sc.RuntimePolicy, a 
 	if err != nil {
 		return nil, err
 	}
-	var blocked error = sc.Unsupported("no compatible ready pool in the runtime")
+	var blocked error
 	out := make([]sc.NodePool, 0, len(pools))
 	for _, pool := range pools {
 		if _, err := pool.Admit(p, a, min(a.Limit, p.Startup), now); err != nil {
@@ -136,6 +136,11 @@ func eligibleNodePools(ctx context.Context, q sqlQueryer, p sc.RuntimePolicy, a 
 		out = append(out, pool)
 	}
 	if len(out) == 0 {
+		if blocked == nil {
+			b := sc.Reject("storage_pool_unavailable", "no compatible ready pool in the runtime", "wait for a qualified pool before requesting a new volume")
+			b.RetryOwner, b.ObservedAt = "platform", &now
+			blocked = b
+		}
 		return nil, blocked
 	}
 	return out, nil

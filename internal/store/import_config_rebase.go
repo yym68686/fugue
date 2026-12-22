@@ -88,6 +88,15 @@ func rebaseImportDeployConfiguration(op *model.Operation, current model.App, bas
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return err
 	}
+	// JSON deliberately excludes the server's class default. A tenant
+	// deploy adding its first volume must reach admission with the same
+	// intent as a direct create. Never merge it into a competing claim.
+	if requested := op.DesiredSpec.PersistentStorage; requested != nil && base.PersistentStorage == nil && base.Workspace == nil {
+		if current.Spec.PersistentStorage != nil || current.Spec.Workspace != nil || spec.PersistentStorage == nil {
+			return ErrConflict
+		}
+		spec.PersistentStorage.DefaultedClass = requested.DefaultedClass
+	}
 	// A real deployment folds the effective CPU target into its new template;
 	// the old immutable-template snapshot must not be resurrected by the merge.
 	spec.CPURequestTemplateMilliCores = nil
