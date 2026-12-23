@@ -107,6 +107,13 @@ def legacy_growth(r):
             and st.st_size == r["legacy_image_bytes"] and st.st_ino == r["legacy_image_inode"],
             "legacy image identity or capacity changed")
     same_root_mount(LEGACY_IMAGE)
+    archived = STATE / "legacy-archive.json"
+    if os.path.lexists(archived):
+        marker = json.loads(trusted(archived).read_text())
+        require(marker["inode"] == st.st_ino and marker["size"] == st.st_size and image_immutable()
+                and not run("losetup", "-j", str(LEGACY_IMAGE)),
+                "archived legacy storage is no longer isolated")
+        return 0
     return max(0, st.st_size - st.st_blocks * 512)
 
 
@@ -258,17 +265,21 @@ def extend_root(policy, device, identity):
         state = json.loads(trusted(STATE / "node.json").read_text())
         was = state["identity"]
         prior = was["root_directory"]
-        require("sharing" not in prior and state["domain_id"] and state["pool_id"]
+        existing = prior.get("sharing")
+        if existing:
+            require(s["max_volumes"] >= existing["max_volumes"] and
+                    s == dict(existing, max_volumes=s["max_volumes"]), "protected slice changed")
+        require(state["domain_id"] and state["pool_id"]
                 and prior["budget_bytes"] < r["budget_bytes"] and s["protected_bytes"] <= prior["budget_bytes"]
                 and identity == dict(was, root_directory=dict(prior, sharing=s, budget_bytes=r["budget_bytes"]),
-                                    capabilities=sorted(was["capabilities"] + [ROOT_SHARED])),
+                                    capabilities=was["capabilities"] if existing else sorted(was["capabilities"] + [ROOT_SHARED])),
                 "shared profile changed a protected enrollment property")
         check_pod_group()
         projects, used, files = check_root_projects(device, prior)
         p = s["protected_project_id"]
-        require(set(projects) == {p} and projects[p] <= s["protected_bytes"]
-                and json.loads(trusted(STATE / f"project-{p}.json").read_text())["complete"],
-                "protected project must match the existing complete journal")
+        require(p in projects and (existing or set(projects) == {p}) and projects[p] <= s["protected_bytes"]
+                and all(json.loads(trusted(STATE / f"project-{i}.json").read_text())["complete"]
+                        for i in projects), "each grant must match a complete journal")
         check_root_growth(r, used, files)
         state["identity"] = identity
         inventory(state, policy, boot=True)
@@ -283,3 +294,166 @@ def root_grant(state, policy, payload):
         require(not (STATE / "fenced").exists(), "node is fenced")
         check_pod_group()
         execute_grant(state, policy, payload)
+
+
+def image_immutable():
+    with LEGACY_IMAGE.open("rb") as f:
+        # FS_IOC_GETFLAGS, FS_IMMUTABLE_FL on the enrolled 64-bit Linux node.
+        return bool(struct.unpack("=I", fcntl.ioctl(f.fileno(), 0x80086601, bytes(8))[:4])[0] & 0x10)
+
+
+def unit(*args):
+    return subprocess.check_output(["systemctl", *args], text=True, timeout=150).strip()
+
+
+def archive_legacy(r, handles, dry):
+    # There is no format, resize or volume removal path. Only the complete
+    # retired set on the previously enrolled, sparse file may go offline.
+    marker = STATE / "legacy-archive.json"
+    require(r["legacy_image_bytes"] and handles and len(set(handles)) == len(handles)
+            and all(PVC.fullmatch(h) for h in handles), "exact retired volume set required")
+    legacy_growth(r)
+    record = dict(inode=r["legacy_image_inode"], size=r["legacy_image_bytes"], handles=sorted(handles))
+    if os.path.lexists(marker):
+        require(json.loads(trusted(marker).read_text()) == record, "archive record differs")
+        return
+    name = "fugue-lvm-localpv-loop.service"
+    folder = Path("/etc/systemd/system") / (name + ".d")
+    drop = folder / "90-storage-archive.conf"
+    gate = "[Unit]\nConditionPathExists=!" + str(marker) + "\n"
+    trusted(folder.parent, True)
+    if os.path.lexists(folder):
+        trusted(folder, True)
+    if os.path.lexists(drop):
+        require(trusted(drop).read_text() == gate, "unexpected legacy service policy")
+    image = str(LEGACY_IMAGE)
+    pending = STATE / "legacy-archive.pending"
+    recovery = os.path.lexists(pending)
+    if recovery:
+        require(json.loads(trusted(pending).read_text()) == record, "archive attempt differs")
+    loop = run("losetup", "-j", image, "-l", "-n", "-O", "NAME,OFFSET,SIZELIMIT,RO,AUTOCLEAR").split()
+    if loop:
+        require(len(loop) == 5 and re.fullmatch(r"/dev/loop[0-9]+", loop[0])
+                and loop[1:] == ["0"] * 4, "legacy loop identity changed")
+        pv = rows("pv", "pv_name,vg_name", "--select", "vg_name=fugue-vg")
+        require(len(pv) == 1 and pv[0]["pv_name"] == loop[0] and pv[0]["vg_name"] == "fugue-vg",
+                "unexpected legacy volume group")
+        volumes = rows("lv", "lv_name,lv_attr,lv_device_open,origin,pool_lv,devices", "-a", "fugue-vg")
+        require(sorted(v["lv_name"] for v in volumes) == sorted(handles), "unreviewed legacy volume")
+        for v in volumes:
+            require(not v["origin"] and not v["pool_lv"] and v["lv_attr"].startswith("-")
+                    and v["devices"].startswith(loop[0] + "(") and v["lv_device_open"] != "open"
+                    and v["lv_attr"][5] == "-", "legacy volume is open or not linear")
+            if not recovery or v["lv_attr"][4] == "a":
+                # Read-only full ext4 verification, including the shutdown state.
+                path = "/dev/mapper/fugue--vg-" + v["lv_name"].replace("-", "--")
+                require(stat.S_ISBLK(os.stat(path).st_mode), "legacy mapper unavailable")
+                run("e2fsck", "-fn", path)
+        require(not unit("show", name, "-p", "RequiredBy", "--value"), "dependent host units")
+    else:
+        require(recovery, "original loop unavailable")
+    if dry:
+        return
+    if not recovery:
+        persist(pending, record)
+    folder.mkdir(exist_ok=True, mode=0o755)
+    trusted(folder, True)
+    persist(drop, gate, raw=True)
+    unit("daemon-reload")
+    unit("stop", name)
+    require(unit("show", name, "-p", "ActiveState", "--value") == "inactive",
+            "legacy activation still enabled")
+    if loop and run("losetup", "-j", image):
+        # The unit may also detach the loop. If not, require every device
+        # to be inactive, independently of its service exit status.
+        require(all(v["lv_attr"][4:6] == "--" for v in rows("lv", "lv_attr", "-a", "fugue-vg")),
+                "legacy block device still active")
+        require(not list((Path("/sys/class/block") / Path(loop[0]).name / "holders").iterdir()),
+                "legacy device still has holders")
+        require(run("losetup", "-j", image, "-l", "-n", "-O", "NAME") == loop[0], "loop changed")
+        run("losetup", "-d", loop[0])
+    require(not run("losetup", "-j", image), "legacy image still attached")
+    legacy_growth(r)
+    run("chattr", "+i", image)
+    require(image_immutable(), "legacy write protection failed")
+    persist(marker, record)
+    require(legacy_growth(r) == 0, "legacy isolation failed")
+    pending.unlink(missing_ok=True)
+
+
+def expand_root(policy, change, dry):
+    r = policy["root_directory"]
+    requested = dict(r, budget_bytes=change["budget_bytes"],
+                     sharing=dict(r["sharing"], max_volumes=change["max_volumes"]))
+    prev = dict(r, budget_bytes=change["previous_budget_bytes"],
+                sharing=dict(r["sharing"], max_volumes=change["previous_max_volumes"]))
+    require(r in (prev, requested) and requested["budget_bytes"] > prev["budget_bytes"]
+            and root_slots(requested) >= root_slots(prev), "unexpected root budget transition")
+    after = dict(policy, root_directory=requested)
+    root_policy(after)
+    device, identity, _ = media(after)
+    _, old, _ = media(dict(policy, root_directory=prev))
+    check_pod_group()
+    with (STATE / "grant.lock").open("a") as grants:
+        fcntl.flock(grants, fcntl.LOCK_SH)
+        projects, used, files = check_root_projects(device, r)
+        require(requested["sharing"]["protected_project_id"] in projects, "protected writer missing")
+        check_root_growth(requested, used, files)
+    agent, guard = "k3s-agent.service", "fugue-node-storage-guard.service"
+    timer = "fugue-node-storage.timer"
+    require(unit("show", agent, "-p", "KillMode", "--value") == "process", "agent restart affects workloads")
+    if dry:
+        require_shared_watch(old)
+        return
+    restart_timer = unit("show", timer, "-p", "ActiveState", "--value") == "active"
+    if restart_timer:
+        unit("stop", timer)
+    try:
+        for _ in range(120):
+            if unit("show", "fugue-node-storage.service", "-p", "ActiveState", "--value") == "inactive":
+                break
+            time.sleep(.5)
+        else:
+            raise ValueError("storage cycle has not stopped")
+        # The two atomically replaced documents are recoverable with this
+        # exact same request. A mismatched pair cannot issue new grants.
+        current = json.loads(trusted(STATE / "node.json").read_text())["identity"]
+        if current == old:
+            extend_root(after, device, identity)
+        journal(identity)
+        require(read_policy() == policy, "storage policy changed during extension")
+        persist(CONFIG, {k: v for k, v in after.items() if k != "_eager_allocation"})
+        require(read_policy() == after, "configuration readback differs")
+        witness = json.loads(trusted(WATCH_PROOF).read_text()) if WATCH_PROOF.exists() else {}
+        if witness.get("digest") != hashlib.sha256(canonical(identity)).hexdigest():
+            unit("restart", guard, agent)
+        require_shared_watch(identity)
+        require(unit("is-active", agent) == "active", "node agent unavailable")
+        check_pod_group()
+    finally:
+        if restart_timer:
+            unit("start", timer)
+
+
+def maintain_root(policy):
+    change = json.loads(os.environ["FUGUE_NODE_UPDATE_TASK_POLICY_JSON"])
+    dry = os.environ["FUGUE_NODE_UPDATE_TASK_DRY_RUN"]
+    require(dry in ("true", "false") and "sharing" in policy["root_directory"]
+            and change["node_uid"] == policy["node_uid"] and change["epoch"] == policy["node_epoch"]
+            and change["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            "unreviewed target or boot")
+    trusted(STATE, True)
+    state = json.loads(trusted(STATE / "node.json").read_text())
+    require(state["pool_id"] == change["pool_id"] and state["domain_id"] and not (STATE / "fenced").exists(),
+            "storage pool changed or fenced")
+    if change["action"] == "expand":
+        expand_root(policy, change, dry == "true")
+    else:
+        require(change["action"] == "archive", "unsupported storage task")
+        _, identity, _ = media(policy)
+        journal(identity)
+        require_shared_watch(identity)
+        check_pod_group()
+        archive_legacy(policy["root_directory"], change["handles"], dry == "true")
+    print("verified", change["action"], "dry_run=" + dry, "pool=" + state["pool_id"],
+          "budget=" + str(read_policy()["root_directory"]["budget_bytes"]))

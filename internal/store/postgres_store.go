@@ -3471,6 +3471,11 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 		if guard == nil || guard.Storage == nil || guard.App == nil || guard.ConstraintPolicyOnly {
 			return model.Operation{}, ErrConflict
 		}
+		if op.ServiceID != "" {
+			if err := s.commitPostgresAdoption(ctx, tx, app, op, *guard.Storage); err != nil {
+				return model.Operation{}, err
+			}
+		}
 		if err := finalizeStorageCapacityTx(ctx, tx, app, op, *guard.Storage); err != nil {
 			return model.Operation{}, err
 		}
@@ -3622,7 +3627,7 @@ func (s *Store) persistUnsuccessfulOperationTx(ctx context.Context, tx *sql.Tx, 
 	if op.Type == model.OperationTypeAppStorageCapacity || firstStorageDeploy(op) {
 		// A controller may have created a target even if no PVC UID reached the ledger.
 		if _, err := tx.ExecContext(ctx, `UPDATE fugue_storage_bindings SET state='retained',retained_at=now()
-    WHERE tenant_id=$1 AND app_id=$2 AND state='preparing' AND operation_id=$3`, op.TenantID, op.AppID, op.ID); err != nil {
+    WHERE tenant_id=$1 AND app_id IN ($2,$4) AND state='preparing' AND operation_id=$3`, op.TenantID, op.AppID, op.ID, op.ServiceID); err != nil {
 			return err
 		}
 	}
@@ -5017,6 +5022,9 @@ func applyOperationToAppModel(app *model.App, op *model.Operation) error {
 	}
 	switch op.Type {
 	case model.OperationTypeAppStorageCapacity:
+		if op.ServiceID != "" && op.DesiredSpec != nil && op.ConfigBaseSpec != nil && finalizationIntentEqual(app.Spec, *op.ConfigBaseSpec) && finalizationIntentEqual(app.Spec, *op.DesiredSpec) {
+			break
+		}
 		if op.DesiredSpec == nil || op.DesiredSpec.PersistentStorage == nil || op.ConfigBaseSpec == nil || !finalizationIntentEqual(app.Spec, *op.ConfigBaseSpec) {
 			return ErrConflict
 		}

@@ -125,40 +125,7 @@ func (c *CLI) storageCapacityAction(apply bool) *cobra.Command {
 			return c.writeJSON(view)
 		}
 		input := sc.Request{Size: sc.Quantity(q.Get("storage_size")), Reservation: sc.Quantity(q.Get("storage_reservation")), Digest: digest, Revision: &revision, AllowDowntime: downtime, AllowReplacement: replace}
-		data, err := json.Marshal(input)
-		if err != nil {
-			return err
-		}
-		endpoint := opExecuteAppStorageCapacity.buildPath(app.ID)
-		req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, client.resolveURL(endpoint), bytes.NewReader(data))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+client.token)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("If-Match", `"`+expected+`"`)
-		req.Header.Set("Idempotency-Key", key)
-		raw, err := client.do(req)
-		if err != nil {
-			return err
-		}
-		var out struct {
-			Operation model.Operation `json:"operation"`
-		}
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return err
-		}
-		if out.Operation.Type != sc.Action || out.Operation.ID == "" || out.Operation.AppID != app.ID {
-			return fmt.Errorf("invalid storage operation receipt")
-		}
-		if wait {
-			ops, err := c.waitForOperations(client, []model.Operation{out.Operation})
-			if err != nil {
-				return err
-			}
-			out.Operation = ops[0]
-		}
-		return c.writeJSON(map[string]any{"operation": redactOperationPtrForOutput(&out.Operation)})
+		return c.postStorageOperation(cmd, client, opExecuteAppStorageCapacity.buildPath(app.ID), app.ID, expected, key, input, wait)
 	}
 	cmd.Flags().StringVar(&size, "size", "", "Target upper limit, e.g. 20Gi")
 	cmd.Flags().StringVar(&reservation, "reservation", "", "Target guaranteed quantity, 0 or the full limit")
@@ -172,4 +139,40 @@ func (c *CLI) storageCapacityAction(apply bool) *cobra.Command {
 		cmd.Flags().BoolVar(&wait, "wait", false, "Wait for the capacity operation to complete")
 	}
 	return cmd
+}
+
+func (c *CLI) postStorageOperation(cmd *cobra.Command, client *Client, endpoint, id, expected, key string, input any, wait bool) error {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, client.resolveURL(endpoint), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+client.token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-Match", `"`+expected+`"`)
+	req.Header.Set("Idempotency-Key", key)
+	raw, err := client.do(req)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Operation model.Operation `json:"operation"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	if out.Operation.Type != sc.Action || out.Operation.ID == "" || out.Operation.AppID != id {
+		return fmt.Errorf("invalid storage operation receipt")
+	}
+	if wait {
+		ops, err := c.waitForOperations(client, []model.Operation{out.Operation})
+		if err != nil {
+			return err
+		}
+		out.Operation = ops[0]
+	}
+	return c.writeJSON(map[string]any{"operation": redactOperationPtrForOutput(&out.Operation)})
 }

@@ -138,8 +138,27 @@ spec:
         object.spec.volumes.filter(x,has(x.persistentVolumeClaim)).size() == 1))
       message: "A workspace volume requires the matching application claim."
     - expression: >-
-        (request.operation != 'CREATE' || request.userInfo.username in
-        ['{{ $controller }}','system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
+        (request.operation != 'CREATE' || request.userInfo.username == '{{ $controller }}' ||
+{{- if and $local $rootNode }}
+        (request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-cloudnative-pg' &&
+        object.metadata.name.matches('^capacity-vol-e2-pg-[0-9a-f]{20}-1$') &&
+        has(object.metadata.labels) && 'cnpg.io/cluster' in object.metadata.labels &&
+        object.metadata.name == object.metadata.labels['cnpg.io/cluster'] + '-1' &&
+        object.spec.serviceAccountName == object.metadata.labels['cnpg.io/cluster'] &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.size() == 1 &&
+        object.metadata.ownerReferences.exists(r, r.apiVersion == 'postgresql.cnpg.io/v1' && r.kind == 'Cluster' &&
+        has(r.controller) && r.controller && r.uid != '' && r.name == object.spec.serviceAccountName) &&
+        has(object.spec.nodeSelector) && 'kubernetes.io/hostname' in object.spec.nodeSelector &&
+        object.spec.nodeSelector['kubernetes.io/hostname'] == '{{ $rootNode }}' &&
+        (!has(object.spec.nodeName) || object.spec.nodeName == '{{ $rootNode }}') &&
+        has(object.spec.securityContext) && object.spec.securityContext.runAsNonRoot &&
+        object.spec.securityContext.runAsUser == 26 && object.spec.securityContext.runAsGroup == 26 &&
+        object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        object.spec.volumes.filter(v,has(v.persistentVolumeClaim)).size() == 1 &&
+        object.spec.volumes.exists(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == object.metadata.name)) ||
+{{- end }}
+        (request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller'] &&
+        !object.spec.volumes.exists(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.startsWith('capacity-vol-e2-pg-')))) &&
         !has(object.spec.ephemeralContainers) && !object.spec.volumes.exists(v,has(v.hostPath) || has(v.csi)) &&
         (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.hostIPC) || !object.spec.hostIPC)

@@ -1040,7 +1040,7 @@ SELECT operation.type
 FROM fugue_operations AS operation
 JOIN fugue_backing_services AS service ON service.id = operation.service_id
 WHERE operation.app_id = $1
-  AND operation.type IN ($2, $3, $4, 'database-image-migrate')
+  AND operation.type IN ($2, $3, $4, 'database-image-migrate', 'app_storage_capacity')
   AND operation.status IN ($5, $6, $7)
   AND (
 	$8 = ''

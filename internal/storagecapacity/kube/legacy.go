@@ -3,7 +3,6 @@ package kube
 import (
 	"context"
 	"net/url"
-	"slices"
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -79,16 +78,51 @@ func sourceReaders(pods []corev1.Pod, claim, helper, operation string) int {
 
 func InspectLegacy(ctx context.Context, get Get, app model.App, helper, operation string) (sc.LegacySource, *sc.Blocker) {
 	s := sc.LegacySource{Namespace: runtime.NamespaceForTenant(app.TenantID)}
-	block := func(reason string) (sc.LegacySource, *sc.Blocker) {
-		return s, sc.Reject("storage_source_unverified", reason, "verify source ownership, retention and single-writer isolation before retrying")
-	}
 	ps := app.Spec.PersistentStorage
-	if ps == nil || ps.CapacityManaged() || sc.ManagedClass(ps.StorageClassName) || !model.AppPersistentStorageSpecUsesMovableRWO(ps) {
-		return block("legacy movable RWO source required")
+	if !sc.AdoptableSource(ps) {
+		return s, sc.Unsupported("legacy independent RWO source required")
 	}
 	s.Claim = runtime.PersistentStoragePVCName(app, *ps)
 	s.Class = ps.StorageClassName
 	s.Limit, _ = model.ParseStorageBytes(ps.StorageSize)
+	return inspectVolume(ctx, get, s, helper, operation, func(s *sc.LegacySource, pvc corev1.PersistentVolumeClaim) string {
+		if pvc.Labels[runtime.FugueLabelTenantID] != app.TenantID || pvc.Labels[runtime.FugueLabelAppID] != app.ID ||
+			pvc.Labels[runtime.FugueLabelProjectID] != app.ProjectID {
+			return "source ownership or protection against cascading deletion unverified"
+		}
+		if model.AppPersistentStorageSpecUsesMovableRWO(ps) {
+			if len(pvc.OwnerReferences) != 0 || s.Reclaim != "Retain" {
+				return "the legacy movable PV requires Retain and an independent claim"
+			}
+		} else {
+			if len(pvc.OwnerReferences) != 1 || pvc.Labels[runtime.FugueLabelOwnerAppID] != app.ID {
+				return "the managed claim must have exactly one matching application owner"
+			}
+			ref := pvc.OwnerReferences[0]
+			name := runtime.ManagedAppResourceName(app)
+			if ref.Kind != runtime.ManagedAppKind || ref.APIVersion != runtime.ManagedAppAPIVersion || ref.Name != name || ref.UID == "" || ref.Controller != nil && *ref.Controller {
+				return "unexpected managed claim owner"
+			}
+			var owner runtime.ManagedAppObject
+			path := "/apis/" + runtime.ManagedAppAPIVersion + "/namespaces/" + url.PathEscape(s.Namespace) + "/" + runtime.ManagedAppPlural + "/" + url.PathEscape(name)
+			if err := get(ctx, path, &owner); err != nil || owner.Metadata.Name != name || owner.Metadata.Namespace != s.Namespace ||
+				owner.Metadata.UID != string(ref.UID) || owner.Metadata.DeletionTimestamp != "" || owner.Spec.AppID != app.ID ||
+				owner.Spec.TenantID != app.TenantID || owner.Spec.ProjectID != app.ProjectID || owner.Spec.AppSpec.Replicas != 0 ||
+				owner.Spec.AppSpec.PersistentStorage == nil || runtime.PersistentStoragePVCName(app, *owner.Spec.AppSpec.PersistentStorage) != s.Claim {
+				return "live managed owner or stopped claim identity differs from the reviewed application"
+			}
+			s.OwnerUID = string(ref.UID)
+		}
+		return ""
+	})
+}
+
+type volumeOwner func(*sc.LegacySource, corev1.PersistentVolumeClaim) string
+
+func inspectVolume(ctx context.Context, get Get, s sc.LegacySource, helper, operation string, owner volumeOwner) (sc.LegacySource, *sc.Blocker) {
+	block := func(reason string) (sc.LegacySource, *sc.Blocker) {
+		return s, sc.Reject("storage_source_unverified", reason, "verify source ownership, retention and single-writer isolation before retrying")
+	}
 	if s.Claim == "" || s.Class == "" || s.Limit <= 0 || get == nil {
 		return block("source identity or observer unavailable")
 	}
@@ -104,13 +138,30 @@ func InspectLegacy(ctx context.Context, get Get, app model.App, helper, operatio
 		pvc.Status.Capacity.Storage().Value() != s.Limit || len(pvc.Status.Conditions) != 0 {
 		return block("source PVC binding, access mode or limit differs from the application")
 	}
-	var pv corev1.PersistentVolume
-	if err := get(ctx, "/api/v1/persistentvolumes/"+url.PathEscape(s.PVName), &pv); err != nil {
-		return block("source PV observation unavailable")
+	// Use one snapshot for both the bound volume and every possible alias.
+	// A CSI provisioner can drop its deletion finalizer just after Retain,
+	// changing resourceVersion without changing the binding. Comparing two
+	// reads would race that legitimate update. The executor pins the approved
+	// UID, handle, reverse binding and policy again at every transition.
+	var volumes corev1.PersistentVolumeList
+	if err := get(ctx, "/api/v1/persistentvolumes", &volumes); err != nil || volumes.Continue != "" {
+		return block("source volume inventory incomplete")
+	}
+	var pv *corev1.PersistentVolume
+	for i := range volumes.Items {
+		if volumes.Items[i].Name == s.PVName {
+			if pv != nil {
+				return block("duplicate source volume in inventory")
+			}
+			pv = &volumes.Items[i]
+		}
+	}
+	if pv == nil || pv.ResourceVersion == "" {
+		return block("bound source PV absent or unversioned")
 	}
 	s.PV = string(pv.UID)
 	s.Reclaim = string(pv.Spec.PersistentVolumeReclaimPolicy)
-	s.Node = legacyNode(pv)
+	s.Node = legacyNode(*pv)
 	ref := pv.Spec.ClaimRef
 	csi := pv.Spec.CSI
 	if csi != nil {
@@ -146,14 +197,13 @@ func InspectLegacy(ctx context.Context, get Get, app model.App, helper, operatio
 		}
 	}
 	s.Attachments = &count
-	if pvc.Labels[runtime.FugueLabelTenantID] != app.TenantID || pvc.Labels[runtime.FugueLabelAppID] != app.ID ||
-		pvc.Labels[runtime.FugueLabelProjectID] != app.ProjectID || len(pvc.OwnerReferences) > 0 || len(pv.OwnerReferences) > 0 {
-		return block("source ownership or protection against cascading deletion unverified")
+	if len(pv.OwnerReferences) != 0 {
+		return block("source PV is subject to cascading deletion")
 	}
-	if s.Reclaim != "Retain" {
-		return block("the legacy PV must already be protected by Retain")
+	if reason := owner(&s, pvc); reason != "" {
+		return block(reason)
 	}
-	if !s.Valid() {
+	if !s.Retained().Valid() {
 		return block("source is referenced or lacks a verified ext4 filesystem")
 	}
 	// The target class cannot be a blank CSI device or a directory outside
@@ -163,12 +213,6 @@ func InspectLegacy(ctx context.Context, get Get, app model.App, helper, operatio
 		return block("target quota class is unavailable or inconsistent with its approved profile")
 	}
 	// Multiple PV objects can alias a CSI handle, even across namespaces.
-	var volumes corev1.PersistentVolumeList
-	if err := get(ctx, "/api/v1/persistentvolumes", &volumes); err != nil || volumes.Continue != "" || !slices.ContainsFunc(volumes.Items, func(v corev1.PersistentVolume) bool {
-		return v.UID == pv.UID && v.ResourceVersion == pv.ResourceVersion
-	}) {
-		return block("source volume inventory incomplete or changed")
-	}
 	for _, v := range volumes.Items {
 		if x := v.Spec.CSI; x != nil && x.Driver == s.Driver && x.VolumeHandle == s.Handle && v.UID != pv.UID {
 			return block("another PV references the same CSI handle")

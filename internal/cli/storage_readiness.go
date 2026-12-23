@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -161,10 +162,8 @@ func (n nodeReadiness) requireElastic(workspace string) error {
 	return fmt.Errorf("no ready elastic pool for runtime %s on the observed node %s", n.Runtime, n.Node)
 }
 
-// Preview is the only adoption operation exposed as a convenience command.
-// The guarded write requires an explicit administrative evidence document.
 func (c *CLI) newStorageAdoptionPreviewCommand() *cobra.Command {
-	var pool string
+	var pool, service, systemID string
 	var peak int64
 	cmd := &cobra.Command{Use: "adoption-preview APP_ID", Short: "Inspect the original claim and quote an offline elastic copy without modifying the application", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		id := strings.TrimSpace(args[0])
@@ -172,6 +171,15 @@ func (c *CLI) newStorageAdoptionPreviewCommand() *cobra.Command {
 			return fmt.Errorf("a single app ID is required")
 		}
 		q := url.Values{}
+		if service != "" {
+			q.Set("postgres_service_id", service)
+		}
+		if systemID != "" {
+			if service == "" || !sc.ValidPostgresID(systemID) {
+				return fmt.Errorf("a valid system ID and service ID are required together")
+			}
+			q.Set("postgres_system_id", systemID)
+		}
 		if pool != "" {
 			q.Set("target_pool_id", pool)
 		}
@@ -185,12 +193,55 @@ func (c *CLI) newStorageAdoptionPreviewCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if v.App != id || v.At.IsZero() || !v.Retain || v.Pool != pool || v.Executable && (v.Digest == "" || len(v.Blockers) != 0 || !v.Source.Valid()) {
+		if v.App != id || v.Source.ServiceID != service || v.At.IsZero() || !v.Retain || v.Pool != pool || v.Executable && (v.Source.SystemID != systemID || v.Digest == "" || len(v.Blockers) != 0 || !v.Source.Retained().Valid()) {
 			return fmt.Errorf("inconsistent migration preview")
 		}
 		return c.writeJSON(v)
 	})}
+	cmd.Flags().StringVar(&systemID, "postgres-system-id", "", "System identifier recorded before hibernation")
+	cmd.Flags().StringVar(&service, "postgres-service-id", "", "Bound PostgreSQL service instead of the application claim")
 	cmd.Flags().StringVar(&pool, "target-pool-id", "", "Exact approved V2 pool on the same node")
 	cmd.Flags().Int64Var(&peak, "copy-peak-bytes", 0, "Reviewed copy peak including metadata and growth")
+	return cmd
+}
+
+func (c *CLI) newStorageAdoptionApplyCommand() *cobra.Command {
+	var input sc.AdoptionConfirmation
+	var key, expected, end string
+	var wait bool
+	cmd := &cobra.Command{Use: "adoption-apply APP_ID", Short: "Adopt an offline local workspace or PostgreSQL primary and retain the source", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+		id := strings.TrimSpace(args[0])
+		if id == "" || id == "." || id == ".." || strings.Contains(id, "/") {
+			return fmt.Errorf("a single app ID is required")
+		}
+		if b, err := hex.DecodeString(expected); err != nil || len(b) != 32 || strings.ToLower(expected) != expected || strings.TrimSpace(key) == "" || len(key) > 200 {
+			return fmt.Errorf("--expect from the stopped plan and a unique --idempotency-key are required")
+		}
+		d, err := time.Parse(time.RFC3339, end)
+		if err != nil {
+			return fmt.Errorf("--maintenance-ends-at must be RFC3339")
+		}
+		input.End = d.UTC()
+		if err = input.Validate(time.Now()); err != nil {
+			return err
+		}
+		return c.postStorageOperation(cmd, client, opAdminExecuteStorageAdoption.buildPath(id), id, expected, key, input, wait)
+	})}
+	f := cmd.Flags()
+	f.StringVar(&input.SystemID, "postgres-system-id", "", "System identifier from the reviewed PostgreSQL plan")
+	f.StringVar(&input.ServiceID, "postgres-service-id", "", "Exact service ID from the database preview")
+	f.BoolVar(&input.Resume, "resume-database", false, "Start the verified destination primary while keeping the consumer stopped")
+	f.StringVar(&expected, "expect", "", "Stopped spec hash from adoption-preview")
+	f.StringVar(&key, "idempotency-key", "", "Stable identifier for this reviewed operation")
+	f.StringVar(&input.Digest, "plan-digest", "", "Digest from the stopped preview")
+	f.StringVar(&input.Pool, "target-pool-id", "", "Reviewed same-node pool")
+	f.Int64Var(&input.Peak, "copy-peak-bytes", 0, "Reviewed copy peak in bytes")
+	f.StringVar(&input.Recovery, "recovery-evidence", "", "Recovery drill reference")
+	f.StringVar(&input.Cost, "zero-cost-evidence", "", "Zero-cost review reference")
+	f.StringVar(&input.Isolation, "isolation-evidence", "", "Stopped writer verification reference")
+	f.StringVar(&end, "maintenance-ends-at", "", "End of approved maintenance window (RFC3339)")
+	f.BoolVar(&input.Downtime, "allow-downtime", false, "Confirm offline maintenance")
+	f.BoolVar(&input.Retain, "retain-source", false, "Protect and keep the original PV")
+	f.BoolVar(&wait, "wait", false, "Wait for the operation to finish")
 	return cmd
 }

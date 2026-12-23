@@ -219,6 +219,9 @@ func (s *Store) updateBackingServiceSpecTx(ctx context.Context, tx *sql.Tx, serv
 	if err := reconcileManagedPostgresRuntimeResources(spec.Postgres, service.Spec.Postgres); err != nil {
 		return model.BackingService{}, err
 	}
+	if current := service.Spec.Postgres; current != nil && current.StorageClassName == storagecapacity.NodeElasticClass {
+		return model.BackingService{}, storagecapacity.Unsupported("an adopted database requires a guarded lifecycle operation")
+	}
 	beforeRuntimeID := backingServiceSpecRuntimeID(service)
 	service.Spec = cloneBackingServiceSpec(spec)
 	service.UpdatedAt = time.Now().UTC()
@@ -861,10 +864,15 @@ func prepareManagedPostgresLifecycleOperation(app model.App, op *model.Operation
 	}
 	op.SourceRuntimeID = runtimeID
 	op.TargetRuntimeID = runtimeID
-	if err := validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres); err != nil {
-		return err
+	// This spec is reconstructed from the persisted service above. Never
+	// accept a caller-selected elastic class or a placement change here.
+	if target.Postgres.StorageClassName == storagecapacity.NodeElasticClass {
+		if ownerAppID != "" || target.Postgres.Instances != 1 || target.Postgres.PrimaryNodeName == "" {
+			return storagecapacity.RevisionChanged()
+		}
+		return model.ValidateManagedPostgresUser(app.Name, postgresCopy)
 	}
-	return nil
+	return validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres)
 }
 
 func validateManagedPostgresSuspensionTransition(desired, current *model.AppPostgresSpec) error {
@@ -1304,7 +1312,8 @@ func (s *Store) pgHasInFlightManagedPostgresExclusiveMutationTx(ctx context.Cont
 SELECT EXISTS (
 	SELECT 1
 	FROM fugue_operations
-	WHERE type IN ($1, $2, $3, 'database-recover', 'database-image-migrate', 'database-replica-retire', 'database-source-retire')
+	WHERE (type IN ($1, $2, $3, 'database-recover', 'database-image-migrate', 'database-replica-retire', 'database-source-retire')
+		 OR (type='app_storage_capacity' AND coalesce(service_id,'') <> ''))
 	  AND status IN ($4, $5, $6)
 `
 	args := []any{

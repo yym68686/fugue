@@ -42,6 +42,7 @@ type coldPostgresState struct {
 	TargetName        string                  `json:"target_name"`
 	TargetUID         string                  `json:"target_uid"`
 	Endpoint          string                  `json:"endpoint"`
+	EndpointUID       string                  `json:"endpoint_uid,omitempty"`
 	Image             string                  `json:"image"`
 	SourceImageID     string                  `json:"source_image_id"`
 	SystemID          string                  `json:"system_id"`

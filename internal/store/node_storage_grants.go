@@ -151,17 +151,19 @@ func (s *Store) UpdateStorageGrantTask(ctx context.Context, updater, id, status 
 // transactions after publication. No domain lock is held while finding and
 // locking a tenant, even when two nodes request its last bytes concurrently.
 func (s *Store) ReconcileStorageGrants(ctx context.Context, domain string, sequence int64) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT b.tenant_id,b.app_id,b.volume_id,b.generation FROM fugue_storage_bindings b
+	rows, err := s.db.QueryContext(ctx, `SELECT b.tenant_id,b.app_id,b.volume_id,b.generation,b.policy_source='postgres_adoption' FROM fugue_storage_bindings b
  JOIN fugue_storage_volume_evidence e USING(domain_id,pvc_uid)
- JOIN fugue_apps a ON a.id=b.app_id AND a.tenant_id=b.tenant_id
- WHERE b.domain_id=$1 AND e.sequence=$2 AND b.layout_version=2 AND b.reservation_bytes=0
+ LEFT JOIN fugue_apps a ON a.id=b.app_id AND a.tenant_id=b.tenant_id
+ LEFT JOIN fugue_backing_services svc ON b.policy_source='postgres_adoption' AND svc.id=b.app_id AND svc.tenant_id=b.tenant_id
+ WHERE (a.id IS NOT NULL OR svc.id IS NOT NULL) AND b.domain_id=$1 AND e.sequence=$2 AND b.layout_version=2 AND b.reservation_bytes=0
  AND b.state IN ('active','preparing') AND e.grant_revision=b.grant_revision AND
  ((b.acknowledged_revision<>b.grant_revision AND b.grant_claimed_at IS NOT NULL) OR
  (b.state='active' AND b.pv_uid IS NOT NULL AND b.acknowledged_revision=b.grant_revision AND (
- (coalesce((a.spec_json->>'replicas')::int,0)>0 AND b.confirmed_bytes<b.limit_bytes
+ (svc.id IS NOT NULL AND b.confirmed_bytes<b.limit_bytes)
+ OR (coalesce((a.spec_json->>'replicas')::int,0)>0 AND b.confirmed_bytes<b.limit_bytes
  AND b.confirmed_bytes-(e.observation->>'used_bytes')::bigint<=(b.policy_snapshot->>'trigger_bytes')::bigint)
- OR (coalesce((a.spec_json->>'replicas')::int,0)=0 AND b.confirmed_bytes>(e.observation->>'used_bytes')::bigint+(b.policy_snapshot->>'startup_bytes')::bigint+4096))))
- ORDER BY (b.acknowledged_revision<>b.grant_revision) DESC, md5(b.volume_id||$2::bigint::text) LIMIT 64`, domain, sequence)
+ OR (a.id IS NOT NULL AND coalesce((a.spec_json->>'replicas')::int,0)=0 AND b.confirmed_bytes>(e.observation->>'used_bytes')::bigint+(b.policy_snapshot->>'startup_bytes')::bigint+4096))))
+ ORDER BY (b.acknowledged_revision<>b.grant_revision) DESC,(svc.id IS NOT NULL) DESC, md5(b.volume_id||$2::bigint::text) LIMIT 64`, domain, sequence)
 	if err != nil {
 		return err
 	}
@@ -169,11 +171,12 @@ func (s *Store) ReconcileStorageGrants(ctx context.Context, domain string, seque
 	type key struct {
 		tenant, app, id string
 		generation      int64
+		database        bool
 	}
 	keys := []key{}
 	for rows.Next() {
 		var k key
-		if err = rows.Scan(&k.tenant, &k.app, &k.id, &k.generation); err != nil {
+		if err = rows.Scan(&k.tenant, &k.app, &k.id, &k.generation, &k.database); err != nil {
 			return err
 		}
 		keys = append(keys, k)
@@ -182,25 +185,37 @@ func (s *Store) ReconcileStorageGrants(ctx context.Context, domain string, seque
 		return err
 	}
 	for _, k := range keys {
-		if err = s.reconcileStorageGrant(ctx, k.tenant, k.app, k.id, k.generation, sequence); err != nil {
+		if err = s.reconcileStorageGrant(ctx, k.tenant, k.app, k.id, k.generation, sequence, k.database); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id string, generation, sequence int64) error {
+func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id string, generation, sequence int64, database bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	app, err := s.pgGetAppTx(ctx, tx, appID, true)
-	if err != nil {
-		return err
-	}
-	if isDeletedApp(app) || app.TenantID != tenant {
-		return nil
+	var app model.App
+	var service model.BackingService
+	if database {
+		service, err = s.pgGetBackingServiceTx(ctx, tx, appID, true)
+		if err != nil {
+			return err
+		}
+		if isDeletedBackingService(service) || service.TenantID != tenant || !isManagedPostgresService(service) || service.Spec.Postgres == nil {
+			return nil
+		}
+	} else {
+		app, err = s.pgGetAppTx(ctx, tx, appID, true)
+		if err != nil {
+			return err
+		}
+		if isDeletedApp(app) || app.TenantID != tenant {
+			return nil
+		}
 	}
 	bill, err := s.pgGetTenantBillingRecordTx(ctx, tx, tenant, true)
 	if err != nil {
@@ -222,7 +237,7 @@ func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id str
 		return err
 	}
 	b, m, v := rec.b, rec.b.Placement, rec.observation
-	if b.AppID != appID || b.Reserved != 0 || v == nil || v.Used == nil || v.Project != b.Project || v.Limit != m.Target || b.State != "active" && b.State != "preparing" {
+	if database != (m.Source == sc.PostgresAdoption) || b.AppID != appID || b.Reserved != 0 || v == nil || v.Used == nil || v.Project != b.Project || v.Limit != m.Target || b.State != "active" && b.State != "preparing" {
 		return nil
 	}
 	if m.Ack != m.Revision {
@@ -241,18 +256,31 @@ func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id str
 	if b.State != "active" || b.PV == "" || b.Backend != v.Backend || p.State != "ready" && p.State != "draining" {
 		return nil
 	}
-	if held, err := appMutationHeldTx(ctx, tx, appID); err != nil || held {
-		return err
-	}
-	if err = requireIdleAppTx(ctx, tx, appID); err != nil {
-		if err == ErrConflict {
-			return nil
-		}
-		return err
-	}
 	var target int64
 	policy := rec.policy
-	if app.Spec.Replicas == 0 {
+	if !database {
+		if held, err := appMutationHeldTx(ctx, tx, appID); err != nil || held {
+			return err
+		}
+		if err = requireIdleAppTx(ctx, tx, appID); err != nil {
+			if err == ErrConflict {
+				return nil
+			}
+			return err
+		}
+	}
+	if database {
+		pg := service.Spec.Postgres
+		if pg.StorageClassName != b.Class() || pg.ServiceName+"-1" != b.Claim || pg.Suspended || pg.PrimaryNodeName != p.Device.Node ||
+			p.CanGrow(sc.BlockUnit) != nil {
+			return nil
+		}
+		// Prefer already billed database space before issuing more app
+		// windows. WAL can grow faster than the polling interval. Raising a
+		// project ceiling consumes grant room, never preallocates data blocks.
+		policy.Window = b.Limit
+		target, err = policy.Grant(b.Limit, *v.Used, m.Confirmed, p.GrantRoom(b.Project, m.Confirmed), 0)
+	} else if app.Spec.Replicas == 0 {
 		// The dedicated-volume writer scan is not suitable on the host
 		// filesystem. Retain and charge the last confirmed grant on stop.
 		if p.Device.Root != nil {

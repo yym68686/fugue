@@ -1,7 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "node": "fortedrape8",
   "nodeUID": "deece842-e5d7-4e66-887c-9544d792e058",
   "systemUUIDSHA256": "1dc725a260b9be09c8bfd61105c88647e71b356f6e0e6fa288b7ddf9bb662fc8",
-  "manifestSHA256": "b9d819ee06dbd610f479e8bf884356d3e3b96f9356402580cb37601db331e33d"
+  "manifestSHA256": "70b1a6f5c339164ffc663852582355b1753946040e9184240140f8a6ede29b2b",
+  "consumerUID": "b85b5a31-00df-42ac-9f2e-87c7d2e8baa4",
+  "previousConsumerSpecSHA256": "f40458602c97aa5b9e0090297305c7546f2030b2dd8fbad42e3188473f893973"
 }

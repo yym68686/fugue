@@ -1,4 +1,4 @@
-# Adopting an existing local application volume
+# Adopting a local workspace or PostgreSQL volume
 
 Use the [node pool guide](node-pools.md) and the [API contract](../../openapi/openapi.yaml)
 for execution. All endpoints below require platform administration. Mutations
@@ -66,8 +66,10 @@ selected capability must block deployment. Never silently switch contracts.
    of simultaneous copies, helper resources, traffic and backups. Pause
    external writers, clients, scheduled jobs and restart automation. Stop the
    app through its normal lifecycle and observe zero desired and live replicas.
-2. Resolve the bound local ext4 CSI source by application identity. It must
-   already be protected by `Retain`. Verify its owner, claim, PV, driver, node
+2. Resolve the bound local ext4 CSI source by application identity. A movable
+   claim requires `Retain`. For a dedicated workspace or standalone primary
+   with a matching controller identity, approval also permits the exact
+   `Delete` to `Retain` transition before copying. Verify its owner, claim, PV, driver, node
    UID, single-writer fence, lack of aliases and absence of Pod and attachment
    references. Unreachable machines cannot provide this proof.
 3. Obtain `GET /v1/admin/storage/apps/{id}/adoption` with `target_pool_id`.
@@ -94,15 +96,71 @@ selected capability must block deployment. Never silently switch contracts.
    business cycle and a peak before reviewing release. Keep the old claim
    fenced and retained. No automatic release or timer runs.
 
-Before commit the original is authoritative. On failure isolate the target
-and verify the helper has exited before restoring the source. Keep any
-uncertain target for inspection. After commit assume the new copy has writes
-unless proven otherwise. Quiesce it before any recovery. Preserve both copies
-and recover from current data. Never restart both writers.
+## Move a standalone PostgreSQL primary
+
+The consumer must have a single binding and no local workspace of its own.
+This flow supports one primary with checksums, one data volume and no
+separate WAL or tablespace volumes. Use the exact tenant, project and
+service IDs for lifecycle commands. Check active connections and stop all
+clients before suspending the database.
+
+Run `fugue admin storage adoption-preview "$APP" --postgres-service-id "$DB" --json`
+while the database is running. Record `source.system_identifier` as a string
+and compare it with `pg_control_system()`. This first preview is blocked
+while the primary is running. CloudNativePG can clear its status identifier
+when the last instance shuts down. After suspension and Pod exit, obtain
+a new plan with the recorded value and review the result before applying.
+
+```sh
+fugue admin storage adoption-preview "$APP" --postgres-service-id "$DB" \
+  --postgres-system-id "$SYSTEM_ID" --target-pool-id "$POOL" \
+  --copy-peak-bytes "$PEAK" --json
+fugue admin storage adoption-apply "$APP" --postgres-service-id "$DB" \
+  --postgres-system-id "$SYSTEM_ID" --target-pool-id "$POOL" \
+  --copy-peak-bytes "$PEAK" --expect "$SPEC_HASH" --plan-digest "$PLAN" \
+  --idempotency-key "$KEY" --maintenance-ends-at "$END" \
+  --allow-downtime --retain-source --resume-database \
+  --recovery-evidence "$RECOVERY" --isolation-evidence "$ISOLATION" \
+  --zero-cost-evidence "$COST" --wait
+```
+
+The controller checks the shutdown state, system identifier and page
+checksums on the verified offline copy. It fences the old cluster and
+checks the new primary's identity and writable mount before switching the
+original Service. Verify the endpoint, SQL results and remaining write
+capacity before starting the consumer. The database keeps its original
+capacity entitlement and receives priority for additional physical grants.
+
+If interrupted, inspect the original operation and both clusters. Reuse
+the same request and key to retrieve the operation. Once a new primary
+can accept writes, keep the original frozen even if the operation has
+not committed. Verify which endpoint is serving, isolate all writers and
+retain both copies before recovery. Never run a second copy over a live
+target. A retained source only contains data up to the handoff.
+
+## Shared root directory
+
+Only one copy can run in a physical domain at a time. On a shared root
+the host budget covers outstanding legacy image growth, so another copy
+can start after the previous cutover with the old volume still retained.
+After workload acceptance, drain new allocations before submitting
+`reconcile-root-storage` with action `archive` and the complete set of
+retained handles. Preview the task first. It rejects open or additional
+volumes, detaches the exact image, prevents automatic attachment and
+verifies immutability. Check a fresh inventory before changing the budget.
+The image continues to occupy its allocated blocks. Archiving removes its
+future growth from the budget and never deletes data.
+
+For an increase, preview `expand` against the current budget and volume
+count limit. Drain admissions, approve the exact revised delegation, apply
+the reviewed task while the pool is verifying and check fresh quota,
+filesystem and inode observations before reopening. Both tasks require
+the current node UID, boot ID, pool and epoch. Keep adoption disabled
+outside the approved window.
 
 ## Measure a separately authorized reclamation
 
-Keep one adoption outstanding per physical domain through settlement.
+For a separate volume group, keep one adoption outstanding per physical domain through settlement.
 The legacy rounded authorization stays held alongside the new grant. This
 hold alone creates no extra delivered capacity. The temporary copy peak
 protects physical headroom until cutover.

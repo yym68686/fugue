@@ -309,7 +309,7 @@ func switchColdStableService(ctx context.Context, c *kubeClient, ns string, st *
 	uid, rv := objectStringField(m, "uid"), objectStringField(m, "resourceVersion")
 	selector := normalizeKubeMap(normalizeKubeMap(live["spec"])["selector"])
 	want := map[string]string{"cnpg.io/cluster": st.TargetName, "cnpg.io/instanceRole": "primary"}
-	if uid == "" || rv == "" || len(selector) != 2 || selector["cnpg.io/instanceRole"] != "primary" {
+	if uid == "" || (st.EndpointUID != "" && uid != st.EndpointUID) || rv == "" || len(selector) != 2 || selector["cnpg.io/instanceRole"] != "primary" {
 		return fmt.Errorf("stable database Service identity/selector is not an identified CNPG primary")
 	}
 	if selector["cnpg.io/cluster"] == st.TargetName {

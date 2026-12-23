@@ -267,6 +267,18 @@ func TestPGCreateDatabaseBackupRunLocksAppAndRejectsActiveSuspend(t *testing.T) 
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
+func TestPGCreateDatabaseBackupRunLocksAppAndRejectsStorageAdoption(t *testing.T) {
+	t.Parallel()
+	s, mock := newBackupSchedulePGTestStore(t)
+	run := model.NormalizeBackupRun(model.BackupRun{ID: "backup_run_adoption_conflict", TenantID: "tenant_backup", ProjectID: "project_backup", AppID: "app_backup", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_backup", ProjectID: "project_backup", AppID: "app_backup", ServiceName: "postgres-app"}, BackendID: "backup_backend_r2", Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending})
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM fugue_apps WHERE id = $1 FOR UPDATE`)).WithArgs(run.AppID).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(run.AppID))
+	expectPGDatabaseMutationForBackup(mock, run.AppID, run.Target.ServiceName, model.OperationTypeAppStorageCapacity)
+	mock.ExpectRollback()
+	testkit.ErrIs(t, testkit.Err(s.CreateBackupRun(run)), ErrConflict, "expected active storage adoption to reject backup create under app lock")
+	assertBackupSchedulePGExpectations(t, mock)
+}
+
 func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing.T) {
 	t.Parallel()
 	s, mock := newBackupSchedulePGTestStore(t)
@@ -664,7 +676,7 @@ func expectPGDatabaseMutationForBackup(mock sqlmock.Sqlmock, appID, serviceName,
 	if operationType != "" {
 		rows.AddRow(operationType)
 	}
-	mock.ExpectQuery(`(?s)SELECT operation.type.*FROM fugue_operations AS operation.*operation.type IN \(\$2, \$3, \$4, 'database-image-migrate'\).*operation.status IN \(\$5, \$6, \$7\).*LIMIT 1`).WithArgs(appID, model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, model.OperationTypeDatabaseResize, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent, serviceName).WillReturnRows(rows)
+	mock.ExpectQuery(`(?s)SELECT operation.type.*FROM fugue_operations AS operation.*operation.type IN \(\$2, \$3, \$4, 'database-image-migrate', 'app_storage_capacity'\).*operation.status IN \(\$5, \$6, \$7\).*LIMIT 1`).WithArgs(appID, model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, model.OperationTypeDatabaseResize, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent, serviceName).WillReturnRows(rows)
 }
 
 func expectPolicySave(mock sqlmock.Sqlmock, saved model.BackupPolicy, args []driver.Value, current ...model.BackupPolicy) {

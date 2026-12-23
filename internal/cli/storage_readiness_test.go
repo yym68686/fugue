@@ -204,3 +204,37 @@ func TestStorageNodeAndAdoptionEvidenceCLI(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestStorageAdoptionApplyCLI(t *testing.T) {
+	calls := 0
+	hash, digest := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	end := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var got sc.AdoptionConfirmation
+		if r.Method != "POST" || r.URL.RequestURI() != "/v1/admin/storage/apps/source/adoption" || r.Header.Get("If-Match") != "\""+hash+"\"" || r.Header.Get("Idempotency-Key") != "unique" || json.NewDecoder(r.Body).Decode(&got) != nil || got.Validate(time.Now()) != nil || got.Digest != digest || got.Pool != "pool" || got.Peak != 8192 || !got.End.Equal(end) {
+			t.Errorf("wrong confirmation %+v", got)
+		}
+		if calls == 2 && (got.ServiceID != "svc" || !got.Resume || got.SystemID != "18446744073709551615") {
+			t.Error("database approval lost service, resume or system identity")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"operation": map[string]any{"type": sc.Action, "id": "op", "app_id": "source", "status": "pending"}})
+	}))
+	defer srv.Close()
+	args := []string{"--base-url", srv.URL, "--token", "test", "--json", "admin", "storage", "adoption-apply", "source", "--expect", hash, "--idempotency-key", "unique", "--plan-digest", digest, "--target-pool-id", "pool", "--copy-peak-bytes", "8192", "--recovery-evidence", "drill", "--zero-cost-evidence", "ledger", "--isolation-evidence", "stopped", "--maintenance-ends-at", end.Format(time.RFC3339), "--allow-downtime", "--retain-source"}
+	if _, _, err := runCLICapture(args[:len(args)-1]...); err == nil || calls != 0 {
+		t.Fatal("unconfirmed request was sent")
+	}
+	if out, _, err := runCLICapture(args...); err != nil || calls != 1 || !strings.Contains(out, "pending") {
+		t.Fatal(out, err, calls)
+	}
+	args = append(args, "--postgres-service-id", "svc", "--resume-database")
+	for _, id := range []string{"", "0", "0123", "18446744073709551616"} {
+		if _, _, err := runCLICapture(append(args, "--postgres-system-id", id)...); err == nil || calls != 1 {
+			t.Fatalf("unverified database approval with system id %q reached the API", id)
+		}
+	}
+	if _, _, err := runCLICapture(append(args, "--postgres-system-id", "18446744073709551615")...); err != nil || calls != 2 {
+		t.Fatal("confirmed database operation was not submitted", err)
+	}
+}

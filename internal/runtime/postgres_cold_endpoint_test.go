@@ -3,6 +3,7 @@ package runtime
 import (
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
 	"testing"
 )
 
@@ -29,4 +30,12 @@ func TestColdPostgresEndpointSurvivesEveryRender(t *testing.T) {
 		t.Fatal("rendered consumer environment does not follow the stable endpoint")
 	}
 	testkit.Require(t, app.Spec.Env["DATABASE_URL"] == "postgresql://custom:unchanged@original-db-rw:5432/demo?sslmode=require", "rendering changed stored application intent")
+}
+
+func TestElasticPrimaryWaitUsesStableEndpoint(t *testing.T) {
+	pg := model.AppPostgresSpec{ServiceName: "new-primary", EndpointServiceName: "stable-db", StorageClassName: model.AppStorageClassNodeElastic}
+	cmd := postgresWaitCommand(pg)
+	if !strings.Contains(cmd, "STABLE_DB_SERVICE_HOST") || strings.Contains(cmd, "new-primary") || !strings.Contains(cmd, "nc -z -w 3") {
+		t.Fatalf("readiness must follow the same endpoint as DB_HOST with a bounded connect: %s", cmd)
+	}
 }

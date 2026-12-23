@@ -38,13 +38,25 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 		return v, pool, policy, err
 	}
 	v.CheckApp(app)
-	ps := app.Spec.PersistentStorage
-	if ps == nil || source.Limit <= 0 || source.Limit > sc.MaxCapacity {
+	if source.Limit <= 0 || source.Limit > sc.MaxCapacity || capacityClaimName(source.Claim) || source.Namespace != runtime.NamespaceForTenant(app.TenantID) {
 		return finish(sc.Invalid("verified legacy capacity required"))
 	}
-	limit, err := model.ParseStorageBytes(ps.StorageSize)
-	if err != nil || limit != source.Limit || source.Namespace != runtime.NamespaceForTenant(app.TenantID) || source.Claim != runtime.PersistentStoragePVCName(app, *ps) || source.Class != ps.StorageClassName || capacityClaimName(source.Claim) {
-		return finish(sc.RevisionChanged())
+	var err error
+	limit, owner := source.Limit, app.ID
+	if source.ServiceID != "" {
+		owner = source.ServiceID
+		if _, err = s.adoptionService(ctx, tx, app, source, lock); err != nil {
+			return finish(err)
+		}
+	} else {
+		ps := app.Spec.PersistentStorage
+		if ps == nil {
+			return finish(sc.RevisionChanged())
+		}
+		size, e := model.ParseStorageBytes(ps.StorageSize)
+		if e != nil || size != limit || source.Claim != runtime.PersistentStoragePVCName(app, *ps) || source.Class != ps.StorageClassName {
+			return finish(sc.RevisionChanged())
+		}
 	}
 	if v.Peak == 0 {
 		v.Peak = limit
@@ -54,8 +66,8 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 	}
 	var busy bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_backup_runs WHERE
- (target_app_id=$1 OR app_id=$1) AND status IN ('pending','running')) OR
- EXISTS(SELECT 1 FROM fugue_storage_bindings WHERE app_id=$1 AND state<>'released')`, app.ID).Scan(&busy); err != nil {
+ (target_app_id=$1 OR app_id=$1 OR ($2<>$1 AND tenant_id=$3 AND target_json->>'service_name'=$4)) AND status IN ('pending','running')) OR
+ EXISTS(SELECT 1 FROM fugue_storage_bindings WHERE app_id=$2 AND state<>'released')`, app.ID, owner, app.TenantID, source.Cluster).Scan(&busy); err != nil {
 		return finish(err)
 	}
 	if busy {
@@ -117,16 +129,22 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 		return finish(err)
 	}
 	v.PolicyRevision, v.PoolRevision, v.Fingerprint = policy.Revision, pool.Revision, pool.Fingerprint
-	if policy.Contract != "shared_ceiling" || !policy.Select(app.TenantID, true) || !policy.AllowReplacement || policy.Freeze {
+	if !policy.Select(app.TenantID, true) || !policy.AllowsAdoption(pool.Device) {
 		return finish(sc.Unsupported("runtime is not accepting reviewed offline replacements for this workspace"))
 	}
-	if pool.Device.Node != source.Node || pool.Device.NodeUID != source.UID || pool.Device.Runtime != v.Runtime || pool.Device.AccountOnly() || pool.Device.Root != nil {
+	if pool.Device.Node != source.Node || pool.Device.NodeUID != source.UID || pool.Device.Runtime != v.Runtime || pool.Device.AccountOnly() {
 		return finish(sc.Unsupported("target must be a distinct verified V2 pool on the source node and runtime"))
 	}
-	// Even after the copy stops consuming peak space, business acceptance
-	// and the measured disposition of its source must precede the next copy.
+	// On a shared root the inventory budgets the full outstanding growth
+	// of old volumes until the image is sealed. Only the actual copy must
+	// be exclusive. Other devices still require a reclamation receipt.
+	database := source.ServiceID != ""
+	shared := pool.Device.Root != nil && pool.Device.Root.Sharing != nil
+	if database && !shared {
+		return finish(sc.Unsupported("database adoption requires a shared directory with independent write grants"))
+	}
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_storage_adoptions
- WHERE domain_id=$1 AND failed_at IS NULL AND released_at IS NULL)`, pool.Domain).Scan(&busy); err != nil {
+ WHERE domain_id=$1 AND failed_at IS NULL AND released_at IS NULL AND (retained_at IS NULL OR NOT $2))`, pool.Domain, shared).Scan(&busy); err != nil {
 		return finish(err)
 	}
 	if busy {
@@ -148,7 +166,13 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 	}
 	// Physical copy pressure and tenant authorization have different units.
 	// The grant covers the copy including its first quota block and startup.
-	v.Grant, err = policy.Initial(amount, free-old, v.Peak-sc.BlockUnit)
+	available := free - old
+	if database {
+		// The service already owns a fixed storage entitlement. Its write
+		// grant is a subset of that entitlement, not a second charge.
+		available = limit
+	}
+	v.Grant, err = policy.Initial(amount, min(available, pool.GrantRoom(0, 0)), v.Peak-sc.BlockUnit)
 	if err != nil {
 		return finish(err)
 	}
@@ -157,7 +181,7 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 }
 
 func (s *Store) prepareAdoption(ctx context.Context, tx *sql.Tx, app model.App, op *model.Operation, review sc.Adoption) error {
-	if review.Copy != nil {
+	if review.Copy != nil || review.Source.SystemID != review.Approval.SystemID {
 		return ErrInvalidInput
 	}
 	c := review.Approval
@@ -179,13 +203,17 @@ func (s *Store) prepareAdoption(ctx context.Context, tx *sql.Tx, app model.App, 
 	op.ConfigBaseSpec = cloneAppSpec(&app.Spec)
 	op.DesiredSpec = cloneAppSpec(&app.Spec)
 	op.TargetRuntimeID = app.Spec.RuntimeID
-	ps := op.DesiredSpec.PersistentStorage
-	ps.StorageClassName = sc.NodeElasticClass
-	ps.StorageReservation = "0"
-	ps.DefaultedClass = false
-	ps.ClaimName = nodeClaimName(id, 1, sc.Amount{Limit: v.Source.Limit})
-	b := sc.Binding{AppID: app.ID, ID: id, Generation: 1, State: "preparing", Claim: ps.ClaimName, PolicyRevision: policy.Revision, Operation: op.ID, Limit: v.Source.Limit}
-	if err = insertNodeBinding(ctx, tx, app.TenantID, b, policy, "adoption", v.Grant, false); err != nil {
+	source, owner, old := "adoption", app.ID, appStorageGibibytes(app.Spec)<<30
+	claim := nodeClaimName(id, 1, sc.Amount{Limit: v.Source.Limit})
+	if op.ServiceID != "" {
+		claim = sc.PostgresTarget(op.ID) + "-1"
+		source, owner, old = sc.PostgresAdoption, op.ServiceID, v.Source.Limit
+	} else {
+		ps := op.DesiredSpec.PersistentStorage
+		ps.StorageClassName, ps.StorageReservation, ps.DefaultedClass, ps.ClaimName = sc.NodeElasticClass, "0", false, claim
+	}
+	b := sc.Binding{AppID: owner, ID: id, Generation: 1, State: "preparing", Claim: claim, PolicyRevision: policy.Revision, Operation: op.ID, Limit: v.Source.Limit}
+	if err = insertNodeBinding(ctx, tx, app.TenantID, b, policy, source, v.Grant, false); err != nil {
 		return err
 	}
 	if err = assignNodeBinding(ctx, tx, p, policy, b, time.Now().UTC()); err != nil {
@@ -198,7 +226,7 @@ func (s *Store) prepareAdoption(ctx context.Context, tx *sql.Tx, app model.App, 
 	_, err = tx.ExecContext(ctx, `INSERT INTO fugue_storage_adoptions
  (operation_id,tenant_id,app_id,project_id,volume_id,generation,domain_id,source_claim,source_pvc_uid,source_pv_uid,source_bytes,peak_bytes,review,device_digest,pool_revision)
  VALUES($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		op.ID, app.TenantID, app.ID, app.ProjectID, id, p.Domain, v.Source.Claim, v.Source.PVC, v.Source.PV, appStorageGibibytes(app.Spec)<<30, v.Peak, raw, p.Fingerprint, p.Revision)
+		op.ID, app.TenantID, app.ID, app.ProjectID, id, p.Domain, v.Source.Claim, v.Source.PVC, v.Source.PV, old, v.Peak, raw, p.Fingerprint, p.Revision)
 	return mapDBErr(err)
 }
 
@@ -210,7 +238,8 @@ func readAdoption(ctx context.Context, q sqlQueryer, app model.App, operation st
  JOIN fugue_storage_node_pools p ON p.domain_id=a.domain_id AND p.domain_id=b.domain_id
  JOIN fugue_storage_policies r ON r.runtime_id=p.runtime_id AND r.revision=b.policy_revision
  WHERE a.operation_id=$1 AND a.tenant_id=$2 AND a.app_id=$3 AND a.project_id=$4 AND a.failed_at IS NULL
- AND a.retained_at IS NULL AND b.state='preparing' AND b.operation_id=a.operation_id AND b.policy_source='adoption'
+ AND a.retained_at IS NULL AND b.state='preparing' AND b.operation_id=a.operation_id AND ((b.policy_source='adoption' AND b.app_id=a.app_id AND a.review->'source'->>'postgres_service_id' IS NULL)
+ OR (b.policy_source='postgres_adoption' AND b.app_id=a.review->'source'->>'postgres_service_id'))
  AND p.revision=a.pool_revision AND p.state='ready'`, operation, app.TenantID, app.ID, app.ProjectID).Scan(&raw)
 	if err != nil {
 		return r, mapDBErr(err)
@@ -218,7 +247,7 @@ func readAdoption(ctx context.Context, q sqlQueryer, app model.App, operation st
 	if err = json.Unmarshal(raw, &r); err != nil {
 		return r, err
 	}
-	if !r.Source.Valid() {
+	if !r.Source.Retained().Valid() || r.Source.ServiceID != r.Approval.ServiceID || r.Source.SystemID != r.Approval.SystemID {
 		return r, sc.RevisionChanged()
 	}
 	return r, r.Approval.Validate(time.Now().UTC())
@@ -262,7 +291,11 @@ func finalizeAdoption(ctx context.Context, tx *sql.Tx, app model.App, op model.O
 	if proof.Legacy == nil || app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0 || op.DesiredSpec.Replicas != 0 {
 		return ErrConflict
 	}
-	pool, err := readNodeAppPool(ctx, tx, app.TenantID, app.ID, true)
+	owner := app.ID
+	if op.ServiceID != "" {
+		owner = op.ServiceID
+	}
+	pool, err := readNodeAppPool(ctx, tx, app.TenantID, owner, true)
 	if err != nil {
 		return err
 	}
@@ -272,22 +305,28 @@ func finalizeAdoption(ctx context.Context, tx *sql.Tx, app model.App, op model.O
 	}
 	t := proof.Target
 	digest, err := hex.DecodeString(proof.CopySHA256)
-	if err != nil || len(digest) != 32 || r.Copy == nil || r.Copy.PVC != t.PVC || r.Copy.PV != t.PV || r.Copy.Digest != proof.CopySHA256 || pool.Evidence == nil || !pool.Evidence.At.After(r.Copy.Finished) || sc.Digest(r.Source) != sc.Digest(*proof.Legacy) || len(pool.Bindings) != 1 || pool.Bindings[0] != t ||
+	if err != nil || len(digest) != 32 || r.Source.ServiceID != op.ServiceID || r.Copy == nil || r.Copy.PVC != t.PVC || r.Copy.PV != t.PV || r.Copy.Digest != proof.CopySHA256 || pool.Evidence == nil || !pool.Evidence.At.After(r.Copy.Finished) || !proof.Legacy.Valid() || sc.Digest(r.Source.Retained()) != sc.Digest(*proof.Legacy) || len(pool.Bindings) != 1 || pool.Bindings[0] != t ||
 		t.Operation != op.ID || t.Generation != 1 || t.State != "preparing" || t.Class() != sc.NodeElasticClass || t.Limit != r.Source.Limit || t.Reserved != 0 ||
 		t.PVC == r.Source.PVC || t.PV == r.Source.PV || pool.Node == nil || !pool.Node.Pool.Attached || pool.Node.Pool.ID != r.Approval.Pool ||
-		!pool.Policy.AllowReplacement || pool.Policy.NodeUID != r.Source.UID {
+		!pool.Node.Policy.AllowsAdoption(pool.Node.Pool.Device) || pool.Policy.NodeUID != r.Source.UID {
 		return sc.RevisionChanged()
 	}
 	expected := app.Spec.DeepCopy()
-	ps := expected.PersistentStorage
-	ps.ClaimName, ps.StorageClassName, ps.StorageReservation = t.Claim, sc.NodeElasticClass, "0"
+	if op.ServiceID == "" {
+		ps := expected.PersistentStorage
+		ps.ClaimName, ps.StorageClassName, ps.StorageReservation = t.Claim, sc.NodeElasticClass, "0"
+		ps.DefaultedClass = false
+	} else if t.Claim != sc.PostgresTarget(op.ID)+"-1" || t.Placement.Source != sc.PostgresAdoption {
+		return sc.RevisionChanged()
+	}
 	if !finalizationIntentEqual(expected, *op.DesiredSpec) {
 		return sc.RevisionChanged()
 	}
 	if _, err = pool.VerifyBinding(t, time.Now().UTC()); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_adoptions SET retained_at=clock_timestamp(),copy_sha256=$2
+	res, err := tx.ExecContext(ctx, `UPDATE fugue_storage_adoptions SET retained_at=clock_timestamp(),copy_sha256=$2,
+ review=jsonb_set(review,'{source,reclaim_policy}','"Retain"'::jsonb)
  WHERE operation_id=$1 AND failed_at IS NULL AND retained_at IS NULL AND device_digest=$3`, op.ID, proof.CopySHA256, pool.Node.Pool.Fingerprint)
 	if err != nil {
 		return err

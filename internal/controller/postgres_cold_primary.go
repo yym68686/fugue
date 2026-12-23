@@ -207,6 +207,7 @@ func handoffColdPrimaryClaim(ctx context.Context, c *kubeClient, claimPath strin
 		annotations = map[string]any{}
 	}
 	labels["cnpg.io/cluster"], labels["cnpg.io/instanceName"], labels["cnpg.io/instanceRole"], labels["role"] = st.TargetName, st.TargetName+"-1", "primary", "primary"
+	labels["cnpg.io/pvcRole"] = "PG_DATA"
 	annotations["cnpg.io/nodeSerial"], annotations["cnpg.io/pvcStatus"] = "1", "ready"
 	patch := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": st.PrimaryPVCUID}, {"op": "test", "path": "/metadata/resourceVersion", "value": objectStringField(meta, "resourceVersion")}, {"op": "add", "path": "/metadata/labels", "value": labels}, {"op": "add", "path": "/metadata/annotations", "value": annotations}}
 	_, err := c.doRequest(ctx, http.MethodPatch, claimPath, "application/json-patch+json", patch, nil)

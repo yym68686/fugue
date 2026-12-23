@@ -1,4 +1,4 @@
-"""Create the opt-in directory driver and its fences, never enroll media or enable admission."""
+"""Install scoped local storage or revise its reviewed Pod consumer rule."""
 import argparse
 import hashlib
 import json
@@ -33,8 +33,13 @@ def kube(*args, data=None):
 
 
 def validate(config):
-    require(set(config) == {"version", "node", "nodeUID", "systemUUIDSHA256", "manifestSHA256"}
-            and config["version"] == 1 and type(config["version"]) is int
+    keys = {"version", "node", "nodeUID", "systemUUIDSHA256", "manifestSHA256"}
+    if config.get("version") == 2:
+        keys.update(("consumerUID", "previousConsumerSpecSHA256"))
+        require(re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", config.get("consumerUID", ""))
+                and re.fullmatch("[a-f0-9]{64}", config.get("previousConsumerSpecSHA256", "")),
+                "consumer update requires an exact predecessor")
+    require(set(config) == keys and config["version"] in (1, 2) and type(config["version"]) is int
             and re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?", config["node"])
             and re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", config["nodeUID"])
             and all(re.fullmatch("[a-f0-9]{64}", config[key]) for key in ("systemUUIDSHA256", "manifestSHA256")),
@@ -124,8 +129,60 @@ def check_cluster(config):
                     for p in json.loads(kube("get", kind, "-A"))["items"]), "existing pilot claim or volume")
 
 
+def spec_hash(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def update_consumer(config, doc, apply):
+    # Mutate only the consumer expression. Leave live storage, driver,
+    # bindings, failure policy and every other validation unchanged.
+    key = ("ValidatingAdmissionPolicy", POLICIES[1])
+    check_node(config, get("node", config["node"]))
+    verify(("StorageClass", CLASS), get("StorageClass", CLASS))
+    binding = get("ValidatingAdmissionPolicyBinding", key[1])
+    require(binding["spec"]["policyName"] == key[1] and "Deny" in binding["spec"]["validationActions"]
+            and not binding["metadata"].get("deletionTimestamp"), "consumer fence missing")
+    desired = json.loads(kube("create", "-f", "-", "--dry-run=client", "--validate=strict", data=doc))
+    verify(key, desired)
+    live = get(*key)
+    verify(key, live)
+    meta, spec = live["metadata"], live["spec"]
+    require(meta["uid"] == config["consumerUID"] and meta["resourceVersion"], "consumer replaced")
+    rule = desired["spec"]["validations"][2]["expression"]
+    if spec["validations"][2]["expression"] != rule:
+        require(spec_hash(spec) == config["previousConsumerSpecSHA256"], "consumer predecessor changed")
+        patch = json.dumps([
+            {"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+            {"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
+            {"op": "replace", "path": "/spec/validations/2/expression", "value": rule},
+        ])
+        spec["validations"][2]["expression"] = rule
+        require(spec["validations"] == desired["spec"]["validations"], "unreviewed validation change")
+        for dry in (True, False):
+            if not dry and not apply:
+                return
+            patched = json.loads(kube("patch", *key, "--type=json", "-p", patch,
+                                      "--dry-run=server" if dry else "--dry-run=none"))
+            verify(key, patched)
+            require(patched["metadata"]["uid"] == meta["uid"] and patched["spec"] == spec,
+                    "unreviewed consumer mutation")
+    else:
+        require(spec["validations"] == desired["spec"]["validations"], "consumer drift")
+    for _ in range(30):
+        live = get(*key)
+        verify(key, live)
+        require(live["metadata"]["uid"] == meta["uid"] and live["spec"] == spec, "consumer changed")
+        if live.get("status", {}).get("observedGeneration") == live["metadata"]["generation"]:
+            print("Verified existing root PVC consumer policy", flush=True)
+            return
+        time.sleep(1)
+    raise ValueError("consumer policy revision not observed")
+
+
 def install(config, manifest, apply=False):
     docs = documents(config, manifest)
+    if config["version"] == 2:
+        return update_consumer(config, docs[("ValidatingAdmissionPolicy", POLICIES[1])], apply)
     check_cluster(config)
     # This is a first installation. Never adopt or replace any live object.
     for key in ORDER:

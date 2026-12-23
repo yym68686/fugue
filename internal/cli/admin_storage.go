@@ -36,7 +36,7 @@ func (c *CLI) newAdminStorageCommand() *cobra.Command {
 			return nil
 		})})
 	}
-	cmd.AddCommand(c.newStorageReadinessCommand(), c.newStorageAdoptionPreviewCommand())
+	cmd.AddCommand(c.newStorageReadinessCommand(), c.newStorageAdoptionPreviewCommand(), c.newStorageAdoptionApplyCommand())
 	cmd.AddCommand(c.newAdminOrphanManifestCommand())
 	cmd.AddCommand(c.newAdminStorageJobsCommand())
 	cmd.AddCommand(c.newCompilerInputArchiveBackendCommand())

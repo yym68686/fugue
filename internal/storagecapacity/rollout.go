@@ -86,7 +86,7 @@ func (p RuntimePolicy) Expands(previous RuntimePolicy) bool {
 	if p.Stage == "default" && previous.Stage != "default" {
 		return true
 	}
-	if p.AllowFull && !previous.AllowFull || p.AllowReplacement && !previous.AllowReplacement {
+	if p.AllowFull && !previous.AllowFull || p.AllowReplacement && !previous.AllowReplacement || p.AllowLegacyAdoption && !previous.AllowLegacyAdoption {
 		return true
 	}
 	if p.Logical > previous.Logical {

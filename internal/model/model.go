@@ -159,6 +159,7 @@ const (
 	NodeUpdateTaskTypeRestartStatelessNodeService = "restart-stateless-node-service"
 	NodeUpdateTaskTypeRunDeepHealth               = "run-deep-health"
 	NodeUpdateTaskTypeReconcileHostZRAM           = "reconcile-host-zram"
+	NodeUpdateTaskTypeReconcileRootStorage        = "reconcile-root-storage"
 	NodeUpdateTaskTypeReconcileHostJournaldPolicy = "reconcile-host-journald-policy"
 
 	NodeUpdateTaskStatusPending   = "pending"

@@ -122,7 +122,8 @@ func (s *Store) SetStorageDelegation(ctx context.Context, id string, r StorageDe
 	return out, tx.Commit()
 }
 
-// Only a one-way extension of a drained single-project pool is allowed.
+// Only a monotonic extension of a drained directory is allowed. The
+// original writer keeps its protected slice across every budget increase.
 // Keep the domain, installation epoch and all existing claim identities.
 // Replacing both references in one transaction prevents mixed authority.
 func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.Device, raw []byte) error {
@@ -142,7 +143,7 @@ func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.
 		return err
 	}
 	prev := p.Device.Root
-	if prev == nil || prev.Sharing != nil || p.State != "draining" || p.Count != 1 || d.Root.Budget <= prev.Budget {
+	if prev == nil || p.State != "draining" || p.Count < 1 || d.Root.Budget <= prev.Budget {
 		return sc.RevisionChanged()
 	}
 	now := time.Now().UTC()
@@ -157,25 +158,40 @@ func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.
 	expanded.Sharing = d.Root.Sharing
 	expanded.Budget = d.Root.Budget
 	expect.Root = &expanded
-	expect.Capabilities = append(slices.Clone(expect.Capabilities), sc.RootShared)
-	slices.Sort(expect.Capabilities)
+	if prev.Sharing == nil {
+		if p.Count != 1 {
+			return sc.RevisionChanged()
+		}
+		expect.Capabilities = append(slices.Clone(expect.Capabilities), sc.RootShared)
+		slices.Sort(expect.Capabilities)
+	} else {
+		sharing := *prev.Sharing
+		if d.Root.Sharing.MaxVolumes < sharing.MaxVolumes {
+			return sc.RevisionChanged()
+		}
+		sharing.MaxVolumes = d.Root.Sharing.MaxVolumes
+		if sharing != *d.Root.Sharing || sharing.ProtectedProject == 0 {
+			return sc.RevisionChanged()
+		}
+	}
 	if sc.Digest(expect) != sc.Digest(d) {
 		return sc.RevisionChanged()
 	}
 	s := d.Root.Sharing
-	var covered bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM fugue_storage_bindings b
+	var covered int64
+	var protected bool
+	err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(bool_or(b.project_id=$2 AND b.limit_bytes=$3),false)
+ FROM fugue_storage_bindings b
  JOIN fugue_storage_volume_evidence e USING(domain_id,pvc_uid)
  JOIN fugue_storage_holds h USING(domain_id,volume_id,generation)
- WHERE b.domain_id=$1 AND b.state='active' AND b.layout_version=2 AND b.project_id=$2 AND b.limit_bytes=$3
+ WHERE b.domain_id=$1 AND b.state='active' AND b.layout_version=2 AND b.project_id IS NOT NULL
  AND b.reservation_bytes=0 AND b.pv_uid IS NOT NULL AND b.backend_id=e.observation->>'backend_id'
  AND b.grant_revision=b.acknowledged_revision AND b.confirmed_bytes=b.target_bytes AND b.grant_error IS NULL
- AND e.sequence=$4 AND e.grant_revision=b.grant_revision AND h.reflected_at IS NOT NULL)`, p.Domain, s.ProtectedProject, s.ProtectedBytes, p.Sequence).Scan(&covered)
+ AND e.sequence=$4 AND e.grant_revision=b.grant_revision AND h.reflected_at IS NOT NULL`, p.Domain, s.ProtectedProject, s.ProtectedBytes, p.Sequence).Scan(&covered, &protected)
 	if err != nil {
 		return err
 	}
-	if !covered {
+	if covered != p.Count || !protected {
 		return sc.RevisionChanged()
 	}
 	p.Device = d

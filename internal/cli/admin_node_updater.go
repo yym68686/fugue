@@ -333,6 +333,7 @@ func nodeUpdateTaskTypes() []string {
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
 		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy,
+		model.NodeUpdateTaskTypeReconcileRootStorage,
 	}
 }
 

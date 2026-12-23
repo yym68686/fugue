@@ -27,8 +27,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_adoption_source ON fugue_storage
  WHERE failed_at IS NULL AND released_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_adoption_volume ON fugue_storage_adoptions(source_pv_uid)
  WHERE failed_at IS NULL AND released_at IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_adoption_domain ON fugue_storage_adoptions(domain_id)
- WHERE failed_at IS NULL AND released_at IS NULL;
+-- A retained source has no live copy pressure. Keep the two permanent
+-- source locks above and serialize active copies separately.
+CREATE UNIQUE INDEX IF NOT EXISTS fugue_storage_adoption_copy ON fugue_storage_adoptions(domain_id)
+ WHERE failed_at IS NULL AND retained_at IS NULL;
+DROP INDEX IF EXISTS fugue_storage_adoption_domain;
 CREATE INDEX IF NOT EXISTS fugue_storage_adoption_budget ON fugue_storage_adoptions(tenant_id,app_id)
  WHERE failed_at IS NULL AND released_at IS NULL;
 `

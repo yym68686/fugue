@@ -499,6 +499,15 @@ func buildPostgresClusterAnnotations(spec model.AppPostgresSpec) map[string]stri
 	if spec.Suspended {
 		annotations[CloudNativePGHibernationAnno] = CloudNativePGHibernationOn
 	}
+	if spec.StorageClassName == model.AppStorageClassNodeElastic {
+		// CNPG owns the pod. Keep its storage identity and placement explicit
+		// across creation, recovery and later reconciliation.
+		patch, _ := json.Marshal([]map[string]any{
+			{"op": "add", "path": "/spec/hostUsers", "value": false},
+			{"op": "add", "path": "/spec/nodeSelector", "value": map[string]string{"kubernetes.io/hostname": spec.PrimaryNodeName}},
+		})
+		annotations["cnpg.io/podPatch"] = string(patch)
+	}
 	if !spec.PrimaryPlacementPendingRebalance {
 		return annotations
 	}
@@ -734,7 +743,7 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 				"command": []string{
 					"sh",
 					"-c",
-					postgresWaitCommand(postgres.spec.ServiceName),
+					postgresWaitCommand(postgres.spec),
 				},
 				// This init container only waits for the database endpoint. Do not
 				// reserve CPU for it: its completed init stage would otherwise keep
@@ -3345,13 +3354,18 @@ done`
 	}
 }
 
-func postgresWaitCommand(serviceName string) string {
-	serviceName = strings.TrimSpace(serviceName)
+func postgresWaitCommand(spec model.AppPostgresSpec) string {
+	serviceName := strings.TrimSpace(spec.ServiceName)
+	probe := "nc -z"
+	if spec.StorageClassName == model.AppStorageClassNodeElastic {
+		serviceName = model.PostgresEndpointName(spec)
+		probe = "nc -z -w 3"
+	}
 	if serviceName == "" {
 		return "until nc -z localhost 5432; do sleep 1; done"
 	}
 	envName := postgresServiceHostEnvVar(serviceName)
-	return "host=\"" + serviceName + "\"; env_host=\"${" + envName + ":-}\"; if [ -n \"$env_host\" ]; then host=\"$env_host\"; fi; until nc -z \"$host\" 5432; do sleep 1; done"
+	return "host=\"" + serviceName + "\"; env_host=\"${" + envName + ":-}\"; if [ -n \"$env_host\" ]; then host=\"$env_host\"; fi; until " + probe + " \"$host\" 5432; do sleep 1; done"
 }
 
 func postgresServiceHostEnvVar(serviceName string) string {

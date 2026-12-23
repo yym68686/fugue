@@ -15,6 +15,30 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+// The read-only review can authorize a Delete -> Retain transition, never
+// deletion or rebinding. Pin the write to the live UID and resource version.
+// A full re-observation after the patch remains mandatory.
+func retainReviewedPV(ctx context.Context, c *kubeClient, s sc.LegacySource) error {
+	if !s.Retained().Valid() {
+		return sc.RevisionChanged()
+	}
+	if s.Valid() {
+		return nil
+	}
+	var pv corev1.PersistentVolume
+	if _, err := c.doJSON(ctx, http.MethodGet, "/api/v1/persistentvolumes/"+url.PathEscape(s.PVName), nil, &pv); err != nil {
+		return err
+	}
+	ref := pv.Spec.ClaimRef
+	if pv.Name != s.PVName || string(pv.UID) != s.PV || pv.Status.Phase != corev1.VolumeBound ||
+		pv.Spec.StorageClassName != s.Class || pv.Spec.CSI == nil || pv.Spec.CSI.Driver != s.Driver || pv.Spec.CSI.VolumeHandle != s.Handle ||
+		ref == nil || ref.Namespace != s.Namespace || ref.Name != s.Claim || string(ref.UID) != s.PVC ||
+		len(pv.OwnerReferences) != 0 || pv.Spec.PersistentVolumeReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
+		return sc.RevisionChanged()
+	}
+	return patchTransferPolicy(ctx, c, &pv, corev1.PersistentVolumeReclaimRetain, false)
+}
+
 func prepareCapacityMount(ctx context.Context, c *kubeClient, app model.App, b sc.Binding, scheduling runtime.SchedulingConstraints) error {
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	name := "prepare-" + b.Claim
@@ -138,6 +162,35 @@ func capacityCopyPod(ns string, app model.App, opID string, source, target sc.Bi
 	return name, obj
 }
 
+// Offline copies do not move traffic. Rotating the failover lease changes
+// the immutable Deployment selector and prevents the stopped app from ever
+// restarting. Keep the routing epoch stable and serialize copies independently.
+// The operation lock, observed mounts and receipt still gate every cutover.
+func (s *Service) renewCapacityFence(ctx context.Context, c *kubeClient, app model.App, operation, epoch string) error {
+	current, err := s.currentAppFenceEpoch(ctx, c, app)
+	if err != nil {
+		return err
+	}
+	if current != epoch {
+		return sc.RevisionChanged()
+	}
+	fence := leaseElector{
+		client:         c,
+		leaseNamespace: runtime.NamespaceForTenant(app.TenantID),
+		leaseName:      runtime.ManagedAppResourceName(app) + "-storage-fence",
+		identity:       operation,
+		leaseDuration:  s.fenceLeaseDuration(),
+	}
+	held, err := fence.TryAcquireOrRenew(ctx, s.now().UTC())
+	if err != nil {
+		return err
+	}
+	if !held {
+		return sc.Reject("storage_operation_active", "another storage operation holds the writer lease", "verify the previous operation has stopped before starting a new copy")
+	}
+	return nil
+}
+
 func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation, app model.App) error {
 	if op.DesiredSpec == nil || op.ConfigBaseSpec == nil || op.Type != sc.Action || model.AppSpecSHA256(*op.ConfigBaseSpec) != model.AppSpecSHA256(app.Spec) {
 		return sc.RevisionChanged()
@@ -149,12 +202,15 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err != nil {
 		return err
 	}
-	if app.Spec.PersistentStorage == nil || op.DesiredSpec.PersistentStorage == nil {
+	database := op.ServiceID != ""
+	if !database && (app.Spec.PersistentStorage == nil || op.DesiredSpec.PersistentStorage == nil) {
 		return sc.RevisionChanged()
 	}
 	next := app
 	next.Spec = op.DesiredSpec.DeepCopy()
-	legacy := !app.Spec.PersistentStorage.CapacityManaged()
+	legacy := database || !app.Spec.PersistentStorage.CapacityManaged()
+	var svc model.BackingService
+	origin := "adoption"
 	owner := app
 	var review sc.Adoption
 	if legacy {
@@ -165,6 +221,20 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, review.Approval.End)
 		defer cancel()
+		if op.ServiceID != review.Source.ServiceID {
+			return sc.RevisionChanged()
+		}
+		if database {
+			svc, err = s.Store.GetBackingService(op.ServiceID)
+			if err != nil {
+				return err
+			}
+			if svc.Spec.Postgres == nil || sc.Digest(*svc.Spec.Postgres) != review.Source.ServiceHash || !app.HasServiceBinding(svc.ID) {
+				return sc.RevisionChanged()
+			}
+			next = postgresCapacityOwner(svc, op.ID)
+			origin = sc.PostgresAdoption
+		}
 		owner = next
 	}
 	pool, err := s.Store.AppStoragePool(ctx, owner)
@@ -185,14 +255,24 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	proof := store.StorageCutover{}
 	verifySource := func(helper string) error {
 		if legacy {
-			observed, blocked := storagekube.InspectLegacy(ctx, func(ctx context.Context, path string, out any) error {
+			get := func(ctx context.Context, path string, out any) error {
 				_, err := c.doJSON(ctx, http.MethodGet, path, nil, out)
 				return err
-			}, app, helper, op.ID)
+			}
+			var observed sc.LegacySource
+			var blocked *sc.Blocker
+			if database {
+				observed, blocked = storagekube.InspectPostgres(ctx, get, svc, review.Source.SystemID, helper, op.ID)
+			} else {
+				observed, blocked = storagekube.InspectLegacy(ctx, get, app, helper, op.ID)
+			}
 			if blocked != nil {
 				return blocked
 			}
-			if sc.Digest(observed) != sc.Digest(review.Source) || observed.UID != pool.Policy.NodeUID || pool.Node == nil || !pool.Node.Pool.Attached || !pool.Policy.AllowReplacement || pool.Node.Pool.ID != review.Approval.Pool {
+			if (sc.Digest(observed) != sc.Digest(review.Source) && sc.Digest(observed) != sc.Digest(review.Source.Retained())) || observed.UID != pool.Policy.NodeUID || pool.Node == nil || !pool.Node.Pool.Attached || !pool.Node.Policy.AllowsAdoption(pool.Node.Pool.Device) || pool.Node.Pool.ID != review.Approval.Pool {
+				return sc.RevisionChanged()
+			}
+			if proof.Legacy != nil && proof.Legacy.Valid() && !observed.Valid() {
 				return sc.RevisionChanged()
 			}
 			proof.Legacy = &observed
@@ -222,29 +302,54 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 		_, err := s.finalizeManagedOperation(ctx, op, model.OperationStatusCompleted, func() (model.Operation, error) { return s.Store.CompleteStorageCapacity(op, app, proof) })
 		return err
 	}
-	if model.AppSpecSHA256(app.Spec) == model.AppSpecSHA256(*op.DesiredSpec) {
+	if !database && model.AppSpecSHA256(app.Spec) == model.AppSpecSHA256(*op.DesiredSpec) {
 		return finish()
 	}
-	if app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0 || op.DesiredSpec.Replicas != 0 || !model.AppPersistentStorageSpecUsesMovableRWO(app.Spec.PersistentStorage) {
+	if app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0 || op.DesiredSpec.Replicas != 0 || (!legacy && !model.AppPersistentStorageSpecUsesMovableRWO(app.Spec.PersistentStorage)) {
 		return sc.RevisionChanged()
 	}
-	if _, err := s.acquireAppFenceLease(ctx, c, app, op.ID); err != nil {
+	epoch, err := s.currentAppFenceEpoch(ctx, c, app)
+	if err != nil {
 		return err
 	}
+	if err = s.renewCapacityFence(ctx, c, app, op.ID, epoch); err != nil {
+		return err
+	}
+	if legacy {
+		if err := retainReviewedPV(ctx, c, *proof.Legacy); err != nil {
+			return err
+		}
+		if err := verifySource(helper); err != nil {
+			return err
+		}
+		if !proof.Legacy.Valid() {
+			return sc.RevisionChanged()
+		}
+	}
 	ns := runtime.NamespaceForTenant(app.TenantID)
-	target, err := s.ensureCapacityClaim(ctx, c, next, scheduling, op.ID)
+	var target sc.Binding
+	// Recovery may observe a primary already owned by CNPG. A durable
+	// receipt only permits validating and completing that exact handoff.
+	resuming := database && review.Copy != nil
+	if resuming {
+		target, err = capacityBindingFor(next, pool, op.ID)
+	} else {
+		target, err = s.ensureCapacityClaim(ctx, c, next, scheduling, op.ID)
+	}
 	if err != nil {
 		return err
 	}
 	if target.PVC == source.PVC || (!legacy && (target.ID != source.ID || target.Generation <= source.Generation)) ||
-		legacy && (target.Generation != 1 || target.Class() != sc.NodeElasticClass || target.Placement.Source != "adoption" || target.Limit != review.Source.Limit || target.PV == review.Source.PV) {
+		legacy && (target.Generation != 1 || target.Class() != sc.NodeElasticClass || target.Placement.Source != origin || target.Limit != review.Source.Limit || target.PV == review.Source.PV) {
 		return sc.RevisionChanged()
 	}
 	name, obj := capacityCopyPod(ns, app, op.ID, source, target, scheduling)
 	// The sole exception for an interrupted copy is its own read-only source
 	// mount. Its exact attempt and inputs are checked again on Pod readback.
-	if err := verifyClaimsQuiescent(ctx, c, ns, source.Claim, target.Claim, name, op.ID); err != nil {
-		return err
+	if !resuming {
+		if err := verifyClaimsQuiescent(ctx, c, ns, source.Claim, target.Claim, name, op.ID); err != nil {
+			return err
+		}
 	}
 	if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
 		return err
@@ -292,6 +397,9 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 		return err
 	}
 	for _, claim := range []string{source.Claim, target.Claim} {
+		if resuming && claim == target.Claim {
+			continue
+		}
 		if err := ensureMovableRWOSourceQuiescent(ctx, c, ns, claim); err != nil {
 			return err
 		}
@@ -305,7 +413,7 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 		if err = waitForMovableRWOPodDeleted(ctx, c, ns, name); err != nil {
 			return err
 		}
-		if _, err = s.acquireAppFenceLease(ctx, c, app, op.ID); err != nil {
+		if err = s.renewCapacityFence(ctx, c, app, op.ID, epoch); err != nil {
 			return err
 		}
 		if err = s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
@@ -315,12 +423,19 @@ func (s *Service) executeStorageCapacity(ctx context.Context, op model.Operation
 	if err = verifySource(""); err != nil {
 		return err
 	}
+	proof.Target = target
+	if database {
+		proof.Database, err = s.adoptPostgresPrimary(ctx, c, app, svc, op, scheduling, proof, verifySource, epoch)
+		if err != nil {
+			return err
+		}
+		return finish()
+	}
 	if after, err := s.ensureCapacityClaim(ctx, c, next, scheduling, op.ID); err != nil {
 		return err
 	} else if after != target {
 		return sc.RevisionChanged()
 	}
-	proof.Target = target
 	if err := finish(); err != nil {
 		return err
 	}

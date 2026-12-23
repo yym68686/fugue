@@ -82,6 +82,9 @@ func (p RuntimePolicy) Validate() error {
 		return Invalid("invalid or duplicate tenant exception or node capability")
 	}
 	shared := slices.Contains(p.Capabilities, RootShared)
+	if p.AllowLegacyAdoption && !shared {
+		return Invalid("offline directory adoption requires a shared, node-scoped project pool")
+	}
 	if p.RootNodeUID != "" || slices.Contains(p.Capabilities, RootProject) || shared {
 		if !identityPattern.MatchString(p.RootNodeUID) || !slices.Contains(p.Capabilities, RootProject) ||
 			p.Contract != "shared_ceiling" || p.AllowReplacement || p.AllowFull ||
@@ -90,6 +93,19 @@ func (p RuntimePolicy) Validate() error {
 		}
 	}
 	return nil
+}
+
+// AllowsAdoption is separate from online provisioning and ordinary replacement.
+// A shared root may only import a reviewed standalone source on this exact node.
+func (p RuntimePolicy) AllowsAdoption(d Device) bool {
+	if p.Freeze || p.Contract != "shared_ceiling" {
+		return false
+	}
+	if d.Root == nil {
+		return p.AllowReplacement && p.RootNodeUID == ""
+	}
+	return p.AllowLegacyAdoption && d.Root.Sharing != nil && p.RootNodeUID == d.NodeUID &&
+		slices.Contains(p.Capabilities, RootShared) && slices.Contains(p.Capabilities, RootProject)
 }
 
 func (p RuntimePolicy) AllowNew(a Amount) error {

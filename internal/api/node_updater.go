@@ -391,6 +391,15 @@ func (s *Server) writeNodeUpdateTaskAdmissionError(w http.ResponseWriter, err er
 }
 
 func (s *Server) refuseUnsafeNodeUpdateTaskClaim(r *http.Request, task model.NodeUpdateTask) (string, error) {
+	if task.Type == model.NodeUpdateTaskTypeReconcileRootStorage {
+		if age := time.Since(task.CreatedAt); age < 0 || age > 15*time.Minute {
+			return "storage maintenance window expired", nil
+		}
+		if err := s.store.CheckRootStorageTask(r.Context(), task.NodeUpdaterID, task.Payload); err != nil {
+			return "storage maintenance enrollment changed", nil
+		}
+		return "", nil
+	}
 	if task.Type == model.NodeUpdateTaskTypeRefreshJoinConfig && task.Payload["pod_capacity_mode"] != "" {
 		if task.CreatedAt.IsZero() || time.Since(task.CreatedAt) > nodeRepairTaskMaxAge {
 			return "pod capacity task expired; enqueue a fresh plan", nil
@@ -871,6 +880,8 @@ func (s *Server) appendNodeUpdateTaskMaintenanceAudit(principal model.Principal,
 		action = "edge_gateway_identity_" + task.Status
 	case hostenrollment.Prepare:
 		action = "edge_host_prepare_" + task.Status
+	case model.NodeUpdateTaskTypeReconcileRootStorage:
+		action = "root_storage_maintenance_" + task.Status
 	case noderesourcepolicy.AgentMemoryTask:
 		action = "k3s_agent_memory_" + task.Status
 	case noderesourcepolicy.TaskType:

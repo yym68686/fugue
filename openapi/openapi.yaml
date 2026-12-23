@@ -15778,7 +15778,8 @@ paths:
   /v1/admin/storage/apps/{id}/adoption:
     get:
       operationId: adminPreviewStorageAdoption
-      summary: Inspect one legacy LocalPV and price a stopped same-node migration
+      summary: Inspect a local RWO claim and price a stopped same-node migration
+      description: A dedicated managed workspace with a verified owner may be quoted with a Delete reclaim policy. The approved operation first protects the same PV with Retain and verifies it before preparing a destination.
       tags: [Admin]
       x-fugue-handler: handleAdminPreviewStorageAdoption
       security:
@@ -15788,6 +15789,14 @@ paths:
         - name: target_pool_id
           in: query
           schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: postgres_service_id
+          in: query
+          description: Select the single managed PostgreSQL service bound to this application. A running preview reports its system identifier. Execution requires a hibernated primary on the same node.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: postgres_system_id
+          in: query
+          description: System identifier recorded before hibernation. Required to quote a stopped primary. The offline control file and the new primary must both match it.
+          schema: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
         - name: copy_peak_bytes
           in: query
           description: Reviewed physical peak including metadata, sparse allocation and growth. Defaults to the full volume limit.
@@ -26612,6 +26621,10 @@ components:
         default_mode: { type: string, enum: [elastic, account] }
         allow_full_reservation: { type: boolean }
         allow_replacement: { type: boolean }
+        allow_legacy_adoption:
+          type: boolean
+          default: false
+          description: Allow individually reviewed offline imports to the approved shared directory node. Does not enable ordinary volume replacements.
         freeze_new_allocations: { type: boolean }
         startup_bytes: { type: integer, format: int64, minimum: 0 }
         window_bytes: { type: integer, format: int64, minimum: 0 }
@@ -26889,6 +26902,12 @@ components:
         node_name: { type: string }
         node_uid: { type: string }
         reclaim_policy: { type: string }
+        owner_uid: { type: string, description: UID of the verified owner of a managed source claim. }
+        postgres_service_id: { type: string }
+        cluster_name: { type: string }
+        system_identifier: { type: string }
+        endpoint_uid: { type: string }
+        service_fingerprint: { type: string }
         limit_bytes: { type: integer, format: int64 }
         pod_references: { type: integer }
         attachment_references: { type: integer }
@@ -26923,6 +26942,9 @@ components:
       additionalProperties: false
       required: [plan_digest, target_pool_id, copy_peak_bytes, allow_downtime, retain_source, recovery_evidence, zero_cost_evidence, isolation_evidence, maintenance_ends_at]
       properties:
+        postgres_service_id: { type: string, minLength: 1, maxLength: 128 }
+        postgres_system_id: { type: string, pattern: '^[1-9][0-9]{0,19}$', description: Required with postgres_service_id. Record it before suspension and supply the same value used in the stopped preview. }
+        resume_database: { type: boolean, description: Required for a database handoff. The verified primary will start behind the original endpoint. The consumer remains stopped. }
         plan_digest: { type: string, minLength: 64, maxLength: 64 }
         target_pool_id: { type: string, minLength: 1, maxLength: 128 }
         copy_peak_bytes: { type: integer, format: int64, minimum: 4096 }
@@ -34586,6 +34608,17 @@ components:
         An updater declaring standalone-host can accept only this capability
         when also advertised. Cluster operations remain fenced, including
         pending tasks from before retirement.
+        reconcile-root-storage requires platform-admin, one pinned updater ID,
+        and a currently delegated shared directory. The payload must include
+        dry_run (true or false) and policy_json with action, pool_id, node_uid,
+        epoch, and boot_id. The expand action also requires budget_bytes,
+        max_volumes, previous_budget_bytes and previous_max_volumes. An
+        expansion applies only the verified delegated profile and restarts
+        the quota monitor and node agent together. The archive action requires
+        the exact set of retired local PV handles in handles, with all writers
+        stopped. It protects the existing sparse image against further writes
+        without removing volumes. No path, arbitrary command, or new device is
+        accepted. The task expires 15 minutes after creation.
         reconcile-k3s-agent-memory requires platform-admin, a task claimed
         within 15 minutes, and an updater advertising this capability. Supply
         only node_updater_id as selector and payload.policy_json with schema

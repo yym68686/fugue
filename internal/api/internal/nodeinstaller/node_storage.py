@@ -585,6 +585,11 @@ def register_storage(policy):
 
 def storage_main(mode):
     policy = read_policy()
+    if mode == "storage-maintain":
+        with open("/run/fugue-localpv-expand.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            maintain_root(policy)
+        return
     if mode == "storage-register":
         if "root_directory" in policy:
             with open("/run/fugue-localpv-expand.lock", "a") as lock:

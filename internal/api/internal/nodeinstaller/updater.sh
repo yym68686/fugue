@@ -10,7 +10,7 @@ if [ -f /etc/fugue/node-storage-v2.json ]; then
   if python3 -I -c 'import json; raise SystemExit(json.load(open("/etc/fugue/node-storage-v2.json")).get("account_v3") is not True)' 2>/dev/null; then
     FUGUE_NODE_UPDATER_CAPABILITIES="${FUGUE_NODE_UPDATER_CAPABILITIES},storage_account_v3"
   elif python3 -I -c 'import json; raise SystemExit("root_directory" not in json.load(open("/etc/fugue/node-storage-v2.json")))' 2>/dev/null; then
-    FUGUE_NODE_UPDATER_CAPABILITIES="${FUGUE_NODE_UPDATER_CAPABILITIES},root_project_v1,root_shared_v2"
+    FUGUE_NODE_UPDATER_CAPABILITIES="${FUGUE_NODE_UPDATER_CAPABILITIES},root_project_v1,root_shared_v2,reconcile-root-storage"
   fi
 fi
 export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES
@@ -4478,6 +4478,12 @@ run_task() {
     reconcile-edge-host|prepare-edge-host|pair-edge-gateway)
       reconcile_edge_host
       ;;
+    reconcile-root-storage)
+      export FUGUE_NODE_UPDATE_TASK_POLICY_JSON FUGUE_NODE_UPDATE_TASK_DRY_RUN
+      local receipt
+      receipt=$(/usr/local/bin/fugue-node-updater storage-maintain) || return 1
+      FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE="$receipt"
+      ;;
     reconcile-k3s-agent-memory)
       reconcile_k3s_agent_memory
       ;;
@@ -4715,7 +4721,7 @@ poll_task() {
 }
 
 case "${1:-run-once}" in
-  storage-share|storage-guard|storage-register|storage-cycle|storage-watch)
+  storage-maintain|storage-share|storage-guard|storage-register|storage-cycle|storage-watch)
     fugue_enter_cluster_execution || exit 1
     require_cmd python3
     export FUGUE_API_BASE

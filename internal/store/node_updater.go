@@ -276,6 +276,9 @@ func (s *Store) CreateNodeUpdateTask(principal model.Principal, updaterID, clust
 		return model.NodeUpdateTask{}, fmt.Errorf("%w: scheduled LocalPV inventory requires a scoped command", ErrInvalidInput)
 	}
 	taskType = normalizeNodeUpdateTaskType(taskType)
+	if taskType == model.NodeUpdateTaskTypeReconcileRootStorage && (!principal.IsPlatformAdmin() || updaterID == "" || clusterNodeName != "" || runtimeID != "") {
+		return model.NodeUpdateTask{}, fmt.Errorf("%w: storage maintenance requires a platform admin and one updater ID", ErrInvalidInput)
+	}
 	if hostenrollment.IsTask(taskType) {
 		if !principal.IsPlatformAdmin() || updaterID == "" || clusterNodeName != "" || runtimeID != "" {
 			return model.NodeUpdateTask{}, fmt.Errorf("%w: host enrollment requires platform admin and only a pinned updater ID", ErrInvalidInput)
@@ -676,6 +679,8 @@ func normalizeNodeUpdateTaskType(raw string) string {
 		return noderesourcepolicy.TaskType
 	case hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
 		return taskType
+	case model.NodeUpdateTaskTypeReconcileRootStorage:
+		return model.NodeUpdateTaskTypeReconcileRootStorage
 	case noderesourcepolicy.AgentMemoryTask:
 		return noderesourcepolicy.AgentMemoryTask
 	case model.NodeUpdateTaskTypeReconcileHostJournaldPolicy:
@@ -782,6 +787,11 @@ func (s *Store) pgCreateNodeUpdateTask(principal model.Principal, updaterID, clu
 		if hostenrollment.IsTask(taskType) {
 			if err := hostenrollment.Validate(taskType, payload, updater.ID, updater.MachineID, updater.ClusterNodeName, time.Now()); err != nil {
 				return model.NodeUpdateTask{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			}
+		}
+		if taskType == model.NodeUpdateTaskTypeReconcileRootStorage {
+			if err := s.CheckRootStorageTask(ctx, updater.ID, payload); err != nil {
+				return model.NodeUpdateTask{}, err
 			}
 		}
 		if taskType == noderesourcepolicy.AgentMemoryTask {
@@ -926,7 +936,7 @@ func duplicatePendingNodeUpdateTaskQuery(ctx context.Context, q sqlQueryer, upda
 		model.NodeUpdateTaskTypeRestartStatelessNodeService,
 		model.NodeUpdateTaskTypeRunDeepHealth,
 		model.NodeUpdateTaskTypeReconcileHostZRAM,
-		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
+		model.NodeUpdateTaskTypeReconcileHostJournaldPolicy, model.NodeUpdateTaskTypeReconcileRootStorage, noderesourcepolicy.TaskType, noderesourcepolicy.AgentMemoryTask, hostenrollment.Task, hostenrollment.Prepare, hostenrollment.Gateway, hostenrollment.Operation:
 	default:
 		return model.NodeUpdateTask{}, false, nil
 	}

@@ -28,8 +28,10 @@ const storageCommitmentJoins = `
  THEN greatest(confirmed_bytes,target_bytes) ELSE reservation_bytes END amount,
  (layout_version=1 OR delivered_at IS NOT NULL) delivered
  FROM fugue_storage_bindings WHERE tenant_id=t.tenant_id AND state<>'released' AND layout_version IN (1,2) AND NOT intent_only
+ AND policy_source IS DISTINCT FROM 'postgres_adoption'
  UNION ALL SELECT source_bytes,false FROM fugue_storage_adoptions
- WHERE tenant_id=t.tenant_id AND failed_at IS NULL AND released_at IS NULL) generation
+ WHERE tenant_id=t.tenant_id AND failed_at IS NULL AND released_at IS NULL
+ AND review->'source'->>'postgres_service_id' IS NULL) generation
  ) b ON true
  LEFT JOIN LATERAL (
  SELECT sum(q.confirmed_bytes+coalesce(c.old_budget_hold,0))::bigint authorized,

@@ -24,19 +24,20 @@ type BudgetProjection struct {
 }
 
 type RuntimePolicy struct {
-	Runtime          string `json:"runtime_id"`
-	Revision         int64  `json:"revision"`
-	Stage            string `json:"stage"`
-	Percent          int64  `json:"rollout_percent"`
-	Contract         string `json:"contract_eligibility"`
-	DefaultMode      string `json:"default_mode"`
-	AllowFull        bool   `json:"allow_full_reservation"`
-	AllowReplacement bool   `json:"allow_replacement"`
-	Freeze           bool   `json:"freeze_new_allocations"`
-	Startup          int64  `json:"startup_bytes"`
-	Window           int64  `json:"window_bytes"`
-	Trigger          int64  `json:"trigger_bytes"`
-	Logical          int64  `json:"logical_bytes"`
+	Runtime             string `json:"runtime_id"`
+	Revision            int64  `json:"revision"`
+	Stage               string `json:"stage"`
+	Percent             int64  `json:"rollout_percent"`
+	Contract            string `json:"contract_eligibility"`
+	DefaultMode         string `json:"default_mode"`
+	AllowFull           bool   `json:"allow_full_reservation"`
+	AllowReplacement    bool   `json:"allow_replacement"`
+	AllowLegacyAdoption bool   `json:"allow_legacy_adoption,omitempty"`
+	Freeze              bool   `json:"freeze_new_allocations"`
+	Startup             int64  `json:"startup_bytes"`
+	Window              int64  `json:"window_bytes"`
+	Trigger             int64  `json:"trigger_bytes"`
+	Logical             int64  `json:"logical_bytes"`
 
 	Include      PilotTenants `json:"included_tenants,omitzero"`
 	Exclude      []string     `json:"excluded_tenants,omitempty"`

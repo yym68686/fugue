@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,12 @@ func stoppedLegacy(t *testing.T, f *capacityFixture, n *storageNodeFixture, name
 	t.Helper()
 	ps := &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageSize: "1Gi", StorageClassName: "old-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/data"}}}
 	a := testkit.Must(f.s.CreateApp(f.policy.Tenant, f.project.ID, name, "", model.AppSpec{Image: "registry.example/test:1", RuntimeID: f.policy.Runtime, Replicas: 1, PersistentStorage: ps}))(t)
+	return stopLegacy(t, f, n, a)
+}
+
+func stopLegacy(t *testing.T, f *capacityFixture, n *storageNodeFixture, a model.App) (model.App, sc.LegacySource) {
+	t.Helper()
+	name, ps := a.Name, a.Spec.PersistentStorage
 	zero := 0
 	stop := testkit.Must(f.s.CreateOperation(model.Operation{TenantID: a.TenantID, AppID: a.ID, Type: model.OperationTypeScale, DesiredReplicas: &zero}))(t)
 	stop = queuetest.MustStart(t, f.s.OperationQueue(), stop)
@@ -230,5 +237,182 @@ func TestLegacyAdoptionFailsClosed(t *testing.T) {
 	src.Reclaim = "Delete"
 	if p := preview(n.pool.ID); p.Executable || p.Digest != "" {
 		t.Fatal("unprotected source admitted")
+	}
+}
+
+func sharedAdoptionFixture(t *testing.T, s *Store, budget int64) (*storageNodeFixture, sc.RuntimePolicy) {
+	t.Helper()
+	n := unreportedRoot(t, s, "shared-host")
+	d := &n.part.Device
+	d.Root.Sharing = &sc.RootSharing{MaxVolumes: 6, VolumeLimit: 10 * storageGiB}
+	d.Root.Budget = budget
+	d.Capabilities = append(d.Capabilities, sc.RootShared)
+	slices.Sort(d.Capabilities)
+	_, err := s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json=capabilities_json||'["root_shared_v2"]'::jsonb WHERE id=$1`, n.id)
+	mustNoErr(t, err)
+	n.enroll(t)
+	policy := sc.Disabled(d.Runtime)
+	policy.Stage, policy.Contract, policy.Percent = "default", "shared_ceiling", 100
+	policy.RootNodeUID, policy.Capabilities = d.NodeUID, []string{sc.RootProject, sc.RootShared}
+	policy.AllowLegacyAdoption = true
+	return n, policy
+}
+
+func approveAdoptionPolicy(t *testing.T, s *Store, policy sc.RuntimePolicy) sc.RuntimePolicy {
+	t.Helper()
+	update := sc.PolicyUpdate{Policy: policy, Preview: true}
+	v := testkit.Must(s.ReviewStoragePolicy(t.Context(), policy.Runtime, &update))(t)
+	update.Preview, update.Digest = false, v.Digest
+	return testkit.Must(s.ReviewStoragePolicy(t.Context(), policy.Runtime, &update))(t).Current
+}
+
+func TestSharedRootDedicatedAdoption(t *testing.T) {
+	ctx := t.Context()
+	s := newStoreTestDatabase(t, "")
+	f := nodeTenant(t, s, "workspace", 20)
+	ps := &model.AppPersistentStorageSpec{StorageSize: "1Gi", StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Path: "/data"}}}
+	a := testkit.Must(s.CreateApp(f.policy.Tenant, f.project.ID, "test-service", "", model.AppSpec{Image: "registry.example/test:v1", RuntimeID: f.policy.Runtime, Replicas: 1, PersistentStorage: ps}))(t)
+	n, policy := sharedAdoptionFixture(t, s, 384<<20)
+	a, src := stopLegacy(t, f, n, a)
+	src.OwnerUID, src.Reclaim = "managed-app", "Delete"
+	preview := func(peak int64) sc.AdoptionPlan {
+		return testkit.Must(s.PreviewStorageAdoption(ctx, a, src, n.pool.ID, peak))(t)
+	}
+	if preview(16 << 20).Executable {
+		t.Fatal("missing adoption policy accepted")
+	}
+	approveAdoptionPolicy(t, s, policy)
+	if preview(512 << 20).Executable {
+		t.Fatal("unfunded peak accepted")
+	}
+	v := preview(16 << 20)
+	if !v.Executable || v.Grant < v.Peak || v.Grant > 384<<20 {
+		t.Fatalf("invalid preview %+v", v)
+	}
+	r := reviewedAdoption(v)
+	op := testkit.Must(s.CreateStorageCapacityAction(model.Operation{Type: sc.Action, AppID: a.ID, TenantID: a.TenantID}, sc.Request{Adoption: &r}, v.Hash, "adoption:"+a.ID, "reviewed", "exact"))(t)
+	op = queuetest.MustStart(t, s.OperationQueue(), op)
+	next := a
+	next.Spec = op.DesiredSpec.DeepCopy()
+	target := testkit.Must(s.AppStoragePool(ctx, next))(t).Bindings[0]
+	pvc := "00000000-0000-0000-0000-000000000010"
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, "", ""))(t)
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, pvc, ""))(t)
+	// WaitForFirstConsumer must produce a bound and independently checked
+	// PV before the agent can receive its project grant.
+	if _, err := s.RecordStorageClaim(ctx, a.TenantID, target, pvc, "new-pv"); err == nil {
+		t.Fatal("unverified grant accepted")
+	}
+	n.execute(t, target, 4096, true)
+	n.part.Snapshot.Root.Bytes, n.part.Snapshot.Root.Inodes = 4096, *n.part.Snapshot.Volumes[0].InodesUsed
+	n.report(t)
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, pvc, "new-pv"))(t)
+	proof := StorageCutover{Legacy: &src, Target: target, CopySHA256: strings.Repeat("b1", 32)}
+	mustNoErr(t, s.RecordAdoptionCopy(ctx, op, sc.CopyReceipt{PodUID: "helper", PVC: pvc, PV: target.PV, Finished: storageFixtureTime(t, s), Digest: proof.CopySHA256}))
+	n.report(t)
+	if _, err := s.CompleteStorageCapacity(op, a, proof); err == nil {
+		t.Fatal("source still deletable")
+	}
+	protected := src.Retained()
+	proof.Legacy = &protected
+	testkit.Must(s.CompleteStorageCapacity(op, a, proof))(t)
+	final := testkit.Must(s.GetApp(a.ID))(t)
+	if final.Spec.PersistentStorage.ClaimName != target.Claim || final.Spec.Replicas != 0 || !final.Spec.PersistentStorage.UsesProjectQuota() {
+		t.Fatal("unexpected cutover result")
+	}
+}
+func TestSharedRootPostgresAdoption(t *testing.T) {
+	ctx := t.Context()
+	s := newStoreTestDatabase(t, "")
+	f := nodeTenant(t, s, "db-workspace", 20)
+	a := testkit.Must(s.CreateApp(f.policy.Tenant, f.project.ID, "consumer", "", model.AppSpec{Image: "registry.example/test:v1", RuntimeID: f.policy.Runtime, Replicas: 1}))(t)
+	svc := testkit.Must(s.CreateBackingService(a.TenantID, a.ProjectID, "database", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "cold-primary", RuntimeID: f.policy.Runtime, Instances: 1, StorageSize: "5Gi", StorageClassName: sc.PostgresLegacyClass, Database: "db", User: "db", Password: "test-password"}}))(t)
+	testkit.Must(s.BindBackingService(a.TenantID, a.ID, svc.ID, "postgres", nil))(t)
+	n, policy := sharedAdoptionFixture(t, s, 2*storageGiB)
+	approveAdoptionPolicy(t, s, policy)
+	zero := 0
+	stop := testkit.Must(s.CreateOperation(model.Operation{TenantID: a.TenantID, Type: model.OperationTypeScale, AppID: a.ID, DesiredReplicas: &zero}))(t)
+	mustNoErr(t, testkit.Err(s.completeFixture(stop.ID, "", "disabled")))
+	suspend := testkit.Must(s.CreateOperation(model.Operation{TenantID: a.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: a.ID, ServiceID: svc.ID}))(t)
+	mustNoErr(t, testkit.Err(s.completeFixture(suspend.ID, "", "suspended")))
+	a = testkit.Must(s.GetApp(a.ID))(t)
+	svc = testkit.Must(s.GetBackingService(svc.ID))(t)
+	pg := *svc.Spec.Postgres
+	before := testkit.Must(s.GetTenantBillingSummary(a.TenantID))(t).ManagedCommitted
+	src := sc.LegacySource{ServiceID: svc.ID, ServiceHash: sc.Digest(pg), Namespace: runtime.NamespaceForTenant(a.TenantID), Claim: pg.ServiceName + "-1", Cluster: pg.ServiceName, OwnerUID: "old-cluster", SystemID: "6712345678123456789", EndpointUID: "endpoint", PVC: "source", PVName: "old-pv", PV: "legacy", Class: pg.StorageClassName, Driver: "local.csi.openebs.io", Handle: "pg-lv", Filesystem: "ext4", Node: n.pool.Device.Node, UID: n.pool.Device.NodeUID, Reclaim: "Delete", Limit: 5 * storageGiB, Pods: &zero, Attachments: &zero}
+	v := testkit.Must(s.PreviewStorageAdoption(ctx, a, src, n.pool.ID, 768<<20))(t)
+	if !v.Executable || v.Grant < 768<<20 {
+		t.Fatalf("unexpected blockers: %+v, grant=%d", v.Blockers, v.Grant)
+	}
+	r := reviewedAdoption(v)
+	r.Approval.ServiceID, r.Approval.Resume, r.Approval.SystemID = svc.ID, true, src.SystemID
+	req := sc.Request{Adoption: &r}
+	create := func() model.Operation {
+		return testkit.Must(s.CreateStorageCapacityAction(model.Operation{Type: sc.Action, AppID: a.ID, TenantID: a.TenantID, ServiceID: svc.ID}, req, v.Hash, "adoption:"+a.ID, "reviewed", "exact"))(t)
+	}
+	op := create()
+	if replay := create(); replay.ID != op.ID {
+		t.Fatal("duplicated adoption")
+	}
+	op = queuetest.MustStart(t, s.OperationQueue(), op)
+	if _, err := s.UnbindBackingService(a.Bindings[0].ID); err == nil {
+		t.Fatal("changed binding during database copy")
+	}
+	if op.ServiceID != svc.ID || op.DesiredSpec.PersistentStorage != nil {
+		t.Fatal("wrong owner")
+	}
+	owner := model.App{TenantID: a.TenantID, ID: svc.ID, Spec: model.AppSpec{RuntimeID: pg.RuntimeID, PersistentStorage: &model.AppPersistentStorageSpec{StorageClassName: sc.NodeElasticClass, StorageSize: pg.StorageSize, StorageReservation: "0", ClaimName: sc.PostgresTarget(op.ID) + "-1"}}}
+	target := testkit.Must(s.AppStoragePool(ctx, owner))(t).Bindings[0]
+	if target.AppID != svc.ID || target.Claim != owner.Spec.PersistentStorage.ClaimName {
+		t.Fatal("wrong database claim")
+	}
+	pvc := "00000000-0000-0000-0000-000000000026"
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, "", ""))(t)
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, pvc, ""))(t)
+	if _, err := s.RecordStorageClaim(ctx, a.TenantID, target, pvc, "new-pv"); err == nil {
+		t.Fatal("unverified database grant")
+	}
+	n.execute(t, target, 600<<20, true)
+	n.part.Snapshot.Root.Bytes, n.part.Snapshot.Root.Inodes = 600<<20, *n.part.Snapshot.Volumes[0].InodesUsed
+	n.report(t)
+	target = testkit.Must(s.RecordStorageClaim(ctx, a.TenantID, target, pvc, "new-pv"))(t)
+	retained := src.Retained()
+	proof := StorageCutover{Legacy: &retained, Target: target, CopySHA256: strings.Repeat("b1", 32)}
+	mustNoErr(t, s.RecordAdoptionCopy(ctx, op, sc.CopyReceipt{PodUID: "helper", PVC: pvc, PV: target.PV, Finished: storageFixtureTime(t, s), Digest: proof.CopySHA256}))
+	n.report(t)
+	if _, err := s.CompleteStorageCapacity(op, a, proof); err == nil {
+		t.Fatal("cutover without SQL proof")
+	}
+	proof.Database = &PostgresCutover{SystemID: src.SystemID, Primary: target.Claim, ClusterUID: "target-cluster", EndpointUID: src.EndpointUID, PVC: pvc, Node: src.Node, PodUID: "primary-pod"}
+	testkit.Must(s.CompleteStorageCapacity(op, a, proof))(t)
+	final := testkit.Must(s.GetApp(a.ID))(t)
+	next := testkit.Must(s.GetBackingService(svc.ID))(t)
+	if next.Spec.Postgres.Suspended || sc.Digest(*next.Spec.Postgres) != sc.Digest(AdoptedPostgres(pg, src, op.ID)) || final.Spec.Replicas != 0 || final.Spec.PersistentStorage != nil || !final.HasServiceBinding(svc.ID) {
+		t.Fatal("incorrect handoff")
+	}
+	after := testkit.Must(s.GetTenantBillingSummary(a.TenantID))(t).ManagedCommitted
+	if before.StorageGibibytes != 5 || after.StorageGibibytes != before.StorageGibibytes {
+		t.Fatalf("billing changed %d -> %d", before.StorageGibibytes, after.StorageGibibytes)
+	}
+	n.report(t)
+	growing := nodeActive(t, s, owner)
+	if growing.Placement.Target != 2*storageGiB || growing.Placement.Revision != target.Placement.Revision+1 {
+		t.Fatalf("database lost grant priority: %+v", growing.Placement)
+	}
+	n.execute(t, growing, 600<<20, true)
+	n.report(t)
+	if nodeActive(t, s, owner).Placement.Confirmed != 2*storageGiB {
+		t.Fatal("missing database grant readback")
+	}
+	for _, action := range []string{model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume} {
+		lifecycle := testkit.Must(s.CreateOperation(model.Operation{TenantID: a.TenantID, Type: action, AppID: a.ID, ServiceID: svc.ID}))(t)
+		mustNoErr(t, testkit.Err(s.completeFixture(lifecycle.ID, "", "lifecycle")))
+		assertPostgresSuspended(t, s, svc.ID, action == model.OperationTypeDatabaseSuspend)
+	}
+	one := 1
+	start := testkit.Must(s.CreateOperation(model.Operation{TenantID: a.TenantID, Type: model.OperationTypeScale, AppID: a.ID, DesiredReplicas: &one}))(t)
+	mustNoErr(t, testkit.Err(s.completeFixture(start.ID, "", "running")))
+	if testkit.Must(s.GetTenantBillingSummary(a.TenantID))(t).ManagedCommitted.StorageGibibytes != 5 {
+		t.Fatal("grant or restart increased database billing")
 	}
 }

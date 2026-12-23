@@ -95,7 +95,7 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 		}
 		if (was || will) && (was != will || current.Stage != proposed.Stage || current.Contract != proposed.Contract ||
 			current.RootNodeUID != proposed.RootNodeUID || current.AllowFull != proposed.AllowFull ||
-			current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement) {
+			current.Freeze != proposed.Freeze || current.AllowReplacement != proposed.AllowReplacement || current.AllowLegacyAdoption != proposed.AllowLegacyAdoption) {
 			result.Changed++
 		}
 	}

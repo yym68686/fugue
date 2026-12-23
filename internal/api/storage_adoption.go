@@ -14,17 +14,26 @@ import (
 	"fugue/internal/store"
 )
 
-func (s *Server) inspectAdoptionSource(ctx context.Context, app model.App) (sc.LegacySource, *sc.Blocker) {
+func (s *Server) inspectAdoptionSource(ctx context.Context, app model.App, service, systemID string) (sc.LegacySource, *sc.Blocker) {
 	c, err := s.requireClusterNodeClient()
 	if err != nil {
-		return storagekube.InspectLegacy(ctx, nil, app, "", "")
+		return sc.LegacySource{ServiceID: service}, sc.Reject("storage_source_unverified", "cluster unavailable", "restore the cluster reader")
 	}
 	defer c.closeIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	return storagekube.InspectLegacy(ctx, func(ctx context.Context, path string, out any) error {
+	get := func(ctx context.Context, path string, out any) error {
 		return c.doJSON(ctx, http.MethodGet, path, out)
-	}, app, "", "")
+	}
+	if service != "" {
+		for _, svc := range app.BackingServices {
+			if svc.ID == service && svc.TenantID == app.TenantID && svc.ProjectID == app.ProjectID && app.HasServiceBinding(service) {
+				return storagekube.InspectPostgres(ctx, get, svc, systemID, "", "")
+			}
+		}
+		return sc.LegacySource{ServiceID: service}, sc.Unsupported("a single bound PostgreSQL service in the application project is required")
+	}
+	return storagekube.InspectLegacy(ctx, get, app, "", "")
 }
 
 func (s *Server) handleAdminPreviewStorageAdoption(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +60,17 @@ func (s *Server) handleAdminPreviewStorageAdoption(w http.ResponseWriter, r *htt
 		}
 		peak = n
 	}
-	src, blocked := s.inspectAdoptionSource(r.Context(), app)
+	service := q.Get("postgres_service_id")
+	if q.Has("postgres_service_id") && (len(q["postgres_service_id"]) != 1 || service == "" || len(service) > 128) {
+		httpx.WriteError(w, 400, "invalid postgres_service_id")
+		return
+	}
+	systemID := q.Get("postgres_system_id")
+	if q.Has("postgres_system_id") && (len(q["postgres_system_id"]) != 1 || service == "" || !sc.ValidPostgresID(systemID)) {
+		httpx.WriteError(w, 400, "invalid PostgreSQL system identifier")
+		return
+	}
+	src, blocked := s.inspectAdoptionSource(r.Context(), app, service, systemID)
 	plan, err := s.store.PreviewStorageAdoption(r.Context(), app, src, id, peak)
 	if err != nil {
 		s.writeStoreError(w, err)
@@ -99,7 +118,7 @@ func (s *Server) handleAdminExecuteStorageAdoption(w http.ResponseWriter, r *htt
 			return
 		}
 		var blocked *sc.Blocker
-		review.Source, blocked = s.inspectAdoptionSource(r.Context(), app)
+		review.Source, blocked = s.inspectAdoptionSource(r.Context(), app, approval.ServiceID, approval.SystemID)
 		if blocked != nil {
 			writeCapacityError(w, blocked)
 			return
@@ -108,7 +127,7 @@ func (s *Server) handleAdminExecuteStorageAdoption(w http.ResponseWriter, r *htt
 		s.writeStoreError(w, err)
 		return
 	}
-	op, err := s.store.CreateStorageCapacityAction(model.Operation{Type: sc.Action, TenantID: app.TenantID, AppID: app.ID, RequestedByType: p.ActorType, RequestedByID: p.ActorID}, sc.Request{Adoption: &review}, expected, scope, key, hash)
+	op, err := s.store.CreateStorageCapacityAction(model.Operation{Type: sc.Action, ServiceID: approval.ServiceID, TenantID: app.TenantID, AppID: app.ID, RequestedByType: p.ActorType, RequestedByID: p.ActorID}, sc.Request{Adoption: &review}, expected, scope, key, hash)
 	if err != nil {
 		if errors.Is(err, store.ErrIdempotencyMismatch) {
 			writeCapacityError(w, sc.Reject("idempotency_mismatch", "key already used with different input", "use the original request or a new key"))

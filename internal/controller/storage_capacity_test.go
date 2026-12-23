@@ -240,3 +240,107 @@ func TestStorageCapacityProvisionRestartAndStoppedReplacement(t *testing.T) {
 		t.Fatalf("unexpected cutover %+v", verified)
 	}
 }
+
+func TestCapacityFenceKeepsDeploymentSelectorAndExcludesOtherWriters(t *testing.T) {
+	app := model.App{ID: "app_copy", TenantID: "tenant_test", Name: "sample", Spec: model.AppSpec{Image: "registry.example/test", Replicas: 1, Ports: []int{8080}}}
+	routing := appFenceLeaseName(app)
+	var copyLease kubeLease
+	epoch := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := path.Base(r.URL.Path)
+		if name == routing {
+			if r.Method != http.MethodGet {
+				t.Error("storage rotated the failover lease")
+			}
+			if epoch == 0 {
+				w.WriteHeader(404)
+				return
+			}
+			var lease kubeLease
+			lease.Spec.LeaseTransitions = epoch
+			json.NewEncoder(w).Encode(lease)
+			return
+		}
+		if r.Method == http.MethodGet {
+			if copyLease.Metadata.Name != name {
+				w.WriteHeader(404)
+				return
+			}
+		} else {
+			if err := json.NewDecoder(r.Body).Decode(&copyLease); err != nil || copyLease.Metadata.Name == routing {
+				t.Error("unexpected writer lease")
+			}
+		}
+		json.NewEncoder(w).Encode(copyLease)
+	}))
+	defer server.Close()
+	c := &kubeClient{client: server.Client(), baseURL: server.URL}
+	s := &Service{now: time.Now}
+	ctx := t.Context()
+	objects := runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
+	before := sc.Digest(nestedObjectValue(objects[0], "spec", "selector"))
+	for range 2 {
+		mustNoErr(t, s.renewCapacityFence(ctx, c, app, "copy-1", ""))
+	}
+	if s.renewCapacityFence(ctx, c, app, "copy-2", "") == nil {
+		t.Fatal("second writer took over an unexpired copy")
+	}
+	current := testkit.Must(s.currentAppFenceEpoch(ctx, c, app))(t)
+	decorateManagedAppObjectsWithFenceEpoch(objects, app, current)
+	if current != "" || before != sc.Digest(nestedObjectValue(objects[0], "spec", "selector")) {
+		t.Fatal("offline copy broke immutable Deployment selector")
+	}
+	epoch = 2
+	if s.renewCapacityFence(ctx, c, app, "copy-1", "") == nil {
+		t.Fatal("ignored concurrent routing change")
+	}
+	mustNoErr(t, s.renewCapacityFence(ctx, c, app, "copy-1", "2"))
+}
+
+func TestAdoptionFencesOnlyTheReviewedPrimary(t *testing.T) {
+	src := sc.LegacySource{ServiceID: "service", Namespace: "tenant", Cluster: "primary", OwnerUID: "old-uid", SystemID: "123"}
+	for _, tc := range []string{"empty-status", "previous-transfer", "different-plan", "replaced", "already-frozen", "new-system"} {
+		t.Run(tc, func(t *testing.T) {
+			m := map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}
+			uid, id := src.OwnerUID, ""
+			plan := coldStateName(src.ServiceID)
+			switch tc {
+			case "different-plan":
+				m[coldMigrationAnnotation] = coldStateName("foreign")
+			case "previous-transfer":
+				m[coldMigrationAnnotation] = plan
+			case "replaced":
+				uid = "other"
+			case "new-system":
+				id = "124"
+			case "already-frozen":
+				m[coldMigrationAnnotation] = plan
+				m[coldReconciliationAnnotation] = coldReconciliationDisabled
+				m["cnpg.io/fencedInstances"] = `["*"]`
+			}
+			patched := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					json.NewEncoder(w).Encode(map[string]any{"metadata": metav1.ObjectMeta{Name: src.Cluster, Namespace: src.Namespace, UID: types.UID(uid), ResourceVersion: "41", Annotations: m}, "status": map[string]string{"systemID": id}})
+					return
+				}
+				var body struct {
+					Metadata metav1.ObjectMeta `json:"metadata"`
+				}
+				if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&body) != nil || string(body.Metadata.UID) != src.OwnerUID || body.Metadata.ResourceVersion != "41" ||
+					body.Metadata.Annotations[coldMigrationAnnotation] != plan || body.Metadata.Annotations["cnpg.io/fencedInstances"] != `["*"]` ||
+					body.Metadata.Annotations[coldReconciliationAnnotation] != coldReconciliationDisabled {
+					t.Error("source was not fenced under the expected identity")
+				}
+				patched = true
+				fmt.Fprint(w, "{}")
+			}))
+			defer server.Close()
+			err := freezePostgresSource(t.Context(), &kubeClient{client: server.Client(), baseURL: server.URL}, src)
+			apply := tc == "empty-status" || tc == "previous-transfer"
+			if patched != apply || (err == nil) != (apply || tc == "already-frozen") {
+				t.Fatalf("unexpected source transition, patched=%v err=%v", patched, err)
+			}
+		})
+	}
+}

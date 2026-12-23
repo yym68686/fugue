@@ -1,4 +1,5 @@
 import hashlib
+import json
 import shutil
 import subprocess
 import unittest
@@ -28,6 +29,45 @@ class RootStoragePilotTests(unittest.TestCase):
         self.assertEqual(plan(), [])
         changes[str(pilot.CONFIG)] = "A"
         self.assertEqual(plan(), ["root_storage_pilot"])
+
+    def test_scoped_consumer_patch_requires_exact_unchanged_predecessor(self):
+        key = ("ValidatingAdmissionPolicy", pilot.POLICIES[1])
+        original = dict(kind=key[0], metadata=dict(name=key[1], uid=self.config["nodeUID"],
+                        resourceVersion="7", generation=2), status=dict(observedGeneration=2),
+                        spec=dict(failurePolicy="Fail", validations=[dict(expression=e)
+                                  for e in ("ns", "account", "old", "devices")]))
+        old = json.dumps(original)
+        desired = json.loads(old)
+        desired["spec"]["validations"][2]["expression"] = "new"
+        updated = json.dumps(desired)
+        config = dict(self.config, version=2, consumerUID=self.config["nodeUID"],
+                      previousConsumerSpecSHA256=pilot.spec_hash(original["spec"]))
+        pilot.validate(config)
+        sc = dict(kind="StorageClass", metadata=dict(name=pilot.CLASS, annotations={}),
+                  provisioner="openebs.io/local", reclaimPolicy="Retain",
+                  volumeBindingMode="WaitForFirstConsumer")
+        binding = dict(metadata={}, spec=dict(policyName=key[1], validationActions=["Deny"]))
+
+        def run(case, apply=True):
+            with patch.object(pilot, "check_node"), patch.object(pilot, "get",
+                 side_effect=[{}, sc, binding, json.loads(old), json.loads(updated)]), \
+                 patch.object(pilot, "kube", side_effect=[updated, updated, updated]) as kube:
+                pilot.update_consumer(case, "rendered", apply)
+                return kube.call_args_list
+
+        for wrong in (dict(consumerUID="replaced"), dict(previousConsumerSpecSHA256=digest("drift"))):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                run({**config, **wrong})
+        self.assertEqual(len(run(config, False)), 2)
+        calls = run(config)
+        self.assertEqual(len(calls), 3)
+        for call, option in zip(calls[1:], ("--dry-run=server", "--dry-run=none")):
+            self.assertEqual(call.args[:3], ("patch", *key))
+            self.assertIn(option, call.args)
+            self.assertEqual(json.loads(call.args[call.args.index("-p") + 1]), [
+                dict(op="test", path="/metadata/uid", value=config["consumerUID"]),
+                dict(op="test", path="/metadata/resourceVersion", value="7"),
+                dict(op="replace", path="/spec/validations/2/expression", value="new")])
 
     def test_validation_rejects_ambiguous_target_or_revision(self):
         pilot.validate(self.config)

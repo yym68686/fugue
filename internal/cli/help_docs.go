@@ -21,9 +21,13 @@ var commandHelpDocOverrides = map[string]commandHelpDoc{
 		Long:    "Read the platform runtime policy, its placement scope and admission blockers. Use --require-placement for a fail-closed preflight. Use --node separately for read-only evidence about local and replicated storage. Neither check allocates capacity or verifies an individual quote.",
 		Example: "fugue admin storage readiness runtime_managed_shared --json\nfugue admin storage readiness runtime_managed_shared --require-placement cross_node\nfugue admin storage readiness runtime_managed_shared --node worker-a --json",
 	},
+	"fugue admin storage adoption-apply": {
+		Long:    "Apply the stopped application's exact unexpired preview. The source is retained. For a bound standalone PostgreSQL primary, pass the reviewed --postgres-service-id and --postgres-system-id and explicitly approve --resume-database. Check the operation and restart the consumer separately.",
+		Example: "fugue admin storage adoption-apply app_123 --expect $HASH --plan-digest $PLAN --idempotency-key $KEY --target-pool-id pool_123 --copy-peak-bytes 16777216 --maintenance-ends-at $END --allow-downtime --retain-source --recovery-evidence $RECOVERY --zero-cost-evidence $COST --isolation-evidence $ISOLATION --wait",
+	},
 	"fugue admin storage adoption-preview": {
 		Long:    "Read the bound source and blockers without changing storage. Select the exact target pool to quote an offline copy. A running application cannot receive an executable plan.",
-		Example: "fugue admin storage adoption-preview app_123 --json\nfugue admin storage adoption-preview app_123 --target-pool-id pool_123 --copy-peak-bytes 16777216 --json",
+		Example: "fugue admin storage adoption-preview app_123 --json\nfugue admin storage adoption-preview app_123 --target-pool-id pool_123 --copy-peak-bytes 16777216 --json\nfugue admin storage adoption-preview app_123 --postgres-service-id svc_123 --json\nfugue admin storage adoption-preview app_123 --postgres-service-id svc_123 --postgres-system-id $SYSTEM_ID --target-pool-id pool_123 --copy-peak-bytes 805306368 --json",
 	},
 	"fugue admin storage jobs": {
 		Long:    "Inspect durable maintenance jobs. Run creates a preview unless --confirm is explicitly supplied; execution repeats current reference and engine checks.",

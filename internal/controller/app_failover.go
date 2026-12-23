@@ -36,6 +36,13 @@ func (s *Service) currentAppFenceEpoch(ctx context.Context, client *kubeClient, 
 	return strconv.Itoa(lease.Spec.LeaseTransitions), nil
 }
 
+func (s *Service) fenceLeaseDuration() time.Duration {
+	if s.Config.ManagedAppRolloutTimeout < minimumAppFenceLeaseDuration {
+		return minimumAppFenceLeaseDuration
+	}
+	return s.Config.ManagedAppRolloutTimeout
+}
+
 func (s *Service) acquireAppFenceLease(ctx context.Context, client *kubeClient, app model.App, holder string) (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("kubernetes client is required for failover fencing")
@@ -43,10 +50,7 @@ func (s *Service) acquireAppFenceLease(ctx context.Context, client *kubeClient, 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	leaseName := appFenceLeaseName(app)
 	now := s.now().UTC()
-	duration := s.Config.ManagedAppRolloutTimeout
-	if duration < minimumAppFenceLeaseDuration {
-		duration = minimumAppFenceLeaseDuration
-	}
+	duration := s.fenceLeaseDuration()
 
 	current, found, err := client.getLease(ctx, namespace, leaseName)
 	if err != nil {

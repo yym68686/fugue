@@ -317,11 +317,17 @@ func (s *Store) prepareStorageCapacityTx(ctx context.Context, tx *sql.Tx, app mo
 	if app.Spec.PersistentStorage.AccountStorage() {
 		return sc.AccountScoped()
 	}
-	if req == nil || app.Spec.PersistentStorage == nil || op.DesiredSource != nil || op.DesiredOriginSource != nil {
+	if req == nil || op.DesiredSource != nil || op.DesiredOriginSource != nil {
 		return ErrInvalidInput
 	}
 	if req.Adoption != nil {
+		if op.ServiceID != req.Adoption.Source.ServiceID || op.ServiceID != req.Adoption.Approval.ServiceID {
+			return sc.RevisionChanged()
+		}
 		return s.prepareAdoption(ctx, tx, app, op, *req.Adoption)
+	}
+	if app.Spec.PersistentStorage == nil || op.ServiceID != "" {
+		return ErrInvalidInput
 	}
 	i := storageIntent(app)
 	if i.Desired.Reservation == "" {
