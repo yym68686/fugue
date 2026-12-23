@@ -6,12 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"time"
 
-	"fugue/internal/store"
-	"reflect"
-
 	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 func (s *Service) completeStaleDeployOperationIfNeeded(ctx context.Context, op model.Operation, currentApp model.App) (bool, error) {
@@ -19,6 +18,15 @@ func (s *Service) completeStaleDeployOperationIfNeeded(ctx context.Context, op m
 		return false, nil
 	}
 	if deployOperationDesiredStateMatchesApp(op, currentApp) {
+		// Creation persists the spec before a workload or claim exists. Even a
+		// skipped deploy can project the requested replica count. Only the runtime
+		// observer records release readiness. Render-only controllers have no
+		// runtime observation to wait for.
+		status := currentApp.Status
+		ready := status.CurrentReleaseReadyAt != nil && !status.CurrentReleaseReadyAt.IsZero() && status.CurrentReplicas == currentApp.Spec.Replicas
+		if s.Config.KubectlApply && currentApp.Spec.Replicas > 0 && !ready {
+			return false, nil
+		}
 		message := "deploy skipped because desired state is already current"
 		currentSpec := cloneControllerAppSpec(&currentApp.Spec)
 		currentBuildSource := model.AppBuildSource(currentApp)
