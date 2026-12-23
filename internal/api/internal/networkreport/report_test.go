@@ -41,7 +41,7 @@ func TestRequestMeasurementsAndThreshold(t *testing.T) {
 	for _, key := range []string{"15m", "1h", "6h", "24h", "7d"} {
 		r := New(now, key, "edge", "2000")
 		n := r.Add("edge")
-		if len(n.Series) > 30 || !strings.Contains(r.RequestQuery(), "max_read_gap_ms>2000") {
+		if len(n.Series) > 30 || !strings.Contains(r.RequestQuery(), "read_gap_ms>2000") {
 			t.Fatal("window or threshold missing")
 		}
 		r.Requests([]map[string]any{{"bucket": "node", "physical": "edge", "requests": 9.0, "uploads": 2.0, "stalled": 1.0, "last_upload": float64(now.Unix()), "latest": float64(now.Unix()), "reads": []any{125.0, 9900.0, 95000.0}, "gap": 5900.0},

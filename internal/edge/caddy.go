@@ -844,12 +844,18 @@ func (s *Service) clientProtocol(r *http.Request) string {
 		return r.Proto
 	}
 	if edgeRemoteAddressIsLoopback(r.RemoteAddr) {
-		switch p := r.Header.Get(edgeClientProtocolHeader); p {
-		case "HTTP/1.0", "HTTP/1.1", "HTTP/2.0", "HTTP/3.0":
-			return p
-		}
+		return reportedClientProtocol(r.Header.Get(edgeClientProtocolHeader))
 	}
 	return "unknown"
+}
+
+func reportedClientProtocol(p string) string {
+	switch p {
+	case "HTTP/1.0", "HTTP/1.1", "HTTP/2.0", "HTTP/3.0":
+		return p
+	default:
+		return "unknown"
+	}
 }
 
 func staticTLSFileFingerprint(certFile, keyFile string) (string, error) {

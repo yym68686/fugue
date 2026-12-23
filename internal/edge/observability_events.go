@@ -31,19 +31,24 @@ func (s *Service) logProxyObservationFact(observed edgeProxyObservation) {
 	lkgGeneration = strings.TrimSpace(s.snapshot.LKGGeneration)
 	s.mu.Unlock()
 	writeEdgeStructuredLog(s.Logger.Writer(), edgeProxyObservationRequestFactFields(observed, s.Config, lkgGeneration))
+	if s.gateway != nil && s.gateway.factsOut != nil {
+		s.gateway.factsOut.offer(observed)
+	}
 }
 
-func writeEdgeStructuredLog(w io.Writer, fields map[string]any) {
+func writeEdgeStructuredLog(w io.Writer, fields map[string]any) bool {
 	if w == nil || len(fields) == 0 {
-		return
+		return false
 	}
 	body, err := json.Marshal(fields)
 	if err != nil {
-		return
+		return false
 	}
+	body = append(body, '\n')
 	edgeStructuredLogMu.Lock()
 	defer edgeStructuredLogMu.Unlock()
-	_, _ = fmt.Fprintln(w, string(body))
+	n, err := w.Write(body)
+	return err == nil && n == len(body)
 }
 
 func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg config.EdgeConfig, lkgGeneration string) map[string]any {
@@ -120,6 +125,9 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 		"origin_first_byte":       observed.OriginTTFB > 0,
 		"request_body_eof":        observed.RequestBodyEOF,
 	}
+	if !observed.HostCompletedAt.IsZero() {
+		summary["host_completed_at"] = observed.HostCompletedAt.UTC().Format(time.RFC3339Nano)
+	}
 	if observed.RelayMode != "" || observed.RelayReason != "" {
 		relay := map[string]any{
 			"mode": observed.RelayMode, "reason": observed.RelayReason, "peer": observed.RelayPeer,
@@ -138,6 +146,9 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 	}
 	if observed.OriginTransportErrorKind != "" {
 		summary["origin_transport_error_kind"] = observed.OriginTransportErrorKind
+	}
+	if observed.ServiceOutcome != "" {
+		summary["service_outcome"] = observed.ServiceOutcome
 	}
 	if observed.OriginResolutionMode != "" {
 		summary["origin_resolution_mode"] = observed.OriginResolutionMode
@@ -163,6 +174,9 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 		if observed.RequestBodyReadBytes < observed.RequestBytes {
 			summary["request_body_complete"] = false
 			summary["request_body_missing_bytes"] = observed.RequestBytes - observed.RequestBodyReadBytes
+			if observed.RequestBodyBuffered {
+				summary["final_read_wait_ms"] = durationMilliseconds(observed.FinalReadWait)
+			}
 		} else {
 			summary["request_body_complete"] = true
 		}
@@ -322,6 +336,12 @@ func edgePlatformErrorClass(observed edgeProxyObservation) string {
 		return model.PlatformErrorClassOriginUnavailable
 	}
 	if observed.StatusCode >= 500 {
+		switch observed.ServiceOutcome {
+		case "transport":
+			return model.PlatformErrorClassOriginUnavailable
+		case "admission", "withdrawn", "unknown":
+			return model.PlatformErrorClassEvidenceUnknown
+		}
 		if observed.PeerFallback {
 			// A connected peer can itself generate a proxy error. Its HTTP
 			// response alone does not prove that the app was reached.

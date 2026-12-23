@@ -38,6 +38,13 @@ const (
 	EdgeRouteKindControlPlaneAPI = "control-plane-api"
 )
 
+// PlatformOwnedRouteKind identifies infrastructure routes that can have no
+// tenant application. Tenant domains on a platform suffix still need an owner.
+func PlatformOwnedRouteKind(kind string) bool {
+	const prefix = "control-plane-"
+	return kind == EdgeRouteKindPlatformRoute || (strings.HasPrefix(kind, prefix) && len(kind) > len(prefix))
+}
+
 const (
 	EdgeRouteStatusActive         = "active"
 	EdgeRouteStatusDisabled       = "disabled"

@@ -33,6 +33,18 @@ import (
 // No origin URL is accepted on the wire. The peer certificate identifies
 // exactly one Edge in this group. There is no alternate dispatch on error.
 const gatewayProof = "X-Fugue-Service-Proof"
+const gatewayOutcome = "X-Fugue-Service-Outcome"
+
+// Only a verified Service response can establish an application 5xx.
+// An uninstrumented receiver or a session change leaves the cause unknown.
+func serviceFailureSource(value string) string {
+	switch value {
+	case "service", "transport", "admission", "withdrawn":
+		return value
+	default:
+		return "unknown"
+	}
+}
 
 type serviceGateway struct {
 	service    *Service
@@ -44,6 +56,8 @@ type serviceGateway struct {
 	projection *routeProjection
 	observer   *hostObserver
 	published  atomic.Pointer[peerPublication]
+	factsIn    *factReceiver
+	factsOut   *factSender
 }
 
 type gatewayConfig struct {
@@ -129,6 +143,9 @@ func (s *Service) configureGateway(root string) (*http.Server, net.Listener, err
 		s.gateway = g
 		return nil, nil, nil
 	case "receiver":
+		if g.projection != nil {
+			g.factsIn = newFactReceiver()
+		}
 		if ip, enabled := os.LookupEnv("FUGUE_EDGE_GATEWAY_PEER_PUBLIC_IP"); enabled {
 			if g.projection == nil {
 				return nil, nil, errors.New("observation requires paired publication")
@@ -358,6 +375,7 @@ func (g *serviceGateway) closeIdleConnections() {
 type gatewayTransport struct {
 	gateway              *serviceGateway
 	generation, decision string
+	observation          *edgeProxyObservation
 }
 
 func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -382,7 +400,27 @@ func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	out.GetBody = nil
 	out.URL.Scheme, out.URL.Host, out.Host = "https", g.address, host
 	out.Header.Set(gatewayProof, target.proof)
-	return g.transportFor(out, target).RoundTrip(out)
+	out.Header.Del(gatewayOutcome)
+	if g.factsOut != nil {
+		if session := g.factsOut.session.Load(); session != nil {
+			out.Header.Set(gatewayOutcome, *session)
+		}
+	}
+	res, err := g.transportFor(out, target).RoundTrip(out)
+	if res == nil {
+		return nil, err
+	}
+	if res.StatusCode >= 500 && t.observation != nil {
+		source := "unknown"
+		if out.Header.Get(gatewayOutcome) != "" && len(res.Header.Values(gatewayOutcome)) == 1 {
+			source = serviceFailureSource(res.Header.Get(gatewayOutcome))
+		}
+		t.observation.withOriginTraceUpdate(func(o *edgeProxyObservation) {
+			o.ServiceOutcome = source
+		})
+	}
+	res.Header.Del(gatewayOutcome)
+	return res, err
 }
 
 func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -394,6 +432,10 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.projection != nil && r.Host == g.projection.authority {
+		if r.URL.Path == factPath {
+			g.receiveFacts(w, r)
+			return
+		}
 		g.serveGroupPublication(w, r)
 		return
 	}
@@ -407,11 +449,18 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	// This private marker is consumed here. Neither a client nor the
+	// Service can choose a diagnosis by supplying a header.
+	report := g.factsIn != nil && len(r.Header.Values(gatewayOutcome)) == 1 && r.Header.Get(gatewayOutcome) == g.factsIn.session
+	r.Header.Del(gatewayOutcome)
 	s := g.service
 	shape := requestFlow(r)
 	shape.originKey = edgeOriginTransportKeyForRoute(target.route, target.release)
 	flow, err := s.flows.acquireRequest(r.Context(), target.route.TenantID, shape)
 	if err != nil {
+		if report {
+			w.Header().Set(gatewayOutcome, "admission")
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -419,6 +468,9 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Revalidate after queuing, before consuming the body or dialing.
 	fresh, err := g.target(r.Host, r.URL.Path, target.release, time.Now())
 	if err != nil || target.proof != fresh.proof || target.route.UpstreamURL != fresh.route.UpstreamURL {
+		if report {
+			w.Header().Set(gatewayOutcome, "withdrawn")
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -443,10 +495,17 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(gatewayOutcome)
+			if report && resp.StatusCode >= 500 {
+				w.Header().Set(gatewayOutcome, "service")
+			}
 			flow.headers()
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			if report {
+				w.Header().Set(gatewayOutcome, "transport")
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
@@ -459,7 +518,8 @@ func (s *Service) startServiceGateway(ctx context.Context, root string) (func(),
 		return nil, fmt.Errorf("service gateway: %w", err)
 	}
 	if srv == nil {
-		return s.gateway.closeIdleConnections, nil
+		stopFacts := s.gateway.startFacts(ctx)
+		return func() { stopFacts(); s.gateway.closeIdleConnections() }, nil
 	}
 	go func() {
 		if err := srv.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

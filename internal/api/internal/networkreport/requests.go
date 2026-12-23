@@ -12,10 +12,10 @@ import (
 // unsupported telemetry on older Workers from measured zero-duration events.
 func (r *Report) RequestQuery() string {
 	fields := []string{"request_source String", "protocol String", "health_probe Bool", "client_canceled Bool", "origin_connect_error String", "edge_request_id String"}
-	for _, k := range strings.Fields("request_content_length request_body_read_bytes request_body_complete body_read_block_ms max_read_gap_ms last_body_byte_ms avg_bps response_write_ms max_response_write_ms dispatch_wait_ms file_write_ms origin_connect_ms origin_dns_ms origin_request_write_ms origin_response_wait_ms origin_ttfb_ms") {
+	for _, k := range strings.Fields("request_content_length request_body_read_bytes request_body_buffer_ms final_read_wait_ms body_read_block_ms max_read_gap_ms last_body_byte_ms avg_bps response_write_ms max_response_write_ms dispatch_wait_ms file_write_ms origin_connect_ms origin_dns_ms origin_request_write_ms origin_response_wait_ms origin_ttfb_ms") {
 		fields = append(fields, k+" Nullable(UInt32)")
 	}
-	fields = append(fields, "edge_capacity_rejected Nullable(Bool)")
+	fields = append(fields, "request_body_buffered Bool", "request_body_complete Nullable(Bool)", "edge_capacity_rejected Nullable(Bool)")
 	group := "['node','all']"
 	filter := ""
 	if r.Detail != "" {
@@ -26,34 +26,44 @@ func (r *Report) RequestQuery() string {
     if(upload,concat('size:',multiIf(size<131072,'0',size<1048576,'1',size<4194304,'2',size<8388608,'3','4')),''),
     if(duration_ms>STALL,concat('slow:',cause),'')]`
 	}
+	// Legacy facts lack final_read_wait_ms. The time blocked inside Read
+	// before the last byte cannot exceed the entire elapsed time to that
+	// byte. Subtracting the latter gives a conservative lower bound for
+	// the terminal wait without attributing file writes or response time.
 	query := `WITH
   JSONExtract(summary_json, 'Tuple(FIELDS)') AS p,
   greatest(ifNull(p.request_content_length,0),ifNull(p.request_body_read_bytes,0),bytes_in) AS size,
   size>0 AND isNotNull(p.max_read_gap_ms) AND isNotNull(p.body_read_block_ms) AS upload,
   coalesce(nullIf(p.avg_bps,0),nullIf(p.request_body_read_bytes,0)*1000.0/nullIf(p.last_body_byte_ms,0)) AS upload_rate,
+  if(upload AND p.request_body_buffered AND p.request_body_complete=0
+      AND p.request_body_buffer_ms IS NOT NULL
+      AND p.request_content_length>p.request_body_read_bytes,
+    coalesce(p.final_read_wait_ms,
+      greatest(0,toInt64(least(p.body_read_block_ms,p.request_body_buffer_ms))-p.last_body_byte_ms),0),0) AS final_wait,
+  if(upload, greatest(p.max_read_gap_ms,final_wait),p.max_read_gap_ms) AS read_gap_ms,
   p.max_response_write_ms AS writing,
   greatest(ifNull(p.dispatch_wait_ms,0),ifNull(p.file_write_ms,0),ifNull(p.origin_response_wait_ms,0),
-    ifNull(p.origin_connect_ms,0),ifNull(p.origin_request_write_ms,0),ifNull(p.max_read_gap_ms,0),ifNull(writing,0)) AS peak,
+    ifNull(p.origin_connect_ms,0),ifNull(p.origin_request_write_ms,0),ifNull(read_gap_ms,0),ifNull(writing,0)) AS peak,
   multiIf(peak<1000 OR peak*2<duration_ms,'unknown', peak=p.dispatch_wait_ms,'dispatch',
     peak=p.file_write_ms,'disk',peak=p.origin_response_wait_ms,'origin_wait',peak=p.origin_connect_ms,'origin_connect',
-    peak=p.origin_request_write_ms,'origin_write',peak=p.max_read_gap_ms,'read_gap','response_write') AS cause,
+    peak=p.origin_request_write_ms,'origin_write',peak=read_gap_ms,'read_gap','response_write') AS cause,
   arrayJoin(GROUPS) AS bucket
  SELECT if(bucket='all','',edge_id) AS physical, bucket, count() AS requests,
   min(toUnixTimestamp(ts)) AS earliest, max(toUnixTimestamp(ts)) AS latest,
   countIf(status_code>=500) AS failed, countIf(p.client_canceled) AS canceled,
   count(p.edge_capacity_rejected) AS admissions, countIf(p.edge_capacity_rejected) AS rejected,
   countIf(upload) AS uploads, maxIf(toUnixTimestamp(ts),upload) AS last_upload,
-  countIf(upload AND p.max_read_gap_ms<1000) AS normal,
-  countIf(upload AND p.max_read_gap_ms>STALL) AS stalled,
-  countIf(upload AND p.max_read_gap_ms>=30000) AS extreme,
+  countIf(upload AND read_gap_ms<1000) AS normal,
+  countIf(upload AND read_gap_ms>STALL) AS stalled,
+  countIf(upload AND read_gap_ms>=30000) AS extreme,
   count(p.request_body_complete) AS known_length, countIf(p.request_body_complete=0) AS incomplete,
   countIf(isNotNull(p.origin_connect_ms) OR p.origin_connect_error!='') AS attempted,
   countIf(p.origin_connect_error!='') AS connect_errors,
   quantilesTDigestIf(0.50,0.95,0.99)(p.body_read_block_ms,upload) AS reads,
-  quantileTDigestIf(0.95)(p.max_read_gap_ms,upload) AS gap,
+  quantileTDigestIf(0.95)(read_gap_ms,upload) AS gap,
   AGGS
   groupArrayIf(5)(tuple(substring(hex(SHA256(if(empty(p.edge_request_id),request_id,p.edge_request_id))),1,16),
-    duration_ms,p.body_read_block_ms,p.max_read_gap_ms,writing,p.dispatch_wait_ms,p.file_write_ms,
+    duration_ms,p.body_read_block_ms,read_gap_ms,writing,p.dispatch_wait_ms,p.file_write_ms,
     p.origin_connect_ms,p.origin_request_write_ms,p.origin_response_wait_ms), startsWith(bucket,'slow:') AND (notEmpty(p.edge_request_id) OR notEmpty(request_id))) AS examples
  FROM request_facts
  PREWHERE ts >= fromUnixTimestamp64Milli(SINCE) AND ts < fromUnixTimestamp64Milli(UNTIL) AND edge_id!=''FILTER

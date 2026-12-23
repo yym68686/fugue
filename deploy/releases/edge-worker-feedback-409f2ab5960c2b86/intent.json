@@ -1,0 +1,1 @@
+{"apiVersion":"release.fugue.dev/v2","component":"edge-worker-feedback-409f2ab5960c2b86","expectedPreviousConfigSha":"","expectedPreviousImageDigest":"","expectedPreviousManifestSha":"","expectedPreviousOciRevision":"","expectedPreviousPresent":false,"generation":1,"kind":"ProductionComponentIntent","rollback":"previous-git-lkg"}

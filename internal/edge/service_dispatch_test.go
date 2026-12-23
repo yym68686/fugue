@@ -125,8 +125,14 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 			data, err = io.ReadAll(r.Body)
 			r.Body.Close()
 		}
-		if err != nil || r.Header.Get(gatewayProof) != "" || r.Header.Get("X-Fugue-Edge-App-Id") != "app" {
+		if err != nil || r.Header.Get(gatewayProof) != "" || r.Header.Get(gatewayOutcome) != "" || r.Header.Get("X-Fugue-Edge-App-Id") != "app" {
 			t.Error("invalid private dispatch")
+		}
+		switch r.URL.Path {
+		case "/tenant-error":
+			return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{"X-Fugue-Service-Outcome": {"transport"}}, Body: http.NoBody}, nil
+		case "/cannot-connect":
+			return nil, io.ErrUnexpectedEOF
 		}
 		if r.Header.Get("X-Fugue-Edge-Route") == directHost {
 			if r.Header.Get("X-Fugue-Release-ID") != "" || r.Header.Get("X-Fugue-Release-Role") != "" || r.URL.Host != "service.ns.svc.cluster.local:8080" {
@@ -141,7 +147,9 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	})
 	root, roots, cert := relayFixtureCertificates(t, now)
 	public, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-	gateway := &serviceGateway{service: receiver, peer: "worker-b", projection: &routeProjection{signer: private}}
+	lines := make(receivedFactLines, 32)
+	receiver.Logger = log.New(lines, "", 0)
+	gateway := &serviceGateway{service: receiver, peer: "worker-b", projection: &routeProjection{signer: private}, factsIn: newFactReceiver()}
 	server := httptest.NewUnstartedServer(gateway)
 	addr := netip.MustParseAddrPort(server.Listener.Addr().String())
 	gateway.projection.authority = authority + ":" + strconv.Itoa(int(addr.Port()))
@@ -170,6 +178,9 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 		if res.StatusCode != want {
 			t.Fatalf("project: got %d, want %d", res.StatusCode, want)
 		}
+		if want == 200 || want == 304 {
+			sender.acceptFactSession(res.Header)
+		}
 		if want == 200 {
 			published, p, err := sender.readVerifiedPublication(res, routeSourceSelection{}, time.Now())
 			mustNoErr(t, err)
@@ -184,6 +195,9 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 		start := calls.Load()
 		w := httptest.NewRecorder()
 		sender.ProxyHandler().ServeHTTP(w, req)
+		if len(w.Header().Values(gatewayOutcome)) != 0 {
+			t.Fatal("private outcome leaked to the public response")
+		}
 		if w.Code != status || w.Body.String() != body || calls.Load()-start != count {
 			t.Fatalf("%s %s: got %d %q (%d origin calls), want %d %q (%d calls)", req.Method, req.URL, w.Code, w.Body.String(), calls.Load()-start, status, body, count)
 		}
@@ -191,6 +205,8 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	call := func(code int, body string) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "https://"+dispatchHost+"/upload", strings.NewReader("exactly-once"))
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set(edgeClientProtocolHeader, "HTTP/2.0")
 		req.Header.Set("Idempotency-Key", "single")
 		var count int32
 		if code == 200 {
@@ -205,6 +221,32 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	project(&previous, "", 200)
 	call(200, priorOK)
 	checkDispatch(page(), 200, directOK, 1)
+	lines.check(t, dispatchHost, "prior", "POST")
+	lines.check(t, directHost, "", "GET")
+	if calls.Load() != 2 {
+		t.Fatal("a fact batch caused an additional origin request")
+	}
+	for _, tc := range []struct{ path, outcome, class string }{
+		{"/tenant-error", "service", model.PlatformErrorClassOriginConnectedApp5xx},
+		{"/cannot-connect", "transport", model.PlatformErrorClassOriginUnavailable},
+	} {
+		req := httptest.NewRequest("POST", "https://"+dispatchHost+tc.path, strings.NewReader("exactly-once"))
+		req.Header.Set("Idempotency-Key", "single")
+		req.Header.Set(gatewayOutcome, "service")
+		checkDispatch(req, 502, "", 1)
+		select {
+		case b := <-lines:
+			var item map[string]any
+			mustNoErr(t, json.Unmarshal(b, &item))
+			var summary map[string]any
+			mustNoErr(t, json.Unmarshal([]byte(item["summary_json"].(string)), &summary))
+			if item["platform_error_class"] != tc.class || summary["service_outcome"] != tc.outcome {
+				t.Errorf("attribution for %s: got %v %v, want %s %s", tc.path, item["platform_error_class"], summary["service_outcome"], tc.class, tc.outcome)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing failure measurement")
+		}
+	}
 	held := receiver.currentRouteIndex()
 	// Switch while the client is still writing to the local spool. No
 	// origin request (or receipt) exists before the upload completes.

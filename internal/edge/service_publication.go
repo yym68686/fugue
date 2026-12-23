@@ -169,6 +169,7 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
+			g.advertiseFacts(w, res, gen)
 			writePublicationHeaders(w, res)
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -210,6 +211,7 @@ func (g *serviceGateway) serveGroupPublication(w http.ResponseWriter, r *http.Re
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	g.advertiseFacts(w, res, gen)
 	writePublicationHeaders(w, res)
 	if recovered && res.Header.Get("ETag") == etag {
 		w.WriteHeader(http.StatusNotModified)

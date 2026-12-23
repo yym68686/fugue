@@ -709,6 +709,60 @@ authority's held-reader and DNS confirmation times, application dispatch
 and completed transfer records. A public health probe alone cannot
 verify that the changed Service worked during the hold.
 
+## Request history from a standalone sender
+
+The host still writes the local completion log and sends its existing
+heartbeat totals. A cluster log collector cannot see the host journal.
+The selected paired receiver advertises a process session on a verified
+group read. Only then can the host send closed measurements to the same
+private mutual TLS listener. No public route, cluster credential or
+additional socket is needed. Older peers continue serving without this
+diagnostic stream.
+
+The receiver resolves each record against the current or immediately
+preceding verified projection. It checks the decision, generation, path
+prefix, tenant, application and selected release before reconstructing
+the ordinary request fact. It takes the Edge identity from the pairing.
+A platform route retains its platform ownership. A request that outlives
+both projections cannot be assigned to a newer tenant. Bodies, client
+addresses, raw paths, headers and error text stay on the sender. A
+relayed row carries no rollout epoch or slot.
+
+A standalone Worker's connection to the receiver does not establish
+whether an application returned an error. For paired Service failures,
+inspect `service_outcome`. A response from the selected Service is marked
+`service`. A failed transport, a refused admission or a withdrawn route
+is marked by the receiver before it writes the status. Missing or
+unrecognized attribution remains unknown. The private header is removed
+before Service dispatch and before the client response.
+
+A full batch holds at most 64 measurements or 256 KiB. The sender queues
+up to 512 encoded records and flushes at least once per second while the
+link is available. A full queue drops diagnostics. Only the original
+encoded batch can be retried, at most three times in the same session.
+The receiver stores up to 1,024 receipts for two minutes and refuses
+new batches if full. Receipt loss, shutdown, a changed receiver or a
+stale projection can leave gaps. Never replay application requests to
+fill them. This stream is not an input to billing.
+
+For verification, compare the following over a closed time window.
+
+1. Count local completions by Edge request ID, method and generation.
+   Inspect the sender's per-minute accepted, dropped and queued counts.
+2. Check the receiving pod's request facts. An accepted count confirms
+   a write to the receiver log only. Check the collector and query
+   ClickHouse independently. Filter by the **sender** Edge ID, with
+   `summary_json.host_completed_at` for window boundaries. The table
+   timestamp belongs to the receiving log. Allow for the transfer and
+   collector delay. Check duplicates and compare tenant attribution,
+   bytes and status. Compare heartbeat deltas at their own boundaries.
+3. For an incomplete, known-length buffered upload, compare
+   `final_read_wait_ms` with `max_read_gap_ms`. The network report
+   takes the longer interval. Older rows use a lower bound on the final
+   read wait. A completed upload never inherits response latency. Run
+   `TestClickHouseUploadGaps` with `FUGUE_TEST_CLICKHOUSE` set to a
+   local ClickHouse binary to exercise the report on synthetic rows.
+
 ## Discovery after leaving the cluster
 
 Set `publicPeer` on the paired receiver's assignment to the sender's

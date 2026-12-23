@@ -446,6 +446,7 @@ type edgeProxyObservation struct {
 
 	originTraceMu           *sync.RWMutex
 	ReceivedAt              time.Time
+	HostCompletedAt         time.Time
 	Host                    string
 	Route                   model.EdgeRouteBinding
 	NetworkRoute            *model.EdgeRouteBinding
@@ -541,6 +542,7 @@ type edgeProxyObservation struct {
 	RequestBodyBufferUsed   int64
 	RequestBodyBufferActive int64
 	BodyReadBlock           time.Duration
+	FinalReadWait           time.Duration
 	FileWrite               time.Duration
 	FirstBodyByte           time.Duration
 	LastBodyByte            time.Duration
@@ -555,6 +557,7 @@ type edgeProxyObservation struct {
 	OriginConnectionIdle        time.Duration
 	OriginTransportErrorKind    string
 	OriginResolutionMode        string
+	ServiceOutcome              string
 	OriginDispatchDialFailed    bool
 	OriginDispatch              string
 	OriginTLSProtocol           string
@@ -933,6 +936,7 @@ func (s *Service) SyncOnce(ctx context.Context) (err error) {
 			return err
 		}
 		s.recordSyncSuccessWithPublication(bundle, etag, now, false, publication)
+		s.acceptFactSession(resp.Header)
 		s.scheduleCurrentCaddyWarmup(bundle, configSignature)
 		result = "success"
 		return nil
@@ -962,6 +966,7 @@ func (s *Service) SyncOnce(ctx context.Context) (err error) {
 			return err
 		}
 		s.recordNotModified(now)
+		s.acceptFactSession(resp.Header)
 		if err := s.applyCurrentCaddyConfig(ctx); err != nil {
 			s.recordEdgeCaddyReloadWAL("not_modified", err)
 			if s.Logger != nil {
@@ -2125,6 +2130,7 @@ func (s *Service) bufferRequestBodyForOrigin(w http.ResponseWriter, r *http.Requ
 	observed.RequestBodyBuffer = time.Since(started)
 	observed.RequestBodyBufferBytes = written
 	observed.BodyReadBlock = copyResult.BodyReadBlock
+	observed.FinalReadWait = copyResult.FinalReadWait
 	observed.FileWrite = copyResult.FileWrite
 	observed.FirstBodyByte = copyResult.FirstBodyByte
 	observed.LastBodyByte = copyResult.LastBodyByte
@@ -2203,6 +2209,7 @@ type edgeRequestBodyBufferCopyResult struct {
 	Written       int64
 	BytesRead     int64
 	BodyReadBlock time.Duration
+	FinalReadWait time.Duration
 	FileWrite     time.Duration
 	FirstBodyByte time.Duration
 	LastBodyByte  time.Duration
@@ -2252,8 +2259,14 @@ func (s *Service) copyRequestBodyToBuffer(ctx context.Context, writer io.Writer,
 		n, readErr := reader.Read(buf[pending:])
 		readFinished := time.Now()
 		result.ReadCalls++
-		result.BodyReadBlock += readFinished.Sub(readStarted)
-		if n > 0 {
+		wait := readFinished.Sub(readStarted)
+		result.BodyReadBlock += wait
+		// A canceled upload can end with no further successful read.
+		// Count only time inside Read after the last byte, never disk writes.
+		if n == 0 {
+			result.FinalReadWait += wait
+		} else {
+			result.FinalReadWait = 0
 			result.BytesRead += int64(n)
 			if result.FirstBodyByte <= 0 {
 				result.FirstBodyByte = readFinished.Sub(started)
@@ -2862,7 +2875,7 @@ func (s *Service) newEdgeProxyTransport(observation *edgeProxyObservation) http.
 	base := http.RoundTripper(nil)
 	if s != nil {
 		if s.gateway != nil && observation != nil && observation.Route.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService {
-			base = gatewayTransport{gateway: s.gateway, generation: observation.Route.RouteGeneration, decision: observation.Route.DecisionID}
+			base = gatewayTransport{gateway: s.gateway, generation: observation.Route.RouteGeneration, decision: observation.Route.DecisionID, observation: observation}
 		} else {
 			base = s.edgeProxyBaseForObservation(observation)
 		}

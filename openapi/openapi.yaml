@@ -1,4 +1,49 @@
 openapi: 3.1.0
+x-fugue-edge-peer-request-facts:
+  scope: private-paired-workers-only
+  semantics: >-
+    Only the paired mutual TLS listener accepts this operation. It cannot
+    dispatch a Service request, publish a route, change billing or acknowledge
+    a rollout. The receiver advertises its volatile session identifier on a
+    successful group read (200 or 304). A session change fences unacknowledged
+    retries. Each diagnostic batch has a fresh random identifier. The receiver
+    accepts a repeated identical batch once within the retry period and rejects
+    identifier reuse for different content. Facts must match a verified group
+    publication for this peer. Only written records count towards the receipt.
+    Invalid, expired or unbound records count as dropped on the sender. The
+    receiver uses the authenticated peer as the Edge identity.
+    Host completion time is carried in summary_json.host_completed_at. The
+    table timestamp is the receiving log time. Release epoch and slot are
+    intentionally absent from the relay so it cannot impersonate rollout
+    evidence. A receipt acknowledges writing to the receiver log. Database
+    ingestion requires independent verification.
+  serviceOutcome:
+    header: X-Fugue-Service-Outcome
+    description: >-
+      Only the paired mutual TLS hop can request classification by offering
+      its negotiated diagnostic session. The receiver removes this header
+      before dispatch. On a 5xx it returns the source of the status to the
+      paired sender. A Service response cannot supply the classification.
+      The sender consumes the header before cache or client delivery. It
+      uses unknown if the peer does not support or confirm the result.
+      This information never alters dispatch, status or retry behavior.
+    values: [service, transport, admission, withdrawn, unknown]
+  request:
+    method: POST
+    path: /v1/edge/peer-request-facts
+    contentType: application/vnd.fugue.edge-request-facts+json
+    headers: [X-Fugue-Fact-Session, X-Fugue-Fact-Batch]
+    maxBytes: 262144
+    maxRecords: 64
+    maxAgeSeconds: 60
+    body: JSON array of closed measurements. Timings use nanoseconds. Completed is RFC 3339 UTC.
+    stringFields: [Completed, Bundle, Host, Prefix, Generation, Decision, Tenant, App, Runtime, Release, ID, Trace, Protocol, Method, Cache, ServiceOutcome]
+    integerFields: [Status, Duration, TTFB, Upstream, Dispatch, BeforeOrigin, Read, First, Last, Gap, Final, Buffer, Disk, Connect, DNS, Acquire, OriginWrite, OriginFirst, OriginTotal, Write, MaxWrite, Declared, Received, BufferedBytes, Sent, ReadCalls, AvgBPS, SlowWrites]
+    booleanFields: [Buffered, Canceled, Rejected, Probe, Upload, Streaming, SSE, WebSocket, Proxied, Connected, Reused, WroteHeaders, WroteRequest, BodyEOF, DNSFailed, ConnectFailed, OriginFailed, BufferFailed, WriteFailed, StreamFallback, PeerFallback, FallbackHit]
+  response:
+    status: 204
+    headers: [X-Fugue-Fact-Batch, X-Fugue-Fact-Accepted]
+    errors: [400, 403, 409, 413, 429, 503]
 x-fugue-edge-peer-observation:
   scope: private-paired-workers-only
   semantics: >-
@@ -7186,7 +7231,12 @@ paths:
         nodes or a single node with diagnostic series. Does not change DNS,
         routes, policies or admission. Missing measurements are unknown. Times
         are UTC, rates are fractions, throughputs are bytes per second and
-        interface bandwidth is bits per second.
+        interface bandwidth is bits per second. For incomplete buffered uploads
+        with a known length, the longest read gap includes the wait from the
+        last byte (or the start of buffering) to the failed read. On older
+        workers this interval is estimated conservatively from buffering, read
+        and last-byte times. Completed uploads exclude any subsequent wait
+        for the origin or response.
       tags: [Admin]
       x-fugue-handler: handleGetClusterNetworkQuality
       security: [{BearerAuth: []}]
@@ -7199,7 +7249,7 @@ paths:
           schema: {type: string, minLength: 1, maxLength: 253}
         - in: query
           name: stall_ms
-          description: A measured maximum read gap strictly above this value counts as stalled.
+          description: An upload counts as stalled when its longest read gap, including any eligible final wait, strictly exceeds this value.
           schema: {type: integer, minimum: 1000, maximum: 29999, default: 5000}
       responses:
         '200':
@@ -34741,7 +34791,7 @@ components:
         id: {type: string, description: Irreversibly hashed request identifier}
         duration_ms: {type: integer}
         read_ms: {type: integer}
-        gap_ms: {type: integer}
+        gap_ms: {type: integer, description: 'Longest upload read gap including any eligible final wait.'}
         write_ms: {type: integer}
         dispatch_ms: {type: integer}
         file_ms: {type: integer}
