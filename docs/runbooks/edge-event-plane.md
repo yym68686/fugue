@@ -736,9 +736,14 @@ is marked by the receiver before it writes the status. Missing or
 unrecognized attribution remains unknown. The private header is removed
 before Service dispatch and before the client response.
 
-A full batch holds at most 64 measurements or 256 KiB. The sender queues
-up to 512 encoded records and flushes at least once per second while the
-link is available. A full queue drops diagnostics. Only the original
+The host retains up to 512 encoded records plus one batch of at most 64
+measurements or 256 KiB. After a cold start on a signed checkpoint, the
+host holds unsent measurements until the first verified group read
+provides a receiver session. A full batch pauses consumption while the
+session is absent. The sender drops expired measurements after one minute
+and counts the waiting batch in the queue depth. A full queue drops new
+diagnostics without delaying any application request. On an available
+link the sender flushes at least once per second. Only the original
 encoded batch can be retried, at most three times in the same session.
 The receiver stores up to 1,024 receipts for two minutes and refuses
 new batches if full. Receipt loss, shutdown, a changed receiver or a

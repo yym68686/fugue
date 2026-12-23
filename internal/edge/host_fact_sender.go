@@ -6,16 +6,22 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 )
 
+type queuedFact struct {
+	data      []byte
+	completed time.Time
+}
+
 // One sender per authenticated projection. Application dispatch never waits
 // for telemetry, and a retry has only a serialized array of measurements.
 type factSender struct {
 	session  atomic.Pointer[string]
-	pending  chan []byte
+	pending  chan queuedFact
 	dropped  atomic.Uint64
 	accepted atomic.Uint64
 }
@@ -40,13 +46,14 @@ func (stream *factSender) offer(o edgeProxyObservation) {
 		stream.dropped.Add(1)
 		return
 	}
-	data, err := json.Marshal(hostFactFor(o))
+	f := hostFactFor(o)
+	data, err := json.Marshal(f)
 	if err != nil || len(data) > factBodyLimit/factBatchLimit-2 {
 		stream.dropped.Add(1)
 		return
 	}
 	select {
-	case stream.pending <- data:
+	case stream.pending <- queuedFact{data: data, completed: f.Completed}:
 	default:
 		stream.dropped.Add(1)
 	}
@@ -56,7 +63,7 @@ func (g *serviceGateway) startFacts(ctx context.Context) func() {
 	if g.projection == nil {
 		return func() {}
 	}
-	stream := &factSender{pending: make(chan []byte, 512)}
+	stream := &factSender{pending: make(chan queuedFact, 512)}
 	g.factsOut = stream
 	// Never share a connection or follow a redirect to a different peer.
 	tr := g.transport.Clone()
@@ -79,23 +86,29 @@ func (stream *factSender) run(ctx context.Context, g *serviceGateway, tr http.Ro
 	defer flush.Stop()
 	report := time.NewTicker(time.Minute)
 	defer report.Stop()
-	stats := func() {
+	var batch []queuedFact
+	stats := func(queued int) {
 		accepted, lost := stream.accepted.Swap(0), stream.dropped.Swap(0)
-		if g.service.Logger != nil && (accepted > 0 || lost > 0) {
-			g.service.Logger.Printf("paired request facts accepted=%d dropped=%d queued=%d", accepted, lost, len(stream.pending))
+		if g.service.Logger != nil && (accepted > 0 || lost > 0 || queued > 0) {
+			g.service.Logger.Printf("paired request facts accepted=%d dropped=%d queued=%d", accepted, lost, queued)
 		}
 	}
-	defer stats()
-	var batch [][]byte
+	defer stats(0)
 	for {
+		// A cold host can serve a signed checkpoint before its first
+		// verified read. Pause consumption at one full unsent batch.
+		input := stream.pending
+		if len(batch) == factBatchLimit {
+			input = nil
+		}
 		select {
 		case <-ctx.Done():
 			stream.dropped.Add(uint64(len(batch) + len(stream.pending)))
 			return
 		case <-report.C:
-			stats()
+			stats(len(batch) + len(stream.pending))
 			continue
-		case message := <-stream.pending:
+		case message := <-input:
 			batch = append(batch, message)
 			if len(batch) < factBatchLimit {
 				continue
@@ -105,9 +118,23 @@ func (stream *factSender) run(ctx context.Context, g *serviceGateway, tr http.Ro
 				continue
 			}
 		}
-		body := append([]byte{'['}, bytes.Join(batch, []byte(","))...)
-		body = append(body, ']')
-		accepted := stream.deliver(ctx, g, tr, body, len(batch))
+		cutoff := time.Now().Add(-factLifetime)
+		before := len(batch)
+		batch = slices.DeleteFunc(batch, func(f queuedFact) bool { return f.completed.Before(cutoff) })
+		stream.dropped.Add(uint64(before - len(batch)))
+		if len(batch) == 0 || stream.session.Load() == nil {
+			continue
+		}
+		var body bytes.Buffer
+		body.WriteByte('[')
+		for i, f := range batch {
+			if i > 0 {
+				body.WriteByte(',')
+			}
+			body.Write(f.data)
+		}
+		body.WriteByte(']')
+		accepted := stream.deliver(ctx, g, tr, body.Bytes(), len(batch))
 		stream.accepted.Add(uint64(accepted))
 		stream.dropped.Add(uint64(len(batch) - accepted))
 		clear(batch)

@@ -7,6 +7,8 @@ import (
 	"fugue/internal/model"
 )
 
+const factLifetime = time.Minute
+
 // The private peer reports measurements, never a log line, upstream address,
 // HTTP header, request path or arbitrary error. The receiving Worker resolves
 // ownership from the exact projection it gave the peer. Use the normal fact
@@ -113,7 +115,7 @@ func reportedFailure(failed bool) string {
 
 func (f hostRequestFact) fields(pub *factScope, peer config.EdgeConfig, now time.Time) map[string]any {
 	if !eventID.MatchString(f.ID) || len(f.Method) > 32 || !eventID.MatchString(f.Method) || f.Trace != "" && !eventID.MatchString(f.Trace) ||
-		f.Status < 100 || f.Status > 599 || f.Completed.After(now.Add(5*time.Second)) || now.Sub(f.Completed) > time.Minute ||
+		f.Status < 100 || f.Status > 599 || f.Completed.After(now.Add(5*time.Second)) || now.Sub(f.Completed) > factLifetime ||
 		f.Sent < 0 || f.Received < 0 || f.BufferedBytes < 0 || f.ReadCalls < 0 || f.SlowWrites < 0 || f.AvgBPS < 0 || f.Final > f.Read {
 		return nil
 	}

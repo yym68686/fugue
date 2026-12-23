@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -193,9 +194,92 @@ func TestFactRegistrationAndRollovers(t *testing.T) {
 	}
 }
 
+func TestFactColdStartWaitsForSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, f, logLines := testHostFact(t)
+		out := &factSender{pending: make(chan queuedFact, 1)}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		link := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			w := httptest.NewRecorder()
+			g.receiveFacts(w, r)
+			return w.Result(), nil
+		})
+		go out.run(ctx, g, link)
+		out.pending <- queuedFact{data: testkit.Must(json.Marshal(f))(t), completed: f.Completed}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if calls != 0 || logLines.Len() != 0 || out.dropped.Load() != 0 {
+			t.Fatalf("cached route before first verified read: calls=%d logged=%d dropped=%d", calls, logLines.Len(), out.dropped.Load())
+		}
+		out.session.Store(&g.factsIn.session)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if calls != 1 || out.accepted.Load() != 1 || bytes.Count(logLines.Bytes(), []byte("\n")) != 1 {
+			t.Fatalf("session restored: calls=%d accepted=%d lines=%d", calls, out.accepted.Load(), bytes.Count(logLines.Bytes(), []byte("\n")))
+		}
+	})
+}
+
+func TestFactColdStartExpiresOnlyOldMeasurements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, f, _ := testHostFact(t)
+		var receiver *serviceGateway
+		out := &factSender{pending: make(chan queuedFact, 1)}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		link := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			w := httptest.NewRecorder()
+			if receiver == nil {
+				return nil, errors.New("sent before verified read")
+			}
+			receiver.receiveFacts(w, r)
+			return w.Result(), nil
+		})
+		go out.run(ctx, g, link)
+		// Fill the in-memory batch without a verified peer. A full batch must
+		// park instead of spinning, writing, or expanding the channel.
+		for i := 0; i < factBatchLimit; i++ {
+			f.ID = "old-" + strconv.Itoa(i)
+			out.pending <- queuedFact{data: testkit.Must(json.Marshal(f))(t), completed: f.Completed}
+		}
+		time.Sleep(factLifetime - time.Second)
+		f.ID = "fresh"
+		f.Completed = time.Now()
+		out.pending <- queuedFact{data: testkit.Must(json.Marshal(f))(t), completed: f.Completed}
+		out.offer(edgeProxyObservation{})
+		synctest.Wait()
+		if calls != 0 || len(out.pending) != 1 || out.dropped.Load() != 1 {
+			t.Fatalf("cold queue must be bounded: calls=%d depth=%d dropped=%d", calls, len(out.pending), out.dropped.Load())
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if len(out.pending) != 0 || calls != 0 {
+			t.Fatal("expired batch blocked the fresh observation")
+		}
+		// The original one-minute grant expired too. A subsequent read
+		// establishes a valid receiver for the same release.
+		if g.factsIn.scope.Load().routes.validUntil.After(time.Now()) {
+			t.Fatal("expected the old grant to be expired")
+		}
+		var logLines *bytes.Buffer
+		receiver, _, logLines = testHostFact(t)
+		out.session.Store(&receiver.factsIn.session)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if calls != 1 || out.accepted.Load() != 1 || !strings.Contains(logLines.String(), "fresh") || strings.Contains(logLines.String(), "old-") {
+			t.Fatalf("expected just the fresh observation, calls=%d accepted=%d", calls, out.accepted.Load())
+		}
+	})
+}
+
 func TestFactBackpressureAndSessionChange(t *testing.T) {
 	g, _, _ := testHostFact(t)
-	out := &factSender{pending: make(chan []byte, 1)}
+	out := &factSender{pending: make(chan queuedFact, 1)}
 	out.offer(edgeProxyObservation{})
 	out.offer(edgeProxyObservation{})
 	if len(out.pending) != 1 || out.dropped.Load() != 1 {
@@ -210,7 +294,7 @@ func TestFactBackpressureAndSessionChange(t *testing.T) {
 		out.session.Store(&next)
 		return nil, errors.New("unconfirmed write")
 	})
-	if n := out.deliver(context.Background(), g, lost, <-out.pending, 1); n != 0 || attempts != 1 {
+	if n := out.deliver(context.Background(), g, lost, (<-out.pending).data, 1); n != 0 || attempts != 1 {
 		t.Fatalf("unconfirmed record crossed receiver reset: accepted=%d attempts=%d", n, attempts)
 	}
 }
