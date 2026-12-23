@@ -711,6 +711,7 @@ func convertCoreNodeToControllerNode(n *corev1.Node) kubeNode {
 	}
 	out.Spec.Unschedulable = n.Spec.Unschedulable
 	out.Spec.PodCIDR = n.Spec.PodCIDR
+	out.Status.NodeInfo.SystemUUID = n.Status.NodeInfo.SystemUUID
 	if len(n.Spec.Taints) > 0 {
 		out.Spec.Taints = make([]kubeTaint, len(n.Spec.Taints))
 		for i, t := range n.Spec.Taints {

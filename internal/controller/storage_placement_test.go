@@ -2,20 +2,55 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/storagecapacity"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestRootStoragePlacementAgreesOnCachedAndDirectNodeReads(t *testing.T) {
+	t.Parallel()
+	const enrolled = "12345678-1234-4234-9234-123456789abc"
+	device := storagecapacity.Device{
+		Node: "worker-a", NodeUID: "node-uid",
+		Root: &storagecapacity.RootDirectory{HostID: fmt.Sprintf("%x", sha256.Sum256([]byte(enrolled)))},
+	}
+	placement := storagePlacement{nodePools: map[string]storagecapacity.NodePool{device.Node: {Device: device}}}
+	for _, tc := range []struct {
+		name, node, uid, firmware string
+		allowed                   bool
+	}{
+		{"enrolled host", device.Node, device.NodeUID, enrolled, true},
+		{"unknown host", device.Node, device.NodeUID, "", false},
+		{"different host", device.Node, device.NodeUID, "12345678-1234-4234-9234-123456789def", false},
+		{"recreated node", device.Node, "new-uid", enrolled, false},
+		{"no pool", "worker-b", "other-uid", enrolled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := &corev1.Node{}
+			node.Name = tc.node
+			node.UID = types.UID(tc.uid)
+			node.Status.NodeInfo.SystemUUID = tc.firmware
+			var direct kubeNode
+			mustNoErr(t, json.Unmarshal(testkit.Must(json.Marshal(node))(t), &direct))
+			cached := convertCoreNodeToControllerNode(node)
+			testkit.Equal(t, placement.rejectionDetail(direct) == nil, tc.allowed, "direct node eligibility")
+			testkit.Equal(t, placement.rejectionDetail(cached) == nil, tc.allowed, "informer node eligibility")
+		})
+	}
+}
 
 type storagePlacementFixture struct {
 	deployment      *kubeDeployment
