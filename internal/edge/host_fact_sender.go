@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const factRecordBytes = factBodyLimit / factBatchLimit
+
 type queuedFact struct {
 	data      []byte
 	completed time.Time
@@ -24,6 +26,24 @@ type factSender struct {
 	pending  chan queuedFact
 	dropped  atomic.Uint64
 	accepted atomic.Uint64
+}
+
+// A cohort of admitted streams can finish within a single receiver round
+// trip. Size the queue at startup, using the same shared cgroup and node
+// margins as admission. Slots retain only metadata until an offer arrives.
+func newFactSender(r edgeFlowResources) *factSender {
+	// One worst-case encoded record per Worker working set. Leave at
+	// least seven eighths of measured headroom for traffic and recovery.
+	slots := r.containerLimit / edgeFlowWorkingSet
+	budget := min(slots*factRecordBytes, r.memoryHeadroom()/8)
+	if r.containerUsed < 0 {
+		budget = 0
+	}
+	// Bound a burst by one lifetime's share of receiver receipts. Keep
+	// one queued and one sending batch on unknown or exhausted headroom.
+	batches := min(budget/factBodyLimit, factReceiptLimit/factReceiptLifetimes)
+	queued := max(1, batches-1) * factBatchLimit
+	return &factSender{pending: make(chan queuedFact, queued)}
 }
 
 func (s *Service) acceptFactSession(h http.Header) {
@@ -40,7 +60,6 @@ func (s *Service) acceptFactSession(h http.Header) {
 }
 
 func (stream *factSender) offer(o edgeProxyObservation) {
-	// Bound retained payload to 2 MiB even when diagnostics are unreachable.
 	// Queue encoded bytes rather than retaining a reference to a live request.
 	if len(stream.pending) == cap(stream.pending) || len(o.EdgeRequestID) > 128 || len(o.TraceID) > 128 || len(o.Method) > 32 {
 		stream.dropped.Add(1)
@@ -48,7 +67,7 @@ func (stream *factSender) offer(o edgeProxyObservation) {
 	}
 	f := hostFactFor(o)
 	data, err := json.Marshal(f)
-	if err != nil || len(data) > factBodyLimit/factBatchLimit-2 {
+	if err != nil || len(data) > factRecordBytes-2 {
 		stream.dropped.Add(1)
 		return
 	}
@@ -63,7 +82,7 @@ func (g *serviceGateway) startFacts(ctx context.Context) func() {
 	if g.projection == nil {
 		return func() {}
 	}
-	stream := &factSender{pending: make(chan queuedFact, 512)}
+	stream := newFactSender(hostResources())
 	g.factsOut = stream
 	// Never share a connection or follow a redirect to a different peer.
 	tr := g.transport.Clone()
@@ -90,7 +109,7 @@ func (stream *factSender) run(ctx context.Context, g *serviceGateway, tr http.Ro
 	stats := func(queued int) {
 		accepted, lost := stream.accepted.Swap(0), stream.dropped.Swap(0)
 		if g.service.Logger != nil && (accepted > 0 || lost > 0 || queued > 0) {
-			g.service.Logger.Printf("paired request facts accepted=%d dropped=%d queued=%d", accepted, lost, queued)
+			g.service.Logger.Printf("paired request facts accepted=%d dropped=%d queued=%d capacity=%d", accepted, lost, queued, cap(stream.pending)+factBatchLimit)
 		}
 	}
 	defer stats(0)

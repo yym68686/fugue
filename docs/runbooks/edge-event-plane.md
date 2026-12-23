@@ -736,10 +736,21 @@ is marked by the receiver before it writes the status. Missing or
 unrecognized attribution remains unknown. The private header is removed
 before Service dispatch and before the client response.
 
-The host retains up to 512 encoded records plus one batch of at most 64
-measurements or 256 KiB. After a cold start on a signed checkpoint, the
-host holds unsent measurements until the first verified group read
-provides a receiver session. A full batch pauses consumption while the
+At startup the sender sizes the queue from the shared memory limit and
+the same measured headroom used for admission. Allow one maximum-size
+encoded record per 64 KiB Worker reservation. Limit this to one eighth of
+free headroom and half the receiver's two-minute receipt window. Round
+down to whole batches, including the sending batch. Keep a minimum of
+one pending and one sending batch if memory is tight or unknown.
+A batch holds up to 64 measurements or 256 KiB. At 512 MiB with at least
+256 MiB of measured headroom, the encoded payload limit is 32 MiB across
+8,192 records. Only channel slots are allocated in advance. The queue
+never retains a request or a reference to its body. These are diagnostic
+limits. Admission and the resource contract are unchanged.
+
+After a cold start on a signed checkpoint, the host holds unsent
+measurements until the first verified group read provides a receiver
+session. A full batch pauses consumption while the
 session is absent. The sender drops expired measurements after one minute
 and counts the waiting batch in the queue depth. A full queue drops new
 diagnostics without delaying any application request. On an available
@@ -753,7 +764,8 @@ fill them. This stream is not an input to billing.
 For verification, compare the following over a closed time window.
 
 1. Count local completions by Edge request ID, method and generation.
-   Inspect the sender's per-minute accepted, dropped and queued counts.
+   Compare the sender's per-minute accepted, dropped and queued counts
+   with its reported capacity, including the sending batch.
 2. Check the receiving pod's request facts. An accepted count confirms
    a write to the receiver log only. Check the collector and query
    ClickHouse independently. Filter by the **sender** Edge ID, with

@@ -17,13 +17,15 @@ import (
 )
 
 const (
-	factPath           = "/v1/edge/peer-request-facts"
-	factMedia          = "application/vnd.fugue.edge-request-facts+json"
-	factSessionHeader  = "X-Fugue-Fact-Session"
-	factBatchHeader    = "X-Fugue-Fact-Batch"
-	factAcceptedHeader = "X-Fugue-Fact-Accepted"
-	factBodyLimit      = 256 << 10
-	factBatchLimit     = 64
+	factPath             = "/v1/edge/peer-request-facts"
+	factMedia            = "application/vnd.fugue.edge-request-facts+json"
+	factSessionHeader    = "X-Fugue-Fact-Session"
+	factBatchHeader      = "X-Fugue-Fact-Batch"
+	factAcceptedHeader   = "X-Fugue-Fact-Accepted"
+	factBodyLimit        = 256 << 10
+	factBatchLimit       = 64
+	factReceiptLimit     = 1024
+	factReceiptLifetimes = 2
 )
 
 // Diagnostic evidence is independent of the index that permits dispatch.
@@ -159,7 +161,7 @@ func (g *serviceGateway) receiveFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for id, receipt := range dst.recent {
-		if now.Sub(receipt.at) > 2*time.Minute {
+		if now.Sub(receipt.at) > factReceiptLifetimes*factLifetime {
 			delete(dst.recent, id)
 		}
 	}
@@ -170,7 +172,7 @@ func (g *serviceGateway) receiveFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !known {
-		if len(dst.recent) >= 1024 {
+		if len(dst.recent) >= factReceiptLimit {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}

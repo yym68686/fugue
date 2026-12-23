@@ -277,6 +277,61 @@ func TestFactColdStartExpiresOnlyOldMeasurements(t *testing.T) {
 	})
 }
 
+func TestFactBurstFitsAdmittedStreams(t *testing.T) {
+	// Hold back the sender loop until a whole cohort has closed. The
+	// application path cannot wait for the next private TLS round trip.
+	sample := edgeFlowResources{
+		memoryLimit: 512 << 20, memoryUsed: 32 << 20,
+		containerLimit: 512 << 20, containerUsed: 32 << 20,
+		nodeTotal: 960 << 20, nodeAvailable: 600 << 20,
+	}
+	stream := newFactSender(sample)
+	const streams = 5000
+	for i := range streams {
+		stream.offer(edgeProxyObservation{Method: "GET", StatusCode: 200, EdgeRequestID: "finished-" + strconv.Itoa(i)})
+	}
+	if got := len(stream.pending); got != streams || stream.dropped.Load() != 0 {
+		t.Fatalf("lost observations before delivery: queued=%d dropped=%d", got, stream.dropped.Load())
+	}
+	for i := range streams {
+		var f hostRequestFact
+		mustNoErr(t, json.Unmarshal((<-stream.pending).data, &f))
+		if f.ID != "finished-"+strconv.Itoa(i) {
+			t.Fatalf("out-of-order or duplicate observation at %d: %q", i, f.ID)
+		}
+	}
+}
+
+func TestFactQueueBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		limit, used, available int64
+		wantBytes              int
+	}{
+		// Count the sender's in-flight batch even when the receiver is offline.
+		{"small host", 64, 8, 512, 4 << 20},
+		{"growth above the old queue", 512, 32, 600, 32 << 20},
+		{"container pressure", 512, 368, 600, 2 << 20},
+		{"node pressure", 512, 32, 92, 2 << 20},
+		{"unavailable sample", 0, 0, 0, 2 * factBodyLimit},
+		{"unreadable usage", 512, -1, 600, 2 * factBodyLimit},
+		{"no spare memory", 128, 125, 128, 2 * factBodyLimit},
+		{"receiver receipt window", 8192, 0, 8192, 128 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := edgeFlowResources{
+				memoryLimit: tc.limit << 20, memoryUsed: tc.used << 20,
+				containerLimit: tc.limit << 20, containerUsed: tc.used << 20,
+				nodeTotal: max(960, tc.available) << 20, nodeAvailable: tc.available << 20,
+			}
+			stream := newFactSender(r)
+			if got := (cap(stream.pending) + factBatchLimit) * (factBodyLimit / factBatchLimit); got != tc.wantBytes {
+				t.Fatalf("maximum encoded bytes including sending batch = %d, want %d", got, tc.wantBytes)
+			}
+		})
+	}
+}
+
 func TestFactBackpressureAndSessionChange(t *testing.T) {
 	g, _, _ := testHostFact(t)
 	out := &factSender{pending: make(chan queuedFact, 1)}
