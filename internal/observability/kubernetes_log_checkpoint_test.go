@@ -721,3 +721,129 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 	key := logCheckpointKey(logTargetKey(kubernetesLogTarget{pod: runningLogPod("source"), container: "app"}))
 	testkit.Require(t, !(err != nil || saved.Sources[key].Time > now.UnixNano() || saved.Sources[key].Complete), "queued payload was lost on handover", saved, err)
 }
+
+func TestCheckpointReplayRequiresConfirmedDelivery(t *testing.T) {
+	// The first line has another identical occurrence and a different
+	// neighbor at the same timestamp. Neither may be skipped.
+	for _, state := range []string{"confirmed", "pending", "failed", "legacy"} {
+		t.Run(state, func(t *testing.T) {
+			c, target, rotated, _ := rotationFixture(t, 1, "A stdout F before\nA stdout F before\nA stdout F neighbor\n", "C stdout F after\n")
+			if state != "legacy" {
+				c.deliveries = &logDeliveryTracker{}
+			}
+			rotationPoll(t, c, target)
+			if len(c.pipeline.queue) != 1 {
+				t.Fatal("expected one admitted record before restart")
+			}
+			first := <-c.pipeline.queue
+			switch state {
+			case "confirmed":
+				first.delivery.finish(true)
+			case "failed":
+				first.delivery.finish(false)
+			}
+			saved := testkit.Must(c.checkpointState())(t)
+			raw := testkit.Must(json.Marshal(saved))(t)
+			recovered := testkit.Must(decodeLogCheckpoint(string(raw)))(t)
+			rotated.Store(true)
+			replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
+			replacement.deliveries = &logDeliveryTracker{}
+			replacement.restored = recovered.Sources
+			for range 5 {
+				rotationPoll(t, replacement, target)
+			}
+			want := []string{"before", "before", "neighbor", "after"}
+			if state == "confirmed" {
+				want = want[1:]
+			}
+			if got := rotationMessages(t, replacement.pipeline); !reflect.DeepEqual(got, want) {
+				t.Fatalf("replayed %v after %s delivery, want %v", got, state, want)
+			}
+			if replacement.pipeline.kubernetesLogCursorGaps.Load() != 0 {
+				t.Fatal("retained source with equal timestamps reported a gap")
+			}
+		})
+	}
+}
+
+func TestCheckpointDiscoveryCannotUpgradeAnUnconfirmedWitness(t *testing.T) {
+	key := logCheckpointKey("source")
+	now := time.Now().UTC()
+	hash := logCheckpointKey("message")
+	for _, confirmed := range []bool{false, true} {
+		position := logCheckpointPosition{
+			Time: now.UnixNano(), Visited: now.Unix(), Delivered: confirmed,
+			Boundary: map[string]int{hash: 2},
+		}
+		c := &kubernetesLogCollector{
+			deliveries: &logDeliveryTracker{},
+			restored:   map[string]logCheckpointPosition{key: position},
+		}
+		cur := c.restoreCursor("source", now)
+		cur.Visited = now // Discovery marks each source visited before its pre-read save.
+		c.cursors = map[string]kubernetesLogCursor{"source": cur}
+		snapshot := testkit.Must(c.checkpointState())(t)
+		if got := snapshot.Sources[key]; !reflect.DeepEqual(got, position) {
+			t.Fatalf("discovery changed saved position before collection: got %+v, want %+v", got, position)
+		}
+		// A new occurrence of an identical message at the same instant
+		// extends the live count without changing the retention witness.
+		digest := sha256.Sum256([]byte("message"))
+		cur.Boundary[digest]++
+		if cur.RecoveryBoundary[digest] != 2 {
+			t.Fatal("a live occurrence extended the restored retention witness")
+		}
+		receipt := c.deliveries.begin("source", now)
+		snapshot = testkit.Must(c.checkpointState())(t)
+		if snapshot.Sources[key].Delivered {
+			t.Fatal("in-flight occurrence at the frontier was acknowledged")
+		}
+		receipt.finish(true)
+		snapshot = testkit.Must(c.checkpointState())(t)
+		got := snapshot.Sources[key]
+		if confirmed {
+			if !got.Delivered || got.Boundary[hash] != 3 {
+				t.Fatal("acknowledged new occurrence was lost at a second checkpoint", got)
+			}
+		} else if got.Delivered || got.Boundary[hash] != 2 {
+			t.Fatal("partial recovery acknowledged an unseen occurrence", got)
+		}
+	}
+}
+
+func TestCheckpointDeliveredBoundaryStillDetectsRetentionLoss(t *testing.T) {
+	c, target, rotated, _ := rotationFixture(t, 10, "B stdout F retained\n", "C stdout F after\n")
+	c.deliveries = &logDeliveryTracker{}
+	rotationPoll(t, c, target)
+	if len(c.pipeline.queue) != 1 {
+		t.Fatal("missing initial delivery")
+	}
+	(<-c.pipeline.queue).delivery.finish(true)
+	snapshot := testkit.Must(c.checkpointState())(t)
+	if !snapshot.Sources[logCheckpointKey(logTargetKey(target))].Delivered {
+		t.Fatal("confirmed boundary was not saved")
+	}
+	rotated.Store(true)
+	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
+	replacement.deliveries = &logDeliveryTracker{}
+	replacement.restored = snapshot.Sources
+	rotationPoll(t, replacement, target)
+	if replacement.pipeline.kubernetesLogCursorGaps.Load() != 1 {
+		t.Fatal("missing acknowledged boundary no longer signals a retention gap")
+	}
+	if got := rotationMessages(t, replacement.pipeline); !reflect.DeepEqual(got, []string{"retained", "after"}) {
+		t.Fatal("retained data after the lost boundary was skipped", got)
+	}
+}
+
+func TestCheckpointRejectsInconsistentDeliveryMarker(t *testing.T) {
+	for _, position := range []logCheckpointPosition{
+		{Time: 4, Visited: 1, Delivered: true},
+		{Time: 4, Visited: 1, Delivered: true, Unproven: true, Boundary: map[string]int{logCheckpointKey("retained"): 1}},
+	} {
+		raw := testkit.Must(json.Marshal(logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{logCheckpointKey("source"): position}}))(t)
+		if _, err := decodeLogCheckpoint(string(raw)); err == nil {
+			t.Fatal("accepted an acknowledgement without a proven boundary", position)
+		}
+	}
+}

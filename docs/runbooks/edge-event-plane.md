@@ -761,6 +761,17 @@ new batches if full. Receipt loss, shutdown, a changed receiver or a
 stale projection can leave gaps. Never replay application requests to
 fill them. This stream is not an input to billing.
 
+The collector records a delivery acknowledgement for the timestamp
+boundary only when the export or durable local spool accepted every
+admitted occurrence for the source. A restart still reads retained logs
+to verify that boundary. It skips only the acknowledged occurrences at
+that exact timestamp, including their multiplicity. An earlier collector
+has no such marker. When upgrading from it, rolling back, or recovering
+an uncertain write, allow for repeated observations. A spool receipt
+establishes local durability. Verify delivery to ClickHouse separately.
+Neither the diagnostic queue nor the log collector retries a business
+request.
+
 For verification, compare the following over a closed time window.
 
 1. Count local completions by Edge request ID, method and generation.

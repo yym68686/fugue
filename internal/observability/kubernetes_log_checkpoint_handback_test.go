@@ -143,3 +143,22 @@ func TestLogHandbackMergePreservesCompactedRecoveryFloor(t *testing.T) {
 	got, err := mergeHandbackCheckpoint(parent, final)
 	testkit.Requiref(t, !(err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete || got.Sources[compacted].Time != 10 || !got.Sources[compacted].Unproven || !got.Sources[identical].Complete || got.Sources[identical].Visited != 4 || parent.Sources[compacted].Time != 40), "handback lost a conservative frontier: %v", err)
 }
+
+func TestLogHandbackRequiresBothAcknowledgementsAtSameFrontier(t *testing.T) {
+	key := logCheckpointKey("source")
+	state := func(confirmed bool) logCheckpointState {
+		return logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{
+			key: {Time: 20, Visited: 4, Delivered: confirmed, Boundary: map[string]int{logCheckpointKey("seen"): 1}},
+		}}
+	}
+	for _, left := range []bool{false, true} {
+		for _, right := range []bool{false, true} {
+			got, err := mergeHandbackCheckpoint(state(left), state(right))
+			mustNoErr(t, err)
+			pos := got.Sources[key]
+			if pos.Delivered != (left && right) || len(pos.Boundary) != 1 || pos.Time != 20 {
+				t.Fatalf("handback left=%v right=%v got %+v", left, right, pos)
+			}
+		}
+	}
+}

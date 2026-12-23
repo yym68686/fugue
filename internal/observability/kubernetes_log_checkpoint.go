@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/bits"
 	"sort"
 	"time"
@@ -60,6 +61,10 @@ type logCheckpointPosition struct {
 	Complete bool           `json:"c,omitempty"`
 	Unproven bool           `json:"u,omitempty"`
 	Boundary map[string]int `json:"b,omitempty"`
+	// The exporter or durable spool acknowledged all occurrences at Time.
+	// Without that acknowledgement the hashes only prove retention.
+	// Older readers ignore this flag and safely replay the boundary.
+	Delivered bool `json:"a,omitempty"`
 }
 
 type logCheckpoint struct {
@@ -109,6 +114,9 @@ func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 		hash, err := base64.RawURLEncoding.DecodeString(key)
 		if err != nil || len(hash) != sha256.Size || value.Time <= 0 || value.Drained < 0 || value.Visited <= 0 {
 			return state, errors.New("log checkpoint source position is invalid")
+		}
+		if value.Delivered && (value.Unproven || len(value.Boundary) == 0) {
+			return state, errors.New("log checkpoint acknowledgement lacks a proven boundary")
 		}
 		for hash, count := range value.Boundary {
 			raw, err := base64.RawURLEncoding.DecodeString(hash)
@@ -347,7 +355,8 @@ func (c *kubernetesLogCollector) checkpointState() (logCheckpointState, error) {
 	defer c.cursorsMu.Unlock()
 	for identity, cur := range c.cursors {
 		at, drained := cur.Time, cur.DrainedThrough
-		if floor := floors[identity]; !floor.IsZero() {
+		floor := floors[identity]
+		if !floor.IsZero() {
 			at = earlierLogTime(at, floor)
 			drained = time.Time{}
 		}
@@ -355,11 +364,15 @@ func (c *kubernetesLogCollector) checkpointState() (logCheckpointState, error) {
 		if !drained.IsZero() {
 			drainedNanos = drained.UnixNano()
 		}
-		position := logCheckpointPosition{Time: at.UnixNano(), Drained: drainedNanos, Visited: cur.Visited.Unix(), Complete: cur.Complete && floors[identity].IsZero(), Unproven: cur.RecoveryUnproven}
+		position := logCheckpointPosition{Time: at.UnixNano(), Drained: drainedNanos, Visited: cur.Visited.Unix(), Complete: cur.Complete && floor.IsZero(), Unproven: cur.RecoveryUnproven}
 		if at.Equal(cur.Time) {
 			boundary := cur.Boundary
-			if len(cur.RecoveryBoundary) > 0 {
+			// Discovery can save a restored position before its first read.
+			// An old witness alone must never become an acknowledgement.
+			if logBoundaryMissing(cur.RecoveryBoundary, boundary) {
 				boundary = cur.RecoveryBoundary
+			} else if c.deliveries != nil && floor.IsZero() && !position.Unproven {
+				position.Delivered = len(boundary) > 0
 			}
 			position.Boundary = map[string]int{}
 			for hash, count := range boundary {
@@ -488,6 +501,11 @@ func (c *kubernetesLogCollector) restoreCursor(identity string, now time.Time) k
 			cur.RecoveryBoundary[[32]byte(raw)] = count
 		}
 		cur.RecoveryUnproven = position.Unproven || len(cur.RecoveryBoundary) == 0
+		if position.Delivered && !cur.RecoveryUnproven {
+			// The retention witness must not change as newly seen records at
+			// this timestamp extend the in-memory occurrence counts.
+			cur.Boundary = maps.Clone(cur.RecoveryBoundary)
+		}
 		// The current-file API cannot prove that the inclusive frontier survived
 		// rotation while this collector was absent. Inspect retained files first.
 		cur.RecoveringRotation = true

@@ -246,6 +246,7 @@ func mergeHandbackCheckpoint(parent, final logCheckpointState) (logCheckpointSta
 				pos.Unproven != other.Unproven || !maps.Equal(pos.Boundary, other.Boundary) {
 				sources[key] = logCheckpointPosition{Time: min(pos.Time, other.Time), Visited: max(pos.Visited, other.Visited), Unproven: true}
 			} else {
+				pos.Delivered = pos.Delivered && other.Delivered
 				pos.Visited = max(pos.Visited, other.Visited)
 				sources[key] = pos
 			}
