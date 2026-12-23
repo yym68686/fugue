@@ -4350,6 +4350,30 @@ jobs:
       - uses: ./.github/actions/build-node-file-artifact
         with: {base: '${{ github.event.before }}', registry-token: '${{ secrets.GITHUB_TOKEN }}'}
 
+  root_storage_pilot:
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'root_storage_pilot') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-root-storage-pilot, cancel-in-progress: false, queue: max}
+    timeout-minutes: 10
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+        with: {version: v4.2.0}
+      - name: Install the reviewed single-node provisioner without enrolling a pool
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- deploy/environments/production/node-storage scripts/install_root_pilot.py scripts/test_install_root_pilot.py deploy/helm/fugue .github/workflows/ci.yml
+          python3 -B -m unittest scripts.test_install_root_pilot
+          python3 -B -m scripts.install_root_pilot --apply
+
   node_file_volume_fixture:
     needs: [prepush, production_maintenance_plan]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') || contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic')) }}

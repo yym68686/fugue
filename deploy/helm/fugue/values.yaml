@@ -986,6 +986,8 @@ nodeStorage:
   # Optional single-host profile. Requires an explicit node UID in the
   # runtime policy and an individually authorized directory on that host.
   rootPilotNodeName: ""
+  # Standalone node-local alternative when the shared Hostpath driver is absent.
+  rootPilotProvisioner: false
 
 # Optional pilot. Enable only with examples/storage-capacity-pilot.yaml
 # after preparing and verifying the enrolled node.

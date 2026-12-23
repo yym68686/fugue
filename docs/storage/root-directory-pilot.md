@@ -109,14 +109,14 @@ capability is advertised.
 
 ## Review and launch
 
-1. Render the [V2 example](../../deploy/helm/fugue/examples/node-storage.yaml)
-   with `--set-string nodeStorage.rootPilotNodeName="$NODE"`. This profile
-   requires the existing Hostpath provisioner. It restricts the elastic
-   class to one hostname and omits the new reserved class. Verify controller
-   identity, both deny policies, Retain, WaitForFirstConsumer, hostUsers
-   false, and read-only prebinding before a writer starts. Do not replace
-   a class used by existing workloads or enable another provisioner or
-   global default as a side effect.
+1. Choose one Hostpath provisioner. With a compatible existing provisioner,
+   render the [V2 example](../../deploy/helm/fugue/examples/node-storage.yaml)
+   with `--set-string nodeStorage.rootPilotNodeName="$NODE"`. Otherwise
+   use the single-node installation below. Both profiles constrain the
+   class to one hostname and omit the reserved class. Verify controller
+   identity, claim and consumer admission, Retain, WaitForFirstConsumer,
+   `hostUsers: false` and read-only prebinding before granting writes.
+   Preserve existing classes and the Kubernetes default.
 2. Approve the exact device and follow the [review sequence](node-pools.md)
    from `discovered` through `verifying` to `ready`. Use the measured
    `filesystem_bytes` as `elastic_device_bytes`, `max_volumes=1` and
@@ -142,6 +142,38 @@ capability is advertised.
    UID, one writer, claim, backend and project identities, confirmed grant,
    retained sample after rebuild and billing. A request that exceeds the
    budget must fail without shrinking the requested size or falling back.
+
+## First installation without a shared Hostpath controller
+
+Verify there is no Hostpath controller, class or existing pilot claim.
+Prepare an empty, root-owned `/var/lib/fugue/pools/shared-v2/volumes`
+on the approved root. Keep placement disabled. Render only the storage
+templates using the pinned Helm version from CI.
+
+```sh
+helm template fugue deploy/helm/fugue --namespace fugue-system \
+  --set nodeStorage.enabled=true,nodeStorage.rootPilotProvisioner=true \
+  --set-string nodeStorage.rootPilotNodeName="$NODE" \
+  --show-only templates/node-storage.yaml --show-only templates/root-localpv.yaml
+```
+
+Review the entire render. Record `version` 1, `node`, `nodeUID`,
+`systemUUIDSHA256` (same digest as enrollment) and `manifestSHA256`
+(SHA-256 of the exact UTF-8 render including its trailing newline) in
+`deploy/environments/production/node-storage/root-pilot.json`.
+Only a change to that declaration on main selects the production job.
+Use `python3 -B -m scripts.install_root_pilot` for server validation
+without installation. CI checks the node, controller, existing objects
+and rendered digest. It installs admission before provisioning permissions
+and publishes the class after a stable driver rollout.
+
+The standalone OpenEBS process runs on the approved Linux amd64 node
+with the prepared directory as its sole host mount. Its service account
+cannot create helper Pods or delete PVs. Admission constrains new PVs
+to the claim UID, path, worker and Retain policy. The installation
+creates no pool or volume. If interrupted, preserve the fences and
+inspect the live UIDs before recovery. The installer will refuse to
+replace or adopt any existing resource.
 
 ## Incident handling
 

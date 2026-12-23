@@ -1,0 +1,149 @@
+{{- if .Values.nodeStorage.rootPilotProvisioner }}
+{{- $node := required "one approved node is required" .Values.nodeStorage.rootPilotNodeName }}
+{{- $dir := "/var/lib/fugue/pools/shared-v2/volumes" }}
+{{- $name := "fugue-root-localpv" }}
+{{- $account := printf "system:serviceaccount:%s:%s" .Release.Namespace $name }}
+# Narrow the driver's only provisioning write before giving it create on PVs.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["persistentvolumes"]
+  matchConditions:
+    - name: local-provisioner
+      expression: >-
+        request.userInfo.username == '{{ $account }}' ||
+        (has(object.spec.storageClassName) && object.spec.storageClassName == 'fugue-elastic-ext4-v2')
+  validations:
+    - expression: >-
+        request.userInfo.username == '{{ $account }}' &&
+        object.spec.storageClassName == 'fugue-elastic-ext4-v2' &&
+        object.spec.persistentVolumeReclaimPolicy == 'Retain' &&
+        object.spec.accessModes == ['ReadWriteOnce'] &&
+        has(object.spec.claimRef) && object.spec.claimRef.name.startsWith('capacity-vol-e2-') &&
+        object.spec.claimRef.uid.matches('^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') &&
+        object.metadata.name == 'pvc-' + object.spec.claimRef.uid &&
+        has(object.spec.local) && object.spec.local.path == '{{ $dir }}/' + object.metadata.name
+      message: "Only retained pilot directories paired with the exact claim UID are allowed."
+    - expression: >-
+        has(object.spec.nodeAffinity) && has(object.spec.nodeAffinity.required) &&
+        object.spec.nodeAffinity.required.nodeSelectorTerms.size() == 1 &&
+        object.spec.nodeAffinity.required.nodeSelectorTerms.all(t,
+        t.matchExpressions.size() == 1 && t.matchExpressions.all(m,
+        m.key == 'kubernetes.io/hostname' && m.operator == 'In' && m.values == ['{{ $node }}']))
+      message: "The local volume must be confined to the approved worker."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames: [{{ $node | quote }}]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes","persistentvolumeclaims"]
+    verbs: ["get","list","watch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["create"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get","list","watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create","patch","update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  minReadySeconds: 20
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ $node | quote }}
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+      serviceAccountName: {{ $name }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provisioner
+          # Official openebs/provisioner-localpv 4.5.0, linux/amd64.
+          image: docker.io/openebs/provisioner-localpv@sha256:6001e9fa0da6a189041a181214707c8f67d811ead0cdf6cea47868dd0e6b3bfd
+          args: ["--node-deployment", "--logtostderr=true"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: OPENEBS_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: OPENEBS_SERVICE_ACCOUNT
+              valueFrom: {fieldRef: {fieldPath: spec.serviceAccountName}}
+            - {name: OPENEBS_IO_BASE_PATH, value: {{ $dir | quote }}}
+            - {name: OPENEBS_IO_ENABLE_ANALYTICS, value: "false"}
+          volumeMounts:
+            - name: approved
+              mountPath: /host{{ $dir }}
+      volumes:
+        - name: approved
+          hostPath:
+            path: {{ $dir }}
+            type: Directory
+{{- end }}

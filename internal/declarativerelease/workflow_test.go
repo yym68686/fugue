@@ -480,7 +480,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"passive_asn_input_observation", "physical_dns_plan", "physical_dns_reconfiguration", "platform_wildcard_renewal",
 		"postgres_bootstrap_cpu", "postgres_bootstrap_cpu_plan", "postgres_protection", "postgres_regressions", "postgres_volume_recovery",
 		"prepush", "producer_publication_renewal", "production_maintenance_plan", "quality_evidence_retention_handoff",
-		"release_plan", "release_preflight", "repository_checks", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
+		"release_plan", "release_preflight", "repository_checks", "root_storage_pilot", "runtime_agent_identity", "signed_heartbeat_retention_handoff",
 		"static_edge_checks", "static_edge_observability", "storage_audit_activation", "storage_policy", "tls_issuance_policy",
 		"tls_issuer_writer_handoff", "traffic_safety_stage0", "worker_standby_observation", "workload_memory_policy",
 	}
@@ -532,6 +532,11 @@ func checkNodeFixtureAndPrepush(t *testing.T, jobs *yaml.Node) {
 	nodeFileNeeds := yamlMappingValue(t, nodeFileFixture, "needs")
 	testkit.Require(t, !(nodeFileNeeds.Kind != yaml.SequenceNode || len(nodeFileNeeds.Content) != 2 || nodeFileNeeds.Content[0].Value != "prepush" || nodeFileNeeds.Content[1].Value != "production_maintenance_plan" || yamlMappingValue(t, nodeFileFixture, "environment").Value != "production"), "node file volume fixture must wait for prepush and production declaration selection")
 	const syntheticJobs = "fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]')"
+	pilot := yamlMappingValue(t, jobs, "root_storage_pilot")
+	testkit.Equal(t, yamlMappingValue(t, pilot, "environment").Value, "production")
+	testkit.Equal(t, yamlMappingValue(t, pilot, "if").Value, "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains("+syntheticJobs+", 'root_storage_pilot') }}")
+	pilotSteps := testkit.Must(yaml.Marshal(yamlMappingValue(t, pilot, "steps")))(t)
+	testkit.ContainsAll(t, string(pilotSteps), "git diff --exit-code HEAD origin/main", "deploy/environments/production/node-storage", "python3 -B -m unittest scripts.test_install_root_pilot", "python3 -B -m scripts.install_root_pilot --apply")
 	const coldSyntheticSelection = "contains(" + syntheticJobs + ", 'postgres_cold_synthetic')"
 	const syntheticGuard = "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && " +
 		"(contains(" + syntheticJobs + ", 'node_file_volume_fixture') || " + coldSyntheticSelection + ") }}"

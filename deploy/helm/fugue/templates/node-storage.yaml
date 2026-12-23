@@ -2,11 +2,16 @@
 {{- fail "account storage requires the nodeStorage admission policies" }}
 {{- end }}
 {{- $rootNode := .Values.nodeStorage.rootPilotNodeName | default "" }}
+{{- $local := .Values.nodeStorage.rootPilotProvisioner | default false }}
+{{- $shared := index .Values.openebs "localpv-provisioner" "enabled" }}
+{{- if and $local (or (not $rootNode) $shared) }}
+{{- fail "the scoped provisioner needs one root pilot and no shared Hostpath controller" }}
+{{- end }}
 {{- if and $rootNode (or (not .Values.nodeStorage.enabled) .Values.nodeStorage.accountEnabled (gt (len $rootNode) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $rootNode))) }}
 {{- fail "a directory pilot requires one node hostname and only the V2 directory class" }}
 {{- end }}
 {{- if .Values.nodeStorage.enabled }}
-{{- if not (and .Values.openebs.enabled .Values.openebs.engines.local.hostpath.enabled (or $rootNode .Values.openebs.engines.local.lvm.enabled) (index .Values.openebs "localpv-provisioner" "enabled")) }}
+{{- if not (or $local (and .Values.openebs.enabled .Values.openebs.engines.local.hostpath.enabled (or $rootNode .Values.openebs.engines.local.lvm.enabled) $shared)) }}
 {{- fail "nodeStorage needs the Hostpath and LVM LocalPV provisioners" }}
 {{- end }}
 {{- $controller := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
@@ -73,6 +78,14 @@ spec:
         ['fugue-elastic-ext4-v2','fugue-reserved-lvm-v2','fugue-account-ext4-v3']) ||
         object.metadata.name.startsWith('capacity-vol-a3-')
   validations:
+{{- if $local }}
+    - expression: >-
+        has(object.spec.storageClassName) && object.spec.storageClassName == 'fugue-elastic-ext4-v2' &&
+        (!has(object.metadata.annotations) || !object.metadata.annotations.exists(k,
+        k.startsWith('openebs.io/') || k.startsWith('cas.openebs.io/') ||
+        k == 'volume.kubernetes.io/selected-node' || k == 'volume.beta.kubernetes.io/storage-class'))
+      message: "The pilot accepts only the managed directory class without driver overrides."
+{{- end }}
     - expression: >-
         request.userInfo.username == '{{ $controller }}' &&
         object.metadata.name.startsWith(object.spec.storageClassName == 'fugue-elastic-ext4-v2'
