@@ -103,23 +103,24 @@ type NodePool struct {
 	Attached bool            `json:"-"`
 	Exposure AccountExposure `json:"-"`
 
-	ID          string       `json:"pool_id"`
-	Domain      string       `json:"domain_id"`
-	Updater     string       `json:"updater_id"`
-	Device      Device       `json:"device"`
-	Fingerprint string       `json:"device_digest"`
-	State       string       `json:"state"`
-	Revision    int64        `json:"revision"`
-	Allocation  int64        `json:"allocation_revision"`
-	Limits      PoolLimits   `json:"limits"`
-	Snapshot    *Observation `json:"snapshot,omitempty"`
-	Sequence    int64        `json:"sequence"`
-	Pressure    string       `json:"shared_pressure"`
-	Logical     int64        `json:"logical_used_bytes"`
-	Count       int64        `json:"volume_count"`
-	Holds       int64        `json:"physical_holds_bytes"`
-	Reserved    int64        `json:"reserved_bytes"`
-	Blockers    []Blocker    `json:"blockers,omitempty"`
+	ID            string       `json:"pool_id"`
+	Domain        string       `json:"domain_id"`
+	Updater       string       `json:"updater_id"`
+	Device        Device       `json:"device"`
+	Fingerprint   string       `json:"device_digest"`
+	State         string       `json:"state"`
+	Revision      int64        `json:"revision"`
+	Allocation    int64        `json:"allocation_revision"`
+	Limits        PoolLimits   `json:"limits"`
+	Snapshot      *Observation `json:"snapshot,omitempty"`
+	Sequence      int64        `json:"sequence"`
+	Pressure      string       `json:"shared_pressure"`
+	Logical       int64        `json:"logical_used_bytes"`
+	SharedGranted *int64       `json:"shared_granted_bytes,omitempty"`
+	Count         int64        `json:"volume_count"`
+	Holds         int64        `json:"physical_holds_bytes"`
+	Reserved      int64        `json:"reserved_bytes"`
+	Blockers      []Blocker    `json:"blockers,omitempty"`
 }
 
 type PoolPage struct {

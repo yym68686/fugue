@@ -2,6 +2,7 @@ package storagecapacity
 
 import (
 	"strings"
+	"time"
 
 	"fugue/internal/model"
 )
@@ -22,6 +23,21 @@ type Selection struct {
 	Amount       Amount
 	Mode, Source string
 	Shadow, Skip bool
+}
+
+// A shared directory opens the default path only when it can accept the
+// normal omitted-size request. Other profiles retain their minimum probe.
+func (p NodePool) CheckNewOrder(policy RuntimePolicy, minimum int64, now time.Time) error {
+	a := Amount{Limit: minimum}
+	if p.Device.Root != nil && p.Device.Root.Sharing != nil {
+		var err error
+		a, err = Parse(Spec{Size: model.DefaultManagedWorkspaceStorageSize, Reservation: "0"})
+		if err != nil {
+			return err
+		}
+	}
+	_, err := p.Admit(policy, a, min(a.Limit, policy.Startup), now)
+	return err
 }
 
 func (p RuntimePolicy) ResolveNew(tenant string, spec model.AppSpec, actor string) (Selection, error) {

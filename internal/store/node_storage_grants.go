@@ -272,7 +272,8 @@ func (s *Store) reconcileStorageGrant(ctx context.Context, tenant, appID, id str
 		if loadErr != nil {
 			return loadErr
 		}
-		target, err = policy.Grant(b.Limit, *v.Used, m.Confirmed, remainingStorage(state, bill), 0)
+		free := min(remainingStorage(state, bill), p.GrantRoom(b.Project, m.Confirmed))
+		target, err = policy.Grant(b.Limit, *v.Used, m.Confirmed, free, 0)
 	}
 	if err != nil {
 		return err

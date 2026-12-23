@@ -15639,7 +15639,13 @@ paths:
     put:
       operationId: adminSetStorageDelegation
       summary: Bind or revoke one owner-authorized internal shared quota device
-      description: Requires platform administration and explicit storage.configure. Binds one active internal cluster attachment and an exact device. It never authorizes private machines or enables deployment.
+      description: >-
+        Requires platform administration and explicit storage.configure. Binds one active
+        internal cluster attachment and an exact device. A draining single-project
+        root pool may be extended once with new owner evidence, the same physical
+        identity, a protected incumbent project and an approved shared budget.
+        The transition invalidates old scans and requires a new matching inventory
+        and explicit pool approval. It never enables deployment.
       tags: [Admin]
       x-fugue-handler: handleAdminSetStorageDelegation
       security:
@@ -26573,7 +26579,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Immutable Kubernetes node UID for a single-workspace root_project_v1 pilot. Requires zero rollout percent and shared_ceiling without reservations or replacements. Omit on dedicated media.
+          description: Immutable Kubernetes node UID for root_project_v1. A single-workspace pilot uses zero rollout percent. Wider cohorts require root_shared_v2 on this same node. Both use shared_ceiling without full reservations or replacements. Omit on dedicated media.
     StoragePolicyUpdate:
       type: object
       additionalProperties: false
@@ -26607,13 +26613,27 @@ components:
           type: array
           description: Runtime-level constraints on new placements for the reviewed policy. An empty list is not a per-tenant grant, a writer fence or approval for cross-node sharing.
           items: { $ref: "#/components/schemas/StorageCapacityBlocker" }
+    StorageRootSharing:
+      type: object
+      additionalProperties: false
+      description: >-
+        Explicit opt-in to several independent projects. The node enforces
+        the sum of confirmed and in-flight write ceilings within budget_bytes.
+        Protected bytes remain available to the original project and do not
+        allocate disk blocks. Set both protected fields to zero on a new pool.
+      required: [max_volumes, volume_limit_bytes, protected_project_id, protected_bytes]
+      properties:
+        max_volumes: { type: integer, format: int64, minimum: 2, maximum: 64 }
+        volume_limit_bytes: { type: integer, format: int64, minimum: 4096, description: Maximum logical limit per new service. The writable grant can be lower. }
+        protected_project_id: { type: integer, format: int64, minimum: 0, maximum: 1048575 }
+        protected_bytes: { type: integer, format: int64, minimum: 0 }
     StorageRootDirectory:
       type: object
       additionalProperties: false
       description: >-
         Explicitly delegated ext4 directory on a worker root filesystem. The
-        physical identity includes the root UUID and directory inode. Only
-        one independent project is supported. No LV, full reservation,
+        physical identity includes the root UUID and directory inode. A
+        single project is the default. No LV, full reservation,
         account quota or adoption is permitted. The host reserve includes
         platform and recovery space, separately from remaining loop growth.
       required: [system_uuid_sha256, directory_inode, host_reserve_bytes, budget_bytes, inode_limit, legacy_image_inode, legacy_image_bytes]
@@ -26621,7 +26641,8 @@ components:
         system_uuid_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 of the lowercase canonical system UUID without a trailing newline. Must match the Kubernetes node and the host firmware. }
         directory_inode: { type: integer, format: int64, minimum: 2 }
         host_reserve_bytes: { type: integer, format: int64, minimum: 5368709120 }
-        budget_bytes: { type: integer, format: int64, minimum: 4096 }
+        budget_bytes: { type: integer, format: int64, minimum: 4096, description: Hard aggregate write authorization including any protected project. }
+        sharing: { $ref: "#/components/schemas/StorageRootSharing" }
         inode_limit: { type: integer, format: int64, minimum: 2 }
         legacy_image_inode: { type: integer, format: int64, minimum: 0 }
         legacy_image_bytes: { type: integer, format: int64, minimum: 0 }
@@ -26638,7 +26659,8 @@ components:
       additionalProperties: false
       description: >-
         A dedicated linear LV unless root_directory is present. Directory
-        devices require root_project_v1 and ext4_nodelalloc capabilities,
+        devices require root_project_v1 and ext4_nodelalloc capabilities
+        (also root_shared_v2 if and only if sharing is approved),
         a verified rw,prjquota,nodelalloc mount, an empty pv_uuids array and empty
         vg_uuid and lv_uuid strings. No LVM identity is synthesized.
       required: [runtime_id, cluster_id, node_name, node_uid, node_epoch, pv_uuids, vg_uuid, lv_uuid, filesystem_uuid, device_number, driver_version, capabilities]
@@ -26661,8 +26683,10 @@ components:
       additionalProperties: false
       description: >-
         For root_directory, elastic_device_bytes equals measured filesystem
-        bytes, logical_bytes is bounded by the delegated budget, max_volumes
-        is one and inode_limit must match the approved directory.
+        bytes. Without sharing, logical_bytes is bounded by the delegated
+        budget and max_volumes is one. With approved sharing, the logical
+        ceiling is independent of the aggregate write budget. The inode
+        limit is per project and must match the approved directory.
       required: [logical_bytes, max_volumes, inode_limit, elastic_device_bytes]
       properties:
         logical_bytes: { type: integer, format: int64, minimum: 0 }
@@ -26876,6 +26900,13 @@ components:
         sequence: { type: integer, format: int64, minimum: 0 }
         shared_pressure: { type: string }
         logical_used_bytes: { type: integer, format: int64, minimum: 0 }
+        shared_granted_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Shared root pools only. Sum of the larger of confirmed and pending grants per non-protected project,
+            including retained volumes. Subtract this and protected_bytes from budget_bytes for the remaining shared authorization.
         volume_count: { type: integer, format: int64, minimum: 0 }
         physical_holds_bytes: { type: integer, format: int64, minimum: 0 }
         reserved_bytes: { type: integer, format: int64, minimum: 0 }

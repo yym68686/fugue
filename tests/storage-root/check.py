@@ -222,7 +222,7 @@ if initial:
     refused(lambda: root_grant(state, policy, cmd), "project already in use")
     run("setquota", "-P", "10000", "0", "0", "0", "0", "/")
     refused(lambda: root_grant(state, policy, dict(cmd, target_bytes=str(2 << 30))), "ceiling")
-    refused(lambda: check_root_growth(dict(directory, host_reserve_bytes=39 << 30), ProjectQuota()), "headroom")
+    refused(lambda: check_root_growth(dict(directory, host_reserve_bytes=39 << 30), 0, 0), "headroom")
     run("mount", "--bind", str(path), str(path))
     refused(lambda: same_root_mount(path), "mount changed")
     run("umount", str(path))

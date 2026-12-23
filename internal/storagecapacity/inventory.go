@@ -50,7 +50,7 @@ func (part InventoryPart) Validate(now time.Time) error {
 		return Invalid("invalid physical storage counters")
 	}
 	if r := part.Device.Root; r != nil {
-		if part.Parts != 1 || part.Count > 1 {
+		if part.Parts != 1 || part.Count > r.maxVolumes() || part.Count != int64(len(o.Volumes)) {
 			return Invalid("directory inventory must be a single complete part")
 		}
 		return o.validateRoot(r)
@@ -127,9 +127,6 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 	if int64(len(o.Volumes)+len(all.Accounts)+len(all.Members)) != all.Count || !o.Quota || (p.Device.Root == nil && !o.Thick) || !o.Complete {
 		return all, Stale(o.At)
 	}
-	if p.Device.Root != nil && len(o.Volumes) == 0 && (o.Root == nil || o.Root.Bytes != 0 || o.Root.Inodes != 0) {
-		return all, Invalid("unattributed root project usage")
-	}
 	policy := p.LegacyPolicy()
 	if p.State == "discovered" {
 		if all.Count != 0 {
@@ -137,5 +134,18 @@ func Assemble(parts []InventoryPart, p NodePool, now time.Time) (InventoryPart, 
 		}
 		policy.Elastic = o.Device
 	}
-	return all, o.Validate(policy, now)
+	if err := o.Validate(policy, now); err != nil {
+		return all, err
+	}
+	if p.Device.Root != nil {
+		var used, files int64
+		for _, v := range o.Volumes {
+			used += *v.Used
+			files += *v.InodesUsed
+		}
+		if used != o.Root.Bytes || files != o.Root.Inodes {
+			return all, Invalid("unattributed root project usage")
+		}
+	}
+	return all, nil
 }

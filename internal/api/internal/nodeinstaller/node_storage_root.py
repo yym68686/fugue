@@ -1,6 +1,8 @@
-# Optional single-project profile. Only the explicitly enrolled worker may
+# Optional root project profile. Only the explicitly enrolled worker may
 # use its root filesystem. No device discovery, mount or formatting here.
 ROOT_PROJECT = "root_project_v1"
+ROOT_SHARED = "root_shared_v2"
+WATCH_PROOF = Path("/run/fugue-node-storage-watch.json")
 ROOT_MOUNT = Path("/")
 POD_GROUP = Path("/sys/fs/cgroup/kubepods.slice")
 LEGACY_IMAGE = Path("/var/lib/fugue/lvm-localpv/fugue-vg.img")
@@ -18,7 +20,7 @@ def root_policy(policy):
     r = policy["root_directory"]
     required = {"directory_inode", "host_reserve_bytes", "budget_bytes", "inode_limit",
                 "legacy_image_inode", "legacy_image_bytes"}
-    require(isinstance(r, dict) and set(r) == required | {"system_uuid_sha256"}
+    require(isinstance(r, dict) and set(r) - {"sharing"} == required | {"system_uuid_sha256"}
             and r["system_uuid_sha256"] == host_identity()
             and all(type(r[k]) is int and 0 <= r[k] <= 2**60 for k in required),
             "invalid directory budget")
@@ -34,6 +36,38 @@ def root_policy(policy):
             and ((r["legacy_image_bytes"] == 0 and r["legacy_image_inode"] == 0)
                  or (r["legacy_image_bytes"] > 0 and r["legacy_image_inode"] > 1)),
             "invalid directory allocation or host reserve")
+    if "sharing" in r:
+        s = r["sharing"]
+        require(isinstance(s, dict) and set(s) == {"max_volumes", "volume_limit_bytes",
+                "protected_project_id", "protected_bytes"} and all(type(x) is int for x in s.values()),
+                "explicit shared project limits required")
+        cap, project, protected = s["volume_limit_bytes"], s["protected_project_id"], s["protected_bytes"]
+        require(2 <= s["max_volumes"] <= 64 and 4096 <= cap and cap % 4096 == 0
+                and cap * s["max_volumes"] <= 2**60
+                and 0 <= protected < r["budget_bytes"] and protected <= cap and protected % 4096 == 0
+                and ((project == protected == 0) or (10000 <= project < 1048576 and protected > 0)),
+                "invalid shared project ceilings")
+
+
+def root_slots(r):
+    return r.get("sharing", {}).get("max_volumes", 1)
+
+
+def root_limits(r, projects):
+    # Each journal holds the maximum exposure even between setquota and
+    # readback. Unlinked files do not release an outstanding quota.
+    s = r.get("sharing", {})
+    protected = s.get("protected_project_id", 0)
+    total = s.get("protected_bytes", 0)
+    require(len(projects) <= root_slots(r), "too many projects")
+    for project, limit in projects.items():
+        require(10000 <= project < 1048576 and limit > 0 and limit % 4096 == 0, "invalid project grant")
+        if project == protected:
+            require(limit <= s["protected_bytes"], "protected quota exceeded")
+        else:
+            require(limit <= s.get("volume_limit_bytes", r["budget_bytes"]), "service limit exceeded")
+            total += limit
+    require(total <= r["budget_bytes"], "shared write budget exhausted")
 
 
 def control_mount(policy):
@@ -84,7 +118,7 @@ def root_media(policy, number):
     fs = os.statvfs(ROOT_MOUNT)
     total = fs.f_blocks * fs.f_frsize
     require(fs.f_frsize == 4096 and total >= r["host_reserve_bytes"] + r["budget_bytes"]
-            and fs.f_files >= r["inode_limit"], "root too small for delegated capacity")
+            and fs.f_files >= r["inode_limit"] * root_slots(r), "root too small for delegated capacity")
     identity = dict(runtime_id=policy["runtime_id"], cluster_id=policy["cluster_id"],
                     node_name=policy["node_name"], node_uid=policy["node_uid"],
                     node_epoch=policy["node_epoch"], filesystem_uuid=policy["filesystem_uuid"],
@@ -93,25 +127,29 @@ def root_media(policy, number):
                     capabilities=sorted(["boot_guard", EAGER_ALLOCATION, "ext4_project", "idmap",
                                          ROOT_PROJECT, "storage_grant_v2"]),
                     pv_uuids=[], vg_uuid="", lv_uuid="")
+    if "sharing" in r:
+        identity["capabilities"] = sorted(identity["capabilities"] + [ROOT_SHARED])
     return identity, dict(vg_uuid="", vg_bytes=0, vg_free_bytes=0, extent_bytes=0,
                           elastic_device_bytes=total, thick_verified=False, volumes=[])
 
 
-def check_root_growth(r, q):
+def check_root_growth(r, used, inodes):
     # Recheck at the writer, after locking out competing local expansion.
     # An approved logical limit is not an allocation of blocks.
     fs = os.statvfs(ROOT_MOUNT)
     reserve = max(r["host_reserve_bytes"], (fs.f_blocks * fs.f_frsize + 9) // 10)
-    require(fs.f_bavail * fs.f_frsize - legacy_growth(r) - reserve >= r["budget_bytes"] - q.space
-            and fs.f_favail - fs.f_files // 10 >= r["inode_limit"] - q.inodes,
+    require(fs.f_bavail * fs.f_frsize - legacy_growth(r) - reserve >= r["budget_bytes"] - used
+            and fs.f_favail - fs.f_files // 10 >= r["inode_limit"] * root_slots(r) - inodes,
             "root headroom insufficient for authorized growth")
 
 
 def root_usage(data, r):
-    require(len(data["volumes"]) <= 1, "more than one root project")
-    v = data["volumes"][0] if data["volumes"] else {}
+    rows = data["volumes"]
+    grants = {v["project_id"]: v["limit_bytes"] for v in rows}
+    require(len(grants) == len(rows), "duplicate root project")
+    root_limits(r, grants)
     return dict(legacy_growth_bytes=legacy_growth(r),
-                used_bytes=v.get("used_bytes", 0), used_inodes=v.get("inodes_used", 0))
+                used_bytes=sum(v["used_bytes"] for v in rows), used_inodes=sum(v["inodes_used"] for v in rows))
 
 
 def check_pod_group():
@@ -148,7 +186,9 @@ def check_root_projects(device, r):
     # During that interval only the old and new exact ceilings are legal.
     base = check_directory(r)
     entries = list(base.iterdir())
-    require(len(entries) <= 1, "only one directory allowed")
+    require(len(entries) <= root_slots(r), "unexpected directory count")
+    grants, unassigned = {}, set()
+    used = inodes = 0
     proofs = {int(p.stem.split("-")[1]): p for p in STATE.glob("project-*.json")}
     for path in entries:
         matched = PVC.fullmatch(path.name)
@@ -158,6 +198,7 @@ def check_root_projects(device, r):
             project, flags, _ = project_flags(fd)
             if project == 0:
                 require(not os.listdir(fd), "unassigned project is not empty")
+                unassigned.add(matched[1])
                 continue
             require(project in proofs and flags & PROJECT_INHERIT, "unexpected root project")
             proof = json.loads(trusted(proofs.pop(project)).read_text())
@@ -170,10 +211,14 @@ def check_root_projects(device, r):
             limits = {target}
             if not proof["complete"]:
                 limits.add(int(cmd["confirmed_bytes"]))
-            require(q.hard * 1024 in limits and target <= r["budget_bytes"]
+            require(q.hard * 1024 in limits and 0 < target <= r["budget_bytes"]
                     and q.soft == q.isoft == 0
                     and (q.ihard == r["inode_limit"] or (not q.hard and not q.ihard)),
                     "live quota changed")
+            require(q.space <= target and q.inodes <= r["inode_limit"], "quota readback exceeded")
+            grants[project] = max(limits)
+            used += q.space
+            inodes += q.inodes
         finally:
             os.close(fd)
     for project, path in proofs.items():
@@ -183,8 +228,51 @@ def check_root_projects(device, r):
         require(q.hard == q.ihard == q.soft == q.isoft == q.space == q.inodes == 0,
                 "granted directory lost")
         proof = json.loads(trusted(path).read_text())
-        require(not proof["complete"] or not entries or
-                entries[0].name != "pvc-" + proof["command"]["pvc_uid"], "project cleared on live directory")
+        require(not proof["complete"] or proof["command"]["pvc_uid"] not in unassigned,
+                "project cleared on live directory")
+    root_limits(r, grants)
+    return grants, used, inodes
+
+
+def require_shared_watch(identity):
+    if ROOT_SHARED not in identity["capabilities"]:
+        return
+    # A self-update does not replace the already running monitor. A newly
+    # enrolled shared profile cannot report or issue until that exact guard runs.
+    witness = json.loads(trusted(WATCH_PROOF).read_text())
+    main = run("systemctl", "show", "fugue-node-storage-guard.service", "-p", "MainPID", "--value")
+    require(main != "0" and main == str(witness["pid"])
+            and witness["digest"] == hashlib.sha256(canonical(identity)).hexdigest(),
+            "shared storage guard not active")
+
+
+def extend_root(policy, device, identity):
+    # Operator has atomically staged an approved config. Never adopt another
+    # directory, runtime, disk or epoch. Only the enrollment changes here.
+    r = identity["root_directory"]
+    s = r["sharing"]
+    require(s["protected_project_id"] and not (STATE / "fenced").exists(), "protected project required")
+    with (trusted(STATE, True) / "lock").open("a") as lock, (STATE / "grant.lock").open("a") as grants:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(grants, fcntl.LOCK_EX)
+        state = json.loads(trusted(STATE / "node.json").read_text())
+        was = state["identity"]
+        prior = was["root_directory"]
+        require("sharing" not in prior and state["domain_id"] and state["pool_id"]
+                and prior["budget_bytes"] < r["budget_bytes"] and s["protected_bytes"] <= prior["budget_bytes"]
+                and identity == dict(was, root_directory=dict(prior, sharing=s, budget_bytes=r["budget_bytes"]),
+                                    capabilities=sorted(was["capabilities"] + [ROOT_SHARED])),
+                "shared profile changed a protected enrollment property")
+        check_pod_group()
+        projects, used, files = check_root_projects(device, prior)
+        p = s["protected_project_id"]
+        require(set(projects) == {p} and projects[p] <= s["protected_bytes"]
+                and json.loads(trusted(STATE / f"project-{p}.json").read_text())["complete"],
+                "protected project must match the existing complete journal")
+        check_root_growth(r, used, files)
+        state["identity"] = identity
+        inventory(state, policy, boot=True)
+        persist(STATE / "node.json", state)
 
 
 def root_grant(state, policy, payload):

@@ -1,15 +1,18 @@
-# One elastic application volume on an existing worker
+# Elastic application volumes on an existing worker
 
 Use this profile for an explicitly approved ext4 root directory. The
 [dedicated VG procedure](node-pools.md) remains available on separate
-workers. Each worker has one immutable enrollment. Neither updating the
-API nor downloading updater v72 enrolls a node. Existing claims retain
+workers. Each worker has one enrolled device. The API and updater require
+explicit enrollment before using host storage. Existing claims retain
 their storage classes and identities.
 
 ## Boundaries
 
-* One managed shared runtime, one Kubernetes node UID, one workspace,
-  one independent single-writer application volume. An internal worker
+* Scope each approval to one managed shared runtime and one Kubernetes
+  node UID. The original profile serves one volume in one workspace.
+  A [shared profile](#share-the-directory-budget) can serve several
+  independent volumes across workspaces. Each has its own project quota,
+  PVC, directory and single writer. An internal worker
   owned by a tenant requires [exact owner delegation](legacy-adoption.md).
   A shared runtime label alone grants no access.
 * Use the existing V2 directory provisioner, project quotas, grant journal
@@ -90,7 +93,7 @@ settings. Set `root_directory` to the following measured properties.
 | `directory_inode` | Inode of the approved `volumes` directory |
 | `host_reserve_bytes` | System, image, log, platform and maintenance margin. At least 5 GiB. The effective margin also covers the 10% filesystem watermark. |
 | `legacy_image_inode`, `legacy_image_bytes` | Inode and exact logical size of `/var/lib/fugue/lvm-localpv/fugue-vg.img`. Both zero only when the file is absent. |
-| `budget_bytes` | Additional delegated ceiling, aligned to 4096 bytes |
+| `budget_bytes` | Aggregate write ceiling including any protected project, aligned to 4096 bytes |
 | `inode_limit` | Per-project hard limit, identical to the outer value |
 
 At each admission and grant increase, available bytes must cover the
@@ -107,7 +110,7 @@ identities. The enrollment stores an empty PV list and empty VG/LV fields.
 The database stores SQL NULL for those two identities. No linear LV
 capability is advertised.
 
-## Review and launch
+## Review and launch a single-volume pilot
 
 1. Choose one Hostpath provisioner. With a compatible existing provisioner,
    render the [V2 example](../../deploy/helm/fugue/examples/node-storage.yaml)
@@ -142,6 +145,86 @@ capability is advertised.
    UID, one writer, claim, backend and project identities, confirmed grant,
    retained sample after rebuild and billing. A request that exceeds the
    budget must fail without shrinking the requested size or falling back.
+
+## Share the directory budget
+
+The optional `root_directory.sharing` object requires updater v73 or later
+with `root_shared_v2`. Keep `root_project_v1` as a required capability.
+The runtime controls workspace eligibility. The pool controls the
+number of volumes and logical limits. The grant ledger and the host
+independently bound writes. This arrangement shares space on one host.
+It supplies no replication, remote recovery or automatic failover.
+
+| Field | Meaning |
+| --- | --- |
+| `max_volumes` | Total projects, including the incumbent and retained volumes, from 2 through 64. The host must cover the per-project inode limit for every slot. |
+| `volume_limit_bytes` | Maximum logical size per service. The default omitted size is 10 GiB. |
+| `protected_project_id` | Existing project whose growth must stay available. On a new empty device set this and `protected_bytes` to zero. |
+| `protected_bytes` | The incumbent's full logical limit. It stays protected throughout this enrollment, including stops. No blocks are prewritten. |
+
+The pool counts the larger of the confirmed and pending hard limits for
+each unprotected binding until release. Available shared authorization
+equals `budget_bytes - protected_bytes - shared_granted_bytes`.
+Concurrent assignments and grant increases recheck the pool under the
+same database row lock. The node checks its own grant journals and
+kernel quota before applying an increase. Readiness checks a full
+default order, including the initial directory block. A successful
+quote holds no space. The next placement can lose a race for the last
+grant. Other constraints include workspace capacity, physical headroom,
+slot count and the logical ceiling.
+
+For example, a 2 GiB budget with 1 GiB protected leaves 1 GiB for new
+grants. A 256 MiB window and a 4 KiB directory block allow three new
+ordinary 10 GiB limits if no writer grows first and four slots are
+approved. Each starts with 268,439,552 bytes of authorization. A writer
+can hit the kernel hard limit before the next increase. At exhaustion
+writes fail with `EDQUOT`. Deleting files frees blocks within that grant.
+Stopping a service retains its quota. A service's advertised logical
+limit does not guarantee that much writable space.
+
+### Extend an occupied pilot
+
+1. Verify the owner, active cluster attachment, updater, filesystem, node
+   UID, existing volume and spare capacity. Upgrade only the authorized
+   worker using the released updater. Verify both capabilities and keep
+   the enrollment and old grant intact. Plan for the K3s dependency on
+   the guard during the switch.
+2. Enter `draining` on the pool. Wait for a fresh, complete inventory and
+   an acknowledged grant, matching PVC, PV, backend and allocation.
+   Pause the inventory timer and let its current cycle finish. Check that
+   the original writer remains within the protected share.
+3. Submit the revised delegation with its expected revision and new
+   owner evidence. Keep the old device fields, add the sorted sharing
+   capability and the sharing object, and increase only the budget.
+   This one-way extension moves the pool to `verifying`, increments the
+   allocation revision and invalidates prior evidence. It retains the
+   domain, epoch, sequence and project allocator.
+4. Atomically install the approved root settings in the existing
+   root-owned 0600 configuration. Run `fugue-node-updater storage-share`
+   once. It validates the existing complete journal, project, disk and
+   host reserve before replacing the enrollment identity. Verify with
+   `fugue-node-updater storage-guard`. Never register again or clear
+   journals. On interruption inspect the stored identity first. Resume
+   from the matching completed step with admission still closed.
+5. Restart `fugue-node-storage-guard.service` and its bound
+   `k3s-agent.service` together. Check both services, the Pod cgroup,
+   existing writers and node readiness. Inventory and grants require a
+   running guard whose PID and device digest match the new enrollment.
+   Resume the storage timer. The first scan learns the new allocation
+   revision. Require a subsequent complete matching scan and fresh
+   headroom before confirming `ready` with the updated device digest.
+6. Preview a policy for the same node UID using both required capabilities,
+   `shared_ceiling`, no full reservations and no replacements. To open
+   all workspaces explicitly omit `included_tenants`, clear exclusions,
+   and set `rollout_percent=100` and `stage=default`. Verify the affected
+   cohort and ready count, then confirm with the preview digest.
+7. Check `fugue admin storage readiness "$RUNTIME" --node "$NODE" --require-elastic-default --json`.
+   Test a single-writer internal service by providing a mount only. Omit
+   size, class, reservation and storage mode. Verify its default, writer,
+   quota and persistence together with the original sample and identities.
+   If admission must stop, set `freeze_new_allocations` or drain the pool.
+   Existing writers and their grants remain in place. Quarantine if
+   enforcement is uncertain and follow the incident procedure.
 
 ## First installation without a shared Hostpath controller
 

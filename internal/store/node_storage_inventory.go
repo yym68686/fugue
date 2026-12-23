@@ -38,6 +38,7 @@ func authorizeStorageMedia(ctx context.Context, q sqlQueryer, id, node, runtime,
  WHERE u.id=$1 AND u.cluster_node_name=$2 AND (u.runtime_id='' OR u.runtime_id=$3)
  AND u.capabilities_json ? $4
  AND (u.capabilities_json ? 'root_project_v1' OR NOT (coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1),'{}'::jsonb) ? 'root_directory'))
+ AND (u.capabilities_json ? 'root_shared_v2' OR coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1)) #> '{root_directory,sharing}' IS NULL)
  AND (u.authorized_device IS NULL OR u.authorized_device=coalesce($5::jsonb,(SELECT device FROM fugue_storage_node_pools WHERE updater_id=$1))))`, id, node, runtime, capability, device).Scan(&ok)
 	if err != nil {
 		return err
@@ -93,6 +94,9 @@ func discoverNodeStorage(ctx context.Context, tx *sql.Tx, updater string, part s
 	}
 	if part.Domain != "" || part.Allocation != 0 {
 		return "", sc.RevisionChanged()
+	}
+	if d.Root != nil && d.Root.Sharing != nil && d.Root.Sharing.ProtectedProject != 0 {
+		return "", sc.Invalid("protected projects require an existing approved directory")
 	}
 	domain, id := model.NewID("sd"), model.NewID("sp")
 	raw, err := json.Marshal(d)

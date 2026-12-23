@@ -81,11 +81,12 @@ func (p RuntimePolicy) Validate() error {
 	if len(p.Exclude) > 10000 || len(p.Capabilities) > 32 || !distinct(p.Exclude) || !distinct(p.Capabilities) {
 		return Invalid("invalid or duplicate tenant exception or node capability")
 	}
-	if p.RootNodeUID != "" || slices.Contains(p.Capabilities, RootProject) {
+	shared := slices.Contains(p.Capabilities, RootShared)
+	if p.RootNodeUID != "" || slices.Contains(p.Capabilities, RootProject) || shared {
 		if !identityPattern.MatchString(p.RootNodeUID) || !slices.Contains(p.Capabilities, RootProject) ||
-			p.Contract != "shared_ceiling" || p.AllowReplacement || p.AllowFull || p.Percent != 0 ||
-			len(p.Include) != 1 || len(p.Exclude) != 0 {
-			return Invalid("root storage requires one node UID, one workspace and a zero-reservation pilot")
+			p.Contract != "shared_ceiling" || p.AllowReplacement || p.AllowFull ||
+			!shared && (p.Percent != 0 || len(p.Include) != 1 || len(p.Exclude) != 0) {
+			return Invalid("root storage requires one node UID and zero reservation, with verified sharing for broader cohorts")
 		}
 	}
 	return nil
@@ -173,7 +174,7 @@ func (d Device) Validate() error {
 	if d.Root != nil {
 		return d.validateRoot()
 	}
-	if !identityPattern.MatchString(d.VG) || !identityPattern.MatchString(d.LV) || slices.Contains(d.Capabilities, RootProject) ||
+	if !identityPattern.MatchString(d.VG) || !identityPattern.MatchString(d.LV) || slices.Contains(d.Capabilities, RootProject) || slices.Contains(d.Capabilities, RootShared) ||
 		!slices.IsSorted(d.PVs) || len(d.PVs) == 0 || len(d.PVs) > 128 || !distinct(d.PVs) {
 		return Invalid("canonical PV identities and node capabilities required")
 	}
@@ -291,13 +292,17 @@ func (p NodePool) Admit(r RuntimePolicy, a Amount, startup int64, now time.Time)
 		return 0, Unsupported("no compatible ready storage device at this node")
 	}
 	if p.Device.Root != nil && (a.Reserved != 0 || r.Contract != "shared_ceiling" ||
-		r.RootNodeUID != p.Device.NodeUID || !slices.Contains(r.Capabilities, RootProject)) {
+		r.RootNodeUID != p.Device.NodeUID || !slices.Contains(r.Capabilities, RootProject) ||
+		(p.Device.Root.Sharing != nil) != slices.Contains(r.Capabilities, RootShared)) {
 		return 0, Unsupported("a directory pool requires a scoped zero-reservation policy")
 	}
 	if p.Count >= p.Limits.MaxVolumes {
 		return 0, Reject("storage_pool_insufficient", "node volume limit reached", "select another eligible node or release retained volumes")
 	}
 	if a.Reserved == 0 {
+		if err := p.checkSharedOrder(r, a); err != nil {
+			return 0, err
+		}
 		if a.Limit > p.Limits.Logical-p.Logical {
 			return 0, Reject("storage_pool_insufficient", "logical pool limit reached", "release unused volumes or request capacity")
 		}

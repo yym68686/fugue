@@ -76,7 +76,7 @@ func (f *storageNodeFixture) transition(t *testing.T, state string) {
 	t.Helper()
 	limits := sc.PoolLimits{Device: f.part.Snapshot.Device, Logical: 500 * storageGiB, MaxVolumes: 100, Inodes: 10000}
 	if root := f.part.Device.Root; root != nil {
-		limits.Logical, limits.MaxVolumes, limits.Inodes = root.Budget, 1, root.Inodes
+		limits = root.Limits(limits.Device)
 	}
 	if f.part.Schema == 3 {
 		limits.Sellable = 160 * storageGiB

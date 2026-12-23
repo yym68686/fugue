@@ -215,8 +215,11 @@ def execute_grant(state, policy, payload):
     require(identity == state["identity"], "storage epoch changed")
     uid = payload["pvc_uid"]
     if "root_directory" in policy:
-        base = check_directory(policy["root_directory"])
-        require(os.listdir(base) == ["pvc-" + uid], "only one root project permitted")
+        require_shared_watch(identity)
+        r = policy["root_directory"]
+        projects, used, files = check_root_projects(device, r)
+        projects[project] = target
+        root_limits(r, projects)
     fd, st = entry_fd(uid)
     try:
         backend = backend_id(identity, project, st.st_ino)
@@ -253,7 +256,7 @@ def execute_grant(state, policy, payload):
             require(current == project and flags & PROJECT_INHERIT and q.hard * 1024 in expected
                     and q.soft == q.isoft == 0 and q.ihard == policy["inode_limit"], "prior quota drift")
         if "root_directory" in policy and target > prior:
-            check_root_growth(policy["root_directory"], q)
+            check_root_growth(r, used, files)
         if target < prior:
             forbid_writers(fd, uid)
             q = quota(device, project)
@@ -389,6 +392,7 @@ def request(path, body=None):
 
 
 def cycle(state, policy):
+    require_shared_watch(state["identity"])
     report = inventory(state, policy)
     state["sequence"] += 1
     persist(STATE / "node.json", state)
@@ -477,6 +481,8 @@ def watch(policy, state, device):
                 and (os.fstat(root_fd).st_dev == Path("/").stat().st_dev) == host, "unexpected storage root")
         inventory(state, policy, boot=True)
         check_live_mount(root_fd, device, policy)
+        if ROOT_SHARED in state["identity"]["capabilities"]:
+            persist(WATCH_PROOF, dict(pid=os.getpid(), digest=hashlib.sha256(canonical(state["identity"])).hexdigest()))
         notify_manager(b"READY=1")
         while True:
             time.sleep(2)
@@ -568,7 +574,9 @@ def register_storage(policy):
     if host:
         run("setquota", "--version")
         run("repquota", "--version")
-        check_root_growth(policy["root_directory"], ProjectQuota())
+        r = policy["root_directory"]
+        require(not r.get("sharing", {}).get("protected_project_id"), "use storage-share for an occupied pilot")
+        check_root_growth(r, 0, 0)
     state = journal(identity, not STATE.exists())
     if host:
         inventory(state, policy, boot=True)
@@ -586,6 +594,11 @@ def storage_main(mode):
             register_storage(policy)
         return
     device, identity, _ = media(policy)
+    if mode == "storage-share":
+        with open("/run/fugue-localpv-expand.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            extend_root(policy, device, identity)
+        return
     state = journal(identity)
     if mode == "storage-watch":
         watch(policy, state, device)

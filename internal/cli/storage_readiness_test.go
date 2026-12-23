@@ -150,6 +150,30 @@ func TestRootPilotUsesExactNodeWorkspaceAndHeadroom(t *testing.T) {
 	if n.requireElastic("pilot") == nil {
 		t.Fatal("node was replaced")
 	}
+	n.UID = d.NodeUID
+	p.Include, p.Percent = nil, 100
+	p.Capabilities = []string{sc.RootProject, sc.RootShared}
+	d.Root.Budget = 2 << 30
+	d.Root.Sharing = &sc.RootSharing{MaxVolumes: 4, VolumeLimit: 10 << 30, ProtectedProject: 10000, ProtectedBytes: 1 << 30}
+	d.Capabilities = []string{"boot_guard", sc.EagerAllocation, "ext4_project", "idmap", sc.RootProject, sc.RootShared, sc.GrantTask}
+	used := int64(268439552)
+	pool.Device, pool.Fingerprint, pool.Limits = d, sc.Digest(d), d.Root.Limits(o.Device)
+	pool.Count, pool.Logical, pool.SharedGranted = 2, 11<<30, &used
+	n.Local[0], n.Policy.Current, n.Policy.Eligible = pool, p, 4
+	_, _, err = runCLICapture("--base-url", srv.URL, "--token", "test", "admin", "storage", "readiness", "shared", "--node", "node", "--require-elastic-default", "--json")
+	if err != nil {
+		t.Fatal("all workspaces on occupied pool", err)
+	}
+	used = 1 << 30
+	if n.requireElasticDefault() == nil {
+		t.Fatal("spent shared grant accepted")
+	}
+	used = 0
+	n.Local[0].Fingerprint = "obsolete"
+	if n.requireElasticDefault() == nil {
+		t.Fatal("old profile accepted")
+	}
+
 }
 
 func TestStorageNodeAndAdoptionEvidenceCLI(t *testing.T) {

@@ -93,6 +93,35 @@ with tempfile.TemporaryDirectory() as root:
         try: read_policy()
         except ValueError: continue
         raise AssertionError(change)
+    share = dict(max_volumes=4, volume_limit_bytes=10<<30, protected_project_id=10000, protected_bytes=1<<30)
+    shared = dict(r, budget_bytes=2<<30, sharing=share)
+    root_policy(dict(profile,root_directory=shared))
+    root_limits(shared, {10000:1<<30, 10001:512<<20, 10002:512<<20})
+    for grants in ({10000:4096, 10001:(1<<30)+4096}, {10001:(1<<30)+4096},
+                   {10000:(1<<30)+4096}, {10001:0}, {9999:4096},
+                   {i:4096 for i in range(10000,10005)}):
+        try: root_limits(shared, grants)
+        except ValueError: continue
+        raise AssertionError(grants)
+    for changes in (dict(max_volumes=65),dict(max_volumes=True),dict(volume_limit_bytes=7),
+                    dict(protected_bytes=0),dict(protected_project_id=0),dict(protected_bytes=2<<30)):
+        try: root_policy(dict(profile, root_directory=dict(shared, sharing=dict(share, **changes))))
+        except ValueError: continue
+        raise AssertionError(changes)
+    WATCH_PROOF=STATE / "watch.json"
+    service = dict(capabilities=[ROOT_PROJECT, ROOT_SHARED], root_directory=shared)
+    def manager(*args):
+        assert args == ("systemctl", "show", "fugue-node-storage-guard.service", "-p", "MainPID", "--value")
+        return "57"
+    run = manager
+    digest=hashlib.sha256(canonical(service)).hexdigest()
+    for pid, key in [(56, digest), (57, "wrong")]:
+        persist(WATCH_PROOF, dict(pid=pid, digest=key))
+        try: require_shared_watch(service)
+        except ValueError: continue
+        raise AssertionError("stale supervisor")
+    persist(WATCH_PROOF, dict(pid=57, digest=digest))
+    require_shared_watch(service)
     actions=[]
     freeze_pods=lambda:actions.append("pods")
     fcntl.ioctl=lambda *args:actions.append("ioctl")

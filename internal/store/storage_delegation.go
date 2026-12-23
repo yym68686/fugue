@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"time"
 
 	sc "fugue/internal/storagecapacity"
 )
@@ -32,7 +34,8 @@ type StorageDelegationReceipt struct {
 // identities. Only their exact current attachment can exercise this delegation.
 // No runtime label, email address, or node name alone conveys authority.
 const delegatedStorageExecutors = `SELECT u.id,u.cluster_node_name,d.device->>'runtime_id' AS runtime_id,
- CASE WHEN d.device ? 'root_directory' THEN '["storage_grant_v2","root_project_v1"]'::jsonb
+ CASE WHEN d.device->'root_directory' ? 'sharing' THEN '["storage_grant_v2","root_project_v1","root_shared_v2"]'::jsonb
+ WHEN d.device ? 'root_directory' THEN '["storage_grant_v2","root_project_v1"]'::jsonb
  ELSE '["storage_grant_v2"]'::jsonb END AS capabilities_json,d.device AS authorized_device
  FROM fugue_storage_delegations d
  JOIN fugue_node_updaters u ON u.id=d.updater_id AND u.tenant_id=d.tenant_id AND u.machine_id=d.machine_id
@@ -45,6 +48,7 @@ const delegatedStorageExecutors = `SELECT u.id,u.cluster_node_name,d.device->>'r
  JOIN fugue_runtimes target ON target.id=d.device->>'runtime_id'
  WHERE d.state='approved' AND u.status='active' AND u.capabilities_json ? 'storage_grant_v2'
  AND (NOT (d.device ? 'root_directory') OR u.capabilities_json ? 'root_project_v1')
+ AND (d.device #> '{root_directory,sharing}' IS NULL OR u.capabilities_json ? 'root_shared_v2')
  AND m.scope='tenant-runtime' AND k.scope='tenant-runtime' AND m.status='active' AND k.status='active'
  AND m.connection_mode='cluster' AND owned.connection_mode='cluster' AND owned.type='managed-owned'
  AND owned.pool_mode='internal-shared' AND owned.status='active'
@@ -71,14 +75,23 @@ func (s *Store) SetStorageDelegation(ctx context.Context, id string, r StorageDe
 	// A revocation is allowed after a key has disappeared. It cannot silently
 	// move grants to a new key, runtime or filesystem.
 	var current int64
-	var same bool
-	err = tx.QueryRowContext(ctx, `SELECT revision,device=$2::jsonb AND machine_id=$3 AND node_key_id=$4 AND owner_runtime_id=$5 AND tenant_id=$6
- FROM fugue_storage_delegations WHERE updater_id=$1 FOR UPDATE`, id, raw, r.Machine, r.Key, r.Owner, r.Tenant).Scan(&current, &same)
+	var sameOwner, sameDevice, approved bool
+	var priorEvidence string
+	err = tx.QueryRowContext(ctx, `SELECT revision,device=$2::jsonb,machine_id=$3 AND node_key_id=$4 AND owner_runtime_id=$5 AND tenant_id=$6,state='approved',owner_evidence
+ FROM fugue_storage_delegations WHERE updater_id=$1 FOR UPDATE`, id, raw, r.Machine, r.Key, r.Owner, r.Tenant).Scan(&current, &sameDevice, &sameOwner, &approved, &priorEvidence)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
-	if current != r.Revision || current > 0 && !same || current == 0 && r.State != "approved" {
+	if current != r.Revision || current > 0 && !sameOwner || current == 0 && r.State != "approved" {
 		return out, sc.RevisionChanged()
+	}
+	if current > 0 && !sameDevice {
+		if !approved || r.State != "approved" || strings.TrimSpace(priorEvidence) == strings.TrimSpace(r.Evidence) {
+			return out, sc.RevisionChanged()
+		}
+		if err = extendRootDelegation(ctx, tx, id, r.Device, raw); err != nil {
+			return out, err
+		}
 	}
 	if r.State == "approved" {
 		var incompatible bool
@@ -91,7 +104,7 @@ func (s *Store) SetStorageDelegation(ctx context.Context, id string, r StorageDe
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO fugue_storage_delegations(updater_id,machine_id,node_key_id,owner_runtime_id,tenant_id,device,owner_evidence,state,revision)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,1) ON CONFLICT(updater_id) DO UPDATE SET state=excluded.state,
- owner_evidence=excluded.owner_evidence,updated_at=clock_timestamp(),revision=fugue_storage_delegations.revision+1
+ device=excluded.device,owner_evidence=excluded.owner_evidence,updated_at=clock_timestamp(),revision=fugue_storage_delegations.revision+1
  RETURNING updater_id,state,revision`, id, r.Machine, r.Key, r.Owner, r.Tenant, raw, r.Evidence, r.State).Scan(&out.Updater, &out.State, &out.Revision)
 	if err != nil {
 		return out, err
@@ -107,4 +120,80 @@ func (s *Store) SetStorageDelegation(ctx context.Context, id string, r StorageDe
 		}
 	}
 	return out, tx.Commit()
+}
+
+// Only a one-way extension of a drained single-project pool is allowed.
+// Keep the domain, installation epoch and all existing claim identities.
+// Replacing both references in one transaction prevents mixed authority.
+func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.Device, raw []byte) error {
+	if d.Root == nil || d.Root.Sharing == nil {
+		return sc.RevisionChanged()
+	}
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT pool_id FROM fugue_storage_node_pools WHERE updater_id=$1`, updater).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sc.RevisionChanged()
+	}
+	if err != nil {
+		return err
+	}
+	p, err := lockNodePool(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	prev := p.Device.Root
+	if prev == nil || prev.Sharing != nil || p.State != "draining" || p.Count != 1 || d.Root.Budget <= prev.Budget {
+		return sc.RevisionChanged()
+	}
+	now := time.Now().UTC()
+	if err = p.Fresh(now); err != nil {
+		return err
+	}
+	if err = p.CanGrow(sc.BlockUnit); err != nil {
+		return err
+	}
+	expect := p.Device
+	expanded := *prev
+	expanded.Sharing = d.Root.Sharing
+	expanded.Budget = d.Root.Budget
+	expect.Root = &expanded
+	expect.Capabilities = append(slices.Clone(expect.Capabilities), sc.RootShared)
+	slices.Sort(expect.Capabilities)
+	if sc.Digest(expect) != sc.Digest(d) {
+		return sc.RevisionChanged()
+	}
+	s := d.Root.Sharing
+	var covered bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM fugue_storage_bindings b
+ JOIN fugue_storage_volume_evidence e USING(domain_id,pvc_uid)
+ JOIN fugue_storage_holds h USING(domain_id,volume_id,generation)
+ WHERE b.domain_id=$1 AND b.state='active' AND b.layout_version=2 AND b.project_id=$2 AND b.limit_bytes=$3
+ AND b.reservation_bytes=0 AND b.pv_uid IS NOT NULL AND b.backend_id=e.observation->>'backend_id'
+ AND b.grant_revision=b.acknowledged_revision AND b.confirmed_bytes=b.target_bytes AND b.grant_error IS NULL
+ AND e.sequence=$4 AND e.grant_revision=b.grant_revision AND h.reflected_at IS NOT NULL)`, p.Domain, s.ProtectedProject, s.ProtectedBytes, p.Sequence).Scan(&covered)
+	if err != nil {
+		return err
+	}
+	if !covered {
+		return sc.RevisionChanged()
+	}
+	p.Device = d
+	p.Limits = d.Root.Limits(p.Snapshot.Device)
+	if err = p.Fresh(now); err != nil {
+		return err
+	}
+	if err = p.CanGrow(sc.BlockUnit); err != nil {
+		return err
+	}
+	limits, err := json.Marshal(p.Limits)
+	if err != nil {
+		return err
+	}
+	// Keep monotonic sequence and project allocator. Require an entirely
+	// new readback against the expanded fingerprint before admission.
+	_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_node_pools SET device=$2,limits=$3,state='verifying',
+ revision=revision+1,allocation_revision=allocation_revision+1,verified_after=clock_timestamp(),
+ snapshot=NULL,observed_at=NULL,received_at=NULL,pressure='unknown' WHERE pool_id=$1`, id, raw, limits)
+	return err
 }

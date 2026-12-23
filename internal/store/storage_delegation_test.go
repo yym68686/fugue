@@ -18,18 +18,7 @@ func testDelegatedStorage(t *testing.T, fixture func(*testing.T, *Store, string)
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "owner")
 	n := fixture(t, s, "compute")
-	// Simulate rebinding this machine to an owner runtime. The platform
-	// attachment must stop authorizing it before a delegation exists.
-	for _, stmt := range []string{
-		`UPDATE fugue_node_keys SET tenant_id=$1,scope='tenant-runtime' WHERE id='key-compute'`,
-		`INSERT INTO fugue_runtimes(id,tenant_id,name,type,access_mode,status,node_key_id,connection_mode,cluster_node_name,created_at,updated_at)
- VALUES('owned',$1,'owned','managed-owned','private','active','key-compute','cluster','compute',now(),now())`,
-		`UPDATE fugue_machines SET tenant_id=$1,scope='tenant-runtime',runtime_id='owned' WHERE id='m-compute'`,
-		`UPDATE fugue_node_updaters SET tenant_id=$1,runtime_id='owned' WHERE id='up-compute'`,
-	} {
-		_, err := s.db.Exec(stmt, tenant.ID)
-		mustNoErr(t, err)
-	}
+	bindOwnedFixture(t, s, tenant.ID)
 	check := func(want bool) {
 		t.Helper()
 		p := testkit.Must(s.StorageNodePool(ctx, n.pool.ID))(t)
@@ -91,5 +80,21 @@ func testDelegatedStorage(t *testing.T, fixture func(*testing.T, *Store, string)
 	check(false)
 	if _, err = s.SetStorageDelegation(ctx, n.id, req); err == nil {
 		t.Fatal("stale consent replayed")
+	}
+}
+
+func bindOwnedFixture(t *testing.T, s *Store, owner string) {
+	t.Helper()
+	// Simulate rebinding this machine to an owner runtime. The platform
+	// attachment must stop authorizing it before a delegation exists.
+	for _, stmt := range []string{
+		`UPDATE fugue_node_keys SET tenant_id=$1,scope='tenant-runtime' WHERE id='key-compute'`,
+		`INSERT INTO fugue_runtimes(id,tenant_id,name,type,access_mode,status,node_key_id,connection_mode,cluster_node_name,created_at,updated_at)
+ VALUES('owned',$1,'owned','managed-owned','private','active','key-compute','cluster','compute',now(),now())`,
+		`UPDATE fugue_machines SET tenant_id=$1,scope='tenant-runtime',runtime_id='owned' WHERE id='m-compute'`,
+		`UPDATE fugue_node_updaters SET tenant_id=$1,runtime_id='owned' WHERE id='up-compute'`,
+	} {
+		_, err := s.db.Exec(stmt, owner)
+		mustNoErr(t, err)
 	}
 }

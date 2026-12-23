@@ -11,6 +11,13 @@ import (
 
 func rootFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 	t.Helper()
+	node := unreportedRoot(t, s, name)
+	node.enroll(t)
+	return node
+}
+
+func unreportedRoot(t *testing.T, s *Store, name string) *storageNodeFixture {
+	t.Helper()
 	node := unreportedStorageNode(t, s, name, false)
 	d, o := &node.part.Device, &node.part.Snapshot
 	d.PVs, d.VG, d.LV = []string{}, "", ""
@@ -27,7 +34,6 @@ func rootFixture(t *testing.T, s *Store, name string) *storageNodeFixture {
 	}
 	_, err := s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["storage_grant_v2","root_project_v1"]' WHERE id=$1`, node.id)
 	mustNoErr(t, err)
-	node.enroll(t)
 	return node
 }
 

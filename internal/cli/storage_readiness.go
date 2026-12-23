@@ -140,6 +140,17 @@ func (n nodeReadiness) requireElastic(workspace string) error {
 			if workspace == "" && d.Root == nil {
 				return nil
 			}
+			if workspace == "" && d.Root != nil && d.Root.Sharing != nil && d.NodeUID == p.RootNodeUID && pool.Fingerprint == sc.Digest(d) {
+				// Attached is intentionally server-only. The server has
+				// already checked it for this exact single ready node.
+				if r.Ready != 1 || len(pool.Blockers) != 0 || r.Eligible == 0 {
+					continue
+				}
+				pool.Attached = true
+				if pool.CheckNewOrder(p, p.Startup, n.At) == nil {
+					return nil
+				}
+			}
 			if workspace != "" && d.Root != nil && d.Supports(p) && pool.ValidateLimits() == nil &&
 				pool.Count == 0 && pool.Logical == 0 && pool.Snapshot != nil && pool.Snapshot.Root != nil &&
 				pool.Fingerprint == sc.Digest(d) && pool.Snapshot.Validate(pool.LegacyPolicy(), n.At) == nil && pool.CanGrow(p.Startup) == nil {

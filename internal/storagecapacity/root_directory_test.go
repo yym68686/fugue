@@ -110,3 +110,86 @@ func TestRootDirectoryAdmission(t *testing.T) {
 		t.Fatal("credited usage without a project")
 	}
 }
+
+func TestSharedRootWriteCeilingAndDefaultOrder(t *testing.T) {
+	now := time.Now().UTC()
+	p, policy, part := testRoot(now)
+	policy.Include, policy.Percent = nil, 100
+	policy.Capabilities = []string{RootProject, RootShared}
+	if err := policy.Validate(); err != nil || !policy.Eligible("future-workspace") {
+		t.Fatal("shared cohort", err)
+	}
+	root := p.Device.Root
+	root.Budget = 2 << 30
+	root.Sharing = &RootSharing{MaxVolumes: 4, VolumeLimit: 10 << 30, ProtectedProject: 10000, ProtectedBytes: 1 << 30}
+	p.Device.Capabilities = []string{"boot_guard", EagerAllocation, "ext4_project", "idmap", RootProject, RootShared, GrantTask}
+	p.Fingerprint = Digest(p.Device)
+	p.Limits = root.Limits(p.Snapshot.Device)
+	p.Snapshot.Free = 19 << 30
+	p.Count, p.Logical = 1, 1<<30
+	if p.CheckNewOrder(policy, BlockUnit, now) == nil {
+		t.Fatal("unknown grant exposure admitted")
+	}
+	initial, err := policy.Initial(Amount{Limit: 10 << 30}, MaxCapacity, 0)
+	if err != nil || initial != 256<<20+4096 {
+		t.Fatal("wrong initial grant", initial, err)
+	}
+	consumed := int64(1<<30) - initial
+	p.SharedGranted = &consumed
+	if err = p.CheckNewOrder(policy, BlockUnit, now); err != nil {
+		t.Fatal(err)
+	}
+	if p.GrantRoom(10000, initial) != 1<<30-initial {
+		t.Fatal("incumbent share lost")
+	}
+	consumed += BlockUnit
+	if p.CheckNewOrder(policy, BlockUnit, now) == nil {
+		t.Fatal("initial directory charge was ignored")
+	}
+	consumed -= BlockUnit
+	p.Limits.Logical = p.Logical + (9 << 30)
+	if p.CheckNewOrder(policy, BlockUnit, now) == nil {
+		t.Fatal("advertised readiness only for tiny orders")
+	}
+	p.Limits = root.Limits(p.Snapshot.Device)
+	p.Snapshot.FreeInodes = p.Snapshot.TotalInodes/10 + root.Inodes*4 - 1
+	if p.CheckNewOrder(policy, BlockUnit, now) == nil {
+		t.Fatal("inode reserve does not cover all projects")
+	}
+	p.Snapshot.FreeInodes++
+	part.Snapshot = *p.Snapshot
+	part.Device = p.Device
+	part.Count = 2
+	bytes, files := int64(BlockUnit), int64(1)
+	part.Snapshot.Root = &RootUsage{Bytes: 2 * bytes, Inodes: 2 * files, Growth: 6 << 30}
+	part.Snapshot.Volumes = []Volume{
+		{Project: 10000, PVC: "original", Backend: "one", Used: &bytes, InodesUsed: &files, Limit: initial, InodeLimit: root.Inodes, Kind: Project},
+		{Project: 10001, PVC: "new", Backend: "two", Used: &bytes, InodesUsed: &files, Limit: 1 << 30, InodeLimit: root.Inodes, Kind: Project},
+	}
+	part.Revisions = map[string]int64{"original": 1, "new": 1}
+	validate := func() error {
+		part.Digest = part.Checksum()
+		if err := part.Validate(now); err != nil {
+			return err
+		}
+		_, err := Assemble([]InventoryPart{part}, p, now)
+		return err
+	}
+	if err := validate(); err != nil {
+		t.Fatal(err)
+	}
+	part.Snapshot.Volumes[1].Limit += BlockUnit
+	if validate() == nil {
+		t.Fatal("unwritten original grant lent to another volume")
+	}
+	part.Snapshot.Volumes[1].Limit -= BlockUnit
+	part.Snapshot.Root.Bytes += BlockUnit
+	if validate() == nil {
+		t.Fatal("unattributed usage inflated physical headroom")
+	}
+	part.Snapshot.Root.Bytes -= BlockUnit
+	part.Snapshot.Volumes[1].Project = 10000
+	if validate() == nil {
+		t.Fatal("duplicate project accepted")
+	}
+}

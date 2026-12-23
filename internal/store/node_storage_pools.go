@@ -113,14 +113,14 @@ func (s *Store) ReviewStoragePolicy(ctx context.Context, runtime string, update 
 		if p.State != "ready" || !p.Device.Supports(proposed) {
 			continue
 		}
-		// Check the smallest possible new order. This does not reserve a
-		// grant, nor promise a larger order will fit at confirmation.
+		// Review does not reserve a grant. Shared roots must have room
+		// for the default order, not just an empty project directory.
 		var admission error
 		switch proposed.Contract {
 		case sc.AccountContract:
 			admission = p.AdmitAccount(proposed, accountGiB, p.Limits.Inodes, result.EvaluatedAt)
 		case "shared_ceiling":
-			_, admission = p.Admit(proposed, sc.Amount{Limit: sc.BlockUnit}, sc.BlockUnit, result.EvaluatedAt)
+			admission = p.CheckNewOrder(proposed, sc.BlockUnit, result.EvaluatedAt)
 		default:
 			continue
 		}
@@ -172,6 +172,7 @@ type PoolFilter struct {
 const nodeExecutorJoin = ` LEFT JOIN (` + storageExecutors + `) u ON u.id=d.updater_id AND u.cluster_node_name=d.device->>'node_name'
  AND (u.runtime_id='' OR u.runtime_id=d.runtime_id) AND (u.authorized_device IS NULL OR u.authorized_device=d.device)
  AND (NOT (d.device ? 'root_directory') OR u.capabilities_json ? 'root_project_v1')
+ AND (d.device #> '{root_directory,sharing}' IS NULL OR u.capabilities_json ? 'root_shared_v2')
  AND EXISTS (SELECT 1 FROM fugue_runtimes rt WHERE rt.id=d.runtime_id AND rt.status='` + model.RuntimeStatusActive + `'
  AND rt.type='` + model.RuntimeTypeManagedShared + `' AND rt.access_mode='` + model.RuntimeAccessModePlatformShared + `')
  AND u.capabilities_json ? (CASE WHEN d.device->'capabilities' ? '` + sc.AccountTask + `' THEN '` + sc.AccountTask + `' ELSE '` + sc.GrantTask + `' END)
@@ -180,12 +181,14 @@ const nodeExecutorJoin = ` LEFT JOIN (` + storageExecutors + `) u ON u.id=d.upda
 const nodePoolSelect = `SELECT d.pool_id,d.domain_id,d.updater_id,d.device,d.state,d.revision,d.allocation_revision,
  d.limits,d.snapshot,d.published_seq,d.pressure,
  coalesce(t.logical,0),coalesce(t.volumes,0),coalesce(t.reserved,0)+coalesce(a.reserved,0),coalesce(h.physical,0),
+ CASE WHEN d.device->'root_directory' ? 'sharing' THEN coalesce(t.shared,0) END,
  coalesce(a.reserved,0),coalesce(a.inodes,0),coalesce(a.used,0),coalesce(a.files,0),u.id IS NOT NULL,
  coalesce((SELECT peak_bytes FROM fugue_storage_adoptions WHERE domain_id=d.domain_id AND failed_at IS NULL AND retained_at IS NULL),0)
  FROM fugue_storage_node_pools d
 ` + nodeExecutorJoin + `
  LEFT JOIN LATERAL (SELECT count(*) volumes, sum(limit_bytes) FILTER(WHERE reservation_bytes=0) logical,
- sum(reservation_bytes) reserved FROM fugue_storage_bindings
+ sum(reservation_bytes) reserved, sum(greatest(confirmed_bytes,target_bytes)) FILTER (
+ WHERE project_id <> (d.device #>> '{root_directory,sharing,protected_project_id}')::bigint) shared FROM fugue_storage_bindings
  WHERE domain_id=d.domain_id AND layout_version IN (2,3) AND state<>'released') t ON true
  LEFT JOIN LATERAL (SELECT sum(target_bytes) reserved, sum(inode_limit) inodes,
  sum((observation->>'used_bytes')::bigint) FILTER(WHERE observed_sequence=d.published_seq) used,
@@ -208,7 +211,7 @@ func nodePools(ctx context.Context, q sqlQueryer, f PoolFilter) ([]sc.NodePool, 
 		var p sc.NodePool
 		var device, limits, snapshot []byte
 		if err := rows.Scan(&p.ID, &p.Domain, &p.Updater, &device, &p.State, &p.Revision, &p.Allocation, &limits, &snapshot, &p.Sequence, &p.Pressure, &p.Logical, &p.Count, &p.Reserved, &p.Holds,
-			&p.Exposure.Bytes, &p.Exposure.Inodes, &p.Exposure.Used, &p.Exposure.Files, &p.Attached, &p.CopyPeak); err != nil {
+			&p.SharedGranted, &p.Exposure.Bytes, &p.Exposure.Inodes, &p.Exposure.Used, &p.Exposure.Files, &p.Attached, &p.CopyPeak); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(device, &p.Device); err != nil {

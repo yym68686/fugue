@@ -270,7 +270,7 @@ func (s *Server) handleAdminGetElasticReadiness(w http.ResponseWriter, r *http.R
 					out.Blockers = append(out.Blockers, *sc.Detached())
 					continue
 				}
-				if _, err = pool.Admit(policy.Current, sc.Amount{Limit: policy.Current.Startup}, policy.Current.Startup, out.At); err != nil {
+				if err = pool.CheckNewOrder(policy.Current, policy.Current.Startup, out.At); err != nil {
 					var b *sc.Blocker
 					if errors.As(err, &b) {
 						out.Blockers = append(out.Blockers, *b)
