@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -314,6 +315,7 @@ type telemetry struct {
 	CacheWarmupAt               *time.Time
 	CacheWarmupLastError        string
 	RouteRequests               map[routeMetricKey]uint64
+	performanceRoutes           map[routeMetricKey]performanceRoute
 	RouteStatuses               map[routeStatusMetricKey]uint64
 	RouteUpstreamErrors         map[routeMetricKey]uint64
 	RouteFallbackHits           map[routeMetricKey]uint64
@@ -385,12 +387,29 @@ type routeMetricKey struct {
 	ClientASN     string
 }
 
-func routeMetricIdentityKey(key routeMetricKey) routeMetricKey {
-	key.Method = ""
-	key.ClientCountry = ""
-	key.ClientRegion = ""
-	key.ClientASN = ""
-	return key
+// A version can change while a request or a heartbeat is in flight. Keep
+// one boundary per label and existing counter key, never a counter series
+// per publication. A delta crossing a boundary has no single label.
+type performanceRoute struct {
+	generation, region performanceLabel
+}
+
+type performanceLabel struct {
+	value string
+	since uint64
+}
+
+func (l *performanceLabel) observe(value string, count uint64) {
+	if l.value != value {
+		l.value, l.since = value, count
+	}
+}
+
+func (l performanceLabel) forDelta(baseline uint64) string {
+	if l.since > baseline {
+		return ""
+	}
+	return l.value
 }
 
 type routeStatusMetricKey struct {
@@ -3840,25 +3859,6 @@ func (s *Service) edgePerformanceSamplesForHeartbeat(snapshot metricSnapshot) []
 		return nil
 	}
 
-	routesByKey := make(map[routeMetricKey]*model.EdgeRouteBinding, len(bundle.Routes))
-	for i := range bundle.Routes {
-		route := &bundle.Routes[i]
-		key := routeMetricKey{
-			Hostname:   normalizeRouteHost(route.Hostname),
-			PathPrefix: model.NormalizeAppRoutePathPrefix(route.PathPrefix),
-			AppID:      strings.TrimSpace(route.AppID),
-			RouteKind:  strings.TrimSpace(route.RouteKind),
-		}
-		if key.Hostname == "" {
-			continue
-		}
-		// First remote fallback wins unless a local route exists. The last
-		// local route wins, matching request attribution before this reduction.
-		if routesByKey[key] == nil || strings.TrimSpace(route.EdgeGroupID) == edgeGroupID || strings.TrimSpace(route.FallbackEdgeGroupID) == edgeGroupID {
-			routesByKey[key] = route
-		}
-	}
-
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	saturation := edgePerformanceSaturationSnapshot{
@@ -3867,7 +3867,7 @@ func (s *Service) edgePerformanceSamplesForHeartbeat(snapshot metricSnapshot) []
 		GoroutineCount:    runtime.NumGoroutine(),
 		MemoryAllocBytes:  int64(mem.Alloc),
 	}
-	samples := buildEdgePerformanceSamples(snapshot.Metrics, baseline, routesByKey, edgeID, edgeGroupID, now, saturation)
+	samples := buildEdgePerformanceSamples(snapshot.Metrics, baseline, edgeID, edgeGroupID, now, saturation)
 	if len(samples) > edgePerformanceSampleHeartbeatLimit {
 		samples = samples[:edgePerformanceSampleHeartbeatLimit]
 	}
@@ -3881,7 +3881,7 @@ type edgePerformanceSaturationSnapshot struct {
 	MemoryAllocBytes  int64
 }
 
-func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[routeMetricKey]*model.EdgeRouteBinding, edgeID, edgeGroupID string, sampledAt time.Time, saturation edgePerformanceSaturationSnapshot) []model.EdgePerformanceSample {
+func buildEdgePerformanceSamples(current, baseline telemetry, edgeID, edgeGroupID string, sampledAt time.Time, saturation edgePerformanceSaturationSnapshot) []model.EdgePerformanceSample {
 	keys := sortedRouteMetricKeys(current.RouteRequests)
 	if len(keys) == 0 {
 		return nil
@@ -3951,12 +3951,9 @@ func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[ro
 
 		cacheHitCount, cacheObservationCount, dominantCacheStatus := edgePerformanceCacheSummary(current.RouteCacheStatus, baseline.RouteCacheStatus, key)
 		errorCount, dominantStatusCode := edgePerformanceStatusSummary(current.RouteStatuses, baseline.RouteStatuses, current.RouteUpstreamErrors, baseline.RouteUpstreamErrors, key)
-		var route model.EdgeRouteBinding
-		if ref := routesByKey[routeMetricIdentityKey(key)]; ref != nil {
-			route = *ref
-		}
-		runtimeRegion := firstNonEmpty(edgeGroupRegion(firstNonEmpty(route.RuntimeEdgeGroupID, route.RuntimeEdgeGroup)), edgeGroupRegion(strings.TrimSpace(route.EdgeGroupID)))
-		trafficClass := edgePerformanceTrafficClass(key, route, uploadRequestCount, bodyReadCount, bodyRequestBytes, cacheObservationCount, streamingRequestCount, webSocketRequestCount, sseRequestCount)
+		route := current.performanceRoutes[key]
+		previous := baseline.RouteRequests[key]
+		trafficClass := edgePerformanceTrafficClass(key, uploadRequestCount, bodyReadCount, bodyRequestBytes, cacheObservationCount, streamingRequestCount, webSocketRequestCount, sseRequestCount)
 		sample := model.EdgePerformanceSample{
 			ID:                    edgePerformanceSampleID(edgeID, edgeGroupID, key, sampledAt),
 			EdgeID:                edgeID,
@@ -3968,8 +3965,8 @@ func buildEdgePerformanceSamples(current, baseline telemetry, routesByKey map[ro
 			ClientCountry:         key.ClientCountry,
 			ClientRegion:          key.ClientRegion,
 			ClientASN:             key.ClientASN,
-			RuntimeRegion:         runtimeRegion,
-			RouteGeneration:       strings.TrimSpace(route.RouteGeneration),
+			RuntimeRegion:         route.region.forDelta(previous),
+			RouteGeneration:       route.generation.forDelta(previous),
 			CacheStatus:           dominantCacheStatus,
 			DNSPolicy:             edgePerformanceSampleDNSPolicy(key),
 			TTFBMS:                ttfbAvg,
@@ -4023,7 +4020,7 @@ func edgePerformanceSampleDNSPolicy(key routeMetricKey) string {
 	return "global"
 }
 
-func edgePerformanceTrafficClass(key routeMetricKey, route model.EdgeRouteBinding, uploadRequests, bodyBufferCount int, bodyBytes uint64, cacheObservations, streamingRequests, websocketRequests, sseRequests int) string {
+func edgePerformanceTrafficClass(key routeMetricKey, uploadRequests, bodyBufferCount int, bodyBytes uint64, cacheObservations, streamingRequests, websocketRequests, sseRequests int) string {
 	if streamingRequests > 0 || websocketRequests > 0 || sseRequests > 0 {
 		return "streaming"
 	}
@@ -4043,7 +4040,7 @@ func edgePerformanceTrafficClass(key routeMetricKey, route model.EdgeRouteBindin
 	if cacheObservations > 0 {
 		return "static_cacheable"
 	}
-	if strings.Contains(strings.ToLower(strings.TrimSpace(route.RouteKind)), "api") {
+	if strings.Contains(strings.ToLower(key.RouteKind), "api") {
 		return "small_api"
 	}
 	return "html_dynamic"
@@ -4890,6 +4887,15 @@ func (s *Service) recordProxyObservation(observed edgeProxyObservation) {
 	if s.metrics.RouteStatuses == nil {
 		s.metrics.RouteStatuses = make(map[routeStatusMetricKey]uint64)
 	}
+	if s.metrics.performanceRoutes == nil {
+		s.metrics.performanceRoutes = make(map[routeMetricKey]performanceRoute)
+	}
+	count := s.metrics.RouteRequests[key]
+	route := s.metrics.performanceRoutes[key]
+	route.generation.observe(strings.TrimSpace(observed.Route.RouteGeneration), count)
+	runtimeGroup := firstNonEmpty(observed.Route.RuntimeEdgeGroupID, observed.Route.RuntimeEdgeGroup, observed.Route.EdgeGroupID)
+	route.region.observe(edgeGroupRegion(runtimeGroup), count)
+	s.metrics.performanceRoutes[key] = route
 	s.metrics.proxyObservations++
 	s.metrics.RouteRequests[key]++
 	s.metrics.RouteStatuses[statusKey]++
@@ -5266,6 +5272,7 @@ func (s *Service) metricSnapshotLocked() metricSnapshot {
 		Metrics: s.metrics,
 	}
 	out.Metrics.RouteRequests = cloneRouteCounterMap(s.metrics.RouteRequests)
+	out.Metrics.performanceRoutes = maps.Clone(s.metrics.performanceRoutes)
 	out.Metrics.RouteStatuses = cloneRouteStatusCounterMap(s.metrics.RouteStatuses)
 	out.Metrics.RouteUpstreamErrors = cloneRouteCounterMap(s.metrics.RouteUpstreamErrors)
 	out.Metrics.RouteFallbackHits = cloneRouteCounterMap(s.metrics.RouteFallbackHits)

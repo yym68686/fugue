@@ -52,6 +52,9 @@ func TestServiceGateway(t *testing.T) {
 	var calls atomic.Int64
 	finishStream := make(chan struct{})
 	finishPublic := make(chan struct{})
+	pendingStarted := make(chan struct{})
+	releasePending := make(chan struct{})
+	uploadStarted := make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Host != "app.ns.svc.cluster.local:8080" || r.Header.Get("X-Fugue-Release-ID") != "release-a" || r.Header.Get(gatewayProof) != "" {
@@ -92,6 +95,18 @@ func TestServiceGateway(t *testing.T) {
 			}
 			defer conn.Close()
 			_ = conn.WriteMessage(websocket.TextMessage, []byte("connected"))
+		case "/pending":
+			close(pendingStarted)
+			<-releasePending
+			w.WriteHeader(http.StatusNoContent)
+		case "/cancel-upload":
+			var first [1]byte
+			if _, err := io.ReadFull(r.Body, first[:]); err != nil {
+				t.Errorf("read first byte: %v", err)
+				return
+			}
+			close(uploadStarted)
+			_, _ = io.Copy(io.Discard, r.Body)
 		case "/closed":
 			c, _, _ := w.(http.Hijacker).Hijack()
 			_ = c.Close()
@@ -179,6 +194,12 @@ func TestServiceGateway(t *testing.T) {
 	}
 	if res := call(sender, "/closed", strings.NewReader("only once")); res.Code != 502 || calls.Load() != 4 {
 		t.Fatalf("unknown POST result: %d, calls %d", res.Code, calls.Load())
+	}
+	receiver.flows.mu.Lock()
+	originFailures := receiver.flows.originReductions
+	receiver.flows.mu.Unlock()
+	if originFailures != 1 {
+		t.Fatalf("the closed Service connection should reduce the receiver window once, got %d", originFailures)
 	}
 	swapped := route
 	swapped.RouteGeneration = "g2"
@@ -363,6 +384,72 @@ func TestServiceGateway(t *testing.T) {
 			if w.Code != 204 || res.Code != 200 || calls.Load()-start != 2 {
 				t.Errorf("%s: GET %d POST %d origin dispatches %d", step.name, w.Code, res.Code, calls.Load()-start)
 			}
+		}
+	})
+
+	t.Run("canceling a paired upload does not stall public requests", func(t *testing.T) {
+		publish(sender, route)
+		publish(receiver, route)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		public := func(path string) int {
+			req := httptest.NewRequestWithContext(ctx, "GET", "https://"+host+path, nil)
+			w := httptest.NewRecorder()
+			receiver.ProxyHandler().ServeHTTP(w, req)
+			return w.Code
+		}
+		wait := func(ch <-chan struct{}) {
+			t.Helper()
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for concurrent request")
+			}
+		}
+
+		// One healthy public request is waiting for headers from this Service.
+		held := make(chan struct{})
+		go func() {
+			defer close(held)
+			if status := public("/pending"); status != 204 {
+				t.Errorf("pending public request: HTTP %d", status)
+			}
+		}()
+		defer func() { close(releasePending); <-held }()
+		wait(pendingStarted)
+		c := &receiver.flows
+		c.mu.Lock()
+		before := c.originReductions
+		c.mu.Unlock()
+
+		// Drop the peer mid-body, after the Service received the first byte.
+		conn := testkit.Must(net.DialTimeout("tcp", wsServer.Listener.Addr().String(), time.Second))(t)
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := fmt.Fprintf(conn, "POST /cancel-upload HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n%s", host, 256<<10, strings.Repeat("a", 64<<10)); err != nil {
+			t.Fatal(err)
+		}
+		wait(uploadStarted)
+		conn.Close()
+		// The sender may return before the receiver has seen the disconnect.
+		for {
+			c.mu.Lock()
+			active, reductions := c.active, c.originReductions
+			c.mu.Unlock()
+			if active == 1 {
+				if reductions != before {
+					t.Errorf("peer cancellation cut origin window: %d -> %d reductions", before, reductions)
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("receiver did not release canceled request")
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if status := public("/empty"); status != 204 {
+			t.Errorf("fast public request after paired cancellation: HTTP %d", status)
 		}
 	})
 }

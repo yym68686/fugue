@@ -34,7 +34,7 @@ func TestEventInterruptedTransfers(t *testing.T) {
 	defer os.RemoveAll(dir)
 	testkit.NoErr(t, os.Symlink(bin, filepath.Join(dir, "haproxy")))
 	t.Setenv("PATH", dir)
-	var early, stream atomic.Int32
+	var early, stream, pending atomic.Int32
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +46,19 @@ func TestEventInterruptedTransfers(t *testing.T) {
 				t.Error(err)
 			}
 			w.WriteHeader(413)
-		case "/cancel":
-			stream.Add(1)
+		case "/cancel", "/pending":
+			if r.URL.Path == "/cancel" {
+				stream.Add(1)
+				// An HTTP/2 response can beat the body on the wire. Confirm the
+				// actual upload before testing a reset of the response alone.
+				body, err := io.ReadAll(r.Body)
+				if err != nil || string(body) != "body" {
+					t.Errorf("origin read %q: %v", body, err)
+					return
+				}
+			} else {
+				pending.Add(1)
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: part\n\n")
 			w.(http.Flusher).Flush()
@@ -129,17 +140,27 @@ func TestEventInterruptedTransfers(t *testing.T) {
 	if response.StatusCode != 413 || response.ProtoMajor != 2 {
 		t.Fatalf("early response %s %d", response.Proto, response.StatusCode)
 	}
-	reqCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	res := perform(reqCtx, "/cancel", bytes.NewReader([]byte("body")), 4)
-	if res.StatusCode != 200 || res.Header.Get("Alt-Svc") != externalHTTP3Announcement {
-		t.Fatalf("public h3 proof missing, %d alt=%q", res.StatusCode, res.Header.Get("Alt-Svc"))
+	cancelResponse := func(path string, body io.Reader) string {
+		t.Helper()
+		reqCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		res := perform(reqCtx, path, body, 4)
+		defer res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Alt-Svc") != externalHTTP3Announcement {
+			t.Fatalf("public h3 proof missing, %d alt=%q", res.StatusCode, res.Header.Get("Alt-Svc"))
+		}
+		var data [12]byte
+		_, err := io.ReadFull(res.Body, data[:])
+		testkit.NoErr(t, err)
+		stop()
+		return res.Header.Get(edgeRequestIDHeader)
 	}
-	var data [12]byte
-	_, err := io.ReadFull(res.Body, data[:])
-	testkit.NoErr(t, err)
-	stop()
-	res.Body.Close()
+	uploaded := cancelResponse("/cancel", strings.NewReader("body"))
+	// Same advertised length but no DATA before the response and reset.
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	notSent := cancelResponse("/pending", reader)
+	writer.Close()
 	deadline := time.After(5 * time.Second)
 	for atomic.LoadInt64(&s.activeProxyRequests) > 0 {
 		select {
@@ -157,8 +178,8 @@ func TestEventInterruptedTransfers(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out draining interrupted requests")
 	}
-	if early.Load() != 1 || stream.Load() != 1 {
-		t.Fatalf("replayed POST, early=%d stream=%d", early.Load(), stream.Load())
+	if early.Load() != 1 || stream.Load() != 1 || pending.Load() != 1 {
+		t.Fatalf("expected one dispatch per POST, early=%d stream=%d pending=%d", early.Load(), stream.Load(), pending.Load())
 	}
 	receipts := map[string]eventUsage{}
 	files := testkit.Must(filepath.Glob(filepath.Join(dir, "receipts", "*.wal")))(t)
@@ -173,10 +194,14 @@ func TestEventInterruptedTransfers(t *testing.T) {
 		}
 	}
 	first := receipts[response.Header.Get(edgeRequestIDHeader)]
-	second := receipts[res.Header.Get(edgeRequestIDHeader)]
-	if first.HTTPStatus != 413 || first.RequestForwarded <= 0 || first.RequestForwarded > 8192 ||
-		second.HTTPStatus != 200 || second.RequestForwarded != 4 || second.ResponseForwarded < 12 || second.Phase != "abort" || len(receipts) != 2 {
-		t.Fatalf("incorrect interrupted accounting, early=%+v canceled=%+v", first, second)
+	if first.HTTPStatus != 413 || first.RequestForwarded <= 0 || first.RequestForwarded > 8192 || len(receipts) != 3 {
+		t.Fatalf("incorrect interrupted accounting, early=%+v receipts=%d", first, len(receipts))
+	}
+	for id, want := range map[string]int64{uploaded: 4, notSent: 0} {
+		got := receipts[id]
+		if got.HTTPStatus != 200 || got.RequestForwarded != want || got.ResponseForwarded != 12 || got.Phase != "abort" {
+			t.Fatalf("expected %d upload bytes and 12 response bytes before reset, got %+v", want, got)
+		}
 	}
 	checkFlowDrained(t, &s.flows)
 }

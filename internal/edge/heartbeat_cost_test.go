@@ -59,3 +59,60 @@ func TestHeartbeatBaselineIsImmutableUntilAcknowledged(t *testing.T) {
 		t.Fatal("stale readiness or duplicate samples")
 	}
 }
+
+func TestHeartbeatKeepsObservedRouteAcrossPublication(t *testing.T) {
+	s := NewService(config.EdgeConfig{EdgeID: "local", EdgeGroupID: "region"}, nil)
+	bundle := testBundle("first")
+	route := bundle.Routes[0]
+	route.RouteGeneration = "old"
+	route.RuntimeEdgeGroupID = "edge-group-country-a"
+	bundle.Routes[0] = route
+	s.recordSyncSuccess(bundle, "first", time.Now(), false)
+	obs := edgeProxyObservation{Host: route.Hostname, Route: route, Method: http.MethodPost, StatusCode: 200, Proxied: true, Duration: time.Second, ResponseBytes: 90}
+	s.recordProxyObservation(obs)
+	first := s.heartbeatSnapshot()
+	check := func(snapshot metricSnapshot, gen, region string, n int) {
+		t.Helper()
+		samples := s.edgePerformanceSamplesForHeartbeat(snapshot)
+		if len(samples) != 1 {
+			t.Fatalf("expected one sample, got %d", len(samples))
+		}
+		got := samples[0]
+		if got.RouteGeneration != gen || got.RuntimeRegion != region || got.SampleCount != n || got.ResponseBytes != int64(90*n) {
+			t.Fatalf("sample generation=%q region=%q requests=%d bytes=%d, want %q %q %d %d", got.RouteGeneration, got.RuntimeRegion, got.SampleCount, got.ResponseBytes, gen, region, n, n*90)
+		}
+	}
+	next := testBundle("second")
+	next.Routes[0].RouteGeneration = "new"
+	next.Routes[0].RuntimeEdgeGroupID = "edge-group-country-b"
+	s.recordSyncSuccess(next, "second", time.Now(), false)
+	check(first, "old", "a", 1)
+	// A heartbeat can still be in flight when a new observation arrives.
+	obs.Route = next.Routes[0]
+	s.recordProxyObservation(obs)
+	check(first, "old", "a", 1)
+	check(s.heartbeatSnapshot(), "", "", 2)
+	s.commitHeartbeatPerformanceBaseline(first.Metrics)
+	check(s.heartbeatSnapshot(), "new", "b", 1)
+	// A late completion on the previous route must not relabel this batch.
+	obs.Route = route
+	s.recordProxyObservation(obs)
+	mixed := s.heartbeatSnapshot()
+	check(mixed, "", "", 2)
+	s.commitHeartbeatPerformanceBaseline(mixed.Metrics)
+	route.RouteGeneration = "older"
+	obs.Route = route
+	s.recordProxyObservation(obs)
+	obs.Route.RouteGeneration = "newest"
+	s.recordProxyObservation(obs)
+	check(s.heartbeatSnapshot(), "", "a", 2)
+	for i := range 200 {
+		obs.Route.RouteGeneration = fmt.Sprintf("publication-%d", i)
+		s.recordProxyObservation(obs)
+	}
+	current := s.heartbeatSnapshot()
+	if n := len(current.Metrics.performanceRoutes); n != 1 {
+		t.Fatalf("repeated publication grew one route to %d performance keys", n)
+	}
+	check(current, "", "a", 202)
+}

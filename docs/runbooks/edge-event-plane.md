@@ -209,6 +209,17 @@ memory allowances. Never replay the request that failed. A successful
 response grows the window as usual. A failed or canceled recovery delays
 the next attempt. Upload completion, final headers, an unsent change of
 origin and cancellation release their respective counters exactly once.
+The public Worker and paired Service receiver use the same transport
+feedback. Once the caller has canceled its request, a failed round trip
+must not reduce the shared Service window. A live request that loses its
+connection to the Service still signals origin pressure.
+
+Heartbeat performance labels come from completed requests. A late
+completion retains its original generation and region even after a new
+publication. If a counter delta since the last accepted heartbeat spans
+multiple values of a label, the aggregate omits that label and preserves
+its counts and bytes. Use individual request facts for the exact split.
+An unchanged label, such as the runtime region, remains available.
 
 Size the waiting area from one sixteenth of measured free headroom,
 up to 4 MiB. Bytes already charged to active streams cannot fund empty

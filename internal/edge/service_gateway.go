@@ -427,7 +427,9 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	observed := &edgeProxyObservation{Route: target.route, ReleaseID: target.release}
 	proxy := httputil.ReverseProxy{
 		BufferPool: flow.responseBuffers(edgeRequestWantsSSE(r)),
-		Transport:  s.edgeProxyBaseForObservation(observed),
+		// Share the public transport's origin feedback rule. A peer disconnect
+		// is not a Service failure. The receiver already verified its target.
+		Transport: &edgeProxyTransport{base: s.edgeProxyBaseForObservation(observed), flow: flow},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			out := pr.Out
 			out.GetBody = nil
@@ -441,12 +443,10 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			flow.recordOrigin(resp.StatusCode, false)
 			flow.headers()
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
-			flow.recordOrigin(0, true)
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
