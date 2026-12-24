@@ -37,6 +37,10 @@ type kubernetesLogNodeRetry struct {
 	RelapseCount         uint32
 }
 
+func (state kubernetesLogNodeRetry) blocksRead(now time.Time) bool {
+	return state.Failures > 0 && (state.Probe || now.Before(state.NextAttempt))
+}
+
 type kubernetesLogNodeRead struct {
 	Node  string
 	Epoch uint64
@@ -133,9 +137,8 @@ func (c *kubernetesLogCollector) beginLogNodeRead(node string, now time.Time) (k
 	state := c.nodeRetries[node]
 	state.Visited = now
 	ticket.Epoch = state.Epoch
-	allowed := true
+	allowed := !state.blocksRead(now)
 	if state.Failures > 0 {
-		allowed = !state.Probe && !now.Before(state.NextAttempt)
 		if allowed {
 			state.Probe, ticket.Probe = true, true
 		} else if state.Trigger.Epoch == state.Epoch && state.Trigger.Epoch != 0 {

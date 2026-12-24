@@ -55,6 +55,72 @@ func TestCatchupUsesOnlyUnusedCycleBudgetAfterEverySourceGetsATurn(t *testing.T)
 	testkit.Require(t, !(c.catchupCursorTargets(ctx, nil, &remaining) != 0 || remaining.Load() != 10), "catchup ignored cancellation")
 }
 
+func TestCatchupReservesItsReadBudgetForReachableSources(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pods := []corev1.Pod{}
+	for i := 0; i < 12; i++ {
+		pod := runningLogPod(fmt.Sprintf("blocked-%02d", i))
+		pod.Spec.NodeName = "offline"
+		pods = append(pods, pod)
+	}
+	for _, name := range []string{"writer-a", "writer-b"} {
+		pods = append(pods, runningLogPod(name))
+	}
+
+	origin := now
+	var blocked, healthy atomic.Int64
+	cfg := Config{Enabled: true, QueueSize: 64, BatchSize: 2, KubernetesLogMaxLinesPerCycle: 40,
+		KubernetesLogTailLines: 2, KubernetesLogPollInterval: time.Second}
+	c, p := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/pods" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(corev1.PodList{Items: pods})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/blocked-") {
+			blocked.Add(1)
+			return
+		}
+		healthy.Add(1)
+		// An inclusive read repeats the boundary. Both writers need four
+		// catch-up reads to finish nine lines without dropping a timestamp.
+		for i := 0; i < 9; i++ {
+			at := origin.Add(time.Duration(i/3-10) * time.Second)
+			fmt.Fprintf(w, "%s record-%d\n", at.Format(time.RFC3339Nano), i)
+		}
+	})
+	c.clock = func() time.Time { return now }
+	c.nodeRetries = map[string]kubernetesLogNodeRetry{
+		"offline": {Failures: 1, NextAttempt: now.Add(time.Minute), Visited: now},
+	}
+	c.collectOnce(t.Context())
+	cycle := p.sourceObservationCycle
+	if blocked.Load() != 0 || healthy.Load() != 10 || p.kubernetesLogLines.Load() != 18 {
+		t.Fatalf("offline=%d healthy=%d lines=%d cycle=%+v", blocked.Load(), healthy.Load(), p.kubernetesLogLines.Load(), cycle)
+	}
+	if cycle.CatchupReads != 8 || cycle.Visited != int64(len(pods)) || cycle.RemainingBudget != cycle.InitialBudget-18 {
+		t.Fatalf("incorrect read or line accounting: %+v", cycle)
+	}
+	if p.kubernetesLogBackoffTargets.Load() != 12 || p.dropped.Load() != 0 {
+		t.Fatal("blocked source coverage or queue admission changed")
+	}
+	for key, cur := range c.cursors {
+		if strings.Contains(key, "/blocked-") {
+			if cur.PendingAt.IsZero() || !cur.LastRead.IsZero() {
+				t.Fatalf("blocked source was lost or credited with a read: %s", key)
+			}
+		} else if !cur.PendingAt.IsZero() || !cur.DrainedThrough.Equal(now) {
+			t.Fatalf("reachable source did not drain: %s", key)
+		}
+	}
+
+	now = now.Add(time.Minute)
+	c.collectOnce(t.Context())
+	if blocked.Load() == 0 || p.kubernetesLogLines.Load() != 18 {
+		t.Fatalf("half-open node was starved or a boundary replayed: reads=%d lines=%d", blocked.Load(), p.kubernetesLogLines.Load())
+	}
+}
+
 func TestCollectionResumesAtFirstUnscheduledSourceAndReturnsUnusedBudget(t *testing.T) {
 	var p *Pipeline
 	ts := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)

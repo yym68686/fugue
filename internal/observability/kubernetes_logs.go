@@ -584,11 +584,8 @@ func (c *kubernetesLogCollector) collectOnce(ctx context.Context) bool {
 	catchupReads := 0
 	if scheduled == len(targets) && remaining.Load() > 0 {
 		// Every source received its first turn. Spend only the original unused
-		// queue/cycle budget on known unread records, with a bounded deadline
-		// and request count. An idle source is never polled twice here.
-		catchupCtx, stop := context.WithDeadline(ctx, started.Add(c.pipeline.cfg.KubernetesLogPollInterval))
-		catchupReads = c.catchupCursorTargets(catchupCtx, targets, &remaining)
-		stop()
+		// queue budget under the same deadline. An idle source is never polled twice.
+		catchupReads = c.catchupCursorTargets(ctx, targets, &remaining)
 	}
 	// A request may have been scheduled before another worker spent the budget.
 	// Resume at the first source that made no progress, including in-flight reads.
@@ -613,7 +610,7 @@ func (c *kubernetesLogCollector) collectOnce(ctx context.Context) bool {
 		if !lastRead.IsZero() {
 			maxWait = max(maxWait, c.logNow().Sub(lastRead).Milliseconds())
 		}
-		if retry := c.nodeRetries[target.pod.Spec.NodeName]; retry.Failures > 0 && (retry.Probe || c.logNow().Before(retry.NextAttempt)) {
+		if c.nodeRetries[target.pod.Spec.NodeName].blocksRead(c.logNow()) {
 			backoffTargets++
 		}
 	}
@@ -699,8 +696,15 @@ func (c *kubernetesLogCollector) catchupCursorTargets(ctx context.Context, targe
 			key := logTargetKey(target)
 			c.cursorsMu.Lock()
 			cur := c.cursors[key]
+			retry := c.nodeRetries[target.pod.Spec.NodeName]
 			c.cursorsMu.Unlock()
-			if cur.PendingAt.IsZero() || cur.Complete || time.Now().Before(cur.NextAttempt) {
+			if cur.PendingAt.IsZero() || cur.Complete {
+				continue
+			}
+			// A blocked node can have many pending sources. Preserve their
+			// cursors without spending the healthy sources' catch-up reads.
+			now := c.logNow()
+			if now.Before(cur.NextAttempt) || retry.blocksRead(now) {
 				continue
 			}
 			before := remaining.Load()
