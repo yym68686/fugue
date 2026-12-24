@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func retirementReceiptName(pvUID string) string {
@@ -65,9 +67,11 @@ func retirementLease(ctx context.Context, kube physicalKubeFunc, name string) (f
 	}
 	// The complete CLI operation is bounded to 15 minutes. Node work has its
 	// own 10-minute alarm and a nonblocking flock, including after SSH loss.
-	lease["spec"] = map[string]any{"holderIdentity": holder, "leaseDurationSeconds": 1800, "renewTime": time.Now().UTC().Format(time.RFC3339Nano)}
+	// LeaseSpec.renewTime requires exactly six fractional digits.
+	now := metav1.NowMicro()
+	lease["spec"] = map[string]any{"holderIdentity": holder, "leaseDurationSeconds": 1800, "renewTime": now}
 	if _, err = kube(ctx, lease, verb, "-f", "-", "-o", "json"); err != nil {
-		return nil, fmt.Errorf("cannot acquire retirement lease: %w", err)
+		return nil, fmt.Errorf("cannot %s retirement lease %s at %s: %w", verb, name, now.UTC().Format(metav1.RFC3339Micro), err)
 	}
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
