@@ -536,3 +536,37 @@ func TestRunDeployExistingAppResumableUsesResolvedTenant(t *testing.T) {
 	testkit.Require(t, err != nil, "expected intentional session failure")
 	testkit.Requiref(t, tenant == "tenant_123", "session tenant=%q, want resolved app owner", tenant)
 }
+
+func TestRunDeployGitHubUpdateShowsEnvironmentBeforeWrite(t *testing.T) {
+	const summary = "web environment: 1 added, 0 changed, 0 removed, 2 retained (values hidden)"
+	var stdout, stderr bytes.Buffer
+	var calls []bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/tenants":
+			_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme"}]}`))
+		case "/v1/templates/inspect-github":
+			_, _ = w.Write([]byte(`{"fugue_manifest":{"version":2}}`))
+		case "/v1/apps/import-github":
+			var req importGitHubRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || !req.UpdateExisting {
+				t.Error("missing update mode")
+			}
+			calls = append(calls, req.DryRun)
+			if req.DryRun {
+				_ = json.NewEncoder(w).Encode(map[string]map[string][]string{"plan": {"warnings": {summary}}})
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"app":{"id":"app_123"},"operation":{"id":"op_123"}}`))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", server.URL, "--token", "token", "--dir", t.TempDir(), "--repo-url", "https://github.com/example/demo", "--branch", "main", "--update-existing", "--wait=false"}, &stdout, &stderr))
+	if len(calls) != 2 || !calls[0] || calls[1] || !strings.Contains(stderr.String(), summary) {
+		t.Fatalf("expected preview then apply, calls=%v, output=%q", calls, stderr.String())
+	}
+}

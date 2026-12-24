@@ -564,8 +564,8 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 		if !uploadInspectionHasTopology(inspection) {
 			return c.renderJSONOr(inspection, func() error { return renderTemplatePlan(c.stdout, inspectViewFromUpload(inspection)) })
 		}
-	} else if resolvedAppID == "" && !opts.UpdateExisting {
-		if err := c.maybeWarnTopologyCreateModeForUpload(client, request, archiveName, archiveBytes); err != nil {
+	} else if resolvedAppID == "" {
+		if err := c.previewTopologyForUpload(client, request, archiveName, archiveBytes); err != nil {
 			c.progressf("warning=topology preflight unavailable: %v", err)
 		}
 	}
@@ -710,8 +710,8 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 		if !githubInspectionHasTopology(inspection) {
 			return c.renderJSONOr(inspection, func() error { return renderTemplatePlan(c.stdout, inspectViewFromGitHub(inspection)) })
 		}
-	} else if !opts.UpdateExisting {
-		if err := c.maybeWarnTopologyCreateModeForGitHub(client, request); err != nil {
+	} else {
+		if err := c.previewTopologyForGitHub(client, request); err != nil {
 			c.progressf("warning=topology preflight unavailable: %v", err)
 		}
 	}

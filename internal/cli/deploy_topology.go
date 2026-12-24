@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"fugue/internal/model"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -16,7 +17,7 @@ func githubInspectionHasTopology(response inspectGitHubTemplateResponse) bool {
 	return response.ComposeStack != nil || response.FugueManifest != nil
 }
 
-func (c *CLI) maybeWarnTopologyCreateModeForUpload(client *Client, request importUploadRequest, archiveName string, archiveBytes []byte) error {
+func (c *CLI) previewTopologyForUpload(client *Client, request importUploadRequest, archiveName string, archiveBytes []byte) error {
 	inspection, err := client.InspectUploadTemplate(importUploadRequest{Name: request.Name}, archiveName, archiveBytes)
 	if err != nil {
 		if isOptionalTopologyPreflightError(err) {
@@ -40,7 +41,7 @@ func (c *CLI) maybeWarnTopologyCreateModeForUpload(client *Client, request impor
 	return nil
 }
 
-func (c *CLI) maybeWarnTopologyCreateModeForGitHub(client *Client, request importGitHubRequest) error {
+func (c *CLI) previewTopologyForGitHub(client *Client, request importGitHubRequest) error {
 	inspection, err := client.InspectGitHubTemplate(inspectGitHubTemplateRequest{RepoURL: request.RepoURL, RepoVisibility: request.RepoVisibility, RepoAuthToken: request.RepoAuthToken, Branch: request.Branch})
 	if err != nil {
 		if isOptionalTopologyPreflightError(err) {
@@ -75,12 +76,19 @@ func isOptionalTopologyPreflightError(err error) bool {
 		strings.Contains(message, "not found")
 }
 
+// Only the fixed count-only format may bypass deployment warning redaction.
+var environmentChangeSummary = regexp.MustCompile(`^[a-z0-9][a-z0-9-]* environment: [0-9]+ added, [0-9]+ changed, [0-9]+ removed, [0-9]+ retained \(values hidden\)$`)
+
 func emitTopologyPlanWarnings(c *CLI, plan *model.TopologyDeployPlan) {
 	if c == nil || plan == nil {
 		return
 	}
 	for _, warning := range plan.Warnings {
 		if strings.TrimSpace(warning) == "" {
+			continue
+		}
+		if environmentChangeSummary.MatchString(warning) {
+			c.progressf("%s", warning)
 			continue
 		}
 		c.progressf("warning=%s", warning)
