@@ -49,6 +49,8 @@ def impact(paths, root=ROOT):
         return None
     selected = {}
     for path in sorted(paths):
+        if path.startswith("deploy/native/") and not path.endswith(".md"):
+            selected.setdefault("scripts.test_native_release", (path, "scripts.test_native_release"))
         if path in {"internal/releasequery/edge_v1.json",
                     ".github/actions/deploy-declarative-component/action.yml", "scripts/passive_asn_backend_policy.py"} or path.startswith((
                         "deploy/releases/edge-client-http3-", "deploy/environments/production/node-worker-handoff/",

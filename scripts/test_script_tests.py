@@ -39,6 +39,12 @@ class ScriptOwnership(unittest.TestCase):
             for file in ("scripts/unknown.py", "scripts/removed.py", "Makefile"):
                 self.assertEqual(script_tests.affected([file], root), script_tests.modules(root))
 
+    def test_native_publisher_inputs_select_isolated_scope_checks(self):
+        for file in ("manager.py", "runtimes.json", "build.sh"):
+            with self.subTest(file=file):
+                self.assertIn("scripts.test_native_release", script_tests.affected(["deploy/native/" + file]))
+        self.assertEqual(script_tests.environment("scripts.test_native_release"), "unit")
+
     def test_wire_policy_is_exercised_at_the_fleet_boundary(self):
         self.assertEqual(set(script_tests.affected(["internal/releasequery/edge_v1.json"])), set(script_tests.FLEET))
         self.assertTrue(set(script_tests.FLEET).issubset(script_tests.modules(script_tests.ROOT)))

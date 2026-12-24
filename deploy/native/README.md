@@ -38,7 +38,24 @@ layers, private origin intake, trusted CA and k3s management context. Install
 both units and enable the timer. The lock excludes simultaneous runs.
 
 Use systemctl status fugue-native-release.timer and journalctl -u fugue-native-release.
-See records/<commit>/state, build.log, plan.json and each component's result.json.
+From a checkout containing both revisions, run
+`python3 -B deploy/native/manager.py --scope /path/to/plan.json` for a
+read-only ownership check. Use the version corresponding to the installed
+publisher. The command reads Git and the compiled plan. It performs no
+fetch, build, registry access or deployment. Split a plan with
+`splitRequired` before pushing. Host packages have their own
+`hostPublication` entry even if no component release is selected.
+
+The cursor follows Git, including changes with no native work. For each
+revision check `records/<commit>/plan.json`, `build.log`, `checksums` and
+the component's `receipt.json`, `result.json` and `verified` marker. A
+`skipped` state means the native publisher made no release. It can advance
+the cursor and has no bearing on other publishers. Older versions recorded
+`verified` for these commits too. A restart between writing terminal state
+and advancing the cursor checks scope and exact native markers again.
+Never use the cursor as evidence of a running component, a host package,
+or a traffic change. Independently check the selected consumer and traffic.
+
 For rehearsal, run manager.py --preview <commit> at the next direct child. It
 builds and publishes candidates and prepares plans without applying workloads.
 Never use the preview branch as the production authority.

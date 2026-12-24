@@ -11,7 +11,10 @@ import subprocess as sp
 import time
 from pathlib import Path
 
-from image import Origin
+if __package__:
+    from .image import Origin
+else:
+    from image import Origin
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/var/lib/fugue-release-manager")
@@ -159,23 +162,43 @@ def gates(components, rev, work):
     run("git", "diff", "--quiet", rev+"^", rev, "--", *sensitive)
 
 
+def require_parent(rev, base):
+    if run("git", "rev-parse", rev + "^") != base:
+        raise ValueError("non-contiguous first-parent history")
+
+
+def plan_scope(plan, rev, base):
+    """Bind ownership to the exact Git changes, even after a checkout has moved."""
+    if plan["headSha"] != rev or plan["baseSha"] != base:
+        raise ValueError("builder plan does not match Git")
+    names = [r["component"] for r in plan["releases"] or []]
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate release component")
+    native = [name for name in ORDER if name in names]
+    external = sorted(set(names).difference(ORDER))
+    host = plan.get("hostPublication") is not None
+    registry = json.loads(run("git", "show", rev + ":deploy/releases/components.json"))
+    owned = {r["id"]: r["intentPath"] for r in registry["components"] if r["id"] in ORDER}
+    changed = set(run("git", "diff", "--name-only", "--no-renames", base, rev, "--").splitlines())
+    if set(owned) != set(ORDER) or set(native) != {c for c, intent in owned.items() if intent in changed}:
+        raise ValueError("plan selection does not match Git intent changes")
+    if host != ("deploy/edge-host/package.json" in changed):
+        raise ValueError("host publication does not match Git intent changes")
+    return dict(native=native, external=external, hostPublication=host,
+                splitRequired=bool(native and (external or host)))
+
+
 def publish(work, rev, base, *, preview=False):
     path = work / "plan.json"
     plan = json.loads(path.read_text())
-    if plan["headSha"] != rev or plan["baseSha"] != base:
-        raise ValueError("builder plan does not match Git")
-    selected = {r["component"]: r for r in plan["releases"] or []}
-    components = [c for c in ORDER if c in selected]
-    registry = json.loads(Path("deploy/releases/components.json").read_text())
-    owned = {r["id"]: r["intentPath"] for r in registry["components"] if r["id"] in ORDER}
-    changed = set(run("git", "diff", "--name-only", "--no-renames", base, rev, "--").splitlines())
-    if set(owned) != set(ORDER) or set(components) != {c for c, intent in owned.items() if intent in changed}:
-        raise ValueError("plan selection does not match Git intent changes")
-    if not components:
-        print("no native components", rev)
-        return
-    if set(selected) != set(components) or plan.get("host"):
+    scope = plan_scope(plan, rev, base)
+    print("release scope", rev, json.dumps(scope, sort_keys=True), flush=True)
+    if scope["splitRequired"]:
         raise ValueError("split native and external component updates before release")
+    components = scope["native"]
+    if not components:
+        return "skipped"
+    selected = {r["component"]: r for r in plan["releases"]}
     print(run(TOOL, "preflight", path, rev, work / "preflight"), flush=True)
     gates(components, rev, work)
     for name in components:
@@ -222,23 +245,52 @@ def publish(work, rev, base, *, preview=False):
                 run(TOOL, "reconcile", execution, result, output=folder / "reconciled.json")
         confirm(name, work, rev)
         atomic(folder / "verified", rev)
+    return "preview" if preview else "verified"
+
+
+def resume_cursor(work, rev, base, pointer):
+    # The terminal record and cursor are separate durable writes. An older
+    # publisher used "verified" even for commits outside its scope.
+    state = (work / "state").read_text().strip()
+    if state not in ("verified", "skipped"):
+        raise RuntimeError("inspect durable attempt before resuming " + rev)
+    scope = plan_scope(json.loads((work / "plan.json").read_text()), rev, base)
+    if scope["splitRequired"]:
+        raise RuntimeError("inspect mixed release before resuming " + rev)
+    for name in scope["native"]:
+        marker = work / name / "verified"
+        if state != "verified" or not marker.is_file() or marker.read_text().strip() != rev:
+            raise RuntimeError("missing native verification for " + name)
+    atomic(pointer, rev)
 
 
 def poll():
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--preview")
+    modes.add_argument("--scope", type=Path, help="read a release plan and Git history without building or writing")
+    args = parser.parse_args()
+    if args.scope:
+        plan = json.loads(args.scope.read_text())
+        head, base = revision(plan["headSha"]), revision(plan["baseSha"])
+        require_parent(head, base)
+        print(json.dumps(plan_scope(plan, head, base), sort_keys=True))
+        return
     os.umask(0o077)
     os.environ.update(FUGUE_COMPONENT_LEASE_OWNER="native", FUGUE_ORIGIN_CA=str(CA),
                       KUBECONFIG="/etc/rancher/k3s/k3s.yaml", PYTHONDONTWRITEBYTECODE="1",
                       GIT_TERMINAL_PROMPT="0")
     os.chdir(ROOT / "repo")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--preview")
-    args = parser.parse_args()
-    lock = (ROOT / "poll.lock").open("a")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (ROOT / "poll.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        process_next(args.preview)
+
+
+def process_next(preview):
     pointer = ROOT / "cursor"
     base = revision(pointer.read_text().strip())
-    if args.preview:
-        rev = revision(args.preview)
+    if preview:
+        rev = revision(preview)
         run("git", "fetch", "--quiet", "origin", rev)
         work = ROOT / "previews" / rev
     else:
@@ -249,13 +301,9 @@ def poll():
             return
         rev = revision(revisions[0])
         work = ROOT / "records" / rev
-        if work.exists():
-            if (work / "state").read_text().strip() == "verified":
-                atomic(pointer, rev)
-                return
-            raise RuntimeError("inspect durable attempt before resuming " + rev)
-    if run("git", "rev-parse", rev + "^") != base:
-        raise ValueError("non-contiguous first-parent history")
+    require_parent(rev, base)
+    if not preview and work.exists():
+        return resume_cursor(work, rev, base, pointer)
     run("git", "checkout", "-q", "--detach", rev)
     work.mkdir(parents=True)
     atomic(work / "state", "building")
@@ -263,14 +311,12 @@ def poll():
     print("building", rev, job, flush=True)
     collect(job, work)
     atomic(work / "state", "validating")
-    publish(work, rev, base, preview=bool(args.preview))
+    state = publish(work, rev, base, preview=bool(preview))
     for binary in work.glob("fugue-*"):
         if binary.is_file():
             binary.unlink()
-    if args.preview:
-        atomic(work / "state", "preview")
-    else:
-        atomic(work / "state", "verified")
+    atomic(work / "state", state)
+    if not preview:
         atomic(pointer, rev)
 
 
