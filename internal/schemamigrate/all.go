@@ -124,5 +124,8 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := applyStorageSchema(ctx, databaseURL, "site verifications", SiteVerificationSQL); err != nil {
 		return err
 	}
+	if err := applyStorageSchema(ctx, databaseURL, "compute jobs", ComputeJobsSQL); err != nil {
+		return err
+	}
 	return MigrateOperationWait(ctx, databaseURL)
 }

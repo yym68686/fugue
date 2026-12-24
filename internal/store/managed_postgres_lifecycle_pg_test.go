@@ -590,7 +590,8 @@ func expectPGLifecycleBillingAccrual(mock sqlmock.Sqlmock, now time.Time, tenant
 			[]byte(`{}`), nil, nil, model.RuntimeStatusActive, nil, []byte(`{}`), nil, nil, nil, nil, nil, nil, nil, nil, now, now,
 		))
 	mock.ExpectQuery(`(?s)FROM \(SELECT \$1::text tenant_id\) t.*LEFT JOIN fugue_storage_pools.*FROM fugue_storage_bindings`).WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "authorized", "delivered", "account"}).AddRow(tenantID, 0, 0, false))
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "authorized", "delivered", "account", "job_cpu", "job_memory", "pending_job_cpu", "pending_job_memory"}).
+			AddRow(tenantID, 0, 0, false, 0, 0, 0, 0))
 	mock.ExpectQuery(`(?s)FROM fugue_billing_events.*WHERE tenant_id = \$1.*LIMIT \$2`).WithArgs(tenantID, billingHistoryLimit).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "type", "amount_microcents", "balance_after_microcents", "metadata_json", "created_at"}))
 	mock.ExpectExec(`(?s)UPDATE fugue_tenant_billing`).WillReturnResult(sqlmock.NewResult(0, 1))
 }

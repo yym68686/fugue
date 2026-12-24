@@ -10,7 +10,7 @@ import (
 // calculations. It is not a persisted store or a public wire representation.
 type storeProjection struct {
 	StorageCommitments        map[string]int64
-	StorageLedger             map[string]storageLedger
+	ResourceLedger            map[string]resourceLedger
 	AppRecoveries             []model.AppRecoveryRecord
 	MailPlatformConfig        *model.MailPlatformConfig
 	AppMailBindings           []model.AppMailBinding

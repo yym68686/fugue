@@ -15,12 +15,13 @@ import (
 
 // One indexed aggregation per requested tenant, independent of pilot pool
 // membership. Only the compatibility projection rounds up to whole GiB.
-const storageCommitmentsSQL = storageCommitmentSelect + `(SELECT DISTINCT unnest($1::text[]) tenant_id) t` + storageCommitmentJoins
-const storageCommitmentSelect = `SELECT t.tenant_id,
+const resourceCommitmentsSQL = resourceCommitmentSelect + `(SELECT DISTINCT unnest($1::text[]) tenant_id) t` + resourceCommitmentJoins
+const resourceCommitmentSelect = `SELECT t.tenant_id,
  coalesce(p.elastic_bytes,0)+coalesce(b.amount,0)+coalesce(a.authorized,0) AS authorized,
- coalesce(p.elastic_bytes,0)+coalesce(b.delivered,0)+coalesce(a.delivered,0) AS delivered, a.enrolled AS account
+ coalesce(p.elastic_bytes,0)+coalesce(b.delivered,0)+coalesce(a.delivered,0) AS delivered, a.enrolled AS account,
+ j.job_cpu, j.job_memory, j.pending_job_cpu, j.pending_job_memory
  FROM `
-const storageCommitmentJoins = `
+const resourceCommitmentJoins = `
  LEFT JOIN fugue_storage_pools p USING(tenant_id)
  LEFT JOIN LATERAL (
  SELECT sum(amount)::bigint amount, sum(amount) FILTER(WHERE delivered)::bigint delivered
@@ -39,16 +40,29 @@ const storageCommitmentJoins = `
  FROM fugue_storage_account_quotas q LEFT JOIN fugue_storage_account_changes c
  ON c.tenant_id=q.tenant_id AND c.quota_id=q.quota_id AND c.completed_at IS NULL
  WHERE q.tenant_id=t.tenant_id AND q.state<>'released'
- ) a ON true`
+ ) a ON true
+ LEFT JOIN LATERAL (
+ SELECT coalesce(sum(cpu_millicores),0) job_cpu,
+ coalesce(sum(memory_mebibytes),0) job_memory,
+ coalesce(sum(cpu_millicores) FILTER (WHERE started_at IS NULL),0) pending_job_cpu,
+ coalesce(sum(memory_mebibytes) FILTER (WHERE started_at IS NULL),0) pending_job_memory
+ FROM fugue_compute_jobs WHERE tenant_id=t.tenant_id AND finished_at IS NULL
+ ) j ON true`
 
-type storageLedger struct {
-	Account    bool  `json:"account"`
-	Authorized int64 `json:"authorized"`
-	Delivered  int64 `json:"delivered"`
+// Jobs reserve capacity at admission. A witnessed start activates delivery.
+// A scratch limit never reserves persistent storage.
+type resourceLedger struct {
+	JobCPU           int64 `json:"job_cpu"`
+	JobMemory        int64 `json:"job_memory"`
+	PendingJobCPU    int64 `json:"pending_job_cpu"`
+	PendingJobMemory int64 `json:"pending_job_memory"`
+	Account          bool  `json:"account"`
+	Authorized       int64 `json:"authorized"`
+	Delivered        int64 `json:"delivered"`
 }
 
-func (s *storeProjection) applyStorageLedger(data map[string]storageLedger) {
-	s.StorageLedger = data
+func (s *storeProjection) applyResourceLedger(data map[string]resourceLedger) {
+	s.ResourceLedger = data
 	s.StorageCommitments = make(map[string]int64, len(data))
 	for id, l := range data {
 		if l.Authorized > 0 {
@@ -57,23 +71,24 @@ func (s *storeProjection) applyStorageLedger(data map[string]storageLedger) {
 	}
 }
 
-func (s *storeProjection) loadStorageLedger(ctx context.Context, tx *sql.Tx, tenants []string) error {
-	query := storageCommitmentsSQL
+func (s *storeProjection) loadResourceLedger(ctx context.Context, tx *sql.Tx, tenants []string) error {
+	query := resourceCommitmentsSQL
 	var arg any = tenants
 	if len(tenants) == 1 {
-		query = storageCommitmentSelect + `(SELECT $1::text tenant_id) t` + storageCommitmentJoins
+		query = resourceCommitmentSelect + `(SELECT $1::text tenant_id) t` + resourceCommitmentJoins
 		arg = tenants[0]
 	}
 	rows, err := tx.QueryContext(ctx, query, arg)
 	if err != nil {
-		return fmt.Errorf("read tenant storage commitments: %w", err)
+		return fmt.Errorf("read tenant resource commitments: %w", err)
 	}
 	defer rows.Close()
-	ledger := map[string]storageLedger{}
+	ledger := map[string]resourceLedger{}
 	for rows.Next() {
 		var tenant string
-		var l storageLedger
-		if err := rows.Scan(&tenant, &l.Authorized, &l.Delivered, &l.Account); err != nil {
+		var l resourceLedger
+		if err := rows.Scan(&tenant, &l.Authorized, &l.Delivered, &l.Account,
+			&l.JobCPU, &l.JobMemory, &l.PendingJobCPU, &l.PendingJobMemory); err != nil {
 			return err
 		}
 		ledger[tenant] = l
@@ -81,7 +96,7 @@ func (s *storeProjection) loadStorageLedger(ctx context.Context, tx *sql.Tx, ten
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	s.applyStorageLedger(ledger)
+	s.applyResourceLedger(ledger)
 	return nil
 }
 
@@ -89,7 +104,10 @@ func (s *storeProjection) loadStorageLedger(ctx context.Context, tx *sql.Tx, ten
 // activates the existing rate. Pending GiB still appear in cap projections.
 func deliveredResources(state *storeProjection, tenant string, committed model.BillingResourceSpec) model.BillingResourceSpec {
 	if state != nil {
-		if l, ok := state.StorageLedger[tenant]; ok && l.Delivered == 0 {
+		ledger := state.ResourceLedger[tenant]
+		committed.CPUMilliCores = max(0, committed.CPUMilliCores-ledger.PendingJobCPU)
+		committed.MemoryMebibytes = max(0, committed.MemoryMebibytes-ledger.PendingJobMemory)
+		if l, ok := state.ResourceLedger[tenant]; ok && l.Delivered == 0 {
 			committed.StorageGibibytes = max(0, committed.StorageGibibytes-state.StorageCommitments[tenant])
 		}
 	}
@@ -232,7 +250,7 @@ func (s *Store) ConfigureStoragePool(ctx context.Context, p cap.Policy) (cap.Poo
 }
 
 func remainingStorage(state storeProjection, bill model.TenantBilling) int64 {
-	enrolled := state.StorageLedger[bill.TenantID].Authorized
+	enrolled := state.ResourceLedger[bill.TenantID].Authorized
 	total := tenantManagedCommittedResourcesForBilling(&state, bill)
 	total = addResourceSpec(total, tenantRecoveryReservedResources(&state, bill.TenantID))
 	remaining := bill.ManagedCap.StorageGibibytes - (total.StorageGibibytes - state.StorageCommitments[bill.TenantID])

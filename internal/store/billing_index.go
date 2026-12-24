@@ -93,6 +93,9 @@ func tenantManagedCommittedResourcesWithIndex(state *storeProjection, index bill
 	if state == nil {
 		return total
 	}
+	ledger := state.ResourceLedger[tenantID]
+	total.CPUMilliCores = ledger.JobCPU
+	total.MemoryMebibytes = ledger.JobMemory
 	total.StorageGibibytes = state.StorageCommitments[tenantID]
 	countedServices := make(map[string]struct{})
 	for _, app := range state.Apps {

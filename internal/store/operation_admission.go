@@ -409,7 +409,7 @@ func (s *Store) validateOperationBillingTx(ctx context.Context, tx *sql.Tx, app 
 	if err != nil {
 		return err
 	}
-	if billingState.StorageLedger[app.TenantID].Account && (op.Type == model.OperationTypeImport || op.DesiredSource != nil || op.DesiredOriginSource != nil) {
+	if billingState.ResourceLedger[app.TenantID].Account && (op.Type == model.OperationTypeImport || op.DesiredSource != nil || op.DesiredOriginSource != nil) {
 		return accountImageBlocker()
 	}
 	currentTotal, nextTotal, err := projectedTenantManagedTotalsWithBilling(&billingState, app, op, billing)

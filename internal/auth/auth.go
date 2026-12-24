@@ -88,11 +88,33 @@ func packageWorkerAllowed(p model.Principal, r *http.Request) bool {
 	return true
 }
 
+const JobRunScopePrefix = "job.run."
+
+// The ordinary tenant API includes routes for all authenticated identities.
+// A job key must not implicitly gain any of those ambient capabilities.
+func jobKeyAllowed(p model.Principal, r *http.Request) bool {
+	for scope := range p.Scopes {
+		if !strings.HasPrefix(scope, JobRunScopePrefix) {
+			continue
+		}
+		if len(p.Scopes) != 1 || len(scope) == len(JobRunScopePrefix) || p.ActorType != model.ActorTypeAPIKey {
+			return false
+		}
+		switch r.Pattern {
+		case "GET /v1/jobs", "POST /v1/jobs", "GET /v1/jobs/{id}", "GET /v1/jobs/{id}/logs":
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (a *Authenticator) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.authenticateRequest(r)
 		grant, invalid := hostenrollment.FleetAccess(principal)
-		if err == nil && invalid == nil && !grant.Active() && packageWorkerAllowed(principal, r) {
+		if err == nil && invalid == nil && !grant.Active() && packageWorkerAllowed(principal, r) && jobKeyAllowed(principal, r) {
 			r = r.WithContext(context.WithValue(r.Context(), principalContextKey, principal))
 		}
 		next.ServeHTTP(w, r)
@@ -109,6 +131,10 @@ func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
 		grant, invalid := hostenrollment.FleetAccess(principal)
 		if invalid != nil || grant.Active() && !fleetRequestAllowed(grant, r) {
 			rejectAuthenticatedAPIRequest(w, r, principal, "Fleet key is restricted to its host release")
+			return
+		}
+		if !jobKeyAllowed(principal, r) {
+			rejectAuthenticatedAPIRequest(w, r, principal, "job key is restricted to one app's jobs")
 			return
 		}
 		if !packageWorkerAllowed(principal, r) {

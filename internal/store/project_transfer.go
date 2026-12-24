@@ -260,6 +260,7 @@ WITH apps AS (SELECT id FROM fugue_apps WHERE project_id=$1),
 dbs AS (SELECT id FROM fugue_backing_services WHERE project_id=$1)
 SELECT code,id,action FROM (
  SELECT 'project_exists' AS code,id,'Choose a distinct project name in the target workspace.' AS action FROM fugue_projects WHERE tenant_id=$2 AND (slug=$3 OR lower(name)=lower($4))
+ UNION ALL SELECT 'job_active',id,'Wait for the project job to finish.' FROM fugue_compute_jobs WHERE app_id IN (SELECT id FROM apps) AND finished_at IS NULL
  UNION ALL SELECT 'operation_active',id,'Wait for the active operation to finish.' FROM fugue_operations WHERE (app_id IN (SELECT id FROM apps) OR service_id IN (SELECT id FROM dbs)) AND id<>$5 AND status IN ('pending','running','waiting-agent')
  UNION ALL SELECT 'unbound_service',id,'Bind this service to its project application before transfer.' FROM dbs WHERE NOT EXISTS (SELECT 1 FROM fugue_service_bindings b WHERE b.service_id=dbs.id AND b.app_id IN (SELECT id FROM apps))
  UNION ALL SELECT 'external_binding',id,'Move both ends of each binding into the project.' FROM fugue_service_bindings WHERE (service_id IN (SELECT id FROM dbs) OR app_id IN (SELECT id FROM apps)) AND (tenant_id<>$6 OR service_id NOT IN (SELECT id FROM dbs) OR app_id NOT IN (SELECT id FROM apps))
@@ -403,7 +404,7 @@ func (s *Store) transferOwnershipTx(ctx context.Context, tx *sql.Tx, x ProjectTr
 	if err != nil {
 		return err
 	}
-	if before.StorageLedger[p.TargetTenantID].Account {
+	if before.ResourceLedger[p.TargetTenantID].Account {
 		return storagecapacity.AccountUnavailable("a cross-workspace transfer needs a reviewed storage and image budget")
 	}
 	current := addResourceSpec(tenantManagedCommittedResourcesForBillingWithIndex(&before, idx, billing), tenantRecoveryReservedResources(&before, p.TargetTenantID))

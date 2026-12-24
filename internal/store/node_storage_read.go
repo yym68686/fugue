@@ -176,7 +176,7 @@ func storageTotals(state storeProjection, bill model.TenantBilling) (sc.Budget, 
 	other := gib(tenantManagedCommittedResourcesForBilling(&state, bill).StorageGibibytes - state.StorageCommitments[tenant])
 	budget := sc.Budget{Limit: gib(bill.ManagedCap.StorageGibibytes), Available: remainingStorage(state, bill)}
 	budget.Authorized = other + min(math.MaxInt64-other, recovery)
-	budget.Authorized += min(math.MaxInt64-budget.Authorized, state.StorageLedger[tenant].Authorized)
+	budget.Authorized += min(math.MaxInt64-budget.Authorized, state.ResourceLedger[tenant].Authorized)
 	return budget, recovery
 }
 

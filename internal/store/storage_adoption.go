@@ -92,7 +92,7 @@ func (s *Store) quoteAdoption(ctx context.Context, tx *sql.Tx, app model.App, so
 	if err != nil {
 		return finish(err)
 	}
-	if state.StorageLedger[app.TenantID].Account {
+	if state.ResourceLedger[app.TenantID].Account {
 		return finish(sc.AccountScoped())
 	}
 	free := remainingStorage(state, bill)

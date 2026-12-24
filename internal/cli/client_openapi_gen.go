@@ -626,6 +626,10 @@ var (
 	opListImageReplicas                          = openAPIEndpoint{Method: "GET", Path: "/v1/images/{id}/replicas", Field: "replicas"}
 	opReportImageReplica                         = openAPIEndpoint{Method: "POST", Path: "/v1/images/{id}/replicas/report", Field: "replica"}
 	opVerifyImage                                = openAPIEndpoint{Method: "POST", Path: "/v1/images/{id}/verify", Field: ""}
+	opListComputeJobs                            = openAPIEndpoint{Method: "GET", Path: "/v1/jobs", Field: "jobs"}
+	opCreateComputeJob                           = openAPIEndpoint{Method: "POST", Path: "/v1/jobs", Field: ""}
+	opGetComputeJob                              = openAPIEndpoint{Method: "GET", Path: "/v1/jobs/{id}", Field: ""}
+	opGetComputeJobLogs                          = openAPIEndpoint{Method: "GET", Path: "/v1/jobs/{id}/logs", Field: ""}
 	opGetGeoIPMetadata                           = openAPIEndpoint{Method: "GET", Path: "/v1/metadata/geoip", Field: ""}
 	opListNodeKeys                               = openAPIEndpoint{Method: "GET", Path: "/v1/node-keys", Field: "node_keys"}
 	opCreateNodeKey                              = openAPIEndpoint{Method: "POST", Path: "/v1/node-keys", Field: ""}

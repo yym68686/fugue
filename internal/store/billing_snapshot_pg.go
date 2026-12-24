@@ -11,7 +11,7 @@ import (
 
 const billingSnapshotInputsSQL = `
 SELECT jsonb_build_object(
-  'storage_commitments', COALESCE((SELECT jsonb_object_agg(tenant_id,to_jsonb(capacity)) FROM (` + storageCommitmentsSQL + `) capacity),'{}'::jsonb),
+  'resource_commitments', COALESCE((SELECT jsonb_object_agg(tenant_id,to_jsonb(capacity)) FROM (` + resourceCommitmentsSQL + `) capacity),'{}'::jsonb),
   'tenants', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id)) FROM fugue_tenants WHERE id = ANY($1::text[])), '[]'::jsonb),
   'apps', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM (
     SELECT id, tenant_id, project_id, name, description,
@@ -69,13 +69,13 @@ func (s *Store) pgLoadBillingSummaryInputsTx(ctx context.Context, tx *sql.Tx, id
 		return storeProjection{}, fmt.Errorf("read billing snapshot inputs: %w", err)
 	}
 	var inputs struct {
-		StorageCommitments map[string]storageLedger   `json:"storage_commitments"`
-		Tenants            []model.Tenant             `json:"tenants"`
-		Apps               []model.App                `json:"apps"`
-		BackingServices    []model.BackingService     `json:"backing_services"`
-		ServiceBindings    []model.ServiceBinding     `json:"service_bindings"`
-		Runtimes           []model.Runtime            `json:"runtimes"`
-		BillingEvents      []model.TenantBillingEvent `json:"billing_events"`
+		ResourceCommitments map[string]resourceLedger  `json:"resource_commitments"`
+		Tenants             []model.Tenant             `json:"tenants"`
+		Apps                []model.App                `json:"apps"`
+		BackingServices     []model.BackingService     `json:"backing_services"`
+		ServiceBindings     []model.ServiceBinding     `json:"service_bindings"`
+		Runtimes            []model.Runtime            `json:"runtimes"`
+		BillingEvents       []model.TenantBillingEvent `json:"billing_events"`
 	}
 	if err := json.Unmarshal(raw, &inputs); err != nil {
 		return storeProjection{}, fmt.Errorf("decode billing snapshot inputs: %w", err)
@@ -84,7 +84,7 @@ func (s *Store) pgLoadBillingSummaryInputsTx(ctx context.Context, tx *sql.Tx, id
 		Tenants: inputs.Tenants, Apps: inputs.Apps, BackingServices: inputs.BackingServices,
 		ServiceBindings: inputs.ServiceBindings, Runtimes: inputs.Runtimes, BillingEvents: inputs.BillingEvents,
 	}
-	state.applyStorageLedger(inputs.StorageCommitments)
+	state.applyResourceLedger(inputs.ResourceCommitments)
 	for i := range state.Apps {
 		model.ApplyAppSpecDefaults(&state.Apps[i].Spec)
 	}

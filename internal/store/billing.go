@@ -294,7 +294,7 @@ func (s *Store) syncTenantBillingImageStorage(tenantID string, storageGibibytes 
 			return model.TenantBillingSummary{}, err
 		}
 		if record.ManagedImageStorageGibibytes != storageGibibytes {
-			if storageGibibytes > 0 && state.StorageLedger[tenantID].Account {
+			if storageGibibytes > 0 && state.ResourceLedger[tenantID].Account {
 				slog.Warn("unexpected managed image usage for workspace storage", "tenant_id", tenantID, "image_gibibytes", storageGibibytes, "previous_image_gibibytes", record.ManagedImageStorageGibibytes)
 			}
 			record.ManagedImageStorageGibibytes = storageGibibytes
@@ -1313,7 +1313,7 @@ func cloneTenantBillingState(state *storeProjection) storeProjection {
 	}
 	projection := storeProjection{
 		StorageCommitments: state.StorageCommitments,
-		StorageLedger:      state.StorageLedger,
+		ResourceLedger:     state.ResourceLedger,
 		AppRecoveries:      append([]model.AppRecoveryRecord(nil), state.AppRecoveries...),
 		Apps:               make([]model.App, 0, len(state.Apps)),
 		BackingServices:    make([]model.BackingService, 0, len(state.BackingServices)),
@@ -1628,8 +1628,8 @@ ORDER BY created_at ASC
 		return storeProjection{}, fmt.Errorf("iterate billing runtimes: %w", err)
 	}
 
-	var storage storeProjection
-	if err := storage.loadStorageLedger(ctx, tx, tenantIDs); err != nil {
+	var ledger storeProjection
+	if err := ledger.loadResourceLedger(ctx, tx, tenantIDs); err != nil {
 		return storeProjection{}, err
 	}
 	events, err := s.pgLoadBillingEventsTx(ctx, tx, tenantIDs)
@@ -1637,8 +1637,8 @@ ORDER BY created_at ASC
 		return storeProjection{}, err
 	}
 	return storeProjection{
-		StorageCommitments: storage.StorageCommitments,
-		StorageLedger:      storage.StorageLedger,
+		StorageCommitments: ledger.StorageCommitments,
+		ResourceLedger:     ledger.ResourceLedger,
 		Apps:               apps,
 		BackingServices:    services,
 		ServiceBindings:    bindings,

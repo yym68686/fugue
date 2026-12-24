@@ -2098,7 +2098,7 @@ FOR KEY SHARE
 	if err != nil {
 		return model.App{}, err
 	}
-	if source != nil && billingState.StorageLedger[tenantID].Account {
+	if source != nil && billingState.ResourceLedger[tenantID].Account {
 		return model.App{}, accountImageBlocker()
 	}
 	allowPendingImport := source != nil && isQueuedImportSourceType(source.Type) && strings.TrimSpace(spec.Image) == ""

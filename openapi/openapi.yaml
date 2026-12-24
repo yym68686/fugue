@@ -7103,6 +7103,9 @@ paths:
     post:
       operationId: createAPIKey
       summary: Create API Key
+      description: >-
+        The dedicated job.run.<app_id> scope must be used alone. Such a key is restricted
+        to job creation, status, listing and logs for the indicated app in its tenant.
       tags: [API Keys]
       x-fugue-handler: handleCreateAPIKey
       security:
@@ -8675,6 +8678,103 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/jobs:
+    post:
+      operationId: createComputeJob
+      summary: Run a command once in a fresh container using a managed app image
+      description: >-
+        The body limit is 128 KiB. Runs the selected app's active image on the managed shared runtime, as UID 10001 without its environment,
+        volumes, service identity or network endpoints. Apps with custom network policies are ineligible.
+        Specify a command and hard limits. The image
+        property optionally checks the exact deployed reference. No automatic execution retries.
+        Requires the tenant's app.write capability or a job.run.<app_id> API key. Workload tokens
+        are not accepted. Only one nonterminal job is allowed per app. A replay of an identical
+        Idempotency-Key and body returns the original record, including after completion.
+        Choose a non-secret key because it appears in the execution record.
+      tags: [Jobs]
+      x-fugue-handler: handleCreateComputeJob
+      security: [{BearerAuth: []}]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateComputeJobRequest'}
+      responses:
+        '202':
+          description: Accepted job or idempotent replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComputeJob'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+    get:
+      operationId: listComputeJobs
+      summary: List the newest 50 jobs for a managed app, newest first
+      description: Requires the tenant's app.read, app.write or job.run.<app_id> capability. Workload tokens are not accepted.
+      tags: [Jobs]
+      x-fugue-handler: handleListComputeJobs
+      security: [{BearerAuth: []}]
+      parameters:
+        - {name: app_id, in: query, required: true, schema: {type: string, minLength: 1}}
+      responses:
+        '200':
+          description: App-scoped execution records without inputs or secrets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    maxItems: 50
+                    items: {$ref: '#/components/schemas/ComputeJob'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+  /v1/jobs/{id}:
+    get:
+      operationId: getComputeJob
+      summary: Inspect a one-shot job and its observed exit result
+      description: Requires the tenant's app.read, app.write or job.run.<app_id> capability. Workload tokens are not accepted.
+      tags: [Jobs]
+      x-fugue-handler: handleGetComputeJob
+      security: [{BearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/IdPathParam'}
+      responses:
+        '200':
+          description: Job status without inputs or secrets
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComputeJob'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+  /v1/jobs/{id}/logs:
+    get:
+      operationId: getComputeJobLogs
+      summary: Read the captured tail of a job's container output for 14 days after termination
+      description: Requires the tenant's app.write or job.run.<app_id> capability. Workload tokens are not accepted. A missing capture is explicit and an empty capture is valid.
+      tags: [Jobs]
+      x-fugue-handler: handleGetComputeJobLogs
+      security: [{BearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/IdPathParam'}
+      responses:
+        '200':
+          description: Up to 65536 bytes of text from the end of the container log
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, available, truncated, text]
+                properties:
+                  job_id: {type: string}
+                  available: {type: boolean}
+                  truncated: {type: boolean}
+                  text: {type: string}
+        default: {$ref: '#/components/responses/ErrorResponse'}
   /v1/apps:
     get:
       operationId: listApps
@@ -18569,6 +18669,55 @@ components:
       schema:
         type: string
   schemas:
+    ComputeJobResources:
+      type: object
+      additionalProperties: false
+      required: [cpu_millicores, memory_mebibytes, ephemeral_storage_mebibytes]
+      properties:
+        cpu_millicores: {type: integer, minimum: 25, maximum: 4000}
+        memory_mebibytes: {type: integer, minimum: 64, maximum: 8192}
+        ephemeral_storage_mebibytes: {type: integer, minimum: 64, maximum: 16384}
+    CreateComputeJobRequest:
+      type: object
+      additionalProperties: false
+      required: [app_id, command, resources, timeout_seconds]
+      properties:
+        app_id: {type: string, minLength: 1, description: Image owner and execution scope. Must have an active release on a managed shared runtime.}
+        image: {type: string, description: Optional expected deployed image reference.}
+        command:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: An executable and its arguments. No shell is added. Never include credentials here.
+          items: {type: string, maxLength: 4096}
+        secret_env:
+          type: object
+          writeOnly: true
+          description: Optional job-only variables with names matching ^[A-Za-z_][A-Za-z0-9_]{0,127}$. Requires configured data credential encryption. Use short-lived credentials. Input is discarded after launch and is never returned. Do not print secrets in job output.
+          maxProperties: 32
+          additionalProperties: {type: string, maxLength: 16384}
+        resources: {$ref: '#/components/schemas/ComputeJobResources'}
+        timeout_seconds: {type: integer, minimum: 30, maximum: 7200}
+        restart_policy: {type: string, enum: [never], default: never}
+    ComputeJob:
+      type: object
+      required: [id, request_key, tenant_id, project_id, app_id, image, resources, status, timeout_seconds, created_at, updated_at]
+      properties:
+        request_key: {type: string, description: Idempotency key supplied at submission.}
+        id: {type: string}
+        tenant_id: {type: string}
+        project_id: {type: string}
+        app_id: {type: string}
+        image: {type: string}
+        resources: {$ref: '#/components/schemas/ComputeJobResources'}
+        status: {type: string, enum: [queued, starting, running, unknown, succeeded, failed, timed_out]}
+        reason: {type: string}
+        timeout_seconds: {type: integer}
+        exit_code: {type: integer}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     AdminProjectTransfer:
       type: object
       required: [project_id, project_name, source_tenant_id, target_tenant_id, app_ids, service_ids, plan_digest, blockers]

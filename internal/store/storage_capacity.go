@@ -121,7 +121,7 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 	if capacityClaimName(ps.ClaimName) {
 		return sc.Unsupported("capacity claim names belong to their enrolled volume")
 	}
-	if state.StorageLedger[app.TenantID].Account {
+	if state.ResourceLedger[app.TenantID].Account {
 		budget, _ := storageTotals(*state, bill)
 		if blocker := accountBudgetBlocker(budget, bill.ManagedImageStorageGibibytes); blocker != nil {
 			return blocker
@@ -230,7 +230,7 @@ func enrollStorageTx(ctx context.Context, tx *sql.Tx, app *model.App, bill model
 		return err
 	}
 	// Include this admission in the same CPU + memory + storage cap check.
-	return state.loadStorageLedger(ctx, tx, []string{app.TenantID})
+	return state.loadResourceLedger(ctx, tx, []string{app.TenantID})
 }
 
 func firstStorageDeploy(op model.Operation) bool {

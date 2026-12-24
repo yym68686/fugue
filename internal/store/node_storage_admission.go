@@ -78,7 +78,7 @@ func enrollNodeStorage(ctx context.Context, tx *sql.Tx, app *model.App, bill mod
 	if err = insertNodeBinding(ctx, tx, app.TenantID, b, p, decision.Source, grant, intentOnly); err != nil {
 		return true, err
 	}
-	return true, state.loadStorageLedger(ctx, tx, []string{app.TenantID})
+	return true, state.loadResourceLedger(ctx, tx, []string{app.TenantID})
 }
 
 // Quote a requested start even before an import has produced its image.
