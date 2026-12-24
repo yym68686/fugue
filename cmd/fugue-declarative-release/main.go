@@ -96,6 +96,10 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 	}
 }
 
+func usesFixedWorker(release declarativerelease.PlanRelease) bool {
+	return release.WorkerTarget != nil && release.WorkerTarget.IdleSlotDigest != ""
+}
+
 func runEmitDelivery(args []string, output io.Writer) error {
 	if len(args) != 3 {
 		return errors.New("usage: fugue-declarative-release emit-delivery PLAN COMPONENT")
@@ -109,7 +113,7 @@ func runEmitDelivery(args []string, output io.Writer) error {
 		return err
 	}
 	value := "direct\n"
-	if release.WorkerTarget != nil && release.WorkerTarget.IdleSlotDigest != "" {
+	if usesFixedWorker(release) {
 		value = "fixed-worker\n"
 	}
 	if release.Delivery != nil {
@@ -668,8 +672,10 @@ func runEmitGitHubOutput(args []string) error {
 	edgeWorker := matrix{Include: make([]matrixEntry, 0, 1)}
 	components := make([]string, 0, len(plan.Releases))
 	for _, release := range plan.Releases {
-		// Only the in-cluster builder may publish the native control plane.
-		if strings.HasPrefix(release.Artifact.Repository, "release-registry.fugue.internal/platform/") {
+		// Never submit a second writer for a native target, including during
+		// the transition from the previous container repository.
+		if release.ComponentID == "telemetry" || usesFixedWorker(release) ||
+			strings.HasPrefix(release.Artifact.Repository, "release-registry.fugue.internal/platform/") {
 			continue
 		}
 		repositoryDigest := sha256.Sum256([]byte(release.Artifact.Repository))

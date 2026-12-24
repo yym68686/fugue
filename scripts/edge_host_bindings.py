@@ -234,7 +234,9 @@ def authorize(receipt, head, row, before, now):
 
 
 def main():
-    """Run under the Fleet writer lock, with no access to the signing key."""
+    """Run under the Fleet writer lock without loading signing credentials."""
+    from deploy.native.attempt import require_attempt
+    require_attempt(push=True)
     import os
     from pathlib import Path
     import sys
@@ -243,9 +245,9 @@ def main():
     from scripts.edge_host_enrollment import invoke, member, PAIRING, read
     from scripts.reconcile_edge_fleet import list_items, utc, write
 
-    head = os.environ["GITHUB_SHA"]
-    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
-            os.environ["GITHUB_RUN_ATTEMPT"] == "1" and invoke("git", "rev-parse", "HEAD").decode().strip() == head and
+    head = os.environ["FUGUE_FLEET_COMMIT"]
+    require(os.environ["FUGUE_FLEET_EVENT"] == "push" and os.environ["FUGUE_FLEET_REF"] == "refs/heads/main" and
+            os.environ["FUGUE_FLEET_ATTEMPT"] == "1" and invoke("git", "rev-parse", "HEAD").decode().strip() == head and
             not invoke("git", "status", "--porcelain", "--untracked-files=no"), "fresh main push required")
     intent = hosts.transition(read(hosts.HOSTS))
     receipt = read(sys.argv[1])

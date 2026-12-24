@@ -131,6 +131,25 @@ class FleetPolicy(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 fleet.validate(p)
 
+    def test_former_registry_is_accepted_only_for_the_pinned_role_group_and_digest(self):
+        policy_data = policy()
+        old = dict(version("c"), repository="old.example.org/group/edge", group="receiver")
+        policy_data["compatible"]["worker"].append(old)
+        fleet.validate(policy_data)
+        meta = dict(labels={fleet.GROUP: old["group"]}, annotations={"fugue.pro/oci-revision": old["revision"],
+                    "fugue.pro/production-config-sha": old["revision"]})
+        proc = dict(name="edge", image=old["repository"] + "@" + old["digest"])
+        pod = dict(metadata=meta, spec=dict(containers=[proc]))
+        with patch.object(fleet.handoff, "pin_image") as pin:
+            self.assertEqual(fleet.release_of(pod, "edge", policy_data), version("c"))
+            pin.assert_called_once()
+            for key, other in (("name", "edge-front"), ("image", "unknown.example.org/edge@" + old["digest"]),
+                               ("image", old["repository"] + "@" + version()["digest"])):
+                with patch.dict(proc, {key: other}), self.assertRaises(ValueError):
+                    fleet.release_of(pod, proc["name"], policy_data)
+            with patch.dict(meta["labels"], {fleet.GROUP: "other"}), self.assertRaises(ValueError):
+                fleet.release_of(pod, "edge", policy_data)
+
     def test_current_contract_and_exact_compatibility(self):
         fleet.validate(json.loads(fleet.POLICY.read_text()))
         p = fleet.validate(policy())
@@ -212,17 +231,17 @@ class FleetPolicy(unittest.TestCase):
             loop.load_state(p, cm, "push", "later", "engine")
 
     def test_superseded_plan_stops_before_observation_and_execution_still_fails(self):
-        env = {"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
-               "GITHUB_EVENT_NAME": "push", "GITHUB_SHA": "commit"}
+        env = {"FUGUE_FLEET_REF": "refs/heads/main",
+               "FUGUE_FLEET_EVENT": "push", "FUGUE_FLEET_COMMIT": "commit"}
         changed = ["scripts/edge_fleet.py", str(fleet.POLICY)]
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env), patch.object(
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env), patch("deploy.native.attempt.require_attempt", return_value="commit"), patch.object(
                 release, "command") as command, patch.object(release, "read_config") as read, patch.object(
                 loop, "store") as write:
             for step in ("plan", "continue-plan"):
                 work = Path(tmp) / step
                 summary = Path(tmp) / (step + ".md")
                 with patch("sys.argv", ["loop", step, str(work), "tool", "probe"]), patch.dict(
-                        os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), patch("sys.stdout", io.StringIO()):
+                        os.environ, {"FUGUE_FLEET_SUMMARY": str(summary)}), patch("sys.stdout", io.StringIO()):
                     command.side_effect = ["commit", "", "", "", "\n".join(changed)]
                     loop.main()
                 self.assertEqual(list(work.iterdir()), [work / "superseded.json"])
@@ -324,10 +343,10 @@ class FleetPolicy(unittest.TestCase):
         recovery = {**policy(), "rollout": {"resumeExpired": [digest]}}
         with (patch.object(worker.handoff, "ActiveCluster") as cluster,
               patch.object(worker.handoff, "worker_process", return_value="previous-process") as process,
-              patch.object(loop, "before", return_value=pins), patch.dict(os.environ, GITHUB_SHA=attempt["commit"])):
+              patch.object(loop, "before", return_value=pins), patch.dict(os.environ, FUGUE_FLEET_COMMIT=attempt["commit"])):
             cluster.return_value.exec_guardian.side_effect = lambda *args: json.dumps(status)
             self.assertEqual(loop.resume(recovery, v, row, attempt)["next"], "wait_for_policy")
-            os.environ["GITHUB_SHA"] = version("d")["revision"]
+            os.environ["FUGUE_FLEET_COMMIT"] = version("d")["revision"]
             self.assertEqual(loop.resume(policy(), v, row, attempt)["next"], "wait_for_policy")
             self.assertEqual(loop.resume(recovery, v, row, attempt)["priorJournal"], digest)
             with patch.dict(status, phase="claimed"):
@@ -449,14 +468,14 @@ class FleetPolicy(unittest.TestCase):
             return out.getvalue()
         ref = dict(declaration=old["input"], artifactID=42)
         resolve = dict(recovery=ref, state_uid="state", generation=3)
-        with (patch.dict(os.environ, GITHUB_SHA=version("c")["revision"]),
+        with (patch.dict(os.environ, FUGUE_FLEET_COMMIT=version("c")["revision"]),
               patch.object(worker.handoff, "ActiveCluster") as cluster,
               patch.object(worker, "submission_reserved", return_value=False) as reserved,
               patch.object(worker, "read_failed_handoff", side_effect=lambda *_: archive()) as download):
             read = cluster.return_value.exec_guardian
             read.return_value = json.dumps(worker.handoff.NO_SUBMISSION)
             self.assertIsNone(worker.outcome({}, old))
-            with patch.dict(os.environ, GITHUB_SHA=old["commit"]):
+            with patch.dict(os.environ, FUGUE_FLEET_COMMIT=old["commit"]):
                 self.assertIsNone(worker.outcome({}, old, **resolve))
             download.assert_not_called()
             self.assertEqual(worker.outcome({}, old, **resolve), "unsubmitted")
@@ -535,14 +554,15 @@ class FleetPolicy(unittest.TestCase):
         workload = {"container": "http3"}
         def declare(guard, previous=None, prior=None):
             return release.component_files(p, v, "edge-client-http3-test", workload, [], {"items": []}, guard, previous, prior)
-        with patch.dict(os.environ, GITHUB_SHA="a" * 40):
+        with patch.dict(os.environ, FUGUE_FLEET_COMMIT="a" * 40):
             _, d, files = declare({"node": "a"})
             self.assertEqual(d, declare({"node": "a"})[1])
             self.assertNotEqual(d, declare({"node": "b"})[1])
             self.assertEqual(files["guard.json"], files["ingress.json"])
             self.assertFalse(json.loads(files["intent.json"])["expectedPreviousPresent"])
-            _, successor, files = declare({"node": "a"}, {"intentGeneration": 5}, version("b"))
+            _, successor, files = declare({"node": "a"}, {"intentGeneration": 5, "artifact": {"repository": "old.example.org/global/edge"}}, version("b"))
             self.assertNotEqual(successor, d)
+            self.assertEqual(json.loads(files["intent.json"])["expectedPreviousRepository"], "old.example.org/global/edge")
             self.assertEqual(json.loads(files["intent.json"])["generation"], 6)
             self.assertEqual(json.loads(files["intent.json"])["expectedPreviousImageDigest"], version("b")["digest"])
             self.assertEqual(next(iter(json.loads(files["components.json"])["components"]))["manifestPath"],
@@ -557,9 +577,9 @@ class FleetPolicy(unittest.TestCase):
 
         def compile_front(items):
             return release.component_files(policy(), view(), "edge-client-test", {"container": "edge-front"},
-                                           [], {"items": items}, {}, {"intentGeneration": 7}, version("b"))
+                                           [], {"items": items}, {}, {"intentGeneration": 7, "artifact": {"repository": policy()["target"]["repository"]}}, version("b"))
 
-        with patch.dict(os.environ, GITHUB_SHA="a" * 40):
+        with patch.dict(os.environ, FUGUE_FLEET_COMMIT="a" * 40):
             _, directory, files = compile_front([service, policy_b, policy_a])
             self.assertEqual(json.loads(files["resources.json"])["items"], ordered)
             self.assertEqual(directory, compile_front(ordered)[1])
@@ -1043,7 +1063,7 @@ class FleetTransitions(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
               patch.object(loop, "list_items", return_value=[target]),
               patch.object(loop, "inspect", return_value=(row, {"inventory": target})),
-              patch.dict(os.environ, GITHUB_SHA="older", GITHUB_EVENT_NAME="push"),
+              patch.dict(os.environ, FUGUE_FLEET_COMMIT="older", FUGUE_FLEET_EVENT="push"),
               patch.object(loop.hosts, "snapshot") as host_snapshot,
               patch.object(loop, "report") as report, patch.object(release, "command", return_value="newer") as head,
               patch.object(loop, "store") as store, patch.object(loop, "prepare") as prepare,
@@ -1068,7 +1088,7 @@ class FleetTransitions(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
               patch.object(loop, "list_items", return_value=[]), patch.object(loop, "report"),
               patch.object(loop, "store") as store, patch.object(loop, "emit") as emit,
-              patch.dict(os.environ, GITHUB_SHA="a"*40, GITHUB_EVENT_NAME="push"),
+              patch.dict(os.environ, FUGUE_FLEET_COMMIT="a"*40, FUGUE_FLEET_EVENT="push"),
               patch.object(loop.edge_host_ssh, "plan", return_value=None),
               patch.object(loop.private_access, "prepare", return_value={"name":"private"}) as prepare):
             args = SimpleNamespace(work=Path(tmp), tool=None, probe=None)
@@ -1090,7 +1110,7 @@ class FleetTransitions(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
               patch.object(loop, "list_items", return_value=[]), patch.object(loop, "report"),
               patch.object(loop, "store") as store, patch.object(loop, "emit") as emit,
-              patch.dict(os.environ, GITHUB_SHA="a"*40, GITHUB_EVENT_NAME="push"),
+              patch.dict(os.environ, FUGUE_FLEET_COMMIT="a"*40, FUGUE_FLEET_EVENT="push"),
               patch.object(loop.private_access, "prepare", return_value=None),
               patch.object(loop.hosts, "changed", return_value=False),
               patch.object(loop.edge_host_ssh, "plan", return_value={"action": "suspend"}) as ssh_plan):
@@ -1117,7 +1137,7 @@ class FleetTransitions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])), \
              patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=inspect), \
              patch.object(loop, "store", return_value=cm), patch.object(loop, "report"), patch.object(loop, "emit"), \
-             patch.dict(os.environ, GITHUB_SHA="revision"), patch.object(release, "command", return_value="revision"), \
+             patch.dict(os.environ, FUGUE_FLEET_COMMIT="revision"), patch.object(release, "command", return_value="revision"), \
              patch.object(loop, "prepare", return_value={"action": "release_worker"}) as prepare:
             loop.plan(policy(), state, cm, SimpleNamespace(work=Path(tmp), tool=None, probe=None))
             self.assertEqual(prepare.call_args.args[1]["inventory"], nodes[1])
@@ -1167,7 +1187,7 @@ class FleetTransitions(unittest.TestCase):
              patch.object(loop, "list_items", return_value=[v["inventory"]]), patch.object(loop, "inspect", return_value=(row, v)), \
              patch.object(loop, "store", return_value=cm), patch.object(loop, "report"), patch.object(loop, "emit") as emit, \
              patch.object(loop, "unchanged", return_value=True), patch.object(loop.fronts, "verify_selection") as verify, \
-             patch.object(loop, "prepare") as prepare, patch.dict(os.environ, GITHUB_RUN_ID="2", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="head"):
+             patch.object(loop, "prepare") as prepare, patch.dict(os.environ, FUGUE_FLEET_RUN="2", FUGUE_FLEET_ATTEMPT="1", FUGUE_FLEET_COMMIT="head"):
             loop.plan(policy(), state, cm, SimpleNamespace(work=Path(tmp), tool=None, probe=None))
             self.assertTrue(json.loads((Path(tmp) / "dispatch.json").read_text())["reviewOnly"])
             emit.assert_called_once_with("selector")
@@ -1504,14 +1524,14 @@ class OfflineUpgrade(unittest.TestCase):
         state = {"engineDigest": "engine", "policyDigest": "policy",
                  "attempts": {uid: {**delivery["attempt"], "phase": "verified", "observedAt": loop.utc()}}}
         cm = {"metadata": {"uid": "stable"}}
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_RUN_ID="102", GITHUB_RUN_ATTEMPT="1",
-                                                             GITHUB_SHA=revision):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, FUGUE_FLEET_RUN="102", FUGUE_FLEET_ATTEMPT="1",
+                                                             FUGUE_FLEET_COMMIT=revision):
             work = Path(tmp)
             loop.write(work / "dispatch.json", delivery)
             loop.write(work / "result.json", state)
             self.assertEqual(loop.verified_previous(state, cm, work)["input"], "original")
             for item, field in ((state, "engineDigest"), (state, "policyDigest"), (state["attempts"][uid], "input"),
-                                (cm["metadata"], "uid"), (os.environ, "GITHUB_RUN_ATTEMPT")):
+                                (cm["metadata"], "uid"), (os.environ, "FUGUE_FLEET_ATTEMPT")):
                 with patch.dict(item, {field: "other"}), self.assertRaisesRegex(ValueError, "predecessor"):
                     loop.verified_previous(state, cm, work)
 
@@ -1541,7 +1561,7 @@ class FleetRotation(unittest.TestCase):
             with (tempfile.TemporaryDirectory() as tmp, patch.object(loop, "services", return_value=([], [])),
                   patch.object(loop, "list_items", return_value=nodes), patch.object(loop, "inspect", side_effect=observe),
                   patch.object(loop, "store", side_effect=save), patch.object(loop, "report"), patch.object(loop, "emit"),
-                  patch.dict(os.environ, GITHUB_SHA="revision"), patch.object(release, "command", return_value="revision"),
+                  patch.dict(os.environ, FUGUE_FLEET_COMMIT="revision"), patch.object(release, "command", return_value="revision"),
                   patch.object(loop, "prepare", return_value={"action": "release_worker"}),
                   patch.object(loop, "recheck", return_value={"action": "release_worker"}),
                   patch.object(loop, "dispatch", side_effect=TimeoutError("lost acknowledgement"))):
@@ -1594,8 +1614,8 @@ class FleetRotation(unittest.TestCase):
         state = dict(nodes=self.rows, rotation=loop.planner.after_turn([], self.rows["uid-a"]), attempts={"uid-a": receipt})
         cm = {"metadata": {"uid": "original", "resourceVersion": "5"}}
         with (tempfile.TemporaryDirectory() as temp, patch.object(loop, "round_age", return_value=40),
-              patch.object(loop, "emit") as emit, patch.dict(os.environ, GITHUB_RUN_ID="1",
-              GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="head")):
+              patch.object(loop, "emit") as emit, patch.dict(os.environ, FUGUE_FLEET_RUN="1",
+              FUGUE_FLEET_ATTEMPT="2", FUGUE_FLEET_COMMIT="head")):
             work = Path(temp)
             args = SimpleNamespace(phase="execute", work=work)
             loop.write(work / "result.json", state)
@@ -1604,7 +1624,7 @@ class FleetRotation(unittest.TestCase):
             self.assertEqual(loop.extra_target(work, state, cm)["nodeUID"], "uid-b")
             with patch.dict(cm["metadata"], resourceVersion="6"):
                 self.assertIsNone(loop.extra_target(work, state, cm))
-            with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="3"), self.assertRaises(ValueError):
+            with patch.dict(os.environ, FUGUE_FLEET_ATTEMPT="3"), self.assertRaises(ValueError):
                 loop.extra_target(work, state, cm)
             for change in ({"guard": True}, {"frontDrain": True}, {"reason": "observation_failed"},
                            {"next": "select_front"}, {"next": "handoff_worker"}):

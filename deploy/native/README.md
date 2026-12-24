@@ -2,9 +2,62 @@
 
 The management node polls public Git over HTTPS every minute, one first-parent
 commit at a time. Push one direct-child atom on main with the corresponding
-component intents. API, controller, schema and release-guardian belong to this
-publisher. Split updates to other lanes, infrastructure, or database handoffs.
-Those have separate authorization and evidence. A release changes no tenant app.
+component intents. API, controller, schema, release-guardian, telemetry,
+fixed-slot Workers, host packages and the Fleet coordinator run here. Split
+other lanes, infrastructure, database handoffs and Fleet transitions. A paired
+publication may prepare one idle Worker and qualify a host archive from the
+same commit. It cannot select a Worker, change DNS or activate a host.
+
+## Upgrading the management publisher
+
+Use the owner-authorized management window and a clean main checkout already
+processed by the old publisher. The controller owns shared writer inputs and must have
+already verified its single release from this same commit. Stop only the timer and wait for any in-flight service to finish.
+While holding the existing poll lock, the one-time migration
+`python3 -B -m deploy.native.upgrade` checks the old installed commit, writer
+SHA-256, systemd units, exact signed checkpoint set, clean successor and cursor.
+Supply `--from-revision`, `--from-writer-sha256`, `--to-revision` and one
+`--checkpoint` per verified canonical envelope. A credential-free cluster Job
+builds the two management tools. The plans must match. The upgrade prepares
+separate local Ed25519 keys for package publication and host commands. Each
+is root-only. No private key goes to Git, the builder, registry, API or logs.
+The API image receives the public package verification key and origin CA.
+A command key is inactive until explicitly enrolled in the API and host.
+Provision a dedicated host API credential separately under keys/host-api.
+
+Re-enable the timer after success or safe rollback. The upgrade retains
+the old tools, installed tree and non-secret evidence in the recorded paths
+under publisher-upgrades. A failed switch unwinds the renames with the poll
+lock held. After an interrupted switch leave the timer off until the old
+tree, tools and any unfinished attempt have been checked. Never roll the
+cursor back. Once native components are in use, a rollback must retain the
+same release coverage and validated trust roots.
+
+## Edge dispatch and evidence
+
+The builder checks out one Git parent and builds code without a registry
+writer. The qualification Pod runs the sealed Linux tests without IP egress.
+Only unchanged HAProxy build inputs and the reviewed static proxy may be
+reused. The package manifest, archive and matching source are read back
+from immutable OCI storage and via the public, signature-verifying API
+before a publication is accepted. Host declarations bind the publication
+SHA-256, revision and both package digests. Legacy packages still require
+their successful historical runs and original evidence.
+
+Fixed-slot Workers retain the serving process, slot guard, complete predecessor
+and connection witness. Check installed.json and slot.json independently
+of the active Front and Guardian journal. A push to policy.json activates
+five-minute reconciliation on the existing timer. The coordinator holds
+the same lock and archives the plan before any transition. A failed round
+pauses automatic dispatch. A later reviewed policy push must reconcile any
+unsettled attempts. Scheduled checks never replay a host or manual handoff
+declaration. Selector verification uses an independent credential-free Pod
+restricted to the approved public address and ports. A selector without
+that witness must be resolved through the original compensation protocol.
+For a host, new dispatch requires fresh inventoried state, a matching updater
+and issuer, withdrawal and drain evidence, exact predecessor and public
+checks. The old public key is retained only for the byte-identical,
+verified checkpoint set. It cannot authorize new operations.
 
 ## Build and trust
 

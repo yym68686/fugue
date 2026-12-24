@@ -291,7 +291,7 @@ class ClusterSSH(unittest.TestCase):
     def test_plan_only_dry_runs_a_separate_current_assignment(self):
         old = dict(self.config, generation=0, action="disabled", deployments=[], hostRevision="")
         with (
-            patch.dict(os.environ, GITHUB_RUN_ATTEMPT="1"),
+            patch.dict(os.environ, FUGUE_FLEET_ATTEMPT="1"),
             patch.object(ssh, "read", return_value=self.config),
             patch.object(ssh, "observe", side_effect=lambda *args: self.inventory()) as observe,
             patch.object(ssh, "kubectl", side_effect=self.kube) as kube,
@@ -310,7 +310,7 @@ class ClusterSSH(unittest.TestCase):
             self.assertEqual(self.writes, [])
             self.assertIn("--dry-run=server", kube.call_args.args)
 
-    @patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="1")
+    @patch.dict(os.environ, FUGUE_FLEET_EVENT="push", FUGUE_FLEET_ATTEMPT="1")
     def test_reobservation_and_current_head_precede_every_write(self):
         result = []
         prepared = {"head": self.head, "config": self.config, "slots": self.inventory()}

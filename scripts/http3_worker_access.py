@@ -204,6 +204,6 @@ def main(directory, namespace):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--before-handoff":
-        before_handoff(handoff.validate_declaration(Path(sys.argv[2])), os.environ["GITHUB_SHA"])
+        before_handoff(handoff.validate_declaration(Path(sys.argv[2])), os.environ["FUGUE_FLEET_COMMIT"])
     else:
         main(*sys.argv[1:])

@@ -21,7 +21,7 @@ def validate_release(old, intent, baseline, target):
     """A runtime update cannot install a new manager or service unit."""
     variable = {"action", "generation", "engine", "platform", "detachment", "fence"}
     if intent["action"] != "start-worker":
-        variable.update(("revision", "manifest", "archive", "run", "attempt"))
+        variable.update(("revision", "manifest", "archive", "run", "attempt", "publication"))
     if intent["action"] == "restore-host":
         variable.update(("transaction", "observation"))
     require(all(old.get(k) == intent.get(k) for k in (old.keys() | intent.keys()) - variable),

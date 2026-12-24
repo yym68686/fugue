@@ -1236,12 +1236,9 @@ class NodeWorkerDriverTests(unittest.TestCase):
     def test_actions_mutations_require_an_explicit_declaration_and_common_concurrency(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         plan = workflow.split("\n  production_maintenance_plan:", 1)[1].split("\n\n", 1)[0]
-        body = workflow.split("\n  node_worker_handoff:", 1)[1].split("\n\n", 1)[0]
+        self.assertNotIn("\n  node_worker_handoff:", workflow)
+        self.assertNotIn("scripts.run_node_worker_handoff run ", workflow)
         self.assertIn('scripts.release_operations "$BASE_SHA" "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"', plan)
-        self.assertIn("steps.selected.outputs.worker", plan)
-        self.assertIn("needs.production_maintenance_plan.outputs.worker != ''", body)
-        self.assertIn("CONFIG: ${{ needs.production_maintenance_plan.outputs.worker }}", body)
-        self.assertIn("git diff --exit-code HEAD origin/main", body)
-        for name in ("node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery"):
+        for name in ("front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery"):
             job = workflow.split("\n  " + name + ":\n", 1)[1].split("\n    steps:", 1)[0]
             self.assertIn("group: fugue-production-front-executor-replacement", job)

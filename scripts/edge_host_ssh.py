@@ -207,7 +207,7 @@ def observe(config, namespace, query):
     head = config["hostRevision"]
     require(last_edit("HEAD", HOSTS) == head, "host transition superseded")
     intent = hosts.transition(read(HOSTS))
-    repo = os.environ["GITHUB_REPOSITORY"]
+    repo = os.environ["FUGUE_FLEET_REPOSITORY"]
     saved = checkpoints.retained(namespace, intent, repo)
     history = checkpoints.History(repo, intent["machine"], intent["detachment"], saved, checkpoints.issuer())
     report = previous_receipt(repo, head, history)
@@ -287,7 +287,7 @@ def plan(base, head, namespace, query):
     require(
         invoke("git", "rev-parse", "FETCH_HEAD").decode().strip() == head
         and invoke("git", "diff", "--name-only", base, head).decode().strip() == str(CONFIG)
-        and os.environ["GITHUB_RUN_ATTEMPT"] == "1",
+        and os.environ["FUGUE_FLEET_ATTEMPT"] == "1",
         "SSH suspension requires a separate main push",
     )
     slots = observe(config, namespace, query)
@@ -301,8 +301,8 @@ def plan(base, head, namespace, query):
 def apply(plan, head, namespace, query, save):
     config = read(CONFIG)
     require(
-        os.environ["GITHUB_EVENT_NAME"] == "push"
-        and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+        os.environ["FUGUE_FLEET_EVENT"] == "push"
+        and os.environ["FUGUE_FLEET_ATTEMPT"] == "1"
         and plan["head"] == head
         and config == plan["config"],
         "different SSH release",

@@ -109,10 +109,14 @@ def component_files(policy, v, component, workload, health, manifest, guard, pre
               "expectedPreviousPresent": bool(previous), "expectedPreviousConfigSha": revision,
               "expectedPreviousManifestSha": revision, "expectedPreviousOciRevision": revision,
               "expectedPreviousImageDigest": prior["digest"] if prior else "", "rollback": "previous-git-lkg"}
+    if previous:
+        repository = previous["artifact"]["repository"]
+        if repository != policy["target"]["repository"]:
+            intent["expectedPreviousRepository"] = repository
     kind = workload["container"]
     if kind == "edge-front" and guard.get("unready"):
         intent["unreadyFrontGuardDigest"] = digest((front.canonical(guard) + "\n").encode())
-    authorization = {"commit": os.environ["GITHUB_SHA"], "policyDigest": digest(POLICY.read_bytes()),
+    authorization = {"commit": os.environ["FUGUE_FLEET_COMMIT"], "policyDigest": digest(POLICY.read_bytes()),
                      "component": component, "node": v["node"], "nodeUID": v["nodeUID"], "group": v["group"]}
     manifest = {**manifest, "items": sorted(manifest["items"], key=resource_identity)}
     inputs = {"authorization.json": authorization, "intent.json": intent,

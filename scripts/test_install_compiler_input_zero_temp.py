@@ -64,7 +64,7 @@ class ZeroTempInstallerTest(unittest.TestCase):
 
     def test_schema_ci_lane_installs_with_supersession_check(self):
         ci = (Path(__file__).resolve().parent.parent / '.github/workflows/ci.yml').read_text()
-        lane = ci[ci.index('\n  deploy_schema:'):ci.index('\n  deploy_telemetry:')]
+        lane = ci.split("\n  deploy_schema:", 1)[1].split("\n  deploy_", 1)[0]
         self.assertIn('python3 -m unittest scripts.test_install_compiler_input_zero_temp', lane)
         self.assertIn('git diff --exit-code HEAD origin/main', lane)
         self.assertIn('-m scripts.install_compiler_input_zero_temp "$config" --apply', lane)

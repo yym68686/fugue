@@ -402,7 +402,7 @@ def read_failed_handoff(ref, attempt):
     """Read the original failed main attempt. Do not forward credentials to blob storage."""
     run, number = attempt["run"], attempt["runAttempt"]
     require(all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in (run, number)), "invalid CI identity")
-    repo = os.environ["GITHUB_REPOSITORY"]
+    repo = os.environ["FUGUE_FLEET_REPOSITORY"]
     job = json.loads(evidence.get(repo, f"runs/{run}/attempts/{number}"))
     require(job["id"] == int(run) and job["run_attempt"] == int(number)
             and job["path"] == ".github/workflows/ci.yml" and job["event"] in ("push", "schedule")
@@ -463,7 +463,7 @@ def outcome(v, attempt, *, recovery=None, state_uid=None, generation=None):
     raw = cluster.exec_guardian(guardian, "node-worker-status", b"", cfg["group"], attempt["commit"], attempt["input"])
     status = json.loads(raw)
     if (status == handoff.NO_SUBMISSION and recovery and recovery["declaration"] == attempt["input"]
-            and attempt["commit"] != os.environ["GITHUB_SHA"] and state_uid):
+            and attempt["commit"] != os.environ["FUGUE_FLEET_COMMIT"] and state_uid):
         require(not submission_reserved(cfg["namespace"], cfg["group"], attempt["commit"]),
                 "prior Worker submission has a reservation")
         require_unsubmitted(read_failed_handoff(recovery, attempt), attempt, state_uid, generation)

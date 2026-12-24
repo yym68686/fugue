@@ -12,6 +12,10 @@ import sys
 import tempfile
 import time
 import zipfile
+from urllib.request import urlopen
+
+from deploy.native import publication as native
+from deploy.native.attempt import ROOT, require_attempt
 
 from scripts import edge_fleet_evidence as evidence
 from scripts.publish_agent_edge_shadow import API as ArtifactAPI
@@ -63,12 +67,58 @@ def invoke(*args, data=None):
     return subprocess.run(args, input=data, check=True, stdout=subprocess.PIPE, timeout=180).stdout
 
 
-def gh(*args):
-    return json.loads(invoke("gh", "api", *args))
+def gh(path):
+    # Public read-only compatibility for pre-native releases. Main itself
+    # is always checked against the configured origin, without an API token.
+    if path.endswith("/git/ref/heads/main"):
+        branch = invoke("git", "ls-remote", "origin", "refs/heads/main").decode().split()
+        require(len(branch) == 2 and branch[1] == "refs/heads/main", "different release branch")
+        return {"object": {"sha": branch[0]}}
+    require(re.fullmatch(r"repos/[\w.-]+/[\w.-]+/[\w./-]+", path), "unexpected metadata request")
+    with urlopen("https://api.github.com/" + path, timeout=20) as response:
+        return json.loads(response.read(2 << 20))
+
+
+def proof_identity(d):
+    if "publication" in d:
+        require(re.fullmatch("sha256:[a-f0-9]{64}", d["publication"]) and not {"run", "attempt"} & d.keys(),
+                "ambiguous native package identity")
+        return {"publication": d["publication"]}
+    require(all(type(d[k]) is int and 0 < d[k] < 2**53 for k in ("run", "attempt")), "invalid legacy run")
+    return dict(run=d["run"], attempt=d["attempt"])
+
+
+def native_archive(d, work):
+    rev = d["revision"]
+    require(re.fullmatch("[a-f0-9]{40}", rev), "expected package commit")
+    record = ROOT / "records" / rev
+    folder = record / "edge-host"
+    declaration = (folder / "publication.json").read_bytes()
+    require(native.digest(declaration) == d["publication"] and
+            (folder / "verified").read_text().strip() == rev and
+            (record / "state").read_text().strip() == "verified", "unfinished native publication")
+    proof = native.verify(declaration, rev, native.PUBLIC)
+    plan = read(record / "plan.json")
+    require(proof["plan"] == plan["planDigest"] and proof["base"] == plan["baseSha"] and plan["headSha"] == rev
+            and proof["generation"] == plan["hostPublication"]["generation"]
+            and proof["qualification"] == native.digest((folder / "qualification.json").read_bytes())
+            and proof["builder"] == (record / "job-id").read_text().strip()
+            and proof["verifier"] == read(folder / "qualification-pod.json"), "native source evidence differs")
+    arch = plan["hostPublication"]["arch"]
+    require(arch in ("amd64", "arm64"), "unsupported Linux package")
+    filename = "edge-host-linux-" + arch + ".tar.gz"
+    for name in ("revision", "manifest.json", "verified-manifest.sha256", "package.sha256", filename):
+        data = (folder / name).read_bytes()
+        if name in ("manifest.json", filename):
+            require(proof["assets"][name] == {"digest": native.digest(data), "size": len(data)},
+                    "native release asset changed")
+        with (work / name).open("xb") as out:
+            out.write(data)
 
 
 def target(d, snapshot, head):
-    keys = set("schema generation action machine nodeUID bootHash run attempt revision manifest archive".split())
+    keys = set("schema generation action machine nodeUID bootHash revision manifest archive".split())
+    keys.update(proof_identity(d))
     if capability(d["action"]) == PREPARE:
         keys.update(("role","budget","predecessor"))
         require(d["role"] in ("edge","dns") and type(d["budget"]) is int and 0 < d["budget"] < 2**63 and
@@ -78,7 +128,7 @@ def target(d, snapshot, head):
         require(re.fullmatch("[0-9a-f]{64}",d["predecessor"]), "invalid manager predecessor")
     require(set(d) == keys and
             d["schema"] == "fugue.edge-host-enrollment/v1" and d["action"] in OUTCOME and
-            all(type(d[k]) is int and d[k] > 0 for k in ("generation", "run", "attempt")) and
+            type(d["generation"]) is int and d["generation"] > 0 and
             all(re.fullmatch("[0-9a-f]{64}", d[k]) for k in ("manifest", "archive", "bootHash")) and
             re.fullmatch("[0-9a-f]{40}", d["revision"]), "incomplete enrollment")
     return member(d, snapshot, head)
@@ -119,16 +169,18 @@ def registration(api, row, action):
 
 
 def qualified(d, work, repo, history=None):
-    source = gh(f"repos/{repo}/actions/runs/{d['run']}/attempts/{d['attempt']}")
-    require(source["head_sha"] == d["revision"] and source["event"] == "push" and
-            source["head_branch"] == "main" and source["path"] == ".github/workflows/ci.yml" and
-            source["conclusion"] == "success" and source["head_repository"]["full_name"] == repo,
-            "unqualified source run")
     invoke("git", "merge-base", "--is-ancestor", d["revision"], "HEAD")
-    retained = history is not None and history.restore_package(d, work)
-    if not retained:
-        invoke("gh", "run", "download", str(d["run"]), "-n", f"edge-event-qualification-{d['run']}-{d['attempt']}",
-               "-D", str(work))
+    if "publication" in proof_identity(d):
+        native_archive(d, work)
+    else:
+        source = gh(f"repos/{repo}/actions/runs/{d['run']}/attempts/{d['attempt']}")
+        require(source["head_sha"] == d["revision"] and source["event"] == "push" and
+                source["head_branch"] == "main" and source["path"] == ".github/workflows/ci.yml" and
+                source["conclusion"] == "success" and source["head_repository"]["full_name"] == repo,
+                "unqualified source run")
+        retained = history is not None and history.restore_package(d, work)
+        if not retained:
+            legacy_assets(d, work, repo)
     m, archive, hashes = package(work, d["revision"])
     require(all(d[k] == value for k, value in hashes.items()), "package differs from declared digests")
     if history is not None:
@@ -150,40 +202,40 @@ def package(work, head):
     return m, archive, dict(manifest=signed, archive=sha)
 
 
-def publish(work):
-    repo, head, base = (os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_SHA","FLEET_BASE_SHA"))
-    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
-            re.fullmatch("[0-9a-f]{40}", base) and invoke("git","rev-parse","HEAD").decode().strip() == head,
-            "publication requires the exact main push")
-    path = Path("deploy/edge-host/package.json")
-    prior = 0
-    if invoke("git","ls-tree",base,"--",str(path)):
-        prior = json.loads(invoke("git","show",base+":"+str(path)))["generation"]
-    m, archive, hashes = package(work, head)
-    spec = read(path)
-    require(type(spec["generation"]) is int and spec == dict(schema="fugue.edge-host-publication/v1",
-            generation=prior+1, arch=m["arch"]), "publication must advance one generation for the qualified architecture")
-    distribute(dict(revision=head, **hashes), archive, repo, publish=True)
+def legacy_download(repo, rev, name, expected):
+    require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch("[0-9a-f]{40}", rev)
+            and re.fullmatch(r"(edge-host-linux-(amd64|arm64)\.tar\.gz|manifest\.json)", name),
+            "invalid legacy asset")
+    with urlopen(f"https://github.com/{repo}/releases/download/edge-host-{rev}/{name}", timeout=90) as response:
+        require(response.geturl().startswith("https://"), "insecure asset")
+        data = response.read((256 << 20) + 1)
+    require(0 < len(data) <= 256 << 20 and digest(data) == expected, "legacy digest mismatch")
+    return data
 
 
-def distribute(d, archive, repo, *, publish=False):
+def legacy_assets(d, work, repo):
+    # Only an existing signed checkpoint or the original successful
+    # qualification archive may supply the historical verification files.
+    name = f"edge-event-qualification-{d['run']}-{d['attempt']}"
+    listing = json.loads(evidence.get(repo, f"runs/{d['run']}/artifacts?name={name}"))
+    artifact, = listing["artifacts"]
+    data = evidence.archive(repo, artifact, run=d["run"], head=d["revision"], name=name)
+    with zipfile.ZipFile(io.BytesIO(data)) as zip_file:
+        for filename in ("revision", "manifest.json", "verified-manifest.sha256", "package.sha256"):
+            require(zip_file.namelist().count(filename) == 1 and zip_file.getinfo(filename).file_size < 1 << 20,
+                    "ambiguous qualification record")
+            (work / filename).write_bytes(zip_file.read(filename))
+    name = "edge-host-linux-" + read(work / "manifest.json")["arch"] + ".tar.gz"
+    (work / name).write_bytes(legacy_download(repo, d["revision"], name, d["archive"]))
+
+
+def distribute(d, archive, repo):
+    if "publication" in d:
+        origin = read(CONFIG.parent.parent / "node-resource-policy" / "targets.json")["origin"]
+        for name, expected in ((archive.name, d["archive"]), ("manifest.json", d["manifest"])):
+            native.public_asset(origin, d["revision"], name, "sha256:" + expected, (archive.parent / name).stat().st_size)
+        return
     tag = "edge-host-" + d["revision"]
-    # Never overwrite an asset or change the default release for CLI users.
-    if publish and not gh(f"repos/{repo}/git/matching-refs/tags/{tag}"):
-        require(gh(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] == d["revision"],
-                "superseded before package publication")
-        folder = archive.parent
-        source = invoke("git", "show", d["revision"]+":tests/edge-event/qualify.sh").decode()
-        url = re.search(r"https://www\.haproxy\.org/download/[0-9.]+/src/haproxy-[0-9.]+\.tar\.gz", source)
-        require(url, "missing upstream source")
-        original = folder / url.group(0).split("/")[-1]
-        invoke("curl", "-fsS", "--max-time", "90", url.group(0), "-o", str(original))
-        require(digest(original.read_bytes()) == (folder/"checksums").read_text().split()[0],
-                "upstream source differs from qualification")
-        invoke("gh", "release", "create", tag, "--target", d["revision"], "--latest=false", "--prerelease",
-               "--title", "Dedicated Edge " + d["revision"][:12], "--notes",
-               "Linux host package from CI. Build instructions, local changes and the HAProxy filter are in tests/edge-event at this revision.",
-               str(archive), str(folder/"manifest.json"), str(folder/"package.sha256"), str(original))
     release = gh(f"repos/{repo}/releases/tags/{tag}")
     ref = gh(f"repos/{repo}/git/ref/tags/{tag}")
     require(ref["object"]["type"] == "commit" and ref["object"]["sha"] == d["revision"] and
@@ -276,6 +328,18 @@ def published_receipt(repo, base, path, history=None):
 
 
 def publication(repo, head):
+    require(re.fullmatch("[0-9a-f]{40}", head), "unexpected release commit")
+    record = ROOT / "records" / head
+    if (record / "fleet").is_dir():
+        folder = record / "fleet"
+        proof = read(folder / "result.json")
+        attempt = read(folder / "attempt.json")
+        require((record / "state").read_text().strip() == "verified"
+                and (folder / "verified").read_text().strip() == head
+                and proof["commit"] == attempt["revision"] == head and proof["event"] == "push"
+                and proof["invocation"] == "native-" + attempt["invocation"]
+                and proof["declaration"]["action"] == "host", "unverified host transition")
+        return proof["invocation"]
     runs = json.loads(evidence.get(repo, f"workflows/ci.yml/runs?head_sha={head}&branch=main&event=push"))
     if runs["total_count"] == 0 and not runs["workflow_runs"]:
         return None
@@ -295,6 +359,12 @@ def previous_receipt(repo, head, history=None):
 
 
 def download_receipt(repo, head, run):
+    if str(run).startswith("native-"):
+        require(publication(repo, head) == run, "native Fleet attempt differs")
+        folder = ROOT / "records" / head / "fleet"
+        data = (folder / "registration.json").read_bytes()
+        require(read(folder / "result.json")["registration"] == native.digest(data), "host receipt changed")
+        return json.loads(data)
     name = f"edge-host-enrollment-{run}-1"
     listing = json.loads(evidence.get(repo, f"runs/{run}/artifacts?name={name}"))
     require(listing["total_count"] == len(listing["artifacts"]) == 1, "missing or ambiguous enrollment")
@@ -340,12 +410,20 @@ def readback(task, fields):
     return json.loads(task["result_message"])
 
 
+def credential(name):
+    path = ROOT / "keys" / name
+    require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid() and
+            not path.stat().st_mode & 0o077, "missing or unsafe native host credential")
+    return path.read_bytes()
+
+
 def main():
-    private = os.environ.pop("FUGUE_EDGE_HOST_SIGNING_KEY_V1").strip().encode()+b"\n"
-    token = os.environ.pop("FUGUE_API_KEY")
-    repo, head, base = (os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_SHA","FLEET_BASE_SHA"))
-    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main" and
-            os.environ["GITHUB_RUN_ATTEMPT"] == "1" and re.fullmatch("[0-9a-f]{40}",base), "requires a fresh main push")
+    require_attempt(push=True)
+    private = credential("host.pem")
+    token = credential("host-api").decode().strip()
+    repo, head, base = (os.environ[k] for k in ("FUGUE_FLEET_REPOSITORY","FUGUE_FLEET_COMMIT","FLEET_BASE_SHA"))
+    require(os.environ["FUGUE_FLEET_EVENT"] == "push" and os.environ["FUGUE_FLEET_REF"] == "refs/heads/main" and
+            os.environ["FUGUE_FLEET_ATTEMPT"] == "1" and re.fullmatch("[0-9a-f]{40}",base), "requires a fresh main push")
     require(invoke("git","rev-parse","HEAD").decode().strip()==head, "unexpected checkout")
     path = selected(invoke("git","diff","--no-renames","--name-only",base+"..."+head,"--",str(CONFIG.parent)).decode().splitlines())
     require(path is not None,"missing host action")
@@ -385,7 +463,7 @@ def main():
         out = Path(sys.argv[2])
         out.write_text(json.dumps(result, sort_keys=True)+"\n")
         if history:
-            envelope = history.seal(result, head, os.environ["GITHUB_RUN_ID"], private)
+            envelope = history.seal(result, head, os.environ["FUGUE_FLEET_RUN"], private)
             out.with_name("checkpoint.json").write_text(json.dumps(envelope, sort_keys=True)+"\n")
         return
     if path == PAIRING:
@@ -411,7 +489,4 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "publish":
-        publish(Path(sys.argv[2]))
-    else:
-        main()
+    main()

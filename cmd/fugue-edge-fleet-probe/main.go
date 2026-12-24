@@ -110,6 +110,9 @@ func observe(ctx context.Context, rt http.RoundTripper, protocol, host, path, no
 }
 
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "protocol" {
+		return json.NewEncoder(os.Stdout).Encode(map[string]int{"http2": 1, "http3": 1, "dns": 1})
+	}
 	if len(args) > 0 && args[0] == "verify-dns" {
 		return authority(args[1:], os.Stdout)
 	}

@@ -26,5 +26,19 @@
     "dockerfileSHA256": "534255c152e3b320b048153abdd19d2ec36ffdb2b7af2fa08802c6bff745fa32",
     "base": "release-registry.fugue.internal/runtime-recovery/yym68686/fugue-schema-migrate@sha256:c6f6137cd59003a19eb6daf0784fecb33f6d7095876005594ac5537c82ba822b",
     "baseRevision": "a2cfb5d562b998d2c5018f6a04df517724464f5e"
+  },
+  "telemetry": {
+    "repository": "release-registry.fugue.internal/platform/fugue-telemetry-agent",
+    "dockerfile": "Dockerfile.telemetry-agent",
+    "dockerfileSHA256": "95d09df1114d450910d3239c86579440105f1ed2bc4b3a569ec62efde186a6e1",
+    "base": "ghcr.io/yym68686/fugue-telemetry-agent@sha256:009ab88e88f81e51706ca87d075e3d3f7f49aece0e38036af359b88e7c93b877",
+    "baseRevision": "6731d974fc20445c260176e67888e824a402827e"
+  },
+  "fixed-worker": {
+    "repository": "release-registry.fugue.internal/platform/fugue-edge",
+    "dockerfile": "Dockerfile.edge",
+    "dockerfileSHA256": "de224e27afb72d3419a02cd53caeb3722f1609b6b25847559770b470f69cd5bc",
+    "base": "ghcr.io/yym68686/fugue-edge@sha256:9034fee22069daab77b1ba393dade4e0bf4181181b539e087a04c8c74f362f15",
+    "baseRevision": "dd176c51834e1817c55484032a3aecd92c8a81dd"
   }
 }

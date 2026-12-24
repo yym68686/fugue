@@ -13,6 +13,8 @@ OCI = "application/vnd.oci.image."
 # Keep only OS, CA and third-party tools, rebuilding all first-party files.
 LAYERS = {
     "api": (15, range(7)),
+    "telemetry": (4, [0, 1, 2]),
+    "fixed-worker": (11, [0, 1, 2, 10]),
     "schema": (2, [0]),
     "controller": (10, [*range(7), 9]),
     "release-guardian": (7, [0, 1, 2, 5]),
@@ -33,7 +35,7 @@ def checked(data, expected):
     return json.loads(data)
 
 
-def payload(dockerfile, output, trust):
+def payload(dockerfile, output, trust, public=None):
     files = {}
     stage = dockerfile.read_text().rsplit("\nFROM ", 1)[-1]
     directory = Path("/")
@@ -43,7 +45,7 @@ def payload(dockerfile, output, trust):
             continue
         if fields[0] == "WORKDIR":
             directory = Path(fields[1])
-        if fields[0] != "COPY" or fields[1] in ("--from=registry", "--from=kubectl"):
+        if fields[0] != "COPY" or fields[1] in ("--from=registry", "--from=kubectl", "--from=caddy"):
             continue
         binary = fields[1] == "--from=build"
         for source in fields[2 if binary else 1:-1]:
@@ -58,6 +60,8 @@ def payload(dockerfile, output, trust):
             files[str(target).lstrip("/")] = (path.read_bytes(), 0o755 if binary else 0o644)
     if trust:
         files["etc/fugue-release/origin.pem"] = (trust.read_bytes(), 0o644)
+    if public:
+        files["etc/fugue-release/edge-host.der"] = (public.read_bytes(), 0o644)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as archive:
         for path, (content, mode) in sorted(files.items()):
@@ -100,15 +104,42 @@ class Origin:
             self.request("PUT", path, [201], data)
         return {"digest": key, "mediaType": OCI + mime, "size": len(data)}
 
+    def retain(self, repo, remote, layer):
+        key, size = layer["digest"], layer["size"]
+        if layer["mediaType"] != OCI + "layer.v1.tar+gzip" or not 0 < size <= 64 << 20:
+            raise ValueError("unexpected runtime layer")
+        if self.request("HEAD", f"/v2/{repo}/blobs/{key}", [200, 404])[0] == 200:
+            return
+        path = f"/v2/{remote.repository}/blobs/{key}"
+        status, _, data = remote.request("GET", path, "application/octet-stream", size)
+        if status != 200 or len(data) != size or digest(data) != key:
+            raise ValueError("runtime layer failed verification")
+        self.upload(repo, data, "layer.v1.tar+gzip")
+
     def publish(self, name, runtime, plan, output, ca):
         host, repo = runtime["repository"].split("/", 1)
         source, key = runtime["base"].split("@")
         base_host, base = source.split("/", 1)
-        if host != self.host or base_host != host:
+        if host != self.host:
+            raise ValueError("wrong publication origin")
+        remote = None
+        if base_host != host:
+            # Only a digest pinned by the installed manager can contribute
+            # OS / CA layers and the capability-stripped upstream Caddy.
+            # The existing reader verifies TLS, redirects and OCI digests.
+            if name not in ("telemetry", "fixed-worker"):
+                raise ValueError("unapproved external runtime")
+            from scripts.verify_registry_image import RegistryClient
+            remote = RegistryClient(base_host, base, 300, 70, 2, 1, False)
+        if not key.startswith("sha256:") or len(key) != 71:
             raise ValueError("wrong runtime origin")
 
         def fetch(key, kind="manifests"):
-            return checked(self.request("GET", f"/v2/{base}/{kind}/{key}", [200])[2], key)
+            if remote is None:
+                return checked(self.request("GET", f"/v2/{base}/{kind}/{key}", [200])[2], key)
+            if kind == "manifests":
+                return remote.manifest(key)[0]
+            return json.loads(remote.blob(key, manifest["config"]["size"], True))
 
         manifest = fetch(key)
         if "manifests" in manifest:
@@ -122,15 +153,19 @@ class Origin:
                 config["architecture"] != "amd64" or config["os"] != "linux" or
                 len(manifest["layers"]) != total or len(config["rootfs"]["diff_ids"]) != total):
             raise ValueError("unexpected runtime layout")
-        layers = [manifest["layers"][i] for i in keep]
-        for layer in layers:
-            if self.request("HEAD", f"/v2/{repo}/blobs/{layer['digest']}", [200, 404])[0] == 404:
-                args = urlencode({"mount": layer["digest"], "from": base})
-                self.request("POST", f"/v2/{repo}/blobs/uploads/?{args}", [201])
         dockerfile = Path(runtime["dockerfile"])
         if digest(dockerfile.read_bytes()) != "sha256:" + runtime["dockerfileSHA256"]:
             raise ValueError("runtime recipe changed, review and repin base")
-        data = payload(dockerfile, output, ca if name == "release-guardian" else None)
+        layers = [manifest["layers"][i] for i in keep]
+        for layer in layers:
+            if remote is not None:
+                self.retain(repo, remote, layer)
+                continue
+            if self.request("HEAD", f"/v2/{repo}/blobs/{layer['digest']}", [200, 404])[0] == 404:
+                args = urlencode({"mount": layer["digest"], "from": base})
+                self.request("POST", f"/v2/{repo}/blobs/uploads/?{args}", [201])
+        public = Path("/var/lib/fugue-release-manager/keys/publication.der") if name == "api" else None
+        data = payload(dockerfile, output, ca if name in ("release-guardian", "api") else None, public)
         config["rootfs"]["diff_ids"] = [config["rootfs"]["diff_ids"][i] for i in keep] + [digest(data)]
         history = [e for e in config.pop("history") if not e.get("empty_layer")]
         config["history"] = [history[i] for i in keep] + [{"created_by": "Fugue native build " + plan["headSha"]}]
@@ -142,11 +177,14 @@ class Origin:
         media = OCI + "manifest.v1+json"
         raw = encode({"schemaVersion": 2, "mediaType": media, "layers": layers,
                       "config": self.upload(repo, encode(config), "config.v1+json")})
-        path = f"/v2/{repo}/manifests/{plan['headSha']}"
+        self.put_immutable(repo, plan["headSha"], raw, media)
+        return runtime["repository"] + "@" + digest(raw)
+
+    def put_immutable(self, repo, revision, raw, media):
+        path = f"/v2/{repo}/manifests/{revision}"
         status, _, prior = self.request("GET", path, [200, 404])
         if status == 200 and digest(prior) != digest(raw):
             raise ValueError("immutable source tag conflict")
         if status == 404:
             self.request("PUT", path, [201], raw, media)
         checked(self.request("GET", path, [200])[2], digest(raw))
-        return runtime["repository"] + "@" + digest(raw)

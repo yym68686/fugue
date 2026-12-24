@@ -117,123 +117,6 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	testkit.Require(t, !(strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`)), "drain observation must not select historical or uncommitted public transports")
 }
 
-func TestFleetSelectionHasIndependentVerificationAndSerializedRecovery(t *testing.T) {
-	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
-	var document yaml.Node
-	mustNoErr(t, yaml.Unmarshal(raw, &document))
-	jobs := yamlMappingValue(t, document.Content[0], "jobs")
-	type step struct {
-		ID, Uses, If, Run string
-		With, Env         map[string]string
-		Continue          bool `yaml:"continue-on-error"`
-	}
-	type job struct {
-		Needs            []string
-		Environment, If  string
-		Permissions, Env map[string]string
-		Concurrency      struct {
-			Group, Queue string
-			Cancel       bool `yaml:"cancel-in-progress"`
-		}
-		Steps []step
-	}
-	read := func(name string, dependencies []string) job {
-		t.Helper()
-		var j job
-		mustNoErr(t, yamlMappingValue(t, jobs, name).Decode(&j))
-		if !reflect.DeepEqual(j.Needs, dependencies) {
-			t.Fatalf("%s must consume its independent prerequisites, got %v", name, j.Needs)
-		}
-		for k, v := range j.Permissions {
-			if v != "read" {
-				t.Fatalf("%s must not acquire %s write access", name, k)
-			}
-		}
-		return j
-	}
-	apply := read("edge_fleet", []string{"prepush", "deploy_edge_client", "deploy_edge_worker", "deploy_observation_identity"})
-	extra := read("edge_fleet_extra", []string{"edge_fleet"})
-	testkit.ContainsAll(t, extra.If, "needs.edge_fleet.result == 'success'", "needs.edge_fleet.outputs.extra == 'true'", "needs.edge_fleet.outputs.selector != 'true'")
-	probe := read("edge_fleet_external", []string{"edge_fleet"})
-	finish := read("edge_fleet_finish", []string{"edge_fleet", "edge_fleet_external"})
-	for _, j := range []job{apply, extra, finish} {
-		if j.Environment != "production" || j.Concurrency.Group != "fugue-production-front-executor-replacement" ||
-			j.Concurrency.Cancel || j.Concurrency.Queue != "max" {
-			t.Fatal("both writers must hold the production selector queue through verification or compensation")
-		}
-	}
-	testkit.Equal(t, yamlMappingValue(t, yamlMappingValue(t, jobs, "edge_fleet_external"), "runs-on").Value, "ubuntu-latest")
-	testkit.Equal(t, probe.Environment, "")
-	testkit.Equal(t, finish.Env["EXTERNAL_RESULT"], "${{ needs.edge_fleet_external.result }}")
-	testkit.Equal(t, finish.If, "${{ always() && needs.edge_fleet.outputs.selector == 'true' }}")
-	// Check only the meaningful steps. Renaming a job step or adding setup
-	// must not change the contract. Each dispatch consumes its own archive.
-	const suffix = "-${{ github.run_id }}-${{ github.run_attempt }}"
-	sequence := func(j job) []string {
-		t.Helper()
-		var phases []string
-		for _, s := range j.Steps {
-			if name := s.With["name"]; strings.HasPrefix(name, "edge-fleet-") {
-				if !strings.HasSuffix(name, suffix) {
-					t.Fatal("unbound Fleet evidence", name)
-				}
-				action, _, _ := strings.Cut(s.Uses, "@")
-				name = strings.TrimSuffix(name, suffix)
-				if action == "actions/upload-artifact" && (name == "edge-fleet-plan" || name == "edge-fleet-followup-plan" || name == "edge-fleet-extra-plan") {
-					if s.Continue || s.With["if-no-files-found"] != "error" {
-						t.Fatal("a missing plan must stop dispatch")
-					}
-					if name == "edge-fleet-extra-plan" {
-						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/extra/")
-						testkit.Equal(t, s.If, "steps.extra.outputs.dispatch == 'true'")
-					} else if name == "edge-fleet-plan" {
-						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/")
-						testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true' || steps.fleet.outputs.selector == 'true'")
-					} else {
-						testkit.Equal(t, s.With["path"], "${{ env.FLEET_WORK }}/continuation/")
-						testkit.Equal(t, s.If, "steps.followup.outputs.dispatch == 'true'")
-					}
-				}
-				phases = append(phases, action+" "+name)
-			}
-			for _, line := range strings.Split(s.Run, "\n") {
-				args := strings.Fields(line)
-				if len(args) < 5 || (args[3] != "scripts.reconcile_edge_fleet" && args[3] != "scripts.replace_front_executor") {
-					continue
-				}
-				if s.Continue {
-					t.Fatal("a failed Fleet action cannot authorize another write")
-				}
-				if args[3] == "scripts.reconcile_edge_fleet" {
-					testkit.Equal(t, s.Env["GITHUB_TOKEN"], "${{ github.token }}")
-				}
-				switch args[4] {
-				case "plan":
-					testkit.Equal(t, s.ID, "fleet")
-				case "execute":
-					testkit.Equal(t, s.If, "steps.fleet.outputs.dispatch == 'true'")
-				case "extra-execute":
-					testkit.Equal(t, s.If, "steps.extra.outputs.dispatch == 'true'")
-				case "continue-plan":
-					testkit.Equal(t, s.If, "steps.applied.outputs.advance == 'true'")
-				case "continue-execute":
-					testkit.Equal(t, s.If, "steps.followup.outputs.dispatch == 'true'")
-				}
-				phases = append(phases, args[4])
-			}
-		}
-		return phases
-	}
-	if !reflect.DeepEqual(sequence(apply), []string{"plan", "actions/upload-artifact edge-fleet-plan", "execute",
-		"continue-plan", "actions/upload-artifact edge-fleet-followup-plan", "continue-execute", "actions/upload-artifact edge-fleet-result"}) ||
-		!reflect.DeepEqual(sequence(extra), []string{"actions/download-artifact edge-fleet-result", "extra-plan", "actions/upload-artifact edge-fleet-extra-plan", "extra-execute", "actions/upload-artifact edge-fleet-extra"}) ||
-		!reflect.DeepEqual(sequence(probe), []string{"actions/download-artifact edge-fleet-plan", "external", "actions/upload-artifact edge-fleet-external"}) ||
-		!reflect.DeepEqual(sequence(finish), []string{"actions/download-artifact edge-fleet-plan", "actions/download-artifact edge-fleet-external",
-			"finish", "actions/upload-artifact edge-fleet-finish"}) {
-		t.Fatal("each write requires its archived plan and selectors require an independent probe before settlement")
-	}
-}
-
 func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	entries, err := os.ReadDir("../../.github/workflows")
 	mustNoErr(t, err)
@@ -263,49 +146,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	t.Run("RehearsalIsolation", func(t *testing.T) { checkRehearsalIsolation(t) })
 	t.Run("StorageConcurrency", func(t *testing.T) { checkStorageConcurrency(t, jobs) })
 	t.Run("JobInventory", func(t *testing.T) { checkJobInventory(t, jobs) })
-	t.Run("HostEnrollment", func(t *testing.T) {
-		var job struct {
-			Needs       []string          `yaml:"needs"`
-			Environment string            `yaml:"environment"`
-			Permissions map[string]string `yaml:"permissions"`
-			If          string            `yaml:"if"`
-		}
-		publication := yamlMappingValue(t, jobs, "edge_host_publication")
-		mustNoErr(t, publication.Decode(&job))
-		testkit.Require(t, reflect.DeepEqual(job.Needs, []string{"release_plan", "repository_checks", "prepush"}), "publication needs qualified binaries")
-		testkit.Require(t, reflect.DeepEqual(job.Permissions, map[string]string{"contents": "write", "actions": "read"}) && job.Environment == "", "unexpected publisher permissions")
-		testkit.ContainsAll(t, job.If, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.host_publication == 'true'", "needs.release_plan.outputs.edge_event == 'shared'")
-		publish := string(testkit.Must(yaml.Marshal(publication))(t))
-		testkit.ContainsAll(t, publish, "edge-event-qualification-", "scripts.edge_host_enrollment publish", "persist-credentials: false")
-		testkit.Require(t, !strings.Contains(publish, "secrets."), "package publication must have no production signing authority")
-		enrollment := yamlMappingValue(t, jobs, "edge_host_enrollment")
-		mustNoErr(t, enrollment.Decode(&job))
-		testkit.Require(t, job.Environment == "production", "enrollment must use the production signing authority")
-		testkit.Require(t, reflect.DeepEqual(job.Needs, []string{"release_plan", "prepush", "edge_fleet", "deploy_api", "node_resource_policy_tasks"}), "enrollment lost a prerequisite")
-		testkit.Require(t, reflect.DeepEqual(job.Permissions, map[string]string{"contents": "read", "actions": "read"}), "signing must not grant repository writes")
-		testkit.ContainsAll(t, job.If, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.host_enrollment == 'true'", "needs.prepush.result == 'success'", "needs.edge_fleet.result == 'success'", "needs.node_resource_policy_tasks.result == 'success'", "needs.deploy_api.result != 'failure'")
-		steps := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, enrollment, "steps")))(t))
-		testkit.ContainsAll(t, steps, "edge-fleet-result-", "FUGUE_EDGE_HOST_SIGNING_KEY_V1", "scripts.edge_host_enrollment", "host-inventory.json", "registration.json", "persist-credentials: false")
-		bindings := string(testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "edge_host_bindings")))(t))
-		testkit.ContainsAll(t, bindings, "needs.edge_host_enrollment.result == 'success'", "needs.edge_host_enrollment.outputs.isolate == 'true'", "fugue-production-front-executor-replacement", "scripts.edge_host_bindings", "edge-host-enrollment-", "transfer.json")
-		testkit.Require(t, !strings.Contains(bindings, "secrets."), "Service handoff does not require signing or admin credentials")
-		testkit.ContainsAll(t, steps, "scripts.edge_host_enrollment", "edge-host-checkpoint-", "checkpoint.json")
-		var followup struct {
-			Steps []struct{ If, Run string }
-		}
-		mustNoErr(t, yamlMappingValue(t, jobs, "edge_host_bindings").Decode(&followup))
-		gates := map[string]string{}
-		for _, step := range followup.Steps {
-			for _, module := range []string{"edge_host_bindings", "edge_host_checkpoint"} {
-				if strings.Contains(step.Run, "-m scripts."+module+" ") {
-					gates[module] = step.If
-				}
-			}
-		}
-		testkit.Require(t, gates["edge_host_bindings"] == "needs.edge_host_enrollment.outputs.isolate == 'true'",
-			"retaining host evidence must not grant an address change")
-		testkit.Require(t, gates["edge_host_checkpoint"] == "needs.edge_host_enrollment.outputs.checkpoint == 'true'",
-			"only a signed host checkpoint can enable retention")
+	t.Run("NativeReleaseOwnership", func(t *testing.T) {
+		testkit.NotContainsAny(t, source, "  deploy_telemetry:", "  edge_fleet:", "  edge_fleet_finish:",
+			"  edge_host_publication:", "  edge_host_enrollment:", "  edge_host_bindings:", "  node_worker_handoff:",
+			"FUGUE_EDGE_HOST_SIGNING_KEY_V1", "-m scripts.reconcile_edge_fleet", "-m scripts.edge_host_enrollment")
 	})
 	t.Run("NodeFixtureAndPrepush", func(t *testing.T) { checkNodeFixtureAndPrepush(t, jobs) })
 	t.Run("PreviewAndObservation", func(t *testing.T) { checkPreviewAndObservation(t, jobs) })
@@ -462,7 +306,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"dns_authority_stage_plan", "dns_configuration_plan", "dns_observation_policy", "dns_port_retirement",
 		"dns_probe_egress", "dns_probe_egress_plan", "dns_public_observation", "dns_selector_retirement",
 		"dns_selector_retirement_plan", "dns_slot_retirement", "dns_transport", "drain_observation_access",
-		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_fleet", "edge_fleet_external", "edge_fleet_extra", "edge_fleet_finish", "edge_host_bindings", "edge_host_enrollment", "edge_host_publication", "edge_member_recovery",
+		"drain_observer_artifact", "dynamic_quality_plan", "dynamic_quality_reconfiguration", "edge_member_recovery",
 		"edge_member_recovery_plan", "edge_offline_configuration", "edge_origin_relay_policy", "edge_origin_relay_trust", "edge_placement",
 		"edge_release_hold", "edge_release_hold_plan", "edge_workload_retire", "external_controller_release",
 		"fixed_node_retention", "front_drain_observation", "front_external_observation", "front_hostport_retirement",
@@ -474,7 +318,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 		"managed_postgres_cpu_policy_plan", "managed_ssh_artifact", "managed_ssh_front_artifact", "managed_ssh_front_stage",
 		"managed_ssh_handoff_observation", "managed_ssh_identity_maintenance", "managed_ssh_keyrings", "managed_ssh_runtime",
 		"managed_ssh_runtime_plan", "managed_ssh_transport", "node_file_artifact", "node_file_volume_fixture",
-		"node_resource_policy", "node_resource_policy_tasks", "node_worker_handoff",
+		"node_resource_policy", "node_resource_policy_tasks",
 		"observability_configuration", "observation_sample_retention_handoff", "observation_worker_recovery_observation", "observation_writer_handoff",
 		"origin_vip_admission_foundation", "origin_vip_authority_trust", "passive_asn_comparison_trial", "passive_asn_front_account_prestage",
 		"passive_asn_input_observation", "physical_dns_plan", "physical_dns_reconfiguration", "platform_wildcard_renewal",
@@ -489,7 +333,7 @@ func checkJobInventory(t *testing.T, jobs *yaml.Node) {
 	registry := testkit.Must(DecodeRegistry(file))(t)
 	for _, component := range registry.Components {
 		id := component.ID
-		if matrixComponent(id) {
+		if matrixComponent(id) || id == "telemetry" {
 			continue
 		}
 		if id == "runtime-agent-canary" {
@@ -777,10 +621,7 @@ func checkWriterHandoffs(t *testing.T, jobs *yaml.Node) {
 		queue := yamlMappingValue(t, job, "concurrency")
 		testkit.Require(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-storage-audit-worker" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "storage audit deployment and activation must share a non-canceling queue")
 	}
-	nodeWorker := yamlMappingValue(t, jobs, "node_worker_handoff")
-	nodeWorkerWhen := yamlMappingValue(t, nodeWorker, "if").Value
-	testkit.ContainsAll(t, nodeWorkerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.production_maintenance_plan.outputs.worker != ''")
-	for _, name := range []string{"node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery", "front_hostport_retirement"} {
+	for _, name := range []string{"front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery", "front_hostport_retirement"} {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
 		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-front-executor-replacement" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling Front writer queue", name)
 	}
@@ -1112,7 +953,7 @@ func checkConfigurationAndDiagnostics(t *testing.T, jobs *yaml.Node, source stri
 
 func checkReleaseExecutionAndRecovery(t *testing.T, source string) {
 	t.Helper()
-	testkit.ContainsAll(t, source, "bash scripts/check_release_plan.sh", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller, deploy_backup_execution_worker]", "(needs.deploy_backup_execution_worker.result == 'success' || (needs.deploy_backup_execution_worker.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker')))", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
+	testkit.ContainsAll(t, source, "bash scripts/check_release_plan.sh", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-build-${{ matrix.build_lane }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller, deploy_backup_execution_worker]", "(needs.deploy_backup_execution_worker.result == 'success' || (needs.deploy_backup_execution_worker.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker')))", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
 	testkit.NotContainsAny(t, source, "deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output")
 	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)
 	testkit.NotContainsAny(t, string(cliRaw), `"emit-monitor-output"`, `case "monitor":`)
@@ -1137,7 +978,7 @@ func checkReleaseExecutionAndRecovery(t *testing.T, source string) {
 		}
 	}
 	testkit.ContainsAll(t, action, `"${RELEASE_TOOL}" prepare`, `"${RELEASE_TOOL}" emit-delivery`, `"${RELEASE_TOOL}" execute`, `"${RELEASE_TOOL}" reconcile`,
-		"Upload the durable prewrite plan before mutation", "cache: false", "if: (steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker') && steps.execute_direct.outcome == 'failure'")
+		"Upload the durable prewrite plan before mutation", "cache: false", "if: steps.delivery.outputs.writer == 'direct' && steps.execute_direct.outcome == 'failure'")
 	testkit.NotContainsAny(t, source+"\n"+action, "workflow_"+"dispatch", "deploy-"+"control-plane", "api_"+"hotfix", "historical_"+"controller", "controller_"+"m16", "RP"+"5", "release_"+"recovery", "post-"+"renderer", "apply_controller_"+"declarative.sh", "apply_telemetry_"+"declarative.sh")
 }
 
@@ -1295,6 +1136,10 @@ func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 		}
 	}
 	for _, component := range registry.Components {
+		if component.ID == "telemetry" {
+			testkit.Require(t, !deployed[component.ID], "the native telemetry writer must not race a workflow")
+			continue
+		}
 		if matrixComponent(component.ID) {
 			continue
 		} // Existing typed matrices cover these lanes.

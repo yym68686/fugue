@@ -138,11 +138,11 @@ def sender_window(binding, now):
     if intent["machine"] != sender["machine"] or intent["nodeUID"] != sender["nodeUID"]:
         return waiting
     require(intent["gateway"] == digest(canonical(binding["pair"])), "sender was verified for another gateway")
-    head = os.environ["GITHUB_SHA"]
+    head = os.environ["FUGUE_FLEET_COMMIT"]
     if last_edit(head, host.HOSTS) == head:
         # This push has not yet executed the independent host lane.
         return waiting
-    commit, proof = host.published_receipt(os.environ["GITHUB_REPOSITORY"], head, host.HOSTS)
+    commit, proof = host.published_receipt(os.environ["FUGUE_FLEET_REPOSITORY"], head, host.HOSTS)
     require(proof["head"] == commit and proof["action"] == intent["action"] and
             all(proof[k] == intent[k] for k in ("machine", "detachment", "fence")),
             "wrong sender withdrawal receipt")

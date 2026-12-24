@@ -57,7 +57,7 @@ class NativeScopeTests(unittest.TestCase):
 
     def plan(self, *components, host=False):
         if host:
-            self.write("deploy/edge-host/package.json", {"generation": 2})
+            self.write("deploy/edge-host/package.json", {"generation": 2, "arch": "amd64"})
         for name in components:
             self.write(self.intents[name], {"generation": 2})
         if not components and not host:
@@ -77,8 +77,8 @@ class NativeScopeTests(unittest.TestCase):
                 patch.object(manager, "gates", side_effect=AssertionError("unexpected writer")):
             manager.process_next(plan["headSha"] if preview else None)
 
-    def test_external_worker_and_host_advance_without_verification_or_receipts(self):
-        plan = self.plan("external-worker", host=True)
+    def test_external_worker_advances_without_verification_or_receipts(self):
+        plan = self.plan("external-worker")
         self.run_poll(plan)
         self.assertEqual(self.pointer.read_text().strip(), plan["headSha"])
         self.assertEqual((self.work / "state").read_text().strip(), "skipped")
@@ -91,11 +91,21 @@ class NativeScopeTests(unittest.TestCase):
                 manager.process_next(None)
             self.assertEqual(self.pointer.read_text().strip(), plan["headSha"])
 
-    def test_host_alone_is_outside_the_native_publisher_even_in_preview(self):
+    def test_host_preview_qualifies_but_does_not_advance(self):
         plan = self.plan(host=True)
-        self.run_poll(plan, preview=True)
+        with patch.object(manager, "publish_host") as qualify:
+            self.run_poll(plan, preview=True)
         folder = self.root / "previews" / plan["headSha"]
-        self.assertEqual((folder / "state").read_text().strip(), "skipped")
+        qualify.assert_called_once_with(folder, plan, preview=True)
+        self.assertEqual((folder / "state").read_text().strip(), "preview")
+        self.assertEqual(self.pointer.read_text().strip(), self.base)
+
+    def test_no_cursor_advance_for_unverified_host_or_fleet(self):
+        plan = self.plan(host=True)
+        self.write(self.work / "plan.json", plan)
+        manager.atomic(self.work / "state", "verified")
+        with self.assertRaisesRegex(RuntimeError, "edge-host"):
+            manager.resume_cursor(self.work, plan["headSha"], self.base, self.pointer)
         self.assertEqual(self.pointer.read_text().strip(), self.base)
 
     def test_validation_only_commit_cannot_claim_a_verified_release(self):
@@ -172,3 +182,175 @@ class NativeScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Git intent"):
             self.run_poll(plan)
         self.assertEqual(self.pointer.read_text().strip(), self.base)
+
+
+class NativeSafetyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.rev = "e" * 40
+
+    def test_upgrade_failure_after_both_renames_restores_every_predecessor(self):
+        from deploy.native.upgrade import exchange
+        for name in ("publisher", "bin"):
+            for version in ("", ".new"):
+                (self.root / (name + version)).mkdir()
+                (self.root / (name + version) / "contents").write_text(version or "old")
+        with self.assertRaisesRegex(RuntimeError, "late"):
+            with contextlib.ExitStack() as rollback:
+                for name in ("publisher", "bin"):
+                    exchange(self.root / name, self.root / (name + ".new"), self.root / (name + ".lkg"), rollback)
+                raise RuntimeError("late verification failure")
+        for name in ("publisher", "bin"):
+            self.assertEqual((self.root / name / "contents").read_text(), "old")
+            self.assertFalse((self.root / (name + ".lkg")).exists())
+            self.assertEqual((self.root / (name + ".new") / "contents").read_text(), ".new")
+
+    def test_bad_staging_directory_cannot_move_current_out_of_service(self):
+        from deploy.native.upgrade import exchange
+        current = self.root / "current"
+        current.mkdir()
+        before = current.stat().st_ino
+        with self.assertRaises(FileNotFoundError), contextlib.ExitStack() as rollback:
+            exchange(current, self.root / "missing", self.root / "backup", rollback)
+        self.assertEqual(current.stat().st_ino, before)
+
+    def test_only_the_exact_historical_checkpoint_is_accepted_after_key_change(self):
+        from deploy.native import upgrade
+        from scripts import edge_host_checkpoint as cp
+        from scripts import edge_host_enrollment as host
+        from scripts.edge_gateway_pair import canonical
+        retired = host.invoke("openssl", "genpkey", "-algorithm", "ed25519")
+        old = host.invoke("openssl", "pkey", "-pubout", "-outform", "DER", data=retired)
+        with patch.object(host, "ROOT", self.root), patch.object(upgrade, "anchored_history"):
+            directory = self.root / "keys"
+            prior = os.umask(0o077)
+            try:
+                upgrade.prepare_keys(directory, [])
+            finally:
+                os.umask(prior)
+            (directory / "checkpoints").mkdir()
+            upgrade.save(directory / "retired.der", old)
+            (directory / "retired.der").chmod(0o600)
+            public = (directory / "host.der").read_bytes()
+            repo, machine = "owner/example", "testhost"
+            def sign(sequence):
+                doc = {"machine": machine, "repository": repo, "generation": sequence}
+                return dict(record=doc, signature=host.sign_bytes(cp.DOMAIN + canonical(doc), retired))
+            archived = sign(1)
+            data = canonical(archived)
+            path = directory / "checkpoints" / host.digest(data)
+            path.write_bytes(data)
+            path.chmod(0o600)
+            self.assertEqual(cp.historical(archived, repo, machine, public), archived["record"])
+            with self.assertRaisesRegex(ValueError, "signature"):
+                cp.historical(sign(2), repo, machine, public)
+            with self.assertRaisesRegex(ValueError, "signature"):
+                cp.verify(archived, repo, machine, public)
+            path.write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "different retired"):
+                cp.historical(archived, repo, machine, public)
+
+    def test_signature_binds_release_and_is_not_a_command_signature(self):
+        from deploy.native import publication, upgrade
+        directory = self.root / "keys"
+        with patch.object(upgrade, "anchored_history"), \
+                patch.object(publication, "KEY", directory / "publication.pem"), \
+                patch.object(publication, "PUBLIC", directory / "publication.der"):
+            prior = os.umask(0o077)
+            try:
+                upgrade.prepare_keys(directory, [])
+            finally:
+                os.umask(prior)
+            doc = dict(revision=self.rev, schema="fugue.edge-host-publication/v1", assets={"manifest.json": {}})
+            envelope = publication.sign(doc)
+            self.assertEqual(publication.verify(envelope, self.rev, publication.PUBLIC), doc)
+            with self.assertRaisesRegex(ValueError, "subject"):
+                publication.verify(envelope, "c" * 40, publication.PUBLIC)
+            with self.assertRaises(subprocess.CalledProcessError):
+                publication.verify(envelope, self.rev, directory / "host.der")
+            obj = json.loads(envelope)
+            obj["signature"] = "0" * 128
+            with self.assertRaises(subprocess.CalledProcessError):
+                publication.verify(json.dumps(obj), self.rev, publication.PUBLIC)
+
+    def test_missing_or_overlapping_network_policy_is_never_ignored(self):
+        from deploy.native import isolation
+        policies = [isolation.policy("qualification"), isolation.policy("public")]
+        isolation.require_isolation("qualification", policies)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            isolation.require_isolation("public", policies[:1])
+        unexpected = dict(metadata={"name": "egress"}, spec={"podSelector": {}})
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            isolation.require_isolation("qualification", policies + [unexpected])
+        for port in (None, 9443):
+            selector = {"address": "8.8.8.8"}
+            if port:
+                selector["probePort"] = port
+            rule, = isolation.policy("public", selector)["spec"]["egress"]
+            self.assertEqual(rule["to"], [{"ipBlock": {"cidr": selector["address"] + "/32"}}])
+            self.assertEqual([e["port"] for e in rule["ports"]], [port] if port else [80, 443])
+        for bad in ("localhost", "169.254.1.1", "10.43.0.1", "127.0.0.1", "::1"):
+            with self.assertRaises(ValueError):
+                isolation.policy("public", {"address": bad})
+        pod = isolation.pod_spec("public", "example.invalid/pinned")["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual([list(v) for v in pod["volumes"]], [["name", "emptyDir"]])
+        self.assertTrue(pod["securityContext"]["runAsNonRoot"])
+
+    def test_bad_external_result_still_finalizes_the_exact_local_attempt(self):
+        from deploy.native import fleet
+        phases = []
+        def step(env, stage, phase):
+            self.assertEqual(stage, self.root)
+            phases.append((phase, env.get("EXTERNAL_RESULT")))
+        with patch.object(fleet, "step", side_effect=step), \
+                patch.object(fleet, "external_probe", side_effect=RuntimeError("unconfirmed route")), \
+                self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+            fleet.settle({}, self.root, "image", {"dispatch", "selector"}, "execute")
+        self.assertEqual(phases, [("execute", None), ("finish", "failure")])
+
+    def test_frozen_evidence_cannot_be_swapped_for_another_target(self):
+        from deploy.native import fleet
+        stage = self.root / "parent"
+        stage.mkdir()
+        (stage / "selector.json").write_bytes(b"first")
+        fleet.seal(stage)
+        (stage / "selector.json").write_bytes(b"second")
+        with self.assertRaisesRegex(ValueError, "changed before"):
+            fleet.verify_seal(stage)
+        (self.root / "parent-plan.tar").write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            fleet.verify_seal(stage)
+
+    def test_idle_slot_health_is_not_inferred_from_controller_readiness(self):
+        from deploy.native import image
+        digest = image.digest(b"verified")
+        receipt = dict(immutableRef="registry.example.org/worker@" + digest, topDigest=digest)
+        target = dict(slot="b", node="node", nodeUID="physical")
+        release = dict(workerTarget=target, workload=dict(name="controller", namespace="system"),
+                       artifactTargets=[dict(container=k, containerType="init-container" if k == "identity" else "container")
+                                        for k in ("worker", "proxy", "identity")])
+        spec = dict(containers=[dict(name=n, image=receipt["immutableRef"]) for n in ("worker", "proxy")],
+                    initContainers=[dict(name="identity", image=receipt["immutableRef"])], nodeName=target["node"])
+        ds = dict(kind="DaemonSet", metadata=dict(uid="ds", generation=4, **release["workload"]),
+                  spec=dict(template=dict(spec=spec)),
+                  status=dict(observedGeneration=4, desiredNumberScheduled=1, numberReady=1,
+                              updatedNumberScheduled=1, numberAvailable=1))
+        init = dict(name="identity", state={"terminated": {"exitCode": 0}}, imageID=receipt["immutableRef"])
+        procs = [dict(name=n, state={"running": {}}, ready=True, imageID=receipt["immutableRef"])
+                 for n in ("worker", "proxy")]
+        pod = dict(metadata=dict(uid="successor", ownerReferences=[dict(controller=True, uid="ds")],
+                                 annotations={"fugue.pro/production-config-sha": self.rev}), spec=spec,
+                   status=dict(phase="Running", conditions=[dict(type="Ready", status="True")],
+                               initContainerStatuses=[init], containerStatuses=procs))
+        def confirm():
+            return manager.confirm_fixed(release, receipt, dict(status="verified"),
+                                         dict(result="verified", new_uid="successor"), ds, [pod], self.rev)
+        self.assertEqual(confirm()["stage"], "installed")
+        for proc in procs + [init]:
+            with patch.dict(proc, imageID="different"), self.assertRaisesRegex(RuntimeError, "runtime mismatch"):
+                confirm()
+        with patch.dict(pod["metadata"], uid="other"), self.assertRaisesRegex(RuntimeError, "identity"):
+            confirm()

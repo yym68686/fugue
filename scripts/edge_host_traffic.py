@@ -93,7 +93,7 @@ def listener_args(status):
 def probe(policy, node, address, *, announce, owner=None):
     """Both requests are directed at one IP. The Go client also checks TLS, nonce and route expiry."""
     spec = policy["probe"]
-    binary = str(Path(os.environ["RUNNER_TEMP"]) / "fugue-edge-fleet-probe")
+    binary = str(Path(os.environ["FUGUE_FLEET_TOOLS"]) / "fugue-edge-fleet-probe")
     args = [binary, address, spec["host"], spec["path"], node["node"], node["group"]]
     records = []
     for proto in ("h2", "h3"):
@@ -162,7 +162,7 @@ def ssh_coverage(api, row, actual, *, withdrawn=False):
 
 
 def authority_sample(address, host, network):
-    binary = Path(os.environ["RUNNER_TEMP"]) / "fugue-edge-fleet-probe"
+    binary = Path(os.environ["FUGUE_FLEET_TOOLS"]) / "fugue-edge-fleet-probe"
     result = subprocess.run([str(binary), "verify-dns", address, host, network], capture_output=True, timeout=12)
     require(result.returncode == 0, "authoritative DNS response unavailable")
     answer = json.loads(result.stdout)

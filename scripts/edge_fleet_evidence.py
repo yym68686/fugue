@@ -7,11 +7,13 @@ from urllib.request import Request, urlopen
 def get(repo, path):
     request = Request(f"https://api.github.com/repos/{repo}/actions/{path}")
     # Blob storage receives a temporary redirect, never the workflow credential.
-    token = os.environ.get("GITHUB_TOKEN") or os.environ["GH_TOKEN"]
-    request.add_unredirected_header("Authorization", "Bearer " + token)
-    with urlopen(request, timeout=20) as response:
-        data = response.read((2 << 20) + 1)
-    if len(data) > 2 << 20:
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+    limit = 2 << 20
+    with urlopen(request, timeout=35) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("oversized Fleet evidence")
     return data
 

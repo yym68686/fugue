@@ -182,9 +182,11 @@ def transition(doc):
                     (tls["source"] == "selected" or re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", tls["source"])),
                     "invalid platform certificate selection")
         fields.update(("nodeUID", "bootHash", "manager", "listen", "core_ip", "gateway", "engine", "generation",
-                       "run", "attempt", "revision", "manifest", "archive"))
+                       "revision", "manifest", "archive"))
+        from scripts.edge_host_enrollment import proof_identity
+        fields.update(proof_identity(intent))
         require(intent["role"] == "edge" and intent["engine"] in ("worker", "haproxy") and
-                all(type(intent[k]) is int and 0 < intent[k] < 2**53 for k in ("generation", "run", "attempt")) and
+                type(intent["generation"]) is int and 0 < intent["generation"] < 2**53 and
                 all(DIGEST.fullmatch(intent[k]) for k in ("gateway", "archive", "manifest", "manager", "bootHash"))
                 and re.fullmatch("[0-9a-f]{40}", intent["revision"]), "invalid package or host inputs")
     if intent["action"] == "apply":

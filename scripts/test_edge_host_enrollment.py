@@ -170,12 +170,9 @@ class HostEnrollment(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 enrollment.target({**d,**changes},self.snapshot,self.head)
 
-    def test_only_the_current_push_can_publish(self):
-        with mock.patch.object(enrollment,"gh") as gh, mock.patch.object(enrollment,"invoke") as invoke:
-            gh.side_effect = [[], {"object":{"sha":self.head}}]
-            with self.assertRaisesRegex(ValueError,"superseded"):
-                enrollment.distribute(self.policy, Path("unused"), "example/platform", publish=True)
-            invoke.assert_not_called()
+    def test_cannot_mix_native_and_legacy_provenance(self):
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            enrollment.proof_identity({**self.policy, "publication":"sha256:"+"1"*64})
 
     def test_offline_qualification_cross_checks_both_files(self):
         with tempfile.TemporaryDirectory() as root:

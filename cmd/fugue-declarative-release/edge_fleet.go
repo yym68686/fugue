@@ -15,34 +15,17 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
-
-	"gopkg.in/yaml.v3"
 )
 
-// The production workflow is shared with other independently deployed
-// components. Bind the three fleet jobs and global defaults together.
-// Unrelated jobs must not supersede an already tested policy.
+// Fleet must bind the actual installed orchestrator and the checked-out
+// helpers, independent of changes to unrelated component workflows.
 func fleetLaneDigest(raw []byte) (string, error) {
-	var workflow map[string]any
-	if err := yaml.Unmarshal(raw, &workflow); err != nil {
-		return "", err
-	}
-	jobs, ok := workflow["jobs"].(map[string]any)
-	if !ok || jobs["edge_fleet"] == nil {
-		return "", errors.New("missing Edge fleet job")
-	}
-	lane := map[string]any{"edge_fleet": jobs["edge_fleet"]}
-	for _, name := range []string{"edge_fleet_external", "edge_fleet_finish"} {
-		if job, ok := jobs[name]; ok {
-			lane[name] = job
+	for _, path := range []string{"manager.py", "fleet.py", "attempt.py", "isolation.py", "publication.py"} {
+		if !bytes.Contains(raw, []byte("\tdeploy/native/"+path+"\n")) {
+			return "", errors.New("incomplete native Fleet publisher")
 		}
 	}
-	workflow["jobs"] = lane
-	data, err := declarativerelease.CanonicalJSON(workflow)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(data)), nil
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
 }
 
 func runFleetLane(args []string, output io.Writer) error {
@@ -51,7 +34,7 @@ func runFleetLane(args []string, output io.Writer) error {
 	}
 	var pinned string
 	for _, ref := range []string{"HEAD", "origin/main"} {
-		raw, err := exec.Command("git", "show", ref+":.github/workflows/ci.yml").Output()
+		raw, err := exec.Command("git", "ls-tree", "-r", ref, "--", "deploy/native").Output()
 		if err != nil {
 			return err
 		}
@@ -60,7 +43,7 @@ func runFleetLane(args []string, output io.Writer) error {
 			return err
 		}
 		if pinned != "" && pinned != digest {
-			return errors.New("Edge fleet workflow superseded")
+			return errors.New("native Fleet program superseded")
 		}
 		pinned = digest
 	}
@@ -146,7 +129,7 @@ func matchFleetPredecessor(r declarativerelease.PlanRelease, snap monitorSnapsho
 		previous.Workload.Name != r.Workload.Name || previous.Workload.Namespace != r.Workload.Namespace ||
 		previous.Workload.Kind != r.Workload.Kind || previous.Workload.Container != r.Workload.Container ||
 		previous.Workload.FieldManager != r.Workload.FieldManager ||
-		b.Artifact.Repository != r.Artifact.Repository || b.Artifact.TopDigest != r.ExpectedPreviousImageDigest ||
+		b.Artifact.Repository != r.PredecessorRepository() || b.Artifact.TopDigest != r.ExpectedPreviousImageDigest ||
 		b.Record.ConfigSHA != r.ExpectedPreviousConfigSHA || previous.IntentGeneration+1 != r.IntentGeneration {
 		return errors.New("fleet predecessor differs from the verified component monitor")
 	}
@@ -407,7 +390,7 @@ func verifyFleetAuthorization(revision string, r declarativerelease.PlanRelease,
 		return err
 	}
 	var auth struct{ Commit, PolicyDigest, Component, Node, NodeUID, Group string }
-	if decodeStrictJSON(raw, &auth) != nil || auth.Component != r.ComponentID || auth.Commit != os.Getenv("GITHUB_SHA") ||
+	if decodeStrictJSON(raw, &auth) != nil || auth.Component != r.ComponentID || auth.Commit != os.Getenv("FUGUE_FLEET_COMMIT") || os.Getenv("FUGUE_COMPONENT_LEASE_OWNER") != "native" ||
 		len(auth.Commit) != 40 || auth.Node == "" || auth.NodeUID == "" || auth.Group == "" {
 		return errors.New("incomplete fleet policy binding")
 	}

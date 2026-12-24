@@ -114,25 +114,25 @@ class Checkpoint(Fixture):
         real = enrollment.invoke
         payload = self.payload
 
-        def downloaded(*args, **kwargs):
+        def downloaded(repo, revision, filename, expected):
+            self.assertEqual(repo, self.repo)
+            self.assertEqual(revision, source["head_sha"])
+            self.assertEqual(filename, "edge-host-linux-amd64.tar.gz")
+            return payload
+
+        def git(*args, **kwargs):
             if args[0] == "git":
                 self.assertEqual(args[1:3], ("merge-base", "--is-ancestor"))
                 return b""
-            if args[0] != "gh":
-                return real(*args, **kwargs)
-            self.assertEqual(args[1:3], ("release", "download"))
-            self.assertEqual(args[3], "edge-host-" + source["head_sha"])
-            self.assertEqual(args[4:6], ("--repo", self.repo))
-            self.assertEqual(args[6:9], ("--pattern", "edge-host-linux-amd64.tar.gz", "--dir"))
-            (Path(args[9]) / args[7]).write_bytes(payload)
-            return b""
+            return real(*args, **kwargs)
 
         source = dict(event="push", head_branch="main", path=".github/workflows/ci.yml",
                       conclusion="success", head_repository={"full_name": self.repo})
 
         def load(d):
             with tempfile.TemporaryDirectory() as name, patch.object(enrollment, "gh", return_value=source), \
-                    patch.object(enrollment, "invoke", side_effect=downloaded):
+                    patch.object(enrollment, "invoke", side_effect=git), \
+                    patch.object(enrollment, "legacy_download", side_effect=downloaded):
                 return enrollment.qualified(d, Path(name), self.repo, saved)[0]
 
         for d in (self.baseline, self.target):

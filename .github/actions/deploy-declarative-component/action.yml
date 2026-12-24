@@ -104,12 +104,12 @@ runs:
         set -euo pipefail
         writer="$("${RELEASE_TOOL}" emit-delivery "${PLAN}" "${COMPONENT}")"
         case "${writer}" in
-          direct|guardian|fixed-worker) ;;
+          direct|guardian) ;;
           *) echo "unsupported production writer" >&2; exit 1 ;;
         esac
         printf 'writer=%s\n' "${writer}" >>"${GITHUB_OUTPUT}"
     - name: Verify the optional unselected Front rollout boundary
-      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
+      if: steps.delivery.outputs.writer == 'direct'
       id: unselected_front
       shell: bash
       env:
@@ -190,7 +190,7 @@ runs:
         python3 -B -m scripts.http3_worker_access "deploy/releases/$COMPONENT" "$ns"
         python3 -B -m scripts.check_http3_ingress "deploy/releases/$COMPONENT" "$ns" "$target"
     - name: Verify dormant Passive ASN backend wiring
-      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
+      if: steps.delivery.outputs.writer == 'direct'
       shell: bash
       env:
         COMPONENT: ${{ inputs.component }}
@@ -249,14 +249,11 @@ runs:
           python3 -B -m scripts.check_passive_asn_backend_stage "$lkg" "$dir/resources.json" "$config" --workload "$target" --namespace "$ns"
         fi
     - name: Execute one direct declarative component atom
-      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
+      if: steps.delivery.outputs.writer == 'direct'
       id: execute_direct
       continue-on-error: true
       shell: bash
       env:
-        WRITER: ${{ steps.delivery.outputs.writer }}
-        COMPONENT: ${{ inputs.component }}
-        PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
         FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
         FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}
@@ -264,23 +261,7 @@ runs:
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -euo pipefail
-        if [[ "$WRITER" == 'fixed-worker' ]]; then
-          intent=$(jq -er --arg id "$COMPONENT" '.releases[] | select(.component == $id) | .intentPath' "$PLAN")
-          guard="$(dirname "$intent")/idle-slot.json"
-          git fetch origin main
-          "$RELEASE_TOOL" verify-worker-inputs "$PLAN" "$COMPONENT" "$(git rev-parse FETCH_HEAD)"
-          python3 -m scripts.replace_idle_worker_slot "$guard" "${EXECUTION}" "${RELEASE_TOOL}" "${RESULT}" "${RUNNER_TEMP}/fugue-worker-idle-replacement-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
-        else
-          "${RELEASE_TOOL}" execute "${EXECUTION}" >"${RESULT}"
-        fi
-    - name: Retain single-node Worker preparation evidence
-      if: always() && steps.delivery.outputs.writer == 'fixed-worker' && steps.execute_direct.outcome != 'skipped'
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: fugue-fixed-worker-preparation-${{ inputs.component }}-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/fugue-worker-idle-replacement-${{ github.run_id }}-${{ github.run_attempt }}.json
-        if-no-files-found: warn
-        retention-days: 30
+        "${RELEASE_TOOL}" execute "${EXECUTION}" >"${RESULT}"
     - name: Publish one immutable target to the in-cluster Guardian
       if: steps.delivery.outputs.writer == 'guardian'
       id: execute_guardian
@@ -296,7 +277,7 @@ runs:
         set -euo pipefail
         "${RELEASE_TOOL}" guardian-submit "${EXECUTION}" "${REPORT}" >"${RESULT}"
     - name: Reconcile terminal state read-only after executor failure
-      if: (steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker') && steps.execute_direct.outcome == 'failure'
+      if: steps.delivery.outputs.writer == 'direct' && steps.execute_direct.outcome == 'failure'
       shell: bash
       env:
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,0 +1,10 @@
+{
+  "arch": "amd64",
+  "revision": "dd176c51834e1817c55484032a3aecd92c8a81dd",
+  "archive": "9bb650ee4d76f5ed8e1b3b57af5bc5fde2d82be85c23bd2d0b938b0afebb2f16",
+  "manifest": "9f688ca7133eb02ae03830efe9afe53c4876e3f3a8964727f91c2be655a21122",
+  "sha256": "9a5ed3b909298bcbdef50ec5079f7fa0ec70c5969603b07cafb8097c9ce36fff",
+  "buildTree": "a6a5a1d4522c4f6927e6845a59fdb74547e4560a",
+  "source": "haproxy-3.2.29.tar.gz",
+  "sourceSHA256": "3454c5c0149796ff08d32e7a74c29ad21a23ad67d2ba640ca6f3a31d323460b1"
+}

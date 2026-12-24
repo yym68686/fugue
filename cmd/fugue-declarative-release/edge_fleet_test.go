@@ -113,22 +113,19 @@ func TestFleetCannotTargetOtherComponentOrOtherWriter(t *testing.T) {
 	}
 }
 
-func TestFleetLaneSeesAllExecutingJobsAndGlobalInputs(t *testing.T) {
-	base := "env: {T: shared}\njobs:\n  edge_fleet: {runs-on: runner}\n  edge_fleet_external: {runs-on: hosted}\n  edge_fleet_finish: {runs-on: recovery}\n  auxiliary: {runs-on: second}\n"
-	expected, err := fleetLaneDigest([]byte(base))
+func TestFleetLaneCoversNativeSelectionAndExternalWitness(t *testing.T) {
+	base := "file\tdeploy/native/manager.py\nfile\tdeploy/native/fleet.py\nfile\tdeploy/native/attempt.py\nfile\tdeploy/native/isolation.py\nfile\tdeploy/native/publication.py\n"
+	want, err := fleetLaneDigest([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []string{"shared", "runner", "hosted", "recovery", "second", "edge_fleet"} {
-		next, err := fleetLaneDigest([]byte(strings.Replace(base, change, "other", 1)))
-		if change == "edge_fleet" {
-			if err == nil {
-				t.Fatal("accepted missing fleet job")
-			}
-			continue
+	for _, change := range []string{"manager", "fleet", "attempt", "isolation", "publication"} {
+		if _, err := fleetLaneDigest([]byte(strings.Replace(base, change+".py", "other.py", 1))); err == nil {
+			t.Errorf("missing native %s was accepted", change)
 		}
-		if err != nil || (next == expected) != (change == "second") {
-			t.Errorf("scope for %q differed from the executing job: %v", change, err)
+		next, err := fleetLaneDigest([]byte(strings.Replace(base, "file\tdeploy/native/"+change, "other\tdeploy/native/"+change, 1)))
+		if err != nil || next == want {
+			t.Errorf("changed native %s did not invalidate the lane", change)
 		}
 	}
 }

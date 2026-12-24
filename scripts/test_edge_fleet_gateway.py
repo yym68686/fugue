@@ -125,7 +125,7 @@ class PrivateReceiverTests(unittest.TestCase):
                      public={"announcement": ""}, detachment=intent["detachment"], fence=intent["fence"],
                      leases=dict(selection_gone=105, advertisement_expires=165, dns_expires=290),
                      receipts=[dict(head=commit, action="inspect-fence", result=observation)])
-        with (patch.dict(os.environ, GITHUB_SHA="3"*40, GITHUB_REPOSITORY="example/edge"),
+        with (patch.dict(os.environ, FUGUE_FLEET_COMMIT="3"*40, FUGUE_FLEET_REPOSITORY="example/edge"),
               patch.object(access.host, "read"), patch.object(access.host, "transition", return_value=intent),
               patch.object(access, "last_edit", return_value=commit) as last,
               patch.object(access.host, "published_receipt", return_value=(commit, prior)) as published):
@@ -165,7 +165,7 @@ class PrivateReceiverTests(unittest.TestCase):
             for fields in (dict(action="resume-host"), dict(nodeUID="uid-b")):
                 with patch.dict(intent, fields):
                     self.assertEqual(state(500), "gateway_sender_not_withdrawn")
-            last.return_value = os.environ["GITHUB_SHA"]
+            last.return_value = os.environ["FUGUE_FLEET_COMMIT"]
             self.assertEqual(state(500), "gateway_sender_not_withdrawn")
             published.assert_not_called()
 

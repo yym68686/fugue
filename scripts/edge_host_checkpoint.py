@@ -56,6 +56,20 @@ def verify(envelope, repo, machine, public):
     return record
 
 
+def historical(envelope, repo, machine, public):
+    # The one-time upgrade freezes the exact historical envelopes after
+    # verification. A retired key cannot authorize a new receipt or command.
+    archive = enrollment.ROOT / "keys" / "checkpoints"
+    pin = archive / enrollment.digest(canonical(envelope))
+    if pin.exists():
+        require(not pin.is_symlink() and pin.stat().st_uid == os.getuid()
+                and not pin.stat().st_mode & 0o077 and pin.read_bytes() == canonical(envelope),
+                "different retired checkpoint")
+        old_key = enrollment.credential("retired.der")
+        return verify(envelope, repo, machine, old_key)
+    return verify(envelope, repo, machine, public)
+
+
 class History:
     """Retain just the exit, the current operation and their qualifications."""
 
@@ -63,7 +77,7 @@ class History:
         self.repo = repo
         self.machine = machine
         self.detachment = detachment
-        self.prior = verify(saved, repo, machine, public) if saved is not None else {}
+        self.prior = historical(saved, repo, machine, public) if saved is not None else {}
         if self.prior:
             require(self.prior["detachment"] == detachment, "different cluster exit")
         self.packages = {}
@@ -87,7 +101,7 @@ class History:
         saved = self.prior.get("packages", {}).get(revision)
         if saved is None:
             return False
-        require(saved["run"] == intent["run"] and saved["attempt"] == intent["attempt"]
+        require(enrollment.proof_identity(saved) == enrollment.proof_identity(intent)
                 and saved["files"].keys() == set(PROOF), "different qualification source")
         for name in PROOF:
             (work / name).write_bytes(saved["files"][name].encode())
@@ -95,13 +109,12 @@ class History:
         require(enrollment.digest((work / "manifest.json").read_bytes()) == intent["manifest"]
                 and manifest["arch"] in ("amd64", "arm64"), "different retained manifest")
         filename = "edge-host-linux-" + manifest["arch"] + ".tar.gz"
-        enrollment.invoke("gh", "release", "download", "edge-host-" + revision, "--repo", self.repo,
-                          "--pattern", filename, "--dir", str(work))
+        (work / filename).write_bytes(enrollment.legacy_download(self.repo, revision, filename, intent["archive"]))
         return True
 
     def remember_package(self, intent, work):
         files = {name: (work / name).read_bytes().decode() for name in PROOF}
-        self.packages[intent["revision"]] = dict(run=intent["run"], attempt=intent["attempt"], files=files)
+        self.packages[intent["revision"]] = dict(enrollment.proof_identity(intent), files=files)
 
     def seal(self, result, head, run, private):
         require(result["head"] == head and result["machine"] == self.machine and 1 <= len(self.packages) <= 2,
@@ -192,7 +205,7 @@ def report_history(snapshot, namespace, repo, query):
             continue
         try:
             _, envelope = unpack(meta, obj)
-            record = verify(envelope, repo, row["machine"], public)
+            record = historical(envelope, repo, row["machine"], public)
             summary = last_observation(record, row)
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
             row["hostEvidence"] = "unverified"
@@ -204,7 +217,7 @@ def report_history(snapshot, namespace, repo, query):
 def retained(namespace, intent, repo):
     _, saved = current(namespace, intent["machine"])
     if saved is not None:
-        record = verify(saved, repo, intent["machine"], issuer())
+        record = historical(saved, repo, intent["machine"], issuer())
         if record["detachment"] == intent["detachment"]:
             return saved
     return None
@@ -222,7 +235,7 @@ def persist(namespace, intent, repo, head, run, envelope, receipt):
     old, saved = current(namespace, machine)
     meta = metadata(namespace, machine)
     if old:
-        previous = verify(saved, repo, machine, public)
+        previous = historical(saved, repo, machine, public)
         if saved == envelope:
             return
         require(previous["head"] != head, "conflicting evidence for one host operation")
@@ -241,15 +254,16 @@ def persist(namespace, intent, repo, head, run, envelope, receipt):
 
 
 def main(folder):
-    head = os.environ["GITHUB_SHA"]
-    require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == "refs/heads/main"
-            and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+    enrollment.require_attempt(push=True)
+    head = os.environ["FUGUE_FLEET_COMMIT"]
+    require(os.environ["FUGUE_FLEET_EVENT"] == "push" and os.environ["FUGUE_FLEET_REF"] == "refs/heads/main"
+            and os.environ["FUGUE_FLEET_ATTEMPT"] == "1"
             and enrollment.invoke("git", "rev-parse", "HEAD").decode().strip() == head,
             "host checkpoint requires the exact first main push")
     intent = transition(enrollment.read(enrollment.HOSTS))
     require(intent["action"] in STANDALONE | {"detach"}, "unexpected host checkpoint action")
-    persist(enrollment.read(POLICY)["namespace"], intent, os.environ["GITHUB_REPOSITORY"],
-            head, os.environ["GITHUB_RUN_ID"], enrollment.read(folder / "checkpoint.json"),
+    persist(enrollment.read(POLICY)["namespace"], intent, os.environ["FUGUE_FLEET_REPOSITORY"],
+            head, os.environ["FUGUE_FLEET_RUN"], enrollment.read(folder / "checkpoint.json"),
             enrollment.read(folder / "registration.json"))
 
 

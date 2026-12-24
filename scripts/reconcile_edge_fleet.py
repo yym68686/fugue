@@ -1,4 +1,4 @@
-"""Reconcile a bounded node upgrade. Called only by the production ci.yml lane."""
+"""Reconcile a bounded node upgrade. Called only by the locked native publisher."""
 import argparse
 import json
 import os
@@ -253,9 +253,8 @@ def store(ns, state, old):
 
 
 def ensure_current(tool, phase):
-    require(os.getenv("GITHUB_ACTIONS") == "true" and os.environ["GITHUB_REF"] == "refs/heads/main"
-            and os.environ["GITHUB_EVENT_NAME"] in ("push", "schedule"), "production main lane required")
-    commit = os.environ["GITHUB_SHA"]
+    from deploy.native.attempt import require_attempt
+    commit = require_attempt()
     require(release.command(["git", "rev-parse", "HEAD"]) == commit
             and not release.command(["git", "status", "--porcelain", "--untracked-files=no"]), "unclean release checkout")
     release.command(["git", "fetch", "--no-tags", "origin", "main"])
@@ -277,7 +276,7 @@ def superseded_plan(work, changed_inputs, *, worker_main=None):
     # Release Query accepts a zero-write receipt only as the sole step
     # artifact. The checkout belongs to this attempt, even if the active
     # policy and engine were installed by an earlier main revision.
-    detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["GITHUB_SHA"],
+    detail = {"schema": "fugue.edge-fleet-superseded/v1", "commit": os.environ["FUGUE_FLEET_COMMIT"],
               "changedInputs": changed_inputs, "writes": 0, "next": "use the current main workflow"}
     if worker_main:
         detail.update(main=worker_main, action="release_worker")
@@ -287,7 +286,7 @@ def superseded_plan(work, changed_inputs, *, worker_main=None):
 
 def report(work, state, stage):
     write(work / (stage + ".json"), state)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+    with open(os.environ["FUGUE_FLEET_SUMMARY"], "a") as summary:
         print(f"### Edge fleet {state['generation']} · {stage}\n", file=summary)
         print("| Node | Rotation / authorities / Alt-Svc | Observed | Next | Activation |\n|---|---|---|---|---|", file=summary)
         for row in state["nodes"].values():
@@ -418,7 +417,7 @@ def resume(policy, v, row, attempt, tool=None, *, state_uid=None):
                 # Expiry resolves the old operation only. A new declaration must
                 # name that exact archive and pass the normal live preflight.
                 digest = attempt["journal"]
-                if digest not in policy.get("rollout", {}).get("resumeExpired", ()) or attempt["commit"] == os.environ["GITHUB_SHA"]:
+                if digest not in policy.get("rollout", {}).get("resumeExpired", ()) or attempt["commit"] == os.environ["FUGUE_FLEET_COMMIT"]:
                     return {**row, "reason": outcome, "next": "wait_for_policy", "journal": digest}
                 require(before(v) == attempt["before"] and row.get("idleSlot") == attempt["candidate"]
                         and row["next"] == "handoff_worker" and not row.get("guard"),
@@ -479,8 +478,8 @@ def component_plan(policy, v, row, args, *, prepared=None):
 def prepare(policy, v, row, args):
     action, work = row["next"], args.work
     attempt = {"action": action, "before": before(v), "fingerprint": fingerprint(row),
-               "commit": os.environ["GITHUB_SHA"], "run": os.environ["GITHUB_RUN_ID"],
-               "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+               "commit": os.environ["FUGUE_FLEET_COMMIT"], "run": os.environ["FUGUE_FLEET_RUN"],
+               "runAttempt": os.environ["FUGUE_FLEET_ATTEMPT"]}
     if action in COMPONENT_ACTIONS:
         attempt.update(component_plan(policy, v, row, args))
     elif action == retirement.ACTION:
@@ -522,7 +521,7 @@ def prepare(policy, v, row, args):
 
 
 def emit(name):
-    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+    with open(os.environ["FUGUE_FLEET_OUTPUT"], "a") as out:
         print(name + "=true", file=out)
 
 
@@ -601,8 +600,8 @@ def next_round(state, uid, cm, args):
         decision["reason"] = "turn_limit"
     elif target := independent_turn(state, uid):
         decision.update(target=target, stateUID=cm["metadata"]["uid"], resourceVersion=cm["metadata"]["resourceVersion"],
-                        run=os.environ["GITHUB_RUN_ID"], runAttempt=os.environ["GITHUB_RUN_ATTEMPT"],
-                        commit=os.environ["GITHUB_SHA"])
+                        run=os.environ["FUGUE_FLEET_RUN"], runAttempt=os.environ["FUGUE_FLEET_ATTEMPT"],
+                        commit=os.environ["FUGUE_FLEET_COMMIT"])
         emit("extra")
     write(args.work / "budget.json", decision)
 
@@ -614,7 +613,7 @@ def extra_target(parent, state, cm):
     archived = json.loads((parent / "result.json").read_text())
     ticket = json.loads((parent / "budget.json").read_text())
     owner = ticket["owner"]
-    for field, env in (("run", "GITHUB_RUN_ID"), ("runAttempt", "GITHUB_RUN_ATTEMPT"), ("commit", "GITHUB_SHA")):
+    for field, env in (("run", "FUGUE_FLEET_RUN"), ("runAttempt", "FUGUE_FLEET_ATTEMPT"), ("commit", "FUGUE_FLEET_COMMIT")):
         require(ticket[field] == os.environ[env] == archived["attempts"][owner][field], "foreign Fleet predecessor")
     require(ticket["target"] == independent_turn(archived, owner) and archived["attempts"][owner]["phase"] == "verified"
             and archived["attempts"][owner].get("observedAt"), "unverified Fleet predecessor")
@@ -660,7 +659,7 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
             svcs, endpoints = inventory.for_node(node)
             row, v = inspect(policy, node, svcs, endpoints, prior, args.probe)
             row = resume(policy, v, row, attempt, args.tool, state_uid=cm["metadata"]["uid"] if cm else None)
-            if row["next"] == "handoff_worker" and workers.submission_reserved(ns, key["group"], os.environ["GITHUB_SHA"]):
+            if row["next"] == "handoff_worker" and workers.submission_reserved(ns, key["group"], os.environ["FUGUE_FLEET_COMMIT"]):
                 row = {**row, "reason": "submission_reserved", "next": "wait_for_new_commit"}
             views[uid] = v
         except (ValueError, KeyError, OSError, subprocess.SubprocessError, TypeError) as exc:
@@ -690,7 +689,7 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
         # ensure_current fetched main for this observation. The writer
         # fetches it independently just before the execution fence.
         head = release.command(["git", "rev-parse", "FETCH_HEAD"])
-        if head != os.environ["GITHUB_SHA"]:
+        if head != os.environ["FUGUE_FLEET_COMMIT"]:
             superseded_plan(work, ["refs/heads/main"], worker_main=head)
             print("A newer main commit superseded the Worker installation before preparation.")
             return
@@ -702,9 +701,9 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
         report_nodes = {n["metadata"]["uid"]: n for n in nodes}
         for dns_node in list_items("nodes", "-l", "fugue.io/role.dns=true"):
             report_nodes.setdefault(dns_node["metadata"]["uid"], dns_node)
-        host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["GITHUB_SHA"])
+        host_report = hosts.snapshot(report_nodes.values(), ns, list_items, utc(), os.environ["FUGUE_FLEET_COMMIT"])
         gateway_plan = private_access.prepare(policy, state, views, args.tool, base=push_base,
-                                              head=os.environ["GITHUB_SHA"], list_items=list_items)
+                                              head=os.environ["FUGUE_FLEET_COMMIT"], list_items=list_items)
         changing_host = not gateway_plan and hosts.changed(push_base)
         if changing_host:
             intent = hosts.transition(json.loads(hosts.HOSTS.read_bytes()))
@@ -712,12 +711,12 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
                 from scripts.edge_host_bindings import witness
                 witness(host_report, intent, json.loads(private_access.PAIRING.read_bytes()), ns, list_items)
             if intent["action"] in hosts.STANDALONE:
-                checkpoint = checkpoints.retained(ns, intent, os.environ["GITHUB_REPOSITORY"])
+                checkpoint = checkpoints.retained(ns, intent, os.environ["FUGUE_FLEET_REPOSITORY"])
                 if checkpoint is not None:
                     host_report["checkpoint"] = checkpoint
-        checkpoints.report_history(host_report, ns, os.environ.get("GITHUB_REPOSITORY"), list_items)
+        checkpoints.report_history(host_report, ns, os.environ.get("FUGUE_FLEET_REPOSITORY"), list_items)
         write(work / "host-inventory.json", host_report)
-        ssh_plan = edge_host_ssh.plan(push_base, os.environ["GITHUB_SHA"], ns, list_items)
+        ssh_plan = edge_host_ssh.plan(push_base, os.environ["FUGUE_FLEET_COMMIT"], ns, list_items)
         if ssh_plan:
             require(not changing_host and not gateway_plan, "independent SSH assignment required")
             store(ns, state, cm)
@@ -732,7 +731,7 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
             return
         # Signed host operations run only after this inventory has been archived.
         # Do not rotate a Worker under a host command in the same main push.
-        if changing_host:
+        if changing_host or os.environ.get("FUGUE_HOST_DECLARATION"):
             report(work, state, "observations")
             return
     write(work / "schedule.json", selection)
@@ -745,8 +744,8 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
     v, row = views[uid], rows[uid]
     if row["next"] == "review_selector":
         attempt = state["attempts"][uid]
-        attempt["review"] = {"run": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
-                             "commit": os.environ["GITHUB_SHA"], "at": utc()}
+        attempt["review"] = {"run": os.environ["FUGUE_FLEET_RUN"], "runAttempt": os.environ["FUGUE_FLEET_ATTEMPT"],
+                             "commit": os.environ["FUGUE_FLEET_COMMIT"], "at": utc()}
         cm = store(ns, state, cm)
         write(work / "selector.json", attempt["config"])
         write(work / "dispatch.json", {"key": node_key(v["inventory"]), "attempt": attempt,
@@ -784,8 +783,8 @@ def verified_previous(state, cm, work):
     receipt = saved["attempts"][uid]
     require("previous" not in first and not first.get("reviewOnly") and cm["metadata"]["uid"] == first["stateUID"]
             and receipt == state["attempts"][uid] and receipt.get("observedAt")
-            and receipt["commit"] == os.environ["GITHUB_SHA"] and receipt["run"] == os.environ["GITHUB_RUN_ID"]
-            and receipt["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+            and receipt["commit"] == os.environ["FUGUE_FLEET_COMMIT"] and receipt["run"] == os.environ["FUGUE_FLEET_RUN"]
+            and receipt["runAttempt"] == os.environ["FUGUE_FLEET_ATTEMPT"]
             and all(receipt.get(k) == value for k, value in first["attempt"].items())
             and saved["engineDigest"] == state["engineDigest"] and saved["policyDigest"] == state["policyDigest"],
             "first dispatch is not the verified predecessor of this continuation")
@@ -799,8 +798,8 @@ def recheck(policy, state, cm, args, delivery):
     require(cm and cm["metadata"]["uid"] == delivery["stateUID"]
             and cm["metadata"]["resourceVersion"] == delivery["resourceVersion"]
             and state["nodes"][uid]["next"] == action and action in ACTIONS
-            and attempt["commit"] == os.environ["GITHUB_SHA"] and attempt["run"] == os.environ["GITHUB_RUN_ID"]
-            and attempt["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"], "fleet decision was superseded")
+            and attempt["commit"] == os.environ["FUGUE_FLEET_COMMIT"] and attempt["run"] == os.environ["FUGUE_FLEET_RUN"]
+            and attempt["runAttempt"] == os.environ["FUGUE_FLEET_ATTEMPT"], "fleet decision was superseded")
     v, caps = current(policy, key)
     prior = state["nodes"][uid] if action == retirement.ACTION else {}
     # Always re-probe the live public path even if the retirement clock is retained.
@@ -976,8 +975,8 @@ def finish(policy, state, cm, args):
     execution = planned["review"] if review else planned
     require(cm["metadata"]["uid"] == delivery["stateUID"] and attempt
             and planned["action"] in SELECTORS and all(attempt.get(k) == val for k, val in planned.items())
-            and execution["run"] == os.environ["GITHUB_RUN_ID"] and execution["runAttempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
-            and execution["commit"] == os.environ["GITHUB_SHA"] and attempt["phase"] in ("applying", "blocked", "external_pending")
+            and execution["run"] == os.environ["FUGUE_FLEET_RUN"] and execution["runAttempt"] == os.environ["FUGUE_FLEET_ATTEMPT"]
+            and execution["commit"] == os.environ["FUGUE_FLEET_COMMIT"] and attempt["phase"] in ("applying", "blocked", "external_pending")
             and review == ("review" in attempt),
             "selector was not dispatched by this run")
     config = fronts.replacement.validate(attempt["config"])
@@ -1030,13 +1029,13 @@ def main():
         superseded_plan(args.work, superseded)
         message = f"Newer inputs on main superseded Fleet {args.phase} before observation. This step made no production writes."
         print(message)
-        if os.getenv("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        if os.getenv("FUGUE_FLEET_SUMMARY"):
+            with open(os.environ["FUGUE_FLEET_SUMMARY"], "a") as summary:
                 print(f"### Edge fleet plan superseded\n\n{message}\n", file=summary)
         return
     policy = validate(json.loads(POLICY.read_text()))
     cm = release.read_config(policy["namespace"], STATE)
-    state = load_state(policy, cm, os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_SHA"], engine)
+    state = load_state(policy, cm, os.environ["FUGUE_FLEET_EVENT"], os.environ["FUGUE_FLEET_COMMIT"], engine)
     if state is None:
         require(args.phase == "plan", "the prepared policy is no longer active")
         print("Waiting for a validated main push to activate the current fleet policy and reconciler")
@@ -1044,7 +1043,7 @@ def main():
     if args.phase == "plan":
         # Only the initial main push has an authorization boundary for
         # declarations. Scheduled and continuation plans observe Fleet only.
-        base = os.environ["FLEET_BASE_SHA"] if os.environ["GITHUB_EVENT_NAME"] == "push" else None
+        base = os.environ["FLEET_BASE_SHA"] if os.environ["FUGUE_FLEET_EVENT"] == "push" else None
         plan(policy, state, cm, args, push_base=base)
     elif args.phase == "extra-plan":
         target = extra_target(args.work.parent / "parent", state, cm)
@@ -1060,12 +1059,12 @@ def main():
         finish(policy, state, cm, args)
     elif args.phase == "execute" and (args.work / "cluster-ssh-plan.json").is_file():
         edge_host_ssh.apply(json.loads((args.work / "cluster-ssh-plan.json").read_bytes()),
-                            os.environ["GITHUB_SHA"], policy["namespace"], list_items,
+                            os.environ["FUGUE_FLEET_COMMIT"], policy["namespace"], list_items,
                             lambda doc: write(args.work / "cluster-ssh-result.json", doc))
     elif args.phase == "execute" and (args.work / "gateway-plan.json").is_file():
-        require(os.environ["GITHUB_EVENT_NAME"] == "push", "gateway requires a main push")
+        require(os.environ["FUGUE_FLEET_EVENT"] == "push", "gateway requires a main push")
         private_access.publish(policy, state, args, json.loads((args.work / "gateway-plan.json").read_bytes()),
-                               head=os.environ["GITHUB_SHA"], current=current, decide=decide, list_items=list_items, write=write)
+                               head=os.environ["FUGUE_FLEET_COMMIT"], current=current, decide=decide, list_items=list_items, write=write)
     else:
         apply(policy, state, cm, args)
 

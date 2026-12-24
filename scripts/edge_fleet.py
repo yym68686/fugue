@@ -82,7 +82,11 @@ def validate(policy):
         seen = set()
         for item in [target, *versions]:
             if item is not target:
-                handoff.fields(item, "revision digest" + (" group" if "group" in item else ""))
+                handoff.fields(item, "revision digest" + (" group" if "group" in item else "")
+                               + (" repository" if "repository" in item else ""))
+                if "repository" in item:
+                    require(re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+", item["repository"])
+                            and item["repository"] != target["repository"], "invalid predecessor repository")
                 if "group" in item:
                     require(handoff.matches(handoff.NAME, item["group"]), "invalid compatibility group")
             require(handoff.matches(handoff.SHA, item["revision"]) and handoff.matches(handoff.DIGEST, item["digest"])
@@ -113,7 +117,15 @@ def release_of(pod, name, policy, *, isolated_unready=False, observe_listener=Fa
     revision = ann["fugue.pro/oci-revision"]
     image = container(pod, name)["image"]
     repository, _, digest = image.partition("@")
-    require(repository == policy["target"]["repository"] and handoff.matches(handoff.DIGEST, digest)
+    approved = policy["target"]["repository"]
+    role = {"edge": "worker", "edge-front": "front", "http3": "http3"}[name]
+    for version in policy["compatible"][role]:
+        if version["revision"] == revision and version["digest"] == digest:
+            approved = version.get("repository", approved)
+            if "group" in version:
+                require(pod["metadata"]["labels"].get(GROUP) == version["group"], "different predecessor group")
+            break
+    require(repository == approved and handoff.matches(handoff.DIGEST, digest)
             and handoff.matches(handoff.SHA, revision) and revision == ann["fugue.pro/production-config-sha"],
             "unrecognized Edge release identity")
     if isolated_unready or observe_listener:
