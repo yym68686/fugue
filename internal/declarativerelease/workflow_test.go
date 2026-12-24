@@ -139,7 +139,7 @@ func TestCLIReleaseUsesIsolatedForgeJobs(t *testing.T) {
 	}
 	buildYAML, err := yaml.Marshal(yamlMappingValue(t, jobs, "build"))
 	mustNoErr(t, err)
-	testkit.ContainsAll(t, string(buildYAML), "go test ./...", "test_static_edge_isolation.sh", "package_fugue_cli.sh", "package_fugue_static_edge_manager.sh", "package_fugue_entry_failover.sh", "actions/upload-artifact@", "git merge-base --is-ancestor")
+	testkit.ContainsAll(t, string(buildYAML), "go test ./...", "test_static_edge_isolation.sh", "package_fugue_cli.sh", "package_fugue_static_edge_manager.sh", "package_fugue_entry_failover.sh", "verify_cli_builds.sh", "PYTHONDONTWRITEBYTECODE", "git status --porcelain", "actions/upload-artifact@", "git merge-base --is-ancestor")
 	testkit.NotContainsAny(t, string(buildYAML), "write", "forge-release", "secrets.")
 	perms := yamlMappingValue(t, release, "permissions")
 	testkit.Equal(t, yamlMappingValue(t, perms, "releases").Value, "write", "release publication permission")

@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: forge-linux
     timeout-minutes: 110
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Check out the exact upstream revision
         shell: bash
@@ -47,6 +49,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          status=$(git status --porcelain --untracked-files=all)
+          if [[ -n "$status" ]]; then
+            printf 'Unexpected changes after tests\n%s\n' "$status" >&2
+            exit 1
+          fi
           export FUGUE_CLI_COMMIT="$GITHUB_SHA"
           export FUGUE_CLI_BUILD_TIME="$(git show -s --format=%cI HEAD)"
           out="$RUNNER_TEMP/packages"
@@ -58,6 +66,7 @@ jobs:
           ./scripts/package_fugue_cli.sh "$out"
           ./scripts/package_fugue_static_edge_manager.sh "$out"
           bash ./scripts/package_fugue_entry_failover.sh "$out"
+          ./scripts/verify_cli_builds.sh "$out" "$GITHUB_SHA"
           cd "$out"
           for manifest in *_checksums.txt; do sha256sum --strict --check "$manifest"; done
           test "$(find . -type f | wc -l)" -eq 13
