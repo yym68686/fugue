@@ -1,22 +1,14 @@
 {
   "schema": "fugue.edge-host-admin/v1",
-  "generation": 16,
-  "action": "rebind-host",
+  "generation": 17,
+  "action": "exclude-dns",
   "machine": "machine_1791687416_50fd3159d028",
   "fence": "6f02950eb64fa0192077c3186d07d2c079901313f5b4ed329cb115f0be8895a4",
   "observation": "fc60d3c04004763085da5d23b78bb221b6f161a1e82e566482ae3d0e9c655122",
-  "journal": "47616c73b87e77b7458f15e83a4affc41fe1daf45562b80df0360f61b70cd742",
-  "launch": {
-    "edge": "e0b87894178afde5c6d66866f7d7bdd69cd6e773a2ae822671b756d23f2547cf"
-  },
-  "installer": "c49b0b79343011a7828ad40c0349423eb9e8a98c3d12bedaeda443776e323e2f",
-  "before": {
-    "manager": "92a08de84a7e7bbdaf77c926e556748a4e4c1b8eec991bd07a72185e733bf4b7",
-    "issuer": "19201a930a63ff0e343b145f364c50b4f907e01d2aa81e7401e516be0407a553",
-    "updater": "4c46469bab40c0e0b61c68598ff8feba3120b411a6ea405b5bc5212ecbf8a41b"
-  },
-  "revision": "7e8d7171c148b731606a81481707a9906d8a5598",
-  "publication": "sha256:6ef731de10fe3268ee5903ffccedf61295c72a0c8209bed56afdd44315d6bdae",
-  "manifest": "278667bf69bec014ff403b0a61f0b252151bddda05a354c53f4b678b94b7b2e0",
-  "archive": "9f699024dce2747191e4b5f4e2af5be7689697ccbe9cd934750d1cf71945f9e4"
+  "producer": {
+    "artifact_id": "artifact_1798023266_b12beda680a1",
+    "content_hash": "sha256:3996a77bfa9e4c7079dacb21829bc455e182d7c7277e50ed41e037bde43fc500",
+    "release_id": "artifactrel_1798023301_7c75d6504fd8",
+    "fencing_token": 87
+  }
 }
