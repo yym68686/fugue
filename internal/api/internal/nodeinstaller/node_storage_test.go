@@ -138,6 +138,80 @@ with tempfile.TemporaryDirectory() as root:
 	}
 }
 
+func TestRootExpansionAfterRejectedInventory(t *testing.T) {
+	cmd := exec.Command("python3", "-I", "-")
+	cmd.Stdin = strings.NewReader(strings.Split(nodeStoragePython(), "if __name__ ==")[0] + `
+from unittest.mock import Mock
+with tempfile.TemporaryDirectory() as tmp:
+    STATE = Path(tmp)
+    CONFIG, WATCH_PROOF = STATE / "config", STATE / "watch"
+    trusted = lambda p, *args: p
+    share = dict(max_volumes=4, protected_project_id=10000, protected_bytes=1<<30, volume_limit_bytes=10<<30)
+    r = dict(budget_bytes=2<<30, sharing=share)
+    change = dict(previous_budget_bytes=2<<30, previous_max_volumes=4, budget_bytes=3<<30, max_volumes=6)
+    target = dict(r, budget_bytes=3<<30, sharing=dict(share, max_volumes=6))
+    def profile(root):
+        return dict(root_directory=root, capabilities=[ROOT_PROJECT, ROOT_SHARED])
+    before, after = profile(r), profile(target)
+    persist(CONFIG,before)
+    persist(STATE/"node.json",dict(identity=before, sequence=41, pool_id="pool",domain_id="domain"))
+    persist(STATE/"project-10000.json",dict(complete=True))
+    def witness(identity):
+        persist(WATCH_PROOF,dict(pid=15,digest=hashlib.sha256(canonical(identity)).hexdigest()))
+    witness(before)
+    run = lambda *args:"15"
+    read_policy = lambda:json.loads(CONFIG.read_text())
+    check_root_projects = lambda *args:({10000:4096},4096,1)
+    check_root_growth, check_pod_group, root_policy = Mock(),Mock(),Mock()
+    inventory = Mock()
+    media = lambda p:("dev",p,{})
+    timer, agent, guard = "fugue-node-storage.timer", "k3s-agent.service", "fugue-node-storage-guard.service"
+    actions = []
+    def unit(*args):
+        if args==("show",agent,"-p","KillMode","--value"):return "process"
+        if args==("show",timer,"-p","ActiveState","--value"):return "active"
+        # During verifying the API rejects old enrollment. A dead oneshot
+        # remains failed until the next cycle, including while its timer is off.
+        if args==("show","fugue-node-storage.service","-p","ActiveState","--value"):return "failed"
+        if args==("is-active",agent):return "active"
+        if args==("restart",guard,agent):
+            assert read_policy()==after and journal(after)["sequence"]==41
+            witness(after)
+        actions.append(args)
+    expand_root(before,change,True)
+    assert not actions and read_policy()==before
+    # A live cycle still owns the journal even if the service manager
+    # has already recorded a failure. Advance only the timeout clock.
+    with storage_cycle_lock():
+        clock=time.monotonic
+        time.monotonic=Mock(side_effect=[0,61])
+        try:
+            expand_root(before,change,False)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError("expanded while a cycle owned the journal")
+        finally:
+            time.monotonic=clock
+    assert actions==[("stop",timer),("start",timer)]
+    assert read_policy()==before and journal(before)["sequence"]==41
+    actions.clear()
+    expand_root(before,change,False)
+    assert actions==[("stop",timer),("restart",guard,agent),("start",timer)]
+    assert journal(after)["sequence"]==41 and read_policy()==after
+    require_shared_watch(after)
+    # A replay after the journal has advanced finishes the config swap.
+    persist(CONFIG,before)
+    actions.clear()
+    expand_root(before,change,False)
+    assert actions==[("stop",timer),("start",timer)] and read_policy()==after
+    assert inventory.call_count==1
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("expansion after old inventory was rejected: %s %v", out, err)
+	}
+}
+
 func TestAccountAllocationProofSurvivesUpgrade(t *testing.T) {
 	// Run the same Python the installer emits against synthetic journals.
 	// The test never opens a host device or touches the real profile.

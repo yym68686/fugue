@@ -154,7 +154,13 @@ future growth from the budget and never deletes data.
 For an increase, preview `expand` against the current budget and volume
 count limit. Drain admissions, approve the exact revised delegation, apply
 the reviewed task while the pool is verifying and check fresh quota,
-filesystem and inode observations before reopening. Both tasks require
+filesystem and inode observations before reopening. Once the delegation
+changes, the previous inventory may be rejected until the node switches.
+The updater pauses the timer and takes the inventory writer lock for
+the journal and policy transition. A failed, exited inventory unit does
+not hold that lock. A live writer prevents the transition. Verify the
+guard, the new budget and a subsequent successful inventory before
+reopening. Both tasks require
 the current node UID, boot ID, pool and epoch. Keep adoption disabled
 outside the approved window.
 

@@ -259,8 +259,7 @@ def extend_root(policy, device, identity):
     r = identity["root_directory"]
     s = r["sharing"]
     require(s["protected_project_id"] and not (STATE / "fenced").exists(), "protected project required")
-    with (trusted(STATE, True) / "lock").open("a") as lock, (STATE / "grant.lock").open("a") as grants:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (STATE / "grant.lock").open("a") as grants:
         fcntl.flock(grants, fcntl.LOCK_EX)
         state = json.loads(trusted(STATE / "node.json").read_text())
         was = state["identity"]
@@ -409,21 +408,17 @@ def expand_root(policy, change, dry):
     if restart_timer:
         unit("stop", timer)
     try:
-        for _ in range(120):
-            if unit("show", "fugue-node-storage.service", "-p", "ActiveState", "--value") == "inactive":
-                break
-            time.sleep(.5)
-        else:
-            raise ValueError("storage cycle has not stopped")
-        # The two atomically replaced documents are recoverable with this
-        # exact same request. A mismatched pair cannot issue new grants.
-        current = json.loads(trusted(STATE / "node.json").read_text())["identity"]
-        if current == old:
-            extend_root(after, device, identity)
-        journal(identity)
-        require(read_policy() == policy, "storage policy changed during extension")
-        persist(CONFIG, {k: v for k, v in after.items() if k != "_eager_allocation"})
-        require(read_policy() == after, "configuration readback differs")
+        # Verifying rejects the old inventory. A finished oneshot may stay
+        # failed until the timer resumes. Hold the writer lock through both
+        # replacements, including recovery after only the journal advanced.
+        with storage_cycle_lock(timeout=60):
+            require(read_policy() == policy, "storage policy changed during extension")
+            current = json.loads(trusted(STATE / "node.json").read_text())["identity"]
+            if current == old:
+                extend_root(after, device, identity)
+            journal(identity)
+            persist(CONFIG, {k: v for k, v in after.items() if k != "_eager_allocation"})
+            require(read_policy() == after, "configuration readback differs")
         witness = json.loads(trusted(WATCH_PROOF).read_text()) if WATCH_PROOF.exists() else {}
         if witness.get("digest") != hashlib.sha256(canonical(identity)).hexdigest():
             unit("restart", guard, agent)

@@ -1,5 +1,6 @@
 # Embedded after the common Linux readers in storage_capacity_observer.py.
 # The v1 client (including --apply-inodes) is never in the v2 executable.
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import struct
@@ -98,6 +99,22 @@ def media(policy):
                     device_number=f"{os.major(number)}:{os.minor(number)}", driver_version=policy["driver_version"],
                     capabilities=capabilities)
     return device, identity, data
+
+
+@contextmanager
+def storage_cycle_lock(timeout=0):
+    """Serialize journal changes with inventory and grant execution."""
+    with (trusted(STATE, True) / "lock").open("a") as lock:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(.5)
+        yield
 
 
 def journal(identity, register=False):
@@ -602,14 +619,14 @@ def storage_main(mode):
     if mode == "storage-share":
         with open("/run/fugue-localpv-expand.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            extend_root(policy, device, identity)
+            with storage_cycle_lock():
+                extend_root(policy, device, identity)
         return
     state = journal(identity)
     if mode == "storage-watch":
         watch(policy, state, device)
         return
-    with (STATE / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with storage_cycle_lock():
         state = journal(identity)
         if mode == "storage-guard":
             inventory(state, policy, boot=True)
