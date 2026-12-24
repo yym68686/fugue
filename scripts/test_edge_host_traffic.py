@@ -36,6 +36,14 @@ class Coverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "insufficient"):
             self.check("cert", "origin", "old")
 
+    def test_absent_peer_is_not_a_pending_probe(self):
+        other = dict(self.peer, edge_id="edge-c", address="9.9.9.8", probe_ids=["other"])
+        self.plan["probes"] = [self.source, other]
+        self.record["targets"] = [self.source, other]
+        with self.assertRaisesRegex(ValueError, "missing paired destination") as err:
+            self.check("other")
+        self.assertNotIsInstance(err.exception, traffic.DNSObservationPending)
+
     def test_scope_and_residual_probe_both_block_withdrawal(self):
         self.record["targets"] = [self.peer]
         self.query["scoped_candidates"] = [dict(candidates=self.query.pop("candidates"))]
@@ -105,7 +113,7 @@ class Coverage(unittest.TestCase):
 
     @patch.object(traffic.time, "sleep")
     def test_release_turnover_invalidates_the_entire_dns_read(self, sleep):
-        for cause in ("unavailable", "assignment", "final_selection", "expiry"):
+        for cause in ("unavailable", "assignment", "final_selection", "expiry", "peer_probe", "quorum_probe"):
             with self.subTest(cause):
                 reads = []
                 generation = "old"
@@ -116,11 +124,19 @@ class Coverage(unittest.TestCase):
                     if path == "/v1/dns/nodes":
                         return self.dns_rows(generation)
                     if path == "/v1/admin/artifacts/" + generation:
-                        return self.child(generation)
+                        child = copy.deepcopy(self.child(generation))
+                        if cause == "peer_probe":
+                            plan = child["artifact"]["content"]["readiness_plan"]
+                            other = dict(self.peer, edge_id="edge-c", address="9.9.9.8", probe_ids=["other"])
+                            plan["probes"].append(other)
+                            plan["records"][0]["targets"].append(other)
+                        return child
                     key = path.split("/")[-1]
                     reads.append((generation, key))
                     facts = self.dns_facts(key, generation)
                     if key == "b" and generation == "old":
+                        if cause in ("peer_probe", "quorum_probe"):
+                            facts["ready_probe_ids"] = ["cert", "other"] if cause == "peer_probe" else ["cert"]
                         if cause == "unavailable":
                             raise traffic.ArtifactHTTPError(503)
                         if cause == "assignment":

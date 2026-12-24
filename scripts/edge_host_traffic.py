@@ -193,13 +193,14 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
     plan = bundle["readiness_plan"]
     require(plan["records"] and plan["probes"] and bundle["query_views"], "empty DNS projection")
     names, affected = set(), set()
+    pending = False
     for record in plan["records"]:
         name = record["hostname"]
         require(name and name not in names, "ambiguous DNS coverage")
         names.add(name)
         require(not record.get("require_dual_stack") and not record.get("min_distinct_cells") and
                 not record.get("min_distinct_domains"), "additional DNS diversity proof required")
-        nodes = set()
+        eligible, healthy = set(), set()
         for target in record["targets"]:
             if target["edge_id"] == row["node"]:
                 require(target["edge_group_id"] == row["group"] and
@@ -209,11 +210,18 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                 require(target["address"].split(":")[0] != listen, "shared public address")
                 require(target["family"] == "A" and not target.get("require_single_publication"),
                         "unsupported target publication constraint")
-                if target["probe_ids"] and ready.issuperset(target["probe_ids"]):
-                    nodes.add(target["edge_id"])
-        require(len(nodes) >= max(1, record["minimum_healthy_edges"]), "insufficient residual route membership")
+                if target["probe_ids"]:
+                    eligible.add(target["edge_id"])
+                    if ready.issuperset(target["probe_ids"]):
+                        healthy.add(target["edge_id"])
+        # A selected authority can serve while probes for an individual
+        # destination are still in flight. Never wait for a missing route.
+        minimum = max(1, record["minimum_healthy_edges"])
+        require(len(eligible) >= minimum, "insufficient residual route membership")
         if name in affected:
-            require(alternate in nodes, "missing paired destination")
+            require(alternate in eligible, "missing paired destination")
+        if len(healthy) < minimum or (name in affected and alternate not in healthy):
+            pending = True
     if absent:
         require(not affected and all(p["edge_id"] != row["node"] and p["address"].split(":")[0] != listen
                                      for p in plan["probes"]), "DNS is still probing the held endpoint")
@@ -227,6 +235,8 @@ def check_plan(bundle, row, listen, alternate, ready, *, absent):
                         "unexpected DNS reference to public address")
                 maximum = max(maximum, rr["ttl"])
     require(absent or (affected and maximum), "no active DNS baseline")
+    if pending:
+        raise DNSObservationPending("insufficient ready probes for residual or paired destinations")
     return dict(covered=len(names), affected=len(affected), ttl=maximum,
                 names=digest(canonical(sorted(names))))
 

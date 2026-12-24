@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-fleet/v1",
-  "generation": 28,
+  "generation": 29,
   "namespace": "fugue-system",
   "features": {
     "fixedWorkerRotation": 2,
