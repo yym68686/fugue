@@ -548,7 +548,10 @@ func TestAppObservabilityDiagnosisFallsBackToRuleRows(t *testing.T) {
 
 func TestBuildAppObservabilityRuleRequestStatsQueryIncludesEdgeUpstreamError(t *testing.T) {
 	query := testkit.Must(buildAppObservabilityRuleRequestStatsQuery("app_123", appObservabilityWindow{Since: "2026-06-05T23:00:00Z", Until: "2026-06-05T23:05:00Z"}))(t)
-	testkit.ContainsAll(t, query, "edge_upstream_error_count", "edge_upstream_error_rate", "status_code >= 500 AND JSONExtractBool(summary_json, 'upstream_error')", "FORMAT JSONEachRow")
+	testkit.ContainsAll(t, query, "edge_upstream_error_count", "edge_upstream_error_rate",
+		"countIf(status_code BETWEEN 500 AND 599) AS error_5xx_count",
+		"countIf(status_code BETWEEN 400 AND 499) AS error_4xx_count",
+		"status_code BETWEEN 500 AND 599 AND JSONExtractBool(summary_json, 'upstream_error')", "FORMAT JSONEachRow")
 }
 
 func TestBuildAppObservabilityRulePeerTTFBQuery(t *testing.T) {
@@ -575,4 +578,18 @@ func TestAppObservabilityRejectsOversizedWindow(t *testing.T) {
 
 func appObservabilityTestSpec() model.AppSpec {
 	return model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
+}
+
+func TestRolloutTimelineHTTPFailures(t *testing.T) {
+	var query string
+	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query().Get("query")
+		w.WriteHeader(200)
+	}))
+	defer ch.Close()
+	s := &Server{observabilityConfig: observability.Config{Enabled: true, ClickHouseDSN: ch.URL}.Normalize()}
+	window := appObservabilityWindow{Since: "2026-01-01T00:00:00Z", Until: "2026-01-01T00:05:00Z"}
+	_, err := s.queryRolloutTimeline5xx(t.Context(), "example", window)
+	testkit.NoErr(t, err)
+	testkit.ContainsAll(t, query, "app_id = 'example'", "status_code BETWEEN 500 AND 599", "ORDER BY ts ASC LIMIT 200")
 }

@@ -36,6 +36,17 @@ x-fugue-edge-peer-request-facts:
     maxBytes: 262144
     maxRecords: 64
     maxAgeSeconds: 60
+    status:
+      type: integer
+      minimum: 100
+      maximum: 999
+      description: >-
+        Raw three-digit response seen by the peer. Values from 600 through
+        999 are nonstandard observations. They do not establish an application
+        5xx or a successful dispatch. Transfer receipts use their existing
+        unknown status for these responses and preserve the byte counts.
+        Earlier receivers may reject observations above 599. Verify accepted
+        and dropped counts when changing receiver versions.
     body: JSON array of closed measurements. Timings use nanoseconds. Completed is RFC 3339 UTC.
     stringFields: [Completed, Bundle, Host, Prefix, Generation, Decision, Tenant, App, Runtime, Release, ID, Trace, Protocol, Method, Cache, ServiceOutcome]
     integerFields: [Status, Duration, TTFB, Upstream, Dispatch, BeforeOrigin, Read, First, Last, Gap, Final, Buffer, Disk, Connect, DNS, Acquire, OriginWrite, OriginFirst, OriginTotal, Write, MaxWrite, Declared, Received, BufferedBytes, Sent, ReadCalls, AvgBPS, SlowWrites]
@@ -11265,6 +11276,10 @@ paths:
     get:
       operationId: getAppObservabilityDiagnosis
       summary: Get App Observability Diagnosis
+      description: >-
+        Request diagnosis counts 400 through 499 as client errors and 500
+        through 599 as server errors. Both rates use all observed requests
+        in the selected application window.
       tags: [Apps]
       x-fugue-handler: handleGetAppObservabilityDiagnosis
       security:
@@ -34741,7 +34756,13 @@ components:
         inbound_bps: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         outbound_bps: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         incomplete_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
-        cancel_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        cancel_ratio:
+          $ref: '#/components/schemas/ClusterNetworkMetric'
+          description: >-
+            Fraction of external requests marked interrupted by the Worker.
+            A client disconnect or a proxy timeout can both interrupt a request,
+            including after response headers were sent. This flag alone does
+            not identify which peer closed the public connection.
         write_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         dispatch_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         file_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
@@ -34752,7 +34773,9 @@ components:
         rejected_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         dns_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         origin_ttfb_p95_ms: {$ref: '#/components/schemas/ClusterNetworkMetric'}
-        failure_ratio: {$ref: '#/components/schemas/ClusterNetworkMetric'}
+        failure_ratio:
+          $ref: '#/components/schemas/ClusterNetworkMetric'
+          description: Fraction of observed external requests with a status from 500 through 599. Nonstandard responses remain in the denominator.
         share: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         active_connections: {$ref: '#/components/schemas/ClusterNetworkMetric'}
         listener_responses: {$ref: '#/components/schemas/ClusterNetworkMetric'}
@@ -38092,6 +38115,7 @@ components:
             type: object
             additionalProperties: true
         requests_5xx:
+          description: Request facts whose numeric status is between 500 and 599 inclusive.
           type: array
           items:
             type: object

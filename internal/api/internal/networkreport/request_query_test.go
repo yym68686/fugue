@@ -53,23 +53,7 @@ func TestClickHouseUploadGaps(t *testing.T) {
 	for _, node := range []string{"", "edge"} {
 		r := New(now, "15m", node, "5000")
 		n := r.Add("edge")
-		cmd := exec.Command(ch, "local", "--table", "fixture", "--structure", "ts DateTime64(3, 'UTC'), request_id String, edge_id String, duration_ms UInt32, status_code UInt16, bytes_in UInt64, summary_json String", "--input-format", "JSONEachRow", "--query", "CREATE TABLE request_facts ENGINE=MergeTree ORDER BY () AS SELECT * FROM fixture;\n"+r.RequestQuery())
-		cmd.Stdin = bytes.NewReader(input.Bytes())
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		raw, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("local query: %v: %s", err, stderr.String())
-		}
-		rows := []map[string]any{}
-		for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
-			var row map[string]any
-			if err := json.Unmarshal(line, &row); err != nil {
-				t.Fatal(err)
-			}
-			rows = append(rows, row)
-		}
-		r.Requests(rows)
+		runLocalReport(t, ch, r, input.Bytes())
 		check := func(where string, m Metrics) {
 			if v := m["stall_ratio"]; v.Samples != 11 || v.Value != 4.0/11 {
 				t.Errorf("%s stalls = %+v, want 4 of 11", where, v)
@@ -100,6 +84,62 @@ func TestClickHouseUploadGaps(t *testing.T) {
 		}
 		if len(gaps) != 2 || gaps[0]+gaps[1] != 121000 {
 			t.Errorf("dominant read gap examples = %v, want both terminal gaps", gaps)
+		}
+	}
+}
+
+func runLocalReport(t *testing.T, ch string, r *Report, input []byte) {
+	t.Helper()
+	cmd := exec.Command(ch, "local", "--table", "fixture", "--structure", "ts DateTime64(3, 'UTC'), request_id String, edge_id String, duration_ms UInt32, status_code UInt16, bytes_in UInt64, summary_json String", "--input-format", "JSONEachRow", "--query", "CREATE TABLE request_facts ENGINE=MergeTree ORDER BY () AS SELECT * FROM fixture;\n"+r.RequestQuery())
+	cmd.Stdin = bytes.NewReader(input)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("local query: %v: %s", err, stderr.String())
+	}
+	rows := []map[string]any{}
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		var row map[string]any
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	r.Requests(rows)
+}
+
+func TestClickHouseStatusClasses(t *testing.T) {
+	ch := os.Getenv("FUGUE_TEST_CLICKHOUSE")
+	if ch == "" {
+		t.Skip("set FUGUE_TEST_CLICKHOUSE to the clickhouse binary for the local SQL test")
+	}
+	now := time.Date(2026, time.January, 1, 0, 10, 0, 0, time.UTC)
+	var input bytes.Buffer
+	for _, code := range []int{200, 400, 499, 500, 599, 600, 999} {
+		row := map[string]any{"ts": "2026-01-01 00:09:01.100", "edge_id": "edge", "status_code": code,
+			"summary_json": `{"request_source":"external","protocol":"HTTP/2.0"}`}
+		if err := json.NewEncoder(&input).Encode(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(scope string, m Metrics) {
+		t.Helper()
+		got := m["failure_ratio"]
+		if got.Samples != 7 || got.Value != 2.0/7 {
+			t.Errorf("%s HTTP 5xx ratio = %+v, want only 500 and 599 among seven external requests", scope, got)
+		}
+	}
+	for _, detail := range []string{"", "edge"} {
+		r := New(now, "15m", detail, "5000")
+		node := r.Add("edge")
+		runLocalReport(t, ch, r, input.Bytes())
+		check("node", node.Metrics)
+		if detail == "" {
+			check("summary", r.Summary)
+		} else {
+			check("protocol", node.Protocol("h2").Metrics)
+			check("series", r.Point(node, now.Add(-time.Minute)))
 		}
 	}
 }

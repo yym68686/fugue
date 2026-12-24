@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+// HTTP5xx is shared by network charts, application diagnosis and the
+// rollout timeline. A nonstandard three-digit status stays in request
+// totals without being attributed to an HTTP error class.
+const HTTP5xx = "status_code BETWEEN 500 AND 599"
+
 // Extract all fields in a single JSON parse. Nullable timings distinguish
 // unsupported telemetry on older Workers from measured zero-duration events.
 func (r *Report) RequestQuery() string {
@@ -50,7 +55,7 @@ func (r *Report) RequestQuery() string {
   arrayJoin(GROUPS) AS bucket
  SELECT if(bucket='all','',edge_id) AS physical, bucket, count() AS requests,
   min(toUnixTimestamp(ts)) AS earliest, max(toUnixTimestamp(ts)) AS latest,
-  countIf(status_code>=500) AS failed, countIf(p.client_canceled) AS canceled,
+  countIf(` + HTTP5xx + `) AS failed, countIf(p.client_canceled) AS canceled,
   count(p.edge_capacity_rejected) AS admissions, countIf(p.edge_capacity_rejected) AS rejected,
   countIf(upload) AS uploads, maxIf(toUnixTimestamp(ts),upload) AS last_upload,
   countIf(upload AND read_gap_ms<1000) AS normal,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/networkreport"
 	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -300,7 +301,7 @@ func (s *Server) queryRolloutTimeline5xx(ctx context.Context, appID string, wind
 		"FROM request_facts WHERE app_id = " + quoteClickHouseString(appID) +
 		" AND ts >= " + clickHouseDateTime64Literal(since) +
 		" AND ts <= " + clickHouseDateTime64Literal(until) +
-		" AND status_code >= 500 ORDER BY ts ASC LIMIT 200 FORMAT JSONEachRow"
+		" AND " + networkreport.HTTP5xx + " ORDER BY ts ASC LIMIT 200 FORMAT JSONEachRow"
 	rows, err := s.queryAppObservabilityClickHouse(ctx, query)
 	if err != nil {
 		return nil, err

@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"fugue/internal/api/internal/appdiagnosis"
+	"fugue/internal/api/internal/networkreport"
 	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -1767,17 +1768,17 @@ func buildAppObservabilityRuleRequestStatsQuery(appID string, window appObservab
 	}
 	return "SELECT " +
 		"count() AS request_count, " +
-		"countIf(status_code >= 500) AS error_5xx_count, " +
-		"countIf(status_code >= 400) AS error_4xx_count, " +
+		"countIf(" + networkreport.HTTP5xx + ") AS error_5xx_count, " +
+		"countIf(status_code BETWEEN 400 AND 499) AS error_4xx_count, " +
 		"countIf(status_code = 404) AS not_found_count, " +
-		"if(count() = 0, 0, countIf(status_code >= 500) / count()) AS error_5xx_rate, " +
-		"if(count() = 0, 0, countIf(status_code >= 400) / count()) AS error_4xx_rate, " +
+		"if(request_count = 0, 0, error_5xx_count / request_count) AS error_5xx_rate, " +
+		"if(request_count = 0, 0, error_4xx_count / request_count) AS error_4xx_rate, " +
 		"if(count() = 0, 0, countIf(status_code = 404) / count()) AS not_found_rate, " +
 		"quantileTDigest(0.95)(ttfb_ms) AS p95_ttfb_ms, " +
 		"quantileTDigest(0.95)(duration_ms) AS p95_duration_ms, " +
 		"max(duration_ms) AS max_duration_ms, " +
-		"countIf(status_code >= 500 AND JSONExtractBool(summary_json, 'upstream_error')) AS edge_upstream_error_count, " +
-		"if(count() = 0, 0, countIf(status_code >= 500 AND JSONExtractBool(summary_json, 'upstream_error')) / count()) AS edge_upstream_error_rate, " +
+		"countIf(" + networkreport.HTTP5xx + " AND JSONExtractBool(summary_json, 'upstream_error')) AS edge_upstream_error_count, " +
+		"if(request_count = 0, 0, edge_upstream_error_count / request_count) AS edge_upstream_error_rate, " +
 		"countIf(JSONExtractBool(summary_json, 'fallback_hit')) AS edge_fallback_count, " +
 		"countIf(JSONExtractBool(summary_json, 'peer_fallback')) AS peer_fallback_count, " +
 		"countIf(JSONExtractBool(summary_json, 'fallback_hit') AND " + appObservabilityActionableFallbackPredicate() + ") AS actionable_edge_fallback_count, " +
