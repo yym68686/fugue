@@ -342,6 +342,15 @@ func (s *Store) ConfigureStorageNodePool(ctx context.Context, id string, u sc.Po
 			return p, sc.Unsupported("verify the measured device size and node capabilities")
 		}
 	case "ready":
+		if p.Device.Root != nil && p.Device.Root.Image == 0 && p.Device.Root.Sharing != nil {
+			var pending bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_storage_adoptions WHERE domain_id=$1 AND settlement ? 'archive_sha256' AND released_at IS NULL)`, p.Domain).Scan(&pending); err != nil {
+				return p, err
+			}
+			if pending {
+				return p, sc.Reject("storage_retirement_pending", "legacy source release is pending", "settle the measured archive retirement before reopening placement")
+			}
+		}
 		if p.State != "verifying" {
 			return p, ErrConflict
 		}

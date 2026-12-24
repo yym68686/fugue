@@ -30,6 +30,9 @@ var accountStorageExecutor string
 //go:embed node_storage_root.py
 var rootStorageExecutor string
 
+//go:embed legacy_retirement.py
+var legacyRetirement string
+
 // Share the device, mount, and quotactl readers. The pilot quota writer
 // must never execute on a shared node.
 func nodeStoragePython() string {
@@ -37,7 +40,7 @@ func nodeStoragePython() string {
 	if !ok {
 		panic("missing storage reader boundary")
 	}
-	return linux + "\n" + accountStorageExecutor + "\n" + rootStorageExecutor + "\n" + storageExecutor
+	return linux + "\n" + accountStorageExecutor + "\n" + rootStorageExecutor + "\n" + legacyRetirement + "\n" + storageExecutor
 }
 
 //go:embed updater.sh

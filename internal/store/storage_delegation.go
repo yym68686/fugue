@@ -177,10 +177,25 @@ func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.
 	if sc.Digest(expect) != sc.Digest(d) {
 		return sc.RevisionChanged()
 	}
-	s := d.Root.Sharing
+	p.Device = d
+	if err = checkRootCoverage(ctx, tx, p); err != nil {
+		return err
+	}
+	p.Limits = d.Root.Limits(p.Snapshot.Device)
+	if err = p.Fresh(now); err != nil {
+		return err
+	}
+	if err = p.CanGrow(sc.BlockUnit); err != nil {
+		return err
+	}
+	return replaceRootEnrollment(ctx, tx, p, raw)
+}
+
+func checkRootCoverage(ctx context.Context, tx *sql.Tx, p sc.NodePool) error {
+	s := p.Device.Root.Sharing
 	var covered int64
 	var protected bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(bool_or(b.project_id=$2 AND b.limit_bytes=$3),false)
+	err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(bool_or(b.project_id=$2 AND b.limit_bytes=$3),false)
  FROM fugue_storage_bindings b
  JOIN fugue_storage_volume_evidence e USING(domain_id,pvc_uid)
  JOIN fugue_storage_holds h USING(domain_id,volume_id,generation)
@@ -194,22 +209,18 @@ func extendRootDelegation(ctx context.Context, tx *sql.Tx, updater string, d sc.
 	if covered != p.Count || !protected {
 		return sc.RevisionChanged()
 	}
-	p.Device = d
-	p.Limits = d.Root.Limits(p.Snapshot.Device)
-	if err = p.Fresh(now); err != nil {
-		return err
-	}
-	if err = p.CanGrow(sc.BlockUnit); err != nil {
-		return err
-	}
+	return nil
+}
+
+func replaceRootEnrollment(ctx context.Context, tx *sql.Tx, p sc.NodePool, raw []byte) error {
 	limits, err := json.Marshal(p.Limits)
 	if err != nil {
 		return err
 	}
 	// Keep monotonic sequence and project allocator. Require an entirely
-	// new readback against the expanded fingerprint before admission.
+	// new readback against the new fingerprint before admission.
 	_, err = tx.ExecContext(ctx, `UPDATE fugue_storage_node_pools SET device=$2,limits=$3,state='verifying',
  revision=revision+1,allocation_revision=allocation_revision+1,verified_after=clock_timestamp(),
- snapshot=NULL,observed_at=NULL,received_at=NULL,pressure='unknown' WHERE pool_id=$1`, id, raw, limits)
+ snapshot=NULL,observed_at=NULL,received_at=NULL,pressure='unknown' WHERE pool_id=$1`, p.ID, raw, limits)
 	return err
 }

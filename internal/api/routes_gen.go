@@ -137,6 +137,8 @@ func (s *Server) registerGeneratedRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/admin/storage/node-pools", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminListStorageNodePools)))
 	mux.Handle("GET /v1/admin/storage/node-pools/{id}", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminGetStorageNodePool)))
 	mux.Handle("PUT /v1/admin/storage/node-pools/{id}", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminUpdateStorageNodePool)))
+	mux.Handle("GET /v1/admin/storage/node-pools/{id}/legacy-retirement", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminGetLegacyRetirement)))
+	mux.Handle("POST /v1/admin/storage/node-pools/{id}/legacy-retirement", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminAdvanceLegacyRetirement)))
 	mux.Handle("POST /v1/admin/storage/orphan-manifests/adopt", s.auth.RequireAPI(http.HandlerFunc(s.handleAdoptOrphanManifest)))
 	mux.Handle("POST /v1/admin/storage/orphan-manifests/cleanup", s.auth.RequireAPI(http.HandlerFunc(s.handleCleanupOrphanManifest)))
 	mux.Handle("GET /v1/admin/storage/policies/{runtime_id}", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminGetStoragePolicy)))

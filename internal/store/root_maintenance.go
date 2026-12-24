@@ -22,6 +22,10 @@ type rootStorageChange struct {
 	PreviousBudget int64    `json:"previous_budget_bytes,omitempty"`
 	PreviousSlots  int64    `json:"previous_max_volumes,omitempty"`
 	Handles        []string `json:"handles,omitempty"`
+	Digest         string   `json:"plan_sha256,omitempty"`
+	Inode          int64    `json:"image_inode,omitempty"`
+	Size           int64    `json:"image_bytes,omitempty"`
+	Allocated      int64    `json:"allocated_bytes,omitempty"`
 }
 
 var rootBootID = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -36,6 +40,13 @@ func (s *Store) CheckRootStorageTask(ctx context.Context, updater string, payloa
 	dec.DisallowUnknownFields()
 	if len(payload) != 2 || len(payload["policy_json"]) > 4096 || (!dry && payload["dry_run"] != "false") || dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF || !rootBootID.MatchString(c.Boot) || c.Pool == "" {
 		return sc.Invalid("an exact, boot-scoped root maintenance plan and explicit dry_run are required")
+	}
+	if c.Action == "detach" || c.Action == "retire" {
+		_, err := s.RetirementForTask(ctx, updater, payload)
+		return err
+	}
+	if c.Digest != "" || c.Inode != 0 || c.Size != 0 || c.Allocated != 0 {
+		return sc.Invalid("archive identity fields require a retirement review")
 	}
 	p, err := s.StorageNodePool(ctx, c.Pool)
 	if err != nil {
@@ -97,4 +108,38 @@ func (s *Store) CheckRootStorageTask(ctx context.Context, updater string, payloa
 		return sc.Invalid("unknown root maintenance action")
 	}
 	return nil
+}
+
+func RetirementPayload(view sc.LegacyRetirement, req sc.RetirementRequest) map[string]string {
+	p, d := view.Plan, view.Pool.Device
+	c := rootStorageChange{Action: req.Action, Pool: p.Pool, NodeUID: d.NodeUID, Epoch: d.Epoch, Boot: req.Boot,
+		Handles: p.Handles(), Digest: view.Digest, Inode: p.Inode, Size: p.Size, Allocated: p.Allocated}
+	raw, _ := json.Marshal(c)
+	return map[string]string{"policy_json": string(raw), "dry_run": "false"}
+}
+
+// Only a transactionally reviewed transition may reach the node. This also
+// covers creators using the generic updater endpoint and queued work.
+func (s *Store) RetirementForTask(ctx context.Context, updater string, payload map[string]string) (*sc.LegacyRetirement, error) {
+	var c rootStorageChange
+	if json.Unmarshal([]byte(payload["policy_json"]), &c) != nil {
+		return nil, sc.RevisionChanged()
+	}
+	if c.Action != "detach" && c.Action != "retire" {
+		return nil, nil
+	}
+	view, saved, err := s.legacyReview(ctx, c.Pool)
+	if err != nil {
+		return nil, err
+	}
+	req := sc.RetirementRequest{Action: c.Action, Boot: c.Boot, Digest: c.Digest}
+	if updater == "" || updater != view.Pool.Updater || !rootBootID.MatchString(c.Boot) || len(payload) != 2 || payload["dry_run"] != "false" ||
+		RetirementPayload(view, req)["policy_json"] != payload["policy_json"] {
+		return nil, sc.RevisionChanged()
+	}
+	if c.Action == "detach" && view.Phase != "detaching" || c.Action == "retire" && (view.Phase != "detached" || saved.DeleteBoot != c.Boot) {
+		return nil, sc.RevisionChanged()
+	}
+	view.Boot = c.Boot
+	return &view, nil
 }

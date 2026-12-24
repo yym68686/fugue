@@ -164,6 +164,77 @@ reopening. Both tasks require
 the current node UID, boot ID, pool and epoch. Keep adoption disabled
 outside the approved window.
 
+## Retire an archived shared-root image
+
+Use this workflow for an immutable archive on a delegated shared ext4
+root. It permanently removes **every** old volume in that image. Review
+the retained data and recovery decision for every service before proceeding.
+Keep the approved JSON plan in a private directory. The operator supplies
+a Kubernetes context or a pinned host running kubectl. No per-node SSH
+access, driver privileges for the API, filesystem creation or general
+device removal permission is needed.
+
+```sh
+umask 077
+fugue admin storage legacy-retirement plan "$pool" --ssh "$control" --json > plan.json
+digest=$(jq -er .plan_sha256 plan.json)
+fugue admin storage legacy-retirement detach "$pool" --ssh "$control" \
+  --plan plan.json --plan-sha256 "$digest" --json
+fugue admin storage legacy-retirement status "$pool" --json
+```
+
+1. Check both the old and destination identities, copy hashes and
+   allocated bytes. The old claims must have Retain PVs. Live pods on
+   the replacements, the stable PostgreSQL primary and the old cluster
+   fence are checked again at delivery. Check the updater task using
+   `fugue admin node-updater task show TASK_ID` after each queued step.
+2. Detach atomically closes new placement and clears only the two
+   legacy fields in the delegation. The updater transitions the journal,
+   policy and guard under the normal root maintenance locks. The old
+   image stays immutable. Wait for phase `detached`, a new sequence,
+   all quotas and protected projects accounted for, and a healthy service
+   readback. The node agent and monitor may restart during this step.
+3. With separate deletion authorization, run the following command once.
+   It rejects snapshot references, unexpected driver volumes, attachments
+   and old readers. The CLI deletes only UID and resourceVersion pinned
+   claims and released PVs. No workload, database cluster, stable Service
+   or finalizer is deleted by the binding cleanup.
+
+```sh
+fugue admin storage legacy-retirement retire "$pool" --ssh "$control" \
+  --plan plan.json --plan-sha256 "$digest" --confirm-delete --json
+```
+
+4. Verify phase `retired`. The updater checks the activation interlock,
+   current boot, image inode, block allocation, mounts, mappings and open
+   files before unlinking the one fixed file. It records free space around
+   the unlink and keeps the activation interlock. The image's allocated
+   bytes are measured once for the pool. Concurrent host activity can
+   change the net free-space delta.
+5. Finish the operator-side OpenEBS deletion and settle the old capacity
+   holds together. A complete verified inventory must support the existing
+   budget before placement reopens.
+
+```sh
+fugue admin storage legacy-retirement settle "$pool" --ssh "$control" \
+  --plan plan.json --plan-sha256 "$digest" --confirm-delete --json
+fugue admin storage legacy-retirement status "$pool" --json
+```
+
+Confirm `released`, `ready` and current service writes. The safe total
+budget is measured free space plus active project use, less host reserve
+and future legacy growth. The protected project remains reserved.
+`remaining_shared_grant_bytes` is the room within existing approval.
+Only a separate approved expansion can increase the total authorization.
+
+If interrupted, inspect the phase, the pending task and the exact remaining
+objects first. A failed task can resume the same phase with the original
+plan after its cause is resolved. An interrupted unlink uses the durable
+node receipt. A missing file without that receipt never counts as release.
+Do not force finalizers, reattach the archive or recopy over a live grant.
+A changed boot requires a fresh review. After an image is removed, retain
+the operator's original plan for driver settlement.
+
 ## Measure a separately authorized reclamation
 
 For a separate volume group, keep one adoption outstanding per physical domain through settlement.

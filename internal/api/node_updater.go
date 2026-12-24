@@ -412,6 +412,19 @@ func (s *Server) refuseUnsafeNodeUpdateTaskClaim(r *http.Request, task model.Nod
 		if err := s.store.CheckRootStorageTask(r.Context(), task.NodeUpdaterID, task.Payload); err != nil {
 			return "storage maintenance enrollment changed", nil
 		}
+		view, err := s.store.RetirementForTask(r.Context(), task.NodeUpdaterID, task.Payload)
+		if err != nil {
+			return "storage retirement review changed", nil
+		}
+		if view != nil {
+			action := "detach"
+			if view.Phase == "detached" {
+				action = "retire"
+			}
+			if err = s.verifyRetirement(r.Context(), view, action); err != nil {
+				return "storage retirement writer or binding check failed", nil
+			}
+		}
 		return "", nil
 	}
 	if task.Type == model.NodeUpdateTaskTypeRefreshJoinConfig && task.Payload["pod_capacity_mode"] != "" {

@@ -98,9 +98,12 @@ def check_directory(r):
 
 
 def legacy_growth(r):
+    return legacy_observation(r)[0]
+
+
+def legacy_observation(r):
     if not r["legacy_image_bytes"]:
-        require(not os.path.lexists(LEGACY_IMAGE), "unreviewed legacy image")
-        return 0
+        return detached_observation()
     st = LEGACY_IMAGE.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
             and LEGACY_IMAGE.resolve(strict=True) == LEGACY_IMAGE
@@ -113,8 +116,8 @@ def legacy_growth(r):
         require(marker["inode"] == st.st_ino and marker["size"] == st.st_size and image_immutable()
                 and not run("losetup", "-j", str(LEGACY_IMAGE)),
                 "archived legacy storage is no longer isolated")
-        return 0
-    return max(0, st.st_size - st.st_blocks * 512)
+        return 0, dict(state="archived", handles=marker["handles"], allocated_bytes=st.st_blocks * 512)
+    return max(0, st.st_size - st.st_blocks * 512), None
 
 
 def root_media(policy, number):
@@ -155,8 +158,12 @@ def root_usage(data, r):
     grants = {v["project_id"]: v["limit_bytes"] for v in rows}
     require(len(grants) == len(rows), "duplicate root project")
     root_limits(r, grants)
-    return dict(legacy_growth_bytes=legacy_growth(r),
-                used_bytes=sum(v["used_bytes"] for v in rows), used_inodes=sum(v["inodes_used"] for v in rows))
+    growth, archive = legacy_observation(r)
+    usage = dict(legacy_growth_bytes=growth,
+                 used_bytes=sum(v["used_bytes"] for v in rows), used_inodes=sum(v["inodes_used"] for v in rows))
+    if archive is not None:
+        usage["archive"] = archive
+    return usage
 
 
 def check_pod_group():
@@ -253,7 +260,7 @@ def require_shared_watch(identity):
             "shared storage guard not active")
 
 
-def extend_root(policy, device, identity):
+def extend_root(policy, device, identity, *, detach=False):
     # Operator has atomically staged an approved config. Never adopt another
     # directory, runtime, disk or epoch. Only the enrollment changes here.
     r = identity["root_directory"]
@@ -268,11 +275,16 @@ def extend_root(policy, device, identity):
         if existing:
             require(s["max_volumes"] >= existing["max_volumes"] and
                     s == dict(existing, max_volumes=s["max_volumes"]), "protected slice changed")
-        require(state["domain_id"] and state["pool_id"]
-                and prior["budget_bytes"] < r["budget_bytes"] and s["protected_bytes"] <= prior["budget_bytes"]
-                and identity == dict(was, root_directory=dict(prior, sharing=s, budget_bytes=r["budget_bytes"]),
-                                    capabilities=was["capabilities"] if existing else sorted(was["capabilities"] + [ROOT_SHARED])),
-                "shared profile changed a protected enrollment property")
+        if detach:
+            require(existing and prior["legacy_image_bytes"] and
+                    identity == dict(was, root_directory=dict(prior, legacy_image_inode=0, legacy_image_bytes=0)),
+                    "detachment can only clear the legacy fingerprint")
+        else:
+            require(prior["budget_bytes"] < r["budget_bytes"] and s["protected_bytes"] <= prior["budget_bytes"]
+                    and identity == dict(was, root_directory=dict(prior, sharing=s, budget_bytes=r["budget_bytes"]),
+                                        capabilities=was["capabilities"] if existing else sorted(was["capabilities"] + [ROOT_SHARED])),
+                    "shared profile changed a protected enrollment property")
+        require(state["domain_id"] and state["pool_id"], "missing pool registration")
         check_pod_group()
         projects, used, files = check_root_projects(device, prior)
         p = s["protected_project_id"]
@@ -388,6 +400,11 @@ def expand_root(policy, change, dry):
                 sharing=dict(r["sharing"], max_volumes=change["previous_max_volumes"]))
     require(r in (prev, requested) and requested["budget_bytes"] > prev["budget_bytes"]
             and root_slots(requested) >= root_slots(prev), "unexpected root budget transition")
+    transition_root(policy, prev, requested, dry)
+
+
+def transition_root(policy, prev, requested, dry, *, detach=False):
+    r = policy["root_directory"]
     after = dict(policy, root_directory=requested)
     root_policy(after)
     device, identity, _ = media(after)
@@ -415,7 +432,7 @@ def expand_root(policy, change, dry):
             require(read_policy() == policy, "storage policy changed during extension")
             current = json.loads(trusted(STATE / "node.json").read_text())["identity"]
             if current == old:
-                extend_root(after, device, identity)
+                extend_root(after, device, identity, detach=detach)
             journal(identity)
             persist(CONFIG, {k: v for k, v in after.items() if k != "_eager_allocation"})
             require(read_policy() == after, "configuration readback differs")
@@ -443,6 +460,9 @@ def maintain_root(policy):
             "storage pool changed or fenced")
     if change["action"] == "expand":
         expand_root(policy, change, dry == "true")
+    elif change["action"] in ("detach", "retire"):
+        require(dry == "false", "retirement requires the reviewed transition")
+        maintain_archive(policy, state, change)
     else:
         require(change["action"] == "archive", "unsupported storage task")
         _, identity, _ = media(policy)

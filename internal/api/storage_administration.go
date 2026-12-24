@@ -131,50 +131,6 @@ func (s *Server) handleAdminSettleStorageAdoption(w http.ResponseWriter, r *http
 // A missing object or a failed GET alone proves nothing. Require complete
 // inventories with neither name reuse, handle aliases nor outstanding readers.
 func verifyLegacyDisposition(ctx context.Context, c *clusterNodeClient, s sc.LegacySource, present bool) bool {
-	var node corev1.Node
-	var pods corev1.PodList
-	var claims corev1.PersistentVolumeClaimList
-	var pvs corev1.PersistentVolumeList
-	var attachments storagev1.VolumeAttachmentList
-	ns := "/api/v1/namespaces/" + url.PathEscape(s.Namespace)
-	if c.doJSON(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(s.Node), &node) != nil || node.Name != s.Node || string(node.UID) != s.UID || !storagekube.NodeAvailable(node) ||
-		c.doJSON(ctx, http.MethodGet, ns+"/pods", &pods) != nil || pods.Items == nil || pods.Continue != "" ||
-		c.doJSON(ctx, http.MethodGet, ns+"/persistentvolumeclaims", &claims) != nil || claims.Items == nil || claims.Continue != "" ||
-		c.doJSON(ctx, http.MethodGet, "/api/v1/persistentvolumes", &pvs) != nil || pvs.Items == nil || pvs.Continue != "" ||
-		c.doJSON(ctx, http.MethodGet, "/apis/storage.k8s.io/v1/volumeattachments", &attachments) != nil || attachments.Items == nil || attachments.Continue != "" {
-		return false
-	}
-	for _, pod := range pods.Items {
-		for _, v := range pod.Spec.Volumes {
-			if ref := v.PersistentVolumeClaim; ref != nil && ref.ClaimName == s.Claim {
-				return false
-			}
-		}
-	}
-	for _, a := range attachments.Items {
-		if p := a.Spec.Source.PersistentVolumeName; p != nil && *p == s.PVName {
-			return false
-		}
-	}
-	var foundPVC, foundPV bool
-	for _, claim := range claims.Items {
-		if claim.Name == s.Claim || string(claim.UID) == s.PVC || claim.Spec.VolumeName == s.PVName {
-			if !present || foundPVC || claim.Namespace != s.Namespace || claim.Name != s.Claim || string(claim.UID) != s.PVC || claim.Spec.VolumeName != s.PVName || claim.DeletionTimestamp != nil || claim.Status.Phase != corev1.ClaimBound {
-				return false
-			}
-			foundPVC = true
-		}
-	}
-	for _, pv := range pvs.Items {
-		csi := pv.Spec.CSI
-		ref := pv.Spec.ClaimRef
-		if pv.Name == s.PVName || string(pv.UID) == s.PV || csi != nil && csi.Driver == s.Driver && csi.VolumeHandle == s.Handle || ref != nil && string(ref.UID) == s.PVC {
-			if !present || foundPV || pv.Name != s.PVName || string(pv.UID) != s.PV || csi == nil || csi.Driver != s.Driver || csi.VolumeHandle != s.Handle ||
-				ref == nil || string(ref.UID) != s.PVC || ref.Namespace != s.Namespace || ref.Name != s.Claim || pv.Status.Phase != corev1.VolumeBound || pv.DeletionTimestamp != nil || pv.Spec.PersistentVolumeReclaimPolicy != corev1.PersistentVolumeReclaimRetain {
-				return false
-			}
-			foundPV = true
-		}
-	}
-	return foundPVC == present && foundPV == present
+	pair, err := storagekube.InspectRetained(ctx, func(ctx context.Context, path string, dst any) error { return c.doJSON(ctx, http.MethodGet, path, dst) }, s, nil)
+	return err == nil && (present && pair.Bound() || !present && pair.Gone())
 }

@@ -39,9 +39,10 @@ type RootDirectory struct {
 }
 
 type RootUsage struct {
-	Growth int64 `json:"legacy_growth_bytes"`
-	Bytes  int64 `json:"used_bytes"`
-	Inodes int64 `json:"used_inodes"`
+	Archive *LegacyArchive `json:"archive,omitempty"`
+	Growth  int64          `json:"legacy_growth_bytes"`
+	Bytes   int64          `json:"used_bytes"`
+	Inodes  int64          `json:"used_inodes"`
 }
 
 var systemUUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -137,6 +138,9 @@ func (o Observation) validateRoot(r *RootDirectory) error {
 		int64(len(o.Volumes)) > r.maxVolumes() {
 		return Invalid("invalid root filesystem or directory usage")
 	}
+	if u.Archive != nil && (u.Growth != 0 || !u.Archive.valid(r, o.FSTotal)) {
+		return Invalid("invalid legacy archive evidence")
+	}
 	// App reads include only that app's volume. Exact equality against the
 	// aggregate is required at the complete inventory boundary, before slicing.
 	var used, inodes, grants int64
@@ -170,13 +174,21 @@ func (o Observation) validateRoot(r *RootDirectory) error {
 // Include the maximum unallocated legacy image and outstanding elastic
 // writes exactly once. The statvfs reading already excludes allocated blocks.
 // Growth stops under pressure, but serving an installed grant remains possible.
+// RootBudgetCeiling includes bytes already consumed by elastic projects.
+func (p NodePool) RootBudgetCeiling() int64 {
+	r, o := p.Device.Root, p.Snapshot
+	if r == nil || o == nil || o.Root == nil {
+		return 0
+	}
+	return max(0, o.Free-max(r.Reserve, localpvsafety.RequiredFreeBytes(o.FSTotal))-o.Root.Growth+o.Root.Bytes)
+}
+
 func (p NodePool) rootHeadroom() error {
 	r, o := p.Device.Root, p.Snapshot
 	if o == nil || o.Root == nil {
 		return Invalid("missing root inventory")
 	}
-	reserve := max(r.Reserve, localpvsafety.RequiredFreeBytes(o.FSTotal))
-	if o.Free-reserve-o.Root.Growth < r.Budget-o.Root.Bytes ||
+	if p.RootBudgetCeiling() < r.Budget ||
 		o.FreeInodes-o.TotalInodes/10 < r.Inodes*r.maxVolumes()-o.Root.Inodes {
 		return Reject("storage_pool_insufficient", "root filesystem cannot cover the host reserve and outstanding writes", "restore host block and inode headroom before increasing grants")
 	}

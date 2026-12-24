@@ -276,6 +276,8 @@ var (
 	opAdminListStorageNodePools                  = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/node-pools", Field: ""}
 	opAdminGetStorageNodePool                    = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/node-pools/{id}", Field: ""}
 	opAdminUpdateStorageNodePool                 = openAPIEndpoint{Method: "PUT", Path: "/v1/admin/storage/node-pools/{id}", Field: ""}
+	opAdminGetLegacyRetirement                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/node-pools/{id}/legacy-retirement", Field: ""}
+	opAdminAdvanceLegacyRetirement               = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/node-pools/{id}/legacy-retirement", Field: ""}
 	opAdoptAdminOrphanManifest                   = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/orphan-manifests/adopt", Field: "adoption"}
 	opCleanupAdminOrphanManifest                 = openAPIEndpoint{Method: "POST", Path: "/v1/admin/storage/orphan-manifests/cleanup", Field: "cleanup"}
 	opAdminGetStoragePolicy                      = openAPIEndpoint{Method: "GET", Path: "/v1/admin/storage/policies/{runtime_id}", Field: ""}

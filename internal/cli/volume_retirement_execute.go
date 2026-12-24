@@ -84,14 +84,18 @@ func retirementLease(ctx context.Context, kube physicalKubeFunc, name string) (f
 func retirementDelete(ctx context.Context, kube physicalKubeFunc, resource, name, namespace string, object map[string]any) error {
 	meta := physicalMap(object, "metadata")
 	uid, rv := physicalString(meta, "uid"), physicalString(meta, "resourceVersion")
-	if uid == "" || rv == "" {
-		return fmt.Errorf("refusing delete without UID and resourceVersion")
-	}
 	url := "/api/v1/"
 	if namespace != "" {
 		url += "namespaces/" + namespace + "/"
 	}
 	url += resource + "/" + name
+	return deleteRetirementObject(ctx, kube, url, uid, rv)
+}
+
+func deleteRetirementObject(ctx context.Context, kube physicalKubeFunc, url, uid, rv string) error {
+	if uid == "" || rv == "" {
+		return fmt.Errorf("refusing delete without UID and resourceVersion")
+	}
 	_, err := kube(ctx, map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]any{"uid": uid, "resourceVersion": rv}}, "delete", "--raw", url, "-f", "-")
 	return err
 }

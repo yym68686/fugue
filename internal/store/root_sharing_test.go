@@ -11,9 +11,29 @@ import (
 	"fugue/internal/testkit"
 )
 
-func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
+func (n *storageNodeFixture) reportRoot(t *testing.T) {
+	t.Helper()
+	u := n.part.Snapshot.Root
+	u.Bytes, u.Inodes = 0, 0
+	for _, v := range n.part.Snapshot.Volumes {
+		u.Bytes += *v.Used
+		u.Inodes += *v.InodesUsed
+	}
+	n.report(t)
+}
+
+func (n *storageNodeFixture) deliverRoot(t *testing.T, app model.App, index int) sc.Binding {
+	t.Helper()
+	pvc := fmt.Sprintf("00000000-0000-0000-0000-%012d", index)
+	b := n.claim(t, app, pvc)
+	n.execute(t, b, 4096, true)
+	n.reportRoot(t)
+	return testkit.Must(n.s.RecordStorageClaim(t.Context(), app.TenantID, b, pvc, "pv-"+pvc))(t)
+}
+
+func occupiedSharedRoot(t *testing.T, s *Store) (*storageNodeFixture, *capacityFixture, model.App, sc.Binding) {
+	t.Helper()
 	ctx := t.Context()
-	s := newStoreTestDatabase(t, "")
 	host := mustCreateTenant(t, s, "owner")
 	first := nodeTenant(t, s, "pilot", 20)
 	next := nodeTenant(t, s, "other", 20)
@@ -38,26 +58,8 @@ func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
 		policy = testkit.Must(s.ReviewStoragePolicy(ctx, policy.Runtime, &change))(t).Current
 	}
 	apply()
-	report := func() {
-		t.Helper()
-		u := n.part.Snapshot.Root
-		u.Bytes, u.Inodes = 0, 0
-		for _, v := range n.part.Snapshot.Volumes {
-			u.Bytes += *v.Used
-			u.Inodes += *v.InodesUsed
-		}
-		n.report(t)
-	}
-	deliver := func(app model.App, index int) sc.Binding {
-		t.Helper()
-		pvc := fmt.Sprintf("00000000-0000-0000-0000-%012d", index)
-		b := n.claim(t, app, pvc)
-		n.execute(t, b, 4096, true)
-		report()
-		return testkit.Must(s.RecordStorageClaim(ctx, app.TenantID, b, pvc, "pv-"+pvc))(t)
-	}
 	incumbent := testkit.Must(first.create("original", "1Gi", ""))(t)
-	b := deliver(incumbent, 1)
+	b := n.deliverRoot(t, incumbent, 1)
 	old := n.part.Device
 	r := *old.Root
 	r.Budget = 2 * storageGiB
@@ -92,10 +94,10 @@ func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
 	r.Sharing.ProtectedBytes += 4096
 	// Host space cannot cover the new budget. Existing profile stays attached.
 	n.part.Snapshot.Free = 18 * storageGiB
-	report()
+	n.reportRoot(t)
 	reject()
 	n.part.Snapshot.Free = 22 * storageGiB
-	report()
+	n.reportRoot(t)
 	receipt := testkit.Must(s.SetStorageDelegation(ctx, n.id, consent))(t)
 	if receipt.Revision != 2 || receipt.Digest != sc.Digest(d) {
 		t.Fatal(receipt)
@@ -109,18 +111,28 @@ func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
 		t.Fatal("approved without a fresh scan")
 	}
 	n.part.Device = d
-	report()
+	n.reportRoot(t)
 	n.transition(t, "ready")
 	policy.Include, policy.Percent = nil, 100
 	policy.Capabilities = append(policy.Capabilities, sc.RootShared)
 	apply()
+
+	return n, next, incumbent, b
+}
+
+func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
+	ctx := t.Context()
+	s := newStoreTestDatabase(t, "")
+	n, next, incumbent, b := occupiedSharedRoot(t, s)
+	var p sc.NodePool
+	var err error
 	if _, err = next.create("oversized", "11Gi", ""); err == nil {
 		t.Fatal("logical ceiling not enforced")
 	}
 	var other model.App
 	for i := 2; i <= 4; i++ {
 		app := testkit.Must(next.create(fmt.Sprintf("default-%d", i), "", ""))(t)
-		v := deliver(app, i)
+		v := n.deliverRoot(t, app, i)
 		if v.Project == b.Project || v.Limit != 10*storageGiB || v.Placement.Source != "runtime_default" || v.Reserved != 0 {
 			t.Fatal(v)
 		}
@@ -145,7 +157,7 @@ func TestRootSharingOnOccupiedDelegatedWorker(t *testing.T) {
 		v := &n.part.Snapshot.Volumes[i]
 		*v.Used = v.Limit
 	}
-	report()
+	n.reportRoot(t)
 	p = testkit.Must(s.StorageNodePool(ctx, n.pool.ID))(t)
 	if p.SharedGranted == nil || *p.SharedGranted != storageGiB || p.GrantRoom(0, 0) != 0 {
 		t.Fatalf("shared exposure %+v", p.SharedGranted)

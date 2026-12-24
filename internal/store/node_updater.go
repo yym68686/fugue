@@ -421,7 +421,7 @@ ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
 	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host','pair-edge-gateway','operate-edge-host') THEN 1
-	WHEN task_type = 'expand-lvm-localpv' THEN 1
+	WHEN task_type IN ('expand-lvm-localpv','reconcile-root-storage') THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
 	WHEN task_type = 'prune-image-cache' AND created_at <= $5 THEN 3

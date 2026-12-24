@@ -20,6 +20,7 @@ FROM (VALUES
  ('inventory','report-lvm-localpv-inventory','{}','1 minute'),
  ('overdue','report-image-cache-inventory','{}','31 minutes'),
  ('rescue','expand-lvm-localpv','{}','1 second'),
+ ('root','reconcile-root-storage','{}','4 seconds'),
  ('prune','prune-image-cache','{}','11 minutes'),
  ('upgrade','upgrade-node-updater','{}','1 second'),
  ('deploy','replicate-app-image','{"priority":"deploy_blocking"}','1 second'),
@@ -29,7 +30,7 @@ FROM (VALUES
  ('policy','reconcile-host-inotify-policy','{}','11 minutes'),
  ('journald','reconcile-host-journald-policy','{}','11 minutes'),
  ('fresh-policy','reconcile-host-inotify-policy','{}','1 minute')) AS f(id,kind,payload,age)`)))
-	want := []string{"upgrade", "overdue", "memory", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
+	want := []string{"upgrade", "overdue", "root", "memory", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
 	for _, limit := range []int{1, 6, len(want)} {
 		tasks := testkit.Must(s.ListPendingNodeUpdateTasks("updater", limit))(t)
 		got := make([]string, 0, len(tasks))
@@ -64,7 +65,7 @@ ORDER BY CASE
 	WHEN task_type = 'upgrade-node-updater' THEN 0
 	WHEN task_type = 'refresh-join-config' AND COALESCE(payload_json->>'pod_capacity_mode', '') <> '' THEN 1
 	WHEN task_type IN ('reconcile-k3s-agent-memory','reconcile-edge-host','prepare-edge-host','pair-edge-gateway','operate-edge-host') THEN 1
-	WHEN task_type = 'expand-lvm-localpv' THEN 1
+	WHEN task_type IN ('expand-lvm-localpv','reconcile-root-storage') THEN 1
 	WHEN task_type IN ('report-image-cache-inventory', 'report-lvm-localpv-inventory') AND created_at <= $3 THEN 1
 	WHEN task_type = 'replicate-app-image' AND COALESCE(payload_json->>'priority', '') = 'deploy_blocking' THEN 2
 	WHEN task_type = 'prune-image-cache' AND created_at <= $5 THEN 3

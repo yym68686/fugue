@@ -16174,6 +16174,61 @@ paths:
                 $ref: "#/components/schemas/StoragePoolPage"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/storage/node-pools/{id}/legacy-retirement:
+    get:
+      operationId: adminGetLegacyRetirement
+      summary: Review the exact archived image, migrated bindings and current retirement phase
+      tags: [Admin]
+      x-fugue-handler: handleAdminGetLegacyRetirement
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Verified current phase with optional pending updater task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageLegacyRetirement"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: adminAdvanceLegacyRetirement
+      summary: Detach a verified archive from the root identity, retire it after unbinding, or settle its measured release
+      tags: [Admin]
+      x-fugue-handler: handleAdminAdvanceLegacyRetirement
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, plan_sha256, boot_id]
+              properties:
+                action: { type: string, enum: [detach, retire, settle] }
+                plan_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                boot_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Verified current phase with optional pending updater task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageLegacyRetirement"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/admin/storage/node-pools/{id}:
     get:
       operationId: adminGetStorageNodePool
@@ -27061,11 +27116,61 @@ components:
         inode_limit: { type: integer, format: int64, minimum: 2 }
         legacy_image_inode: { type: integer, format: int64, minimum: 0 }
         legacy_image_bytes: { type: integer, format: int64, minimum: 0 }
+    StorageLegacyArchive:
+      type: object
+      additionalProperties: false
+      required: [state, handles, allocated_bytes]
+      properties:
+        state: { type: string, enum: [archived, detached, retired] }
+        handles: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
+        allocated_bytes: { type: integer, format: int64, minimum: 1, description: Physical image blocks measured before removal. }
+        plan_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        free_before_bytes: { type: integer, format: int64, minimum: 1 }
+        free_after_bytes: { type: integer, format: int64, minimum: 1 }
+    StorageLegacyRetirement:
+      type: object
+      additionalProperties: false
+      required: [phase, plan, plan_sha256, boot_id, pool]
+      properties:
+        phase: { type: string, enum: [archived, detaching, detached, retired, released] }
+        plan_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        boot_id: { type: string, format: uuid }
+        task_id: { type: string, description: Check the existing updater task before advancing. }
+        pool: { $ref: "#/components/schemas/StorageNodePool" }
+        plan:
+          type: object
+          additionalProperties: false
+          required: [pool_id, domain_id, updater_id, device_digest, image_inode, image_bytes, allocated_bytes, volumes]
+          properties:
+            pool_id: { type: string }
+            domain_id: { type: string }
+            updater_id: { type: string }
+            device_digest: { type: string }
+            image_inode: { type: integer, format: int64, minimum: 2 }
+            image_bytes: { type: integer, format: int64, minimum: 1 }
+            allocated_bytes: { type: integer, format: int64, minimum: 1 }
+            volumes:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [operation_id, app_id, copy_sha256, source, claim_name, pvc_uid, pv_uid, backend_id]
+                properties:
+                  operation_id: { type: string }
+                  app_id: { type: string }
+                  copy_sha256: { type: string }
+                  source: { $ref: "#/components/schemas/StorageLegacySource" }
+                  claim_name: { type: string }
+                  pvc_uid: { type: string }
+                  pv_uid: { type: string }
+                  backend_id: { type: string }
     StorageRootUsage:
       type: object
       additionalProperties: false
       required: [legacy_growth_bytes, used_bytes, used_inodes]
       properties:
+        archive: { $ref: "#/components/schemas/StorageLegacyArchive" }
         legacy_growth_bytes: { type: integer, format: int64, minimum: 0, description: Remaining unallocated blocks of the existing local volume image. }
         used_bytes: { type: integer, format: int64, minimum: 0 }
         used_inodes: { type: integer, format: int64, minimum: 0 }
@@ -35090,7 +35195,11 @@ components:
         the quota monitor and node agent together. The archive action requires
         the exact set of retired local PV handles in handles, with all writers
         stopped. It protects the existing sparse image against further writes
-        without removing volumes. No path, arbitrary command, or new device is
+        without removing volumes. The legacy-retirement operation issues detach
+        and retire tasks only for its committed plan_sha256, exact handles,
+        image_inode, image_bytes and allocated_bytes. Detach clears both legacy
+        fields while preserving the file. Retire requires fresh detached inventory
+        and absence of the original claims and PVs. No path or new device is
         accepted. The task expires 15 minutes after creation.
         reconcile-k3s-agent-memory requires platform-admin, a task claimed
         within 15 minutes, and an updater advertising this capability. Supply
