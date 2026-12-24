@@ -188,3 +188,42 @@ func TestRequestTimingTiesAndUnknowns(t *testing.T) {
 		t.Fatalf("invented dominant stage: %+v", a)
 	}
 }
+
+func TestRequestExplainPreservesObservedCodesAndIndependentBodyEvidence(t *testing.T) {
+	at := time.Date(2026, time.January, 1, 0, 1, 0, 0, time.UTC)
+	const fallback = `{"request_body_buffer_stream_fallback":true,"origin_connected":true}`
+	for _, tc := range []struct {
+		name                 string
+		status               int
+		summary              string
+		wantCode             int
+		wantClass, wantPlane string
+	}{
+		{"missing", 0, "{}", 0, "incomplete_request_fact", "unknown"},
+		{"below range", 99, "{}", 0, "incomplete_request_fact", "unknown"},
+		{"above range", 1000, "{}", 0, "incomplete_request_fact", "unknown"},
+		{"lower bound", 100, "{}", 100, "none", "none"},
+		{"request timeout", 408, "{}", 408, "http.request_timeout", "unknown"},
+		{"server error", 599, fallback, 599, "http.error_response", "unknown"},
+		{"outside HTTP", 600, "{}", 600, "http.nonstandard_status", "unknown"},
+		{"fallback reached origin", 712, fallback, 712, "http.nonstandard_status", "unknown"},
+		{"unrelated buffer observation", 999, `{"request_body_buffer_error":"unavailable"}`, 999, "http.nonstandard_status", "unknown"},
+		{"incomplete body", 712, `{"request_body_complete":false}`, 712, "edge.body_incomplete", "data_plane"},
+		{"read failed", 712, `{"request_body_buffer_stream_fallback":true,"origin_connected":true,"request_body_read_error":"canceled"}`, 712, "edge.body_read_error", "data_plane"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{
+					"request_id": "event", "ts": at.Format(time.RFC3339Nano), "evidence_source": "request_facts",
+					"status_code": tc.status, "summary_json": tc.summary,
+				})
+			}))
+			defer backend.Close()
+			s := &Server{observabilityConfig: observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()}
+			got := s.explainRecordedRequest(t.Context(), "event", at.Add(-time.Minute), at.Add(time.Minute))
+			if !got.Found || got.StatusCode != tc.wantCode || got.ErrorClass != tc.wantClass || got.FailurePlane != tc.wantPlane {
+				t.Fatalf("found=%t code=%d class=%q plane=%q, want %d %q %q", got.Found, got.StatusCode, got.ErrorClass, got.FailurePlane, tc.wantCode, tc.wantClass, tc.wantPlane)
+			}
+		})
+	}
+}

@@ -1075,8 +1075,8 @@ func (s *Server) queryAppObservabilityMetricsSummaryFromClickHouse(ctx context.C
 		"SELECT " +
 		"countIf(edge_id = '') AS app_request_count, " +
 		"count() AS total_request_count, " +
-		"countIf(edge_id = '' AND status_code >= 400) AS app_error_count, " +
-		"countIf(status_code >= 400) AS total_error_count, " +
+		"countIf(edge_id = '' AND " + networkreport.HTTPError + ") AS app_error_count, " +
+		"countIf(" + networkreport.HTTPError + ") AS total_error_count, " +
 		"quantileTDigestIf(0.95)(toFloat64(ttfb_ms), edge_id = '') AS app_p95_ttfb_ms, " +
 		"quantileTDigest(0.95)(toFloat64(ttfb_ms)) AS total_p95_ttfb_ms, " +
 		"quantileTDigestIf(0.95)(toFloat64(duration_ms), edge_id = '') AS app_p95_duration_ms, " +
@@ -1415,14 +1415,8 @@ func validateAppObservabilityRequestQuery(query url.Values) error {
 	if _, err := parseAppObservabilityRequestPath(query.Get("path")); err != nil {
 		return err
 	}
-	if statusClass := strings.TrimSpace(query.Get("status_class")); statusClass != "" && !validStatusClass(statusClass) {
-		return fmt.Errorf("status_class must look like 2xx, 4xx, or 5xx")
-	}
-	if statusCode := strings.TrimSpace(query.Get("status_code")); statusCode != "" {
-		parsed, err := strconv.Atoi(statusCode)
-		if err != nil || parsed < 100 || parsed > 599 {
-			return fmt.Errorf("status_code must be between 100 and 599")
-		}
+	if _, _, err := parseRequestStatusFilters(query); err != nil {
+		return err
 	}
 	for _, name := range []string{"errors", "slow"} {
 		if _, err := parseOptionalAppObservabilityBool(query, name); err != nil {
@@ -1676,25 +1670,22 @@ func buildAppObservabilityRequestsQueryWithOptions(appID string, window appObser
 		conditions = append(conditions, "("+appObservabilityRequestPathExpression+" = "+quoteClickHouseString(requestPath)+
 			" OR startsWith("+appObservabilityRequestPathExpression+", "+quoteClickHouseString(requestPath+"?")+"))")
 	}
-	if statusClass := strings.TrimSpace(query.Get("status_class")); statusClass != "" {
-		if !validStatusClass(statusClass) {
-			return "", fmt.Errorf("status_class must look like 2xx, 4xx, or 5xx")
-		}
+	statusClass, statusCode, err := parseRequestStatusFilters(query)
+	if err != nil {
+		return "", err
+	}
+	if statusClass != "" {
 		conditions = append(conditions, "status_class = "+quoteClickHouseString(statusClass))
 	}
-	if statusCode := strings.TrimSpace(query.Get("status_code")); statusCode != "" {
-		parsed, err := strconv.Atoi(statusCode)
-		if err != nil || parsed < 100 || parsed > 599 {
-			return "", fmt.Errorf("status_code must be between 100 and 599")
-		}
-		conditions = append(conditions, fmt.Sprintf("status_code = %d", parsed))
+	if statusCode != 0 {
+		conditions = append(conditions, fmt.Sprintf("status_code = %d", statusCode))
 	}
 	errorsOnly, err := parseOptionalAppObservabilityBool(query, "errors")
 	if err != nil {
 		return "", err
 	}
 	if errorsOnly {
-		conditions = append(conditions, "(status_code >= 400 OR error_type != '')")
+		conditions = append(conditions, "("+networkreport.HTTPError+" OR error_type != '')")
 	}
 	slowOnly, err := parseOptionalAppObservabilityBool(query, "slow")
 	if err != nil {
@@ -1812,7 +1803,7 @@ func buildAppObservabilityRuleSpanStatsQuery(appID string, window appObservabili
 	return "SELECT service, stage, count() AS span_count, " +
 		"quantileTDigest(0.95)(stage_ms) AS p95_stage_ms, " +
 		"max(stage_ms) AS max_stage_ms, " +
-		"countIf(status_code >= 500 OR error_type != '') AS error_count " +
+		"countIf(" + networkreport.HTTP5xx + " OR error_type != '') AS error_count " +
 		"FROM request_spans WHERE " + strings.Join(conditions, " AND ") +
 		" GROUP BY service, stage ORDER BY p95_stage_ms DESC LIMIT 10 FORMAT JSONEachRow", nil
 }
@@ -1875,11 +1866,27 @@ func buildAppObservabilityRuleEventQuery(appID string, window appObservabilityWi
 		" ORDER BY ts DESC LIMIT 20 FORMAT JSONEachRow", nil
 }
 
-func validStatusClass(value string) bool {
-	if len(value) != 3 || value[1:] != "xx" {
-		return false
+func validObservedStatus(code int64) bool {
+	return code >= 100 && code <= 999
+}
+
+// Exact lookups can match raw observations outside the five HTTP classes.
+func parseRequestStatusFilters(query url.Values) (string, int64, error) {
+	class := strings.TrimSpace(query.Get("status_class"))
+	switch class {
+	case "", "1xx", "2xx", "3xx", "4xx", "5xx":
+	default:
+		return "", 0, fmt.Errorf("status_class must be 1xx through 5xx")
 	}
-	return value[0] >= '1' && value[0] <= '5'
+	raw := strings.TrimSpace(query.Get("status_code"))
+	if raw == "" {
+		return class, 0, nil
+	}
+	code, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !validObservedStatus(code) {
+		return "", 0, fmt.Errorf("status_code must be between 100 and 999")
+	}
+	return class, code, nil
 }
 
 func quoteClickHouseString(value string) string {

@@ -342,7 +342,7 @@ func TestAppObservabilityRequestsQueriesClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available analytics source, got %+v", response.Source)
-	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "app_id = '"+app.ID+"'", "trace_id = 'trace_123'", "("+appObservabilityRequestPathExpression+" = '/v1/webhook/provider' OR startsWith("+appObservabilityRequestPathExpression+", '/v1/webhook/provider?'))", "status_class = '5xx'", "(status_code >= 400 OR error_type != '')", "duration_ms >= 1000", "LIMIT 10", "FORMAT JSONEachRow")
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "app_id = '"+app.ID+"'", "trace_id = 'trace_123'", "("+appObservabilityRequestPathExpression+" = '/v1/webhook/provider' OR startsWith("+appObservabilityRequestPathExpression+", '/v1/webhook/provider?'))", "status_class = '5xx'", "(status_code BETWEEN 400 AND 599 OR error_type != '')", "duration_ms >= 1000", "LIMIT 10", "FORMAT JSONEachRow")
 	testkit.Requiref(t, len(response.Requests) == 1, "expected one request, got %+v", response.Requests)
 	request := response.Requests[0]
 	testkit.Requiref(t, !(request["trace_id"] != "trace_123" || request["request_id"] != "request_123" || request["route"] != "/v1" || request["path"] != "/v1/webhook/provider" || request["ttfb_ms"] != float64(240) || request["ttft_ms"] != float64(360)), "expected request summary fields, got %+v", request)
@@ -430,7 +430,7 @@ func TestAppObservabilityRequestsStreamQueriesClickHouse(t *testing.T) {
 
 func TestAppObservabilityRequestsRejectInvalidFiltersBeforeQuerying(t *testing.T) {
 	_, server, apiKey, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
-	for _, suffix := range []string{"?limit=0", "?status_code=700", "?status_class=9xx", "?errors=maybe", "?slow=maybe"} {
+	for _, suffix := range []string{"?limit=0", "?status_code=1000", "?status_class=9xx", "?errors=maybe", "?slow=maybe"} {
 		for _, path := range []string{"/v1/apps/" + app.ID + "/observability/requests" + suffix, "/v1/apps/" + app.ID + "/observability/requests/stream" + suffix} {
 			mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusBadRequest)
 		}
@@ -592,4 +592,49 @@ func TestRolloutTimelineHTTPFailures(t *testing.T) {
 	_, err := s.queryRolloutTimeline5xx(t.Context(), "example", window)
 	testkit.NoErr(t, err)
 	testkit.ContainsAll(t, query, "app_id = 'example'", "status_code BETWEEN 500 AND 599", "ORDER BY ts ASC LIMIT 200")
+}
+
+func TestObservedStatusFilters(t *testing.T) {
+	window := appObservabilityWindow{Since: "2026-01-01T00:00:00Z", Until: "2026-01-01T00:05:00Z"}
+	for _, code := range []string{"100", "499", "599", "600", "712", "999"} {
+		params := url.Values{"status_code": {code}, "errors": {"true"}}
+		if err := validateAppObservabilityRequestQuery(params); err != nil {
+			t.Fatalf("rejecting raw status %s before lookup: %v", code, err)
+		}
+		sql := testkit.Must(buildAppObservabilityRequestsQueryWithOptions("app", window, params, appObservabilityRequestQueryOptions{}))(t)
+		testkit.ContainsAll(t, sql, "status_code = "+code, "(status_code BETWEEN 400 AND 599 OR error_type != '')")
+	}
+	for _, params := range []url.Values{
+		{"status_code": {"99"}}, {"status_code": {"1000"}}, {"status_code": {"700.5"}},
+		{"status_class": {"6xx"}}, {"status_class": {"7xx"}, "status_code": {"712"}},
+	} {
+		if err := validateAppObservabilityRequestQuery(params); err == nil {
+			t.Errorf("accepted invalid request filters %v", params)
+		}
+		if _, err := buildAppObservabilityRequestsQueryWithOptions("app", window, params, appObservabilityRequestQueryOptions{}); err == nil {
+			t.Errorf("built a query with invalid filters %v", params)
+		}
+	}
+}
+
+func TestHTTPErrorBoundsForAppAndEdgeObservations(t *testing.T) {
+	queries := make(chan string, 2)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.Query().Get("query")
+	}))
+	defer backend.Close()
+	s := &Server{observabilityConfig: observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()}
+	window := appObservabilityWindow{Since: "2026-01-01T00:00:00Z", Until: "2026-01-01T00:05:00Z"}
+	testkit.Must(s.queryAppObservabilityMetricsSummaryFromClickHouse(t.Context(), "app", window))(t)
+	testkit.Must(s.queryAppObservabilityTimeseriesFromClickHouse(t.Context(), "app", window, 60))(t)
+	if len(queries) != 2 {
+		t.Fatalf("expected summary and history queries, got %d", len(queries))
+	}
+	for _, metric := range []string{"error_count", "errors"} {
+		testkit.ContainsAll(t, <-queries,
+			"countIf(edge_id = '' AND status_code BETWEEN 400 AND 599) AS app_"+metric,
+			"countIf(status_code BETWEEN 400 AND 599) AS total_"+metric)
+	}
+	spans := testkit.Must(buildAppObservabilityRuleSpanStatsQuery("app", window))(t)
+	testkit.ContainsAll(t, spans, "countIf(status_code BETWEEN 500 AND 599 OR error_type != '') AS error_count")
 }

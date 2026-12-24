@@ -76,7 +76,7 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 		result.Evidence["edge_request_id"] = value
 	}
 	status, _ := appObservabilitySummaryMilliseconds(row, "status_code")
-	if status >= 100 && status <= 599 {
+	if validObservedStatus(status) {
 		result.StatusCode = int(status)
 	}
 	result.TimingAnalysis = explainRequestTimings(summary, &result)
@@ -89,7 +89,8 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	}
 	result.ErrorClass, result.FailurePlane = "none", "none"
 	streamFallback, _ := summary["request_body_buffer_stream_fallback"].(bool)
-	bufferFailure := result.StatusCode >= 500 && !streamFallback && queryrow.String(summary, "request_body_buffer_error") != ""
+	httpError := result.StatusCode >= 400 && result.StatusCode <= 599
+	bufferFailure := httpError && result.StatusCode >= 500 && !streamFallback && queryrow.String(summary, "request_body_buffer_error") != ""
 	// Copy only bounded typed evidence. Raw error messages can contain local
 	// paths or credentials; historical records may lack all budget fields.
 	for _, key := range []string{"request_body_buffer_reason"} {
@@ -120,7 +121,7 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	switch {
 	case bufferFailure:
 		result.ErrorClass, result.FailurePlane = "edge.body_buffer_error", "data_plane"
-	case streamFallback && result.StatusCode >= 400 && summary["origin_connected"] == true:
+	case streamFallback && httpError && summary["origin_connected"] == true:
 		// An origin may reject authentication before consuming the upload.
 		// Partial client reads then describe timing, not the source of the 4xx.
 		result.ErrorClass, result.FailurePlane = "http.error_response", "unknown"
@@ -131,7 +132,9 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 		result.ErrorClass, result.FailurePlane = "edge.body_incomplete", "data_plane"
 	case result.StatusCode == http.StatusRequestTimeout:
 		result.ErrorClass, result.FailurePlane = "http.request_timeout", "unknown"
-	case result.StatusCode >= 400:
+	case result.StatusCode >= 600:
+		result.ErrorClass, result.FailurePlane = "http.nonstandard_status", "unknown"
+	case httpError:
 		result.ErrorClass, result.FailurePlane = "http.error_response", "unknown"
 	case result.StatusCode == 0:
 		result.ErrorClass, result.FailurePlane = "incomplete_request_fact", "unknown"

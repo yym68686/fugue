@@ -8,10 +8,12 @@ import (
 	"time"
 )
 
-// HTTP5xx is shared by network charts, application diagnosis and the
-// rollout timeline. A nonstandard three-digit status stays in request
-// totals without being attributed to an HTTP error class.
-const HTTP5xx = "status_code BETWEEN 500 AND 599"
+// Reports retain nonstandard observations in request totals. Only HTTP
+// classes contribute to error rates; an explicit error type is separate.
+const (
+	HTTPError = "status_code BETWEEN 400 AND 599"
+	HTTP5xx   = "status_code BETWEEN 500 AND 599"
+)
 
 // Extract all fields in a single JSON parse. Nullable timings distinguish
 // unsupported telemetry on older Workers from measured zero-duration events.

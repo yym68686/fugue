@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/networkreport"
 	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/model"
@@ -59,7 +60,12 @@ func (s *Server) queryAppObservabilityTimeseriesFromClickHouse(ctx context.Conte
 		return nil, err
 	}
 	step = max(step, 10)
-	columns := []string{"toUnixTimestamp(toStartOfInterval(ts, INTERVAL " + strconv.Itoa(step) + " SECOND)) AS sampled_at", "countIf(edge_id = '') AS app_count", "count() AS total_count", "countIf(edge_id = '' AND status_code >= 400) AS app_errors", "countIf(status_code >= 400) AS total_errors"}
+	columns := []string{
+		"toUnixTimestamp(toStartOfInterval(ts, INTERVAL " + strconv.Itoa(step) + " SECOND)) AS sampled_at",
+		"countIf(edge_id = '') AS app_count", "count() AS total_count",
+		"countIf(edge_id = '' AND " + networkreport.HTTPError + ") AS app_errors",
+		"countIf(" + networkreport.HTTPError + ") AS total_errors",
+	}
 	for _, q := range []string{"50", "95", "99"} {
 		columns = append(columns, "quantileTDigestIf(0."+q+")(toFloat64(duration_ms), edge_id = '') AS app_p"+q, "quantileTDigest(0."+q+")(toFloat64(duration_ms)) AS total_p"+q)
 	}

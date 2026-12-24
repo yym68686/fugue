@@ -11077,6 +11077,10 @@ paths:
     get:
       operationId: getAppObservabilityMetricsSummary
       summary: Get App Observability Metrics Summary
+      description: >-
+        The error_rate numerator counts HTTP responses from 400 through 599.
+        Other recorded statuses, including 600 through 999, contribute only
+        to the request count for the selected source.
       tags: [Apps]
       x-fugue-handler: handleGetAppObservabilityMetricsSummary
       security:
@@ -11098,6 +11102,10 @@ paths:
     get:
       operationId: getAppObservabilityMetricsTimeseries
       summary: Get app metric history with explicit source and sampling interval
+      description: >-
+        The error_rate numerator counts HTTP responses from 400 through 599.
+        Other recorded statuses, including 600 through 999, contribute only
+        to the request count for the selected source.
       tags: [Apps]
       x-fugue-handler: handleGetAppObservabilityMetricsTimeseries
       security:
@@ -11163,6 +11171,10 @@ paths:
     get:
       operationId: queryAppObservabilityMetrics
       summary: Query App Observability Metrics
+      description: >-
+        The error_rate numerator counts HTTP responses from 400 through 599.
+        Other recorded statuses, including 600 through 999, contribute only
+        to the request count for the selected source.
       tags: [Apps]
       x-fugue-handler: handleQueryAppObservabilityMetrics
       security:
@@ -11347,7 +11359,8 @@ paths:
       description: >-
         Request diagnosis counts 400 through 499 as client errors and 500
         through 599 as server errors. Both rates use all observed requests
-        in the selected application window.
+        in the selected application window. A span counts as an error when
+        it has a status from 500 through 599 or an explicit error type.
       tags: [Apps]
       x-fugue-handler: handleGetAppObservabilityDiagnosis
       security:
@@ -18100,11 +18113,12 @@ components:
       in: query
       name: status_code
       required: false
+      description: Exact observed response code. Values from 600 through 999 have no HTTP status class.
       schema:
         type: integer
         format: int32
         minimum: 100
-        maximum: 599
+        maximum: 999
     ObservabilityRequestLimitQueryParam:
       in: query
       name: limit
@@ -18128,7 +18142,10 @@ components:
       in: query
       name: errors
       required: false
-      description: Restrict results to HTTP error responses or requests with an error type.
+      description: >-
+        Restrict results to responses from 400 through 599 or requests with an
+        explicit error type. This includes a recorded nonstandard_status error
+        even though its code has no HTTP status class.
       schema:
         type: boolean
         default: false
@@ -37731,6 +37748,7 @@ components:
         status_code:
           type: integer
           format: int32
+          description: Raw observed code. Values from 600 through 999 have no HTTP status class. Zero indicates missing data.
         duration_ms:
           type: integer
           format: int64
@@ -39894,6 +39912,13 @@ components:
         status_code:
           type: integer
           format: int32
+          minimum: 100
+          maximum: 999
+          description: >-
+            Raw observed code, omitted for missing or invalid measurements.
+            Values from 600 through 999 yield http.nonstandard_status with
+            unknown failure plane unless separate request body evidence
+            identifies a read failure or incomplete upload.
         timing_analysis:
           $ref: '#/components/schemas/RequestTimingAnalysis'
         dispatch_wait_ms:
