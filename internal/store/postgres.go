@@ -791,6 +791,7 @@ var postgresSchemaStatements = []string{
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_app_domains_hostname_ci ON fugue_app_domains (lower(hostname))`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_app_domains_app_id ON fugue_app_domains (app_id, created_at ASC)`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_app_domains_verified_app_hostname_ci ON fugue_app_domains (app_id, lower(hostname)) WHERE status = 'verified'`,
+	schemamigrate.SiteVerificationSQL,
 	`CREATE TABLE IF NOT EXISTS fugue_edge_tls_certificates (
 		hostname TEXT PRIMARY KEY REFERENCES fugue_app_domains(hostname) ON DELETE CASCADE,
 		tenant_id TEXT NOT NULL DEFAULT '',

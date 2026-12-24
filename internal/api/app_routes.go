@@ -219,6 +219,13 @@ func (s *Server) inspectAppRouteAvailability(app model.App, rawHostname, rawPath
 		return availability, nil
 	}
 
+	if err := s.store.CheckSiteAssignment(host); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			availability.Reason = "website verification reserves this hostname until withdrawal and cache expiry"
+			return availability, nil
+		}
+		return availability, err
+	}
 	owner, err := s.store.GetAppByRoutePrefix(host, availability.PathPrefix)
 	switch {
 	case err == nil:

@@ -413,6 +413,9 @@ var (
 	opGetAppRolloutTimeline                      = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/rollout/timeline", Field: ""}
 	opPatchAppRoute                              = openAPIEndpoint{Method: "PATCH", Path: "/v1/apps/{id}/route", Field: ""}
 	opGetAppRouteAvailability                    = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/route/availability", Field: "availability"}
+	opListAppSiteVerifications                   = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/route/site-verifications", Field: ""}
+	opAddAppSiteVerification                     = openAPIEndpoint{Method: "POST", Path: "/v1/apps/{id}/route/site-verifications", Field: ""}
+	opRemoveAppSiteVerification                  = openAPIEndpoint{Method: "DELETE", Path: "/v1/apps/{id}/route/site-verifications/{verification_id}", Field: ""}
 	opGetAppStaticEdgeRouting                    = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/route/static-edge", Field: ""}
 	opPutAppStaticEdgeRouting                    = openAPIEndpoint{Method: "PUT", Path: "/v1/apps/{id}/route/static-edge", Field: ""}
 	opGetAppRuntimeLogs                          = openAPIEndpoint{Method: "GET", Path: "/v1/apps/{id}/runtime-logs", Field: ""}

@@ -16,6 +16,7 @@ import (
 // RouteBusinessSnapshot is a detached, consistent read of the business inputs
 // needed by route migration. Kubernetes observations are captured separately.
 type RouteBusinessSnapshot struct {
+	SiteVerifications       []SiteVerification             `json:"site_verifications,omitempty"`
 	StaticEdgeRegistrations []model.StaticEdgeRegistration `json:"static_edge_registrations,omitempty"`
 	MailPlatformConfig      *model.MailPlatformConfig      `json:"mail_platform_config,omitempty"`
 	AppMailBindings         []model.AppMailBinding         `json:"app_mail_bindings,omitempty"`
@@ -221,6 +222,10 @@ func readRouteBusinessSnapshotTx(ctx context.Context, tx *sql.Tx) (RouteBusiness
 	out.StaticEdgeRegistrations, err = readRouteBusinessRows(ctx, tx, `SELECT `+staticEdgeRegistrationSelectColumns+` FROM fugue_static_edge_registrations`, func(row sqlScanner) (model.StaticEdgeRegistration, error) { return scanStaticEdgeRegistration(row) })
 	if err != nil {
 		return out, fmt.Errorf("capture static edge registrations: %w", err)
+	}
+	out.SiteVerifications, err = readRouteBusinessRows(ctx, tx, "SELECT "+siteColumns+" FROM fugue_site_verifications WHERE withdrawn_at IS NULL ORDER BY hostname,id", scanSiteVerification)
+	if err != nil {
+		return out, fmt.Errorf("capture site verifications: %w", err)
 	}
 	out.Apps, err = readRouteBusinessRows(ctx, tx, `SELECT `+routeBusinessAppSelectColumns+` FROM fugue_apps WHERE `+appVisiblePhasePredicate, scanApp)
 	if err != nil {

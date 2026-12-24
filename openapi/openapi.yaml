@@ -10107,6 +10107,88 @@ paths:
                 $ref: "#/components/schemas/AppDomainCertificateMetadata"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/apps/{id}/route/site-verifications:
+    get:
+      operationId: listAppSiteVerifications
+      summary: Inspect website ownership TXT records on the current exclusive application hostname
+      description: >-
+        Requires app.read and access to this application. Only an exclusive
+        platform root route qualifies. A successful mutation saves intent. DNS answers
+        and external provider ownership are independent. Withdrawals keep the hostname
+        reserved until authoritative absence and cache expiry have been checked.
+      tags: [Apps]
+      x-fugue-handler: handleAppSiteVerifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      responses:
+        '200':
+          description: Current application verification records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppSiteVerifications"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: addAppSiteVerification
+      summary: Add one Google verification TXT value without replacing other records
+      description: >-
+        Requires app.write and access to this application. Only an exclusive
+        platform root route qualifies. A successful mutation saves intent. DNS answers
+        and external provider ownership are independent. Withdrawals keep the hostname
+        reserved until authoritative absence and cache expiry have been checked.
+      tags: [Apps]
+      x-fugue-handler: handleAppSiteVerifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddAppSiteVerificationRequest"
+      responses:
+        '200':
+          description: Current application verification records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppSiteVerifications"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/apps/{id}/route/site-verifications/{verification_id}:
+    delete:
+      operationId: removeAppSiteVerification
+      summary: Withdraw one website verification value by its allocation-specific ID
+      description: >-
+        Requires app.write and access to this application. Only an exclusive
+        platform root route qualifies. A successful mutation saves intent. DNS answers
+        and external provider ownership are independent. Withdrawals keep the hostname
+        reserved until authoritative absence and cache expiry have been checked.
+      tags: [Apps]
+      x-fugue-handler: handleAppSiteVerifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - in: path
+          name: verification_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current application verification records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppSiteVerifications"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/route/static-edge:
     get:
       operationId: getAppStaticEdgeRouting
@@ -37381,6 +37463,46 @@ components:
         probe_path: {type: string}
         route_digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
         status_code: {type: integer, minimum: 200, maximum: 399}
+    AddAppSiteVerificationRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_hostname, value]
+      properties:
+        expected_hostname:
+          type: string
+          description: Must match the current application route. Cannot select a different DNS name.
+        value:
+          type: string
+          pattern: '^google-site-verification=[A-Za-z0-9_-]{16,128}$'
+    AppSiteVerifications:
+      type: object
+      additionalProperties: false
+      required: [hostname, eligibility, records, checked_at]
+      properties:
+        hostname:
+          type: string
+        eligibility:
+          type: string
+          enum: [eligible, not_platform_root, shared_or_reserved, inactive]
+        checked_at:
+          type: string
+          format: date-time
+        records:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, value, status]
+            properties:
+              id:
+                type: string
+              value:
+                type: string
+              status:
+                type: string
+                description: Published means all configured authorities returned the value. Withdrawn means absence observed while held for cache expiry.
+                enum: [pending, published, unknown, withdrawing, withdrawn]
     AppStaticEdgeRouting:
       type: object
       additionalProperties: false

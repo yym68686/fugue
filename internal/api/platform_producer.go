@@ -222,6 +222,9 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		return interval, err
 	}
 	cancelCapture()
+	if scope == platformproducer.Scope && policy.Mode == "serving" {
+		s.reconcileSiteWithdrawal(ctx)
+	}
 	s.reconcileHostedWithdrawals(ctx, policy, authority, projection)
 	s.rememberProducerQualityPlan(policy, projection)
 	advance("source_digest")
