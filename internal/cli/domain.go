@@ -39,8 +39,9 @@ type domainRepairResult struct {
 
 func (c *CLI) newDomainCommand() *cobra.Command {
 	return newGroupCmd("domain",
-		"Inspect and manage app custom domains", []string{"domains"},
+		"Manage primary and custom domains and website verification", []string{"domains"},
 		c.newDomainPrimaryCommand(),
+		c.newDomainVerificationCommand(),
 		c.newDomainListCommand(),
 		c.newDomainCheckCommand(),
 		c.newDomainAddCommand(),

@@ -15,6 +15,29 @@ you own. There is no new DNS zone permission, delegation, address override,
 certificate grant or billing change. Google may use a token across products.
 Publish only tokens for accounts you trust.
 
+## CLI
+
+Use the app name or ID. Add `--project` and `--tenant` to disambiguate names.
+Check that the hostname shown by `ls` matches the Domain property in Search Console.
+
+```sh
+fugue app domain verification ls my-app
+fugue app domain verification add my-app --value "$GOOGLE_SITE_VERIFICATION"
+fugue app domain verification ls my-app --json
+```
+
+Set `GOOGLE_SITE_VERIFICATION` to the full `google-site-verification=…` TXT value.
+The CLI submits the hostname from the resolved app. If it changed, check the new
+hostname before submitting again. Wait for `published` before verifying at Google.
+When the proof is no longer needed, use the record ID from `ls` to withdraw it.
+
+```sh
+fugue app domain verification delete my-app site_example
+```
+
+All three commands support `--json`. A successful delete may return `withdrawing`
+while DNS converges. The `withdrawn` state includes the cache hold.
+
 ## API and lifecycle
 
 Use GET and POST on `/v1/apps/{id}/route/site-verifications` with app.read
