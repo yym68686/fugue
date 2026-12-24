@@ -142,6 +142,24 @@ func enrolled(role string) (linuxOwner, ed25519.PublicKey, error) {
 	return owner, pub, err
 }
 
+// Offline enrollment may pin the previous launch for each selected role.
+// The hash covers the signed file, including the machine and release. Only
+// check-selected reads it. The journal still decides whether it may run.
+func launchKey(role, trust, authorization string, active ed25519.PublicKey) (ed25519.PublicKey, error) {
+	if (role != "edge" && role != "dns") || !digestPattern.MatchString(authorization) {
+		return nil, errors.New("invalid launch digest")
+	}
+	pin := filepath.Join(trust, role+"-launch-"+authorization+".pem")
+	raw, err := trustedText(pin)
+	if os.IsNotExist(err) {
+		return active, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return contract.ParsePublicKeyPEM([]byte(raw))
+}
+
 // DNS may leave the cluster while other roles remain there. Edge cannot
 // change ownership or restart after a reboot if the cluster fence is lost.
 // Inventory and staging do not acquire any public ports.
@@ -168,7 +186,8 @@ func Execute(action, role string) (any, error) {
 		}
 		dir := filepath.Join(o.dir, "selected")
 		var r Release
-		if _, err = readDocument(filepath.Join(dir, "authorization.json"), &r); err != nil {
+		authorization, err := readDocument(filepath.Join(dir, "authorization.json"), &r)
+		if err != nil {
 			return nil, err
 		}
 		link, err := os.Readlink(dir)
@@ -181,6 +200,10 @@ func Execute(action, role string) (any, error) {
 		}
 		var j Journal
 		if _, err = readDocument(path, &j); err != nil {
+			return nil, err
+		}
+		key, err = launchKey(role, trustDir, authorization, key)
+		if err != nil {
 			return nil, err
 		}
 		if err = j.permits(r, key, o.machine); err != nil {
