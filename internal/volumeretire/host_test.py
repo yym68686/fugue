@@ -158,6 +158,75 @@ class RetirementHostTest(unittest.TestCase):
             host.retire(request)
         self.assertEqual(pathlib.Path(self.path + "/new-data").read_text(), "new")
 
+    def test_managed_root_never_receives_generic_locks_or_receipts(self):
+        with mock.patch.object(host, "PROJECT_ROOT", self.root):
+            for request in (self.request(), self.request(dict(self.plan(), pv_uid="", retirement_id="orphan"))):
+                with self.assertRaisesRegex(ValueError, "retained project"):
+                    host.retire(request)
+            self.assertEqual(os.listdir(self.root), ["volume-fixture"])
+
+    def project_fixture(self):
+        guard = host.RootProject.__new__(host.RootProject)
+        guard.path = self.path
+        guard.number = 12345
+        guard.limit = 4321
+        guard.ilimit = 321
+        guard.filesystem = "fs"
+        guard.grant = {"backend_id": f"fs:{guard.number}:{os.stat(self.path).st_ino}"}
+        return guard
+
+    def test_unlinked_file_external_project_usage_or_soft_limit_blocks(self):
+        guard = self.project_fixture()
+        tree = host.scan_tree(self.path)
+        q = host.Quota(hard=guard.limit, ihard=guard.ilimit, space=tree["allocated_bytes"], inodes=tree["entry_count"])
+        guard.quota = mock.Mock(return_value=q)
+        guard.verify(tree)
+        for field in ("hard", "ihard", "space", "inodes", "soft", "isoft"):
+            with self.subTest(field=field):
+                setattr(q, field, getattr(q, field) + 1)
+                with self.assertRaises(ValueError):
+                    guard.verify(tree)
+                setattr(q, field, getattr(q, field) - 1)
+        guard.quota.assert_called_with()
+
+    def test_failed_empty_project_removal_restores_inode_and_limits_under_lock(self):
+        os.unlink(self.path + "/data")
+        guard = self.project_fixture()
+        original = os.lstat(self.path)
+        guard.check_entry = mock.Mock()
+        q = host.Quota(hard=guard.limit, ihard=guard.ilimit, space=original.st_blocks * 512, inodes=1)
+        private = self.temporary.name + "/private"
+        def quota(limits=None):
+            if limits is not None:
+                self.assertTrue(os.path.isdir(private))
+                self.assertFalse(os.path.lexists(self.path))
+                q.hard, q.ihard = limits
+            return q
+        guard.quota = quota
+        with mock.patch.object(host, "control_lock", return_value=host.contextlib.nullcontext()) as lock:
+            with mock.patch.object(host.os, "rmdir", side_effect=OSError("injected")):
+                with self.assertRaisesRegex(OSError, "injected"):
+                    guard.finish_empty(private)
+            lock.assert_called_once_with("grant.lock")
+        self.assertTrue(os.path.samestat(original, os.lstat(self.path)))
+        self.assertFalse(os.path.lexists(private))
+        self.assertEqual((q.hard, q.ihard), (guard.limit, guard.ilimit))
+
+    def test_absence_requires_cleared_block_inode_limits_and_usage(self):
+        guard = self.project_fixture()
+        q = host.Quota()
+        guard.quota = mock.Mock(return_value=q)
+        with self.assertRaises(ValueError):
+            guard.verify_absent()
+        guard.path += "-absent"
+        guard.verify_absent()
+        for field in ("hard", "ihard", "space", "inodes", "soft", "isoft"):
+            with self.subTest(field=field):
+                setattr(q, field, 1)
+                with self.assertRaises(ValueError):
+                    guard.verify_absent()
+                setattr(q, field, 0)
+
     def test_mount_and_fd_aliases_from_other_namespaces(self):
         # Exercise the real /proc parser using a complete synthetic process.
         process = self.root + "/proc/123"

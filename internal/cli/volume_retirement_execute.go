@@ -119,12 +119,15 @@ func retirementWait(ctx context.Context, check func() (bool, error)) error {
 	}
 }
 
-func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host volumeHostFunc, preview retirementPreview, reason string) (result map[string]any, resultErr error) {
+func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host volumeHostFunc, capacity retirementCapacity, preview retirementPreview, reason string) (result map[string]any, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	p := preview.Plan
 	if p.Schema != volumeRetirementSchema || !retirementSourceValid(p) || retirementDigest(p) != preview.SHA256 || !preview.CanExecute || len(preview.Blockers) != 0 || strings.TrimSpace(reason) == "" {
 		return nil, fmt.Errorf("invalid retirement preview or reason")
+	}
+	if err := p.checkProjectScope(); err != nil {
+		return nil, err
 	}
 	name := retirementReceiptName(retirementIdentity(p))
 	cm, err := kube(ctx, nil, "get", "configmap", name, "-o", "json", "--ignore-not-found")
@@ -143,6 +146,9 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 		}
 	} else if age := time.Since(p.ObservedAt); age < 0 || age > time.Hour {
 		return nil, fmt.Errorf("initial execution requires a preview from the last hour")
+	}
+	if err := p.checkProject(capacity); err != nil {
+		return nil, err
 	}
 	release, err := retirementLease(ctx, kube, name)
 	if err != nil {
@@ -171,7 +177,7 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 			return nil, fmt.Errorf("retirement blocked: %s", strings.Join(blockers, "; "))
 		}
 		observed, err := host(ctx, map[string]any{
-			"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot,
+			"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot, "plan": p,
 			"hostname": p.Host["hostname"], "machine_id": p.Host["machine_id"], "boot_id": p.Host["boot_id"],
 		})
 		if err != nil {
@@ -258,6 +264,9 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 				if len(blockers) > 0 {
 					return result, fmt.Errorf("retirement blocked: %s", strings.Join(blockers, "; "))
 				}
+				if err := p.checkProject(capacity); err != nil {
+					return result, err
+				}
 				if err := retirementDelete(ctx, kube, "persistentvolumeclaims", p.PVC, p.Namespace, pvc); err != nil {
 					return result, err
 				}
@@ -287,6 +296,9 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 	}
 	if len(blockers) > 0 {
 		return result, fmt.Errorf("released volume is blocked: %s", strings.Join(blockers, "; "))
+	}
+	if err := p.checkProject(capacity); err != nil {
+		return result, err
 	}
 	receipt["phase"] = "claim_deleted"
 	if p.Source == "orphan-directory" {
@@ -345,6 +357,9 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 
 func retirementNodeVerified(receipt map[string]any, preview retirementPreview) bool {
 	identityMatches := physicalString(receipt, "pv_uid") == preview.Plan.PVUID
+	if project := preview.Plan.Project; project != nil {
+		identityMatches = identityMatches && receipt["quota_cleared"] == true && physicalString(receipt, "backend_id") == project.Backend && physicalString(receipt, "path") == preview.Plan.Path
+	}
 	if preview.Plan.Source == "orphan-directory" {
 		identityMatches = identityMatches && physicalString(receipt, "retirement_id") == preview.Plan.RetirementID
 	}

@@ -20,6 +20,9 @@ func planSelectedVolumeRetirement(ctx context.Context, kube physicalKubeFunc, ho
 	if opts.directory != "" {
 		selections++
 	}
+	if opts.capacityTenant != "" && len(args) != 1 {
+		return empty, fmt.Errorf("--capacity-tenant-id requires one exact bound PVC")
+	}
 	if selections != 1 || opts.directory == "" && (opts.formerPV != "" || opts.node != "") {
 		return empty, fmt.Errorf("select exactly one PVC, --released-pv or --orphan-directory; --node and --former-pv apply only to orphan directories")
 	}

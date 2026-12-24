@@ -51,7 +51,7 @@ func TestOrphanRetirementPinsQualifiedHostAfterShortNameReview(t *testing.T) {
 	if err != nil || !p.CanExecute || p.Plan.Host["hostname"] != qualified || p.Plan.Node != opts.node {
 		t.Fatalf("plan lost the distinction between node and host: %+v, %v", p, err)
 	}
-	_, err = executeVolumeRetirement(t.Context(), f.kube, host, p, "approved unused directory")
+	_, err = executeVolumeRetirement(t.Context(), f.kube, host, nil, p, "approved unused directory")
 	if err != nil || len(inspections) != 2 || inspections[0] != opts.node || inspections[1] != qualified {
 		t.Fatalf("unexpected review or execution identity: %v, %v", inspections, err)
 	}
@@ -64,17 +64,17 @@ func TestHistoricalVolumeRetirementCompletesAndResumes(t *testing.T) {
 				f, p := historicalRetirementFake(t, source)
 				f.failHost, f.failCompletion = failure == "node", failure == "completion"
 				originalPVC := retirementClone(f.pvc)
-				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "authorized historical data retirement")
+				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "authorized historical data retirement")
 				testkit.Requiref(t, !(failure != "" && (err == nil || len(f.cm) == 0)), "failure was not durable: %v", err)
 				testkit.Require(t, !(failure == "" && err != nil), err)
 				f.failHost, f.failCompletion = false, false
-				r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "resume same plan")
+				r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "resume same plan")
 				testkit.Requiref(t, !(err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != len(originalPVC)), "result=%v err=%v", r, err)
 				for _, write := range f.writes {
 					testkit.Require(t, !strings.Contains(write, "/persistentvolumeclaims/"), "historical cleanup deleted a PVC")
 				}
 				calls := f.hostCalls
-				_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, p, "repeat")
+				_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "repeat")
 				testkit.Requiref(t, !(err != nil || calls != f.hostCalls), "repeat was not idempotent: %v", err)
 			})
 		}
@@ -103,7 +103,7 @@ func TestHistoricalVolumeRetirementBlocksNewOwners(t *testing.T) {
 						f.pv = map[string]any{"metadata": map[string]any{"uid": "replacement-volume"}}
 					}
 				}
-				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
+				_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "test")
 				testkit.Requiref(t, !(err == nil || f.hostCalls != 0), "unsafe historical deletion: %v", err)
 				for _, write := range f.writes {
 					testkit.Require(t, !strings.HasPrefix(write, "delete "), "blocked target deleted Kubernetes ownership")

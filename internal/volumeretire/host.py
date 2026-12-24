@@ -1,15 +1,19 @@
 """Identity-bound local Retain volume retirement. Never accepts a shell command."""
 
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
 import socket
 import stat
+import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -49,7 +53,7 @@ def validate_path(path, root):
             raise ValueError("volume target is not a real directory")
 
 
-def scan_tree(path):
+def scan_tree(path, project=None):
     before = os.lstat(path)
     if not stat.S_ISDIR(before.st_mode):
         raise ValueError("target is not a directory")
@@ -65,6 +69,8 @@ def scan_tree(path):
                 not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)) or
                 stat.S_ISREG(mode) and info.st_nlink != 1):
             raise ValueError("linked, shared, special or cross-device entry in volume")
+        if project is not None:
+            project.check_entry(current, info)
         key = (info.st_dev, info.st_ino)
         if key in seen:
             raise ValueError("duplicate inode in volume")
@@ -167,6 +173,202 @@ def filesystem(path):
             "total_bytes": info.f_blocks * info.f_frsize}
 
 
+PROJECT_ROOT = "/var/lib/fugue/pools/shared-v2/volumes"
+STATE = Path("/var/lib/fugue-node-updater/storage-v2")
+
+
+def ensure(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def trusted(path):
+    st = path.lstat()
+    ensure(path.resolve(strict=True) == path and st.st_uid == 0 and not st.st_mode & 0o022
+           and stat.S_ISREG(st.st_mode), "untrusted project control file")
+    return path
+
+
+class Quota(ctypes.Structure):
+    # Linux if_dqblk. Limits are KiB, current usage is bytes.
+    _fields_ = [(name, ctypes.c_uint64) for name in
+                ("hard", "soft", "space", "ihard", "isoft", "inodes", "btime", "itime")] + [
+                    ("valid", ctypes.c_uint32)]
+
+
+@contextlib.contextmanager
+def control_lock(name):
+    with trusted(STATE / name).open("rb") as lock:
+        end = time.monotonic() + 45
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(.25)
+        yield
+
+
+class RootProject:
+    """Retire one retained V2 application grant. Never modify the enrollment or grant journal."""
+
+    def __init__(self, plan):
+        self.plan = plan
+        self.path = plan["path"]
+        self.grant = a = plan["project"]
+        self.number = n = a["project_id"]
+        uid = plan["pvc_uid"]
+        ensure(10000 <= n < 1048576 and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", uid)
+               and self.path == PROJECT_ROOT + "/pvc-" + uid and plan["pv"] == "pvc-" + uid
+               and plan["pv_uid"] and not plan.get("source") and not plan.get("database_cluster"),
+               "expected one identified root application project")
+        st = STATE.lstat()
+        root = os.stat(PROJECT_ROOT)
+        ensure(STATE.resolve(strict=True) == STATE and stat.S_ISDIR(st.st_mode) and st.st_uid == 0
+               and not st.st_mode & 0o022 and st.st_dev == root.st_dev == os.stat("/").st_dev,
+               "untrusted root storage enrollment")
+        state = json.loads(trusted(STATE / "node.json").read_text())
+        dev = state["identity"]
+        view = dev["root_directory"]
+        self.device = os.fsencode("/dev/block/%d:%d" % (os.major(root.st_dev), os.minor(root.st_dev)))
+        ensure(stat.S_ISBLK(os.stat(self.device).st_mode) and os.stat(self.device).st_rdev == root.st_dev
+               and dev["device_number"] == os.path.basename(self.device).decode()
+               and dev["node_uid"] == plan["node_uid"] and dev["node_name"] == plan["node"]
+               and dev["cluster_id"] == plan["kube_system_uid"] and dev["node_epoch"] == a["node_epoch"]
+               and state["pool_id"] == a["pool_id"] and state["domain_id"] == a["domain_id"]
+               and view["directory_inode"] == root.st_ino and "root_shared_v2" in dev["capabilities"]
+               and not os.path.lexists(STATE / "fenced"), "root storage identity or fencing changed")
+        watch = json.loads(trusted(Path("/run/fugue-node-storage-watch.json")).read_text())
+        pid = subprocess.check_output(["systemctl", "show", "fugue-node-storage-guard.service",
+                                       "-p", "MainPID", "--value"], text=True, timeout=5).strip()
+        digest = hashlib.sha256(json.dumps(dev, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        ensure(pid != "0" and str(watch["pid"]) == pid and watch["digest"] == digest, "storage guard changed")
+        record = json.loads(trusted(STATE / f"project-{n}.json").read_text())
+        command = record["command"]
+        ensure(record["complete"] is True and record["backend"] == a["backend_id"]
+               and command["pvc_uid"] == uid and command["node_uid"] == dev["node_uid"]
+               and command["filesystem_uuid"] == dev["filesystem_uuid"]
+               and all(command[k] == str(a[k]) for k in ("node_epoch", "pool_id", "domain_id", "volume_id",
+                       "generation", "grant_revision", "project_id", "target_bytes"))
+               and int(command["inode_limit"]) == view["inode_limit"], "grant journal mismatch")
+        self.filesystem = dev["filesystem_uuid"]
+        self.limit = a["target_bytes"] // 1024
+        self.ilimit = view["inode_limit"]
+        ensure(a["target_bytes"] % 4096 == 0 and 0 < a["target_bytes"] <= view["budget_bytes"]
+               and self.ilimit > 0, "invalid project grant")
+
+    def check_entry(self, path, info):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME)
+        try:
+            flags, _, _, number, _, _ = struct.unpack("=IIIII8s", fcntl.ioctl(fd, 0x801C581F, bytes(28)))
+            ensure(os.path.samestat(info, os.fstat(fd)) and number == self.number
+                   and (not stat.S_ISDIR(info.st_mode) or flags & 0x200), "unexpected project or inheritance")
+        finally:
+            os.close(fd)
+
+    def quota(self, limits=None):
+        result = Quota()
+        op = 0x800007  # Q_GETQUOTA
+        if limits is not None:
+            op = 0x800008  # Q_SETQUOTA, change only block and inode limits
+            result.hard, result.ihard = limits
+            result.valid = 1 | 4
+        cmd = ctypes.c_uint((op << 8) | 2)  # PRJQUOTA
+        if ctypes.CDLL(None, use_errno=True).quotactl(cmd, self.device, ctypes.c_uint(self.number), ctypes.byref(result)):
+            raise OSError(ctypes.get_errno(), "project quota operation failed")
+        if limits is None:
+            ensure(result.valid & 15 == 15, "incomplete project quota readback")
+            return result
+
+    def verify(self, tree):
+        expected = f"{self.filesystem}:{self.number}:{tree['inode']}"
+        q = self.quota()
+        ensure(self.grant["backend_id"] == expected and (q.hard, q.ihard) == (self.limit, self.ilimit)
+               and not (q.soft or q.isoft) and (q.space, q.inodes) == (tree["allocated_bytes"], tree["entry_count"]),
+               "project quota, inode, usage or external file mismatch")
+
+    def verify_absent(self):
+        q = self.quota()
+        ensure(not os.path.lexists(self.path) and not any((q.hard, q.soft, q.ihard, q.isoft, q.space, q.inodes)),
+               "project directory, usage or limits still present")
+
+    def finish_empty(self, quarantine):
+        # Only the final empty directory is moved. Hold the watchdog's grant
+        # lock very briefly. Failure before rmdir restores the same inode and
+        # limits before the guard can observe an intermediate state.
+        with control_lock("grant.lock"):
+            tree = scan_tree(self.path, self)
+            ensure(tree["entry_count"] == 1 and not os.path.lexists(quarantine), "project no longer empty")
+            self.verify(tree)
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP,
+                                                            signal.SIGINT, signal.SIGALRM})
+            try:
+                os.rename(self.path, quarantine)
+                try:
+                    ensure(os.lstat(quarantine).st_ino == tree["inode"], "project identity changed")
+                    self.quota((0, 0))
+                    check = self.quota()
+                    ensure(not (check.hard or check.ihard or check.soft or check.isoft)
+                           and check.inodes == 1, "project limit reset failed")
+                    os.rmdir(quarantine)
+                except BaseException:
+                    try:
+                        self.quota((self.limit, self.ilimit))
+                    finally:
+                        os.rename(quarantine, self.path)
+                    raise
+                self.verify_absent()
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+    def remove(self, receipt, receipt_path):
+        path = self.path
+        quarantine = receipt["quarantine"]
+        with control_lock("lock"):
+            # Recheck the enrolled device and settled grant under the same
+            # cycle lock used by the inventory and grant executor.
+            current = RootProject(self.plan)
+            ensure(current.device == self.device and current.ilimit == self.ilimit
+                   and not os.path.lexists(quarantine), "enrollment changed or incomplete clearance")
+            if receipt["state"] == "data_deleted" or not os.path.lexists(path):
+                ensure(receipt["state"] in ("project_deleting", "data_deleted"), "unexplained project loss")
+                self.verify_absent()
+                return
+            ensure(receipt["state"] in ("prepared", "project_deleting"), "invalid project receipt phase")
+            tree = scan_tree(path, self)
+            self.verify(tree)
+            ensure(receipt["state"] == "project_deleting" or tree == self.plan["tree"], "project data changed")
+            ensure(not active_users([path, quarantine]), "project still in use")
+            receipt["state"] = "project_deleting"
+            atomic_json(receipt_path, receipt)
+            # Keep the directory tagged and quota enforced throughout deletion.
+            # Removing large trees never blocks the guard's two-second scan.
+            fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                ensure(os.fstat(fd).st_ino == tree["inode"], "volume changed during deletion")
+                for name in os.listdir(fd):
+                    if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                        shutil.rmtree(name, dir_fd=fd)
+                    else:
+                        os.unlink(name, dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            ensure(not active_users([path, quarantine]), "project acquired a user")
+            self.finish_empty(quarantine)
+
+
+def root_project(root, plan):
+    if root == PROJECT_ROOT:
+        ensure(plan and plan.get("project") and plan.get("storage_root") == root, "retained project plan required")
+        return RootProject(plan)
+    ensure(not plan.get("project") and not beneath(root, PROJECT_ROOT) and not beneath(PROJECT_ROOT, plan.get("path", "/missing")),
+           "cannot use generic retirement on the managed root")
+    return None
+
+
 def matches_node(host, expected):
     # A kubelet may register just the first DNS label of the OS hostname.
     # Never shorten two different qualified names or drop the domain in the plan.
@@ -190,7 +392,10 @@ def inspect(request):
     host = identity()
     if not matches_node(host, request):
         raise ValueError("SSH host does not match Kubernetes node identity")
-    tree = scan_tree(path)
+    project = root_project(root, request.get("plan") or {"path": path})
+    tree = scan_tree(path, project)
+    if project:
+        project.verify(tree)
     blockers = active_users([path])
     return {"host": host, "tree": tree, "filesystem": filesystem(root),
             "blockers": blockers}
@@ -230,8 +435,12 @@ def retire(request):
         raise ValueError("node identity or boot changed; preview again")
     if not shutil.rmtree.avoids_symlink_attacks:
         raise ValueError("host lacks fd-safe directory removal")
-    receipt_path = os.path.join(root, ".fugue-volume-retire-" + retirement_id + ".json")
-    quarantine = os.path.join(root, ".fugue-volume-retired-" + retirement_id)
+    project = root_project(root, plan)
+    # A managed volume root may contain only PVC directories, never logs,
+    # temporary files, locks, or quarantine names.
+    control = STATE if project else root
+    receipt_path = os.path.join(control, ".fugue-volume-retire-" + retirement_id + ".json")
+    quarantine = os.path.join(control, ".fugue-volume-retired-" + retirement_id)
     lock_path = receipt_path + ".lock"
     lock = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -247,7 +456,7 @@ def retire(request):
         else:
             if os.path.lexists(quarantine):
                 raise ValueError("quarantine already exists without receipt")
-            current = inspect({"path": path, "storage_root": root, **host})
+            current = inspect({"path": path, "storage_root": root, "plan": plan, **host})
             if current["blockers"] or current["tree"] != plan["tree"]:
                 raise ValueError("volume changed or became active since preview")
             receipt = {"plan_sha256": request["plan_sha256"], "pv_uid": pv_uid,
@@ -257,7 +466,13 @@ def retire(request):
                 receipt["retirement_id"] = retirement_id
             atomic_json(receipt_path, receipt)
         state = receipt["state"]
-        if state == "prepared":
+        if project:
+            if receipt.get("quarantine") != quarantine or receipt.get("tree") != plan["tree"]:
+                raise ValueError("project retirement receipt changed")
+            project.remove(receipt, receipt_path)
+            receipt["quota_cleared"] = True
+            receipt["backend_id"] = plan["project"]["backend_id"]
+        elif state == "prepared":
             if os.path.lexists(path) and os.path.lexists(quarantine):
                 raise ValueError("source and quarantine both exist")
             if os.path.lexists(path):
@@ -270,7 +485,7 @@ def retire(request):
                 raise ValueError("quarantine identity changed")
             receipt["state"] = "quarantined"
             atomic_json(receipt_path, receipt)
-        if receipt["state"] in ("quarantined", "deleting"):
+        if not project and receipt["state"] in ("quarantined", "deleting"):
             if os.path.lexists(path):
                 raise ValueError("original path reappeared; refusing deletion")
             if os.path.lexists(quarantine):
@@ -287,6 +502,7 @@ def retire(request):
                 receipt["remaining_bytes_before_attempt"] = remaining["allocated_bytes"]
                 atomic_json(receipt_path, receipt)
                 shutil.rmtree(quarantine)
+        if receipt["state"] in ("quarantined", "deleting", "project_deleting"):
             receipt["state"] = "data_deleted"
             receipt["deleted_allocated_bytes"] = plan["tree"]["allocated_bytes"]
             receipt["completed_at_unix"] = int(time.time())

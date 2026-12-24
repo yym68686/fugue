@@ -145,10 +145,10 @@ func TestVolumeRetirementPreviewAndComplete(t *testing.T) {
 	f := newRetirementFake(t)
 	p := f.plan()
 	testkit.Requiref(t, !(!p.CanExecute || len(f.writes) != 0 || p.Plan.Tree.Inode != 9007199254740993), "unsafe or imprecise preview: %+v", p)
-	r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "authorized old replica retirement")
+	r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "authorized old replica retirement")
 	testkit.Requiref(t, !(err != nil || r["phase"] != "completed" || len(f.pv) != 0 || len(f.pvc) != 0), "result=%v err=%v", r, err)
 	calls := f.hostCalls
-	_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, p, "repeat")
+	_, err = executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "repeat")
 	testkit.Requiref(t, !(err != nil || f.hostCalls != calls), "repeat was not idempotent: %v", err)
 }
 
@@ -175,7 +175,7 @@ func TestVolumeRetirementChangedReferencesBlockBeforeDeletion(t *testing.T) {
 			case "template":
 				f.objects = []any{map[string]any{"kind": "StatefulSet", "metadata": map[string]any{"name": "db"}, "spec": map[string]any{"volumeClaimTemplates": []any{map[string]any{"metadata": map[string]any{"name": "archive"}}}}}}
 			}
-			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
+			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "test")
 			testkit.Requiref(t, !(err == nil || len(f.pvc) == 0 || f.hostCalls != 0), "unsafe execution: err=%v", err)
 		})
 	}
@@ -188,12 +188,12 @@ func TestVolumeRetirementResumesNodeFailureAndLostCompletion(t *testing.T) {
 			p := f.plan()
 			f.failHost = failure == "node"
 			f.failCompletion = failure == "completion"
-			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
+			_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "test")
 			testkit.Require(t, !(err == nil || len(f.cm) == 0), "failure was not durable")
 			testkit.Require(t, !(failure == "node" && len(f.pv) == 0), "PV lost before successful node deletion")
 			f.failHost = false
 			f.failCompletion = false
-			r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "resume")
+			r, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "resume")
 			testkit.Requiref(t, !(err != nil || r["phase"] != "completed"), "resume=%v %v", r, err)
 		})
 	}
@@ -203,7 +203,7 @@ func TestVolumeRetirementReferenceAfterClaimDeletionPreservesData(t *testing.T) 
 	f := newRetirementFake(t)
 	p := f.plan()
 	f.referenceAfterDelete = true
-	_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")
+	_, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "test")
 	testkit.Requiref(t, !(err == nil || f.hostCalls != 0 || len(f.pv) == 0 || len(f.pvc) != 0), "unsafe partial retirement: %v", err)
 }
 
@@ -249,8 +249,8 @@ func TestVolumeRetirementBroadAdministrativeMountIsNotOwnership(t *testing.T) {
 func TestVolumeRetirementReceiptPreservesLargeInode(t *testing.T) {
 	f := newRetirementFake(t)
 	p := f.plan()
-	testkit.NoErr(t, testkit.Err(executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")))
-	receipt, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "read existing receipt")
+	testkit.NoErr(t, testkit.Err(executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "test")))
+	receipt, err := executeVolumeRetirement(context.Background(), f.kube, f.host, nil, p, "read existing receipt")
 	mustNoErr(t, err)
 	raw, err := json.Marshal(receipt)
 	testkit.Requiref(t, !(err != nil || !strings.Contains(string(raw), `"inode":9007199254740993`)), "receipt rounded a pinned inode identity: %s %v", raw, err)

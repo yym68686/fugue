@@ -27,6 +27,51 @@ their storage classes and identities.
   host filesystem. Keep the claim and journal until independent clearance
   and the ordinary retained-volume release checks succeed.
 
+## Retiring a deleted application's root project
+
+Deleting an application preserves its elastic PVC and its storage charge.
+Review the retained generation and data retention requirement first.
+Use this procedure only for a shared root application whose claim is
+still bound. Keep the independently approved plan and receipts.
+
+1. Read the exact tenant capacity and locate the retained application
+   binding. Confirm both claim and volume UIDs, the grant revision and
+   absence of writers. Active grants, account volumes and database
+   ownership are outside this procedure.
+2. Run the read-only command below with an explicit tenant ID, PVC and
+   the original Kubernetes and worker contexts.
+
+```sh
+fugue admin storage volume-retirement plan "$CLAIM" --namespace "$NS" \
+  --ssh "$CONTROL" --node-ssh "$WORKER" --capacity-tenant-id "$TENANT_ID" \
+  --storage-root /var/lib/fugue/pools/shared-v2/volumes --json > review.json
+```
+
+3. Require `can_execute=true` and no blockers. Review the plan's project,
+   generation, path and allocated bytes against the approved deletion.
+   Only with explicit authorization to destroy the data, run
+   `volume-retirement execute` with the same SSH contexts, the saved
+   `--plan-file`, exact `--plan-sha256`, `--ack-delete-data` and `--reason`.
+   The CLI keeps its receipts outside the guarded volume directory. It
+   leaves the project journal intact for future clearance inventories.
+   On interruption inspect `volume-retirement status --pv-uid "$PV_UID"`
+   using the same namespace and cluster. Resume only the original plan.
+4. Require a completed receipt with `verified_pv_absent`, `verified_absent`
+   and `quota_cleared`. Wait for a newer complete inventory from the same
+   pool. Use the original plan and digest to settle that one generation.
+
+```sh
+fugue admin storage volume-retirement settle --namespace "$NS" \
+  --ssh "$CONTROL" --plan-file review.json --plan-sha256 "$DIGEST" \
+  --ack-release --json
+```
+
+5. Check `released`, tenant capacity, remaining grants and default
+   readiness. Removing a protected pilot clears its disk usage and
+   tenant grant. The enrolled `protected_bytes` remains excluded from
+   shared authorization for the life of that enrollment. This operation
+   leaves node configuration and all other workloads unchanged.
+
 ## Before maintenance
 
 Rehearse cold boot, quota enforcement, loss of quota, recovery, runtime

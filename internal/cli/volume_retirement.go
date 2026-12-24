@@ -21,6 +21,8 @@ import (
 const volumeRetirementSchema = "fugue.local-volume-retirement/v1"
 
 type volumeRetirementOptions struct {
+	capacityTenant                                                string
+	readCapacity                                                  retirementCapacity
 	namespace, ssh, nodeSSH, kubeconfig, kubeContext, storageRoot string
 	allowTerminalJobs                                             bool
 	releasedPV, directory, node, databaseCluster, formerPV        string
@@ -35,27 +37,28 @@ type retirementTree struct {
 }
 
 type retirementPlan struct {
-	Schema            string            `json:"schema"`
-	Source            string            `json:"source,omitempty"`
-	RetirementID      string            `json:"retirement_id,omitempty"`
-	ObservedAt        time.Time         `json:"observed_at"`
-	Namespace         string            `json:"namespace"`
-	PVC               string            `json:"pvc"`
-	PVCUID            string            `json:"pvc_uid"`
-	PV                string            `json:"pv"`
-	PVUID             string            `json:"pv_uid"`
-	Node              string            `json:"node"`
-	NodeUID           string            `json:"node_uid"`
-	KubeSystemUID     string            `json:"kube_system_uid"`
-	Path              string            `json:"path"`
-	StorageRoot       string            `json:"storage_root"`
-	Host              map[string]string `json:"host"`
-	Tree              retirementTree    `json:"tree"`
-	DatabaseCluster   string            `json:"database_cluster,omitempty"`
-	DatabaseUID       string            `json:"database_uid,omitempty"`
-	CurrentPrimary    string            `json:"current_primary,omitempty"`
-	BackupObserved    string            `json:"last_successful_backup_observed,omitempty"`
-	AllowTerminalJobs bool              `json:"allow_terminal_job_references,omitempty"`
+	Project           *retirementProject `json:"project,omitempty"`
+	Schema            string             `json:"schema"`
+	Source            string             `json:"source,omitempty"`
+	RetirementID      string             `json:"retirement_id,omitempty"`
+	ObservedAt        time.Time          `json:"observed_at"`
+	Namespace         string             `json:"namespace"`
+	PVC               string             `json:"pvc"`
+	PVCUID            string             `json:"pvc_uid"`
+	PV                string             `json:"pv"`
+	PVUID             string             `json:"pv_uid"`
+	Node              string             `json:"node"`
+	NodeUID           string             `json:"node_uid"`
+	KubeSystemUID     string             `json:"kube_system_uid"`
+	Path              string             `json:"path"`
+	StorageRoot       string             `json:"storage_root"`
+	Host              map[string]string  `json:"host"`
+	Tree              retirementTree     `json:"tree"`
+	DatabaseCluster   string             `json:"database_cluster,omitempty"`
+	DatabaseUID       string             `json:"database_uid,omitempty"`
+	CurrentPrimary    string             `json:"current_primary,omitempty"`
+	BackupObserved    string             `json:"last_successful_backup_observed,omitempty"`
+	AllowTerminalJobs bool               `json:"allow_terminal_job_references,omitempty"`
 }
 
 type retirementPreview struct {
@@ -366,6 +369,9 @@ func reviewRetirement(ctx context.Context, kube physicalKubeFunc, p retirementPl
 		}
 	} else {
 		meta := physicalMap(pv, "metadata")
+		if err := p.checkClass(physicalMap(pv, "spec")); err != nil {
+			return nil, err
+		}
 		if !retirementPVMatches(pv, p) {
 			blockers = append(blockers, "PV identity, binding, path or Retain policy changed")
 		}
@@ -390,6 +396,9 @@ func reviewRetirement(ctx context.Context, kube physicalKubeFunc, p retirementPl
 		blockers = append(blockers, "PVC still exists or its name was reused")
 	} else if !released {
 		meta, spec := physicalMap(pvc, "metadata"), physicalMap(pvc, "spec")
+		if err := p.checkClass(spec); err != nil {
+			return nil, err
+		}
 		if physicalString(meta, "uid") != p.PVCUID || physicalString(spec, "volumeName") != p.PV || physicalString(meta, "deletionTimestamp") != "" {
 			blockers = append(blockers, "PVC identity or binding changed")
 		}
@@ -510,11 +519,20 @@ func planVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host volum
 		return result, fmt.Errorf("local PV has no single hostname affinity")
 	}
 	p.DatabaseCluster = physicalString(physicalMap(meta, "labels"), "cnpg.io/cluster")
+	if opts.capacityTenant != "" {
+		p.Project, err = p.projectBinding(opts.capacityTenant, opts.readCapacity)
+		if err != nil {
+			return result, err
+		}
+	}
 	return inspectVolumeRetirementPlan(ctx, kube, host, p)
 }
 
 func inspectVolumeRetirementPlan(ctx context.Context, kube physicalKubeFunc, host volumeHostFunc, p retirementPlan) (retirementPreview, error) {
 	result := retirementPreview{Blockers: []string{}}
+	if err := p.checkProjectScope(); err != nil {
+		return result, err
+	}
 	if !path.IsAbs(p.Path) || path.Clean(p.Path) != p.Path || path.Dir(p.Path) != p.StorageRoot || len(strings.Split(p.StorageRoot, "/")) < 4 {
 		return result, fmt.Errorf("one exact directory directly below --storage-root is required")
 	}
@@ -551,7 +569,7 @@ func inspectVolumeRetirementPlan(ctx context.Context, kube physicalKubeFunc, hos
 	info := physicalMap(physicalMap(node, "status"), "nodeInfo")
 	machine, boot := physicalString(info, "machineID"), physicalString(info, "bootID")
 	observation, err := host(ctx, map[string]any{
-		"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot,
+		"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot, "plan": p,
 		"hostname": p.Node, "machine_id": machine, "boot_id": boot,
 	})
 	if err != nil {
@@ -604,7 +622,7 @@ func loadRetirementPlan(filename, expectedSHA string) (retirementPreview, error)
 }
 
 func (c *CLI) newVolumeRetirementCommand() *cobra.Command {
-	opts := volumeRetirementOptions{namespace: "default"}
+	opts := volumeRetirementOptions{namespace: "default", readCapacity: c.readRetirementCapacity}
 	root := &cobra.Command{Use: "volume-retirement", Short: "Preview and retire one unused local volume or unregistered directory with an identity-bound receipt", Long: "Use explicit Kubernetes credentials (or --ssh) and --node-ssh. Preview reads metadata only. Execution irreversibly removes one pinned local volume or unregistered directory; it never deletes CSI/LVM pools, forces finalizers, changes replicas or restarts workloads. Kubernetes and node audit receipts preserve partial progress for retry."}
 	root.Example = "fugue admin storage volume-retirement plan archive-db-2 --namespace test-system --ssh control-node --node-ssh storage-node --storage-root /var/lib/storage --output-file plan.json\nfugue admin storage volume-retirement status --namespace test-system --ssh control-node --pv-uid volume-uid"
 	f := root.PersistentFlags()
@@ -626,6 +644,7 @@ func (c *CLI) newVolumeRetirementCommand() *cobra.Command {
 		}
 		return c.writeJSON(preview)
 	}}
+	plan.Flags().StringVar(&opts.capacityTenant, "capacity-tenant-id", "", "Exact tenant ID for a retained elastic application PVC")
 	plan.Flags().StringVar(&opts.releasedPV, "released-pv", "", "Exact Released local Retain PV whose original PVC is absent")
 	plan.Flags().StringVar(&opts.directory, "orphan-directory", "", "Exact unregistered local directory; requires --former-pv and --node")
 	plan.Flags().StringVar(&opts.formerPV, "former-pv", "", "Exact absent former PV name for --orphan-directory")
@@ -650,7 +669,7 @@ func (c *CLI) newVolumeRetirementCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		result, err := executeVolumeRetirement(cmd.Context(), kube, host, preview, reason)
+		result, err := executeVolumeRetirement(cmd.Context(), kube, host, c.readRetirementCapacity, preview, reason)
 		if result != nil {
 			if outputErr := c.writeJSON(result); outputErr != nil {
 				return outputErr
@@ -663,7 +682,7 @@ func (c *CLI) newVolumeRetirementCommand() *cobra.Command {
 	f.StringVar(&expectedSHA, "plan-sha256", "", "Exact preview digest")
 	f.StringVar(&reason, "reason", "", "Audited reason authorizing retirement of this data")
 	f.BoolVar(&acknowledge, "ack-delete-data", false, "Authorize irreversible deletion of the exact previewed data")
-	root.AddCommand(execute)
+	root.AddCommand(execute, c.newRetirementSettleCommand(&opts))
 	var statusPVUID string
 	status := &cobra.Command{Use: "status", Short: "Read a durable retirement receipt without making changes", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if !regexp.MustCompile(`^[a-zA-Z0-9-]{1,64}$`).MatchString(statusPVUID) {
