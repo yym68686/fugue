@@ -336,8 +336,10 @@ func reviewRetirement(ctx context.Context, kube physicalKubeFunc, p retirementPl
 	if physicalString(physicalMap(node, "metadata"), "uid") != p.NodeUID || physicalString(physicalMap(system, "metadata"), "uid") != p.KubeSystemUID || physicalString(physicalMap(physicalMap(node, "metadata"), "labels"), "kubernetes.io/hostname") != p.Node {
 		blockers = append(blockers, "Kubernetes cluster or node identity changed")
 	}
-	if p.Host["machine_id"] != "" && physicalString(physicalMap(physicalMap(node, "status"), "nodeInfo"), "machineID") != p.Host["machine_id"] {
-		blockers = append(blockers, "node machine identity changed")
+	info := physicalMap(physicalMap(node, "status"), "nodeInfo")
+	machine, boot := physicalString(info, "machineID"), physicalString(info, "bootID")
+	if machine == "" || boot == "" || p.Host != nil && (machine != p.Host["machine_id"] || boot != p.Host["boot_id"]) {
+		blockers = append(blockers, "node machine or boot identity missing or changed")
 	}
 	ready := false
 	conditions, _ := physicalMap(node, "status")["conditions"].([]any)
@@ -546,12 +548,17 @@ func inspectVolumeRetirementPlan(ctx context.Context, kube physicalKubeFunc, hos
 	if err != nil {
 		return result, err
 	}
-	observation, err := host(ctx, map[string]any{"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot, "hostname": p.Node, "machine_id": physicalString(physicalMap(physicalMap(node, "status"), "nodeInfo"), "machineID")})
+	info := physicalMap(physicalMap(node, "status"), "nodeInfo")
+	machine, boot := physicalString(info, "machineID"), physicalString(info, "bootID")
+	observation, err := host(ctx, map[string]any{
+		"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot,
+		"hostname": p.Node, "machine_id": machine, "boot_id": boot,
+	})
 	if err != nil {
 		return result, err
 	}
 	raw, _ := json.Marshal(observation["host"])
-	if err := json.Unmarshal(raw, &p.Host); err != nil {
+	if err := json.Unmarshal(raw, &p.Host); err != nil || p.Host["hostname"] == "" || p.Host["machine_id"] != machine || p.Host["boot_id"] != boot {
 		return result, fmt.Errorf("invalid host identity response")
 	}
 	raw, _ = json.Marshal(observation["tree"])

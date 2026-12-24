@@ -27,6 +27,36 @@ func historicalRetirementFake(t *testing.T, source string) (*retirementFake, ret
 	return f, p
 }
 
+func TestOrphanRetirementPinsQualifiedHostAfterShortNameReview(t *testing.T) {
+	f := newRetirementFake(t)
+	f.pv = nil
+	opts := volumeRetirementOptions{
+		namespace: "test-system", storageRoot: "/var/lib/storage",
+		directory: "/var/lib/storage/archive", formerPV: "old-pv", node: "storage-node",
+	}
+	const qualified = "storage-node.example.test"
+	var inspections []string
+	host := func(ctx context.Context, req map[string]any) (map[string]any, error) {
+		result, err := f.host(ctx, req)
+		if req["mode"] == "inspect" {
+			if req["machine_id"] != "machine-id" || req["boot_id"] != "boot-id" {
+				t.Fatal("inspection omitted the registered node or boot identity")
+			}
+			inspections = append(inspections, physicalString(req, "hostname"))
+			physicalMap(result, "host")["hostname"] = qualified
+		}
+		return result, err
+	}
+	p, err := planSelectedVolumeRetirement(t.Context(), f.kube, host, opts, nil)
+	if err != nil || !p.CanExecute || p.Plan.Host["hostname"] != qualified || p.Plan.Node != opts.node {
+		t.Fatalf("plan lost the distinction between node and host: %+v, %v", p, err)
+	}
+	_, err = executeVolumeRetirement(t.Context(), f.kube, host, p, "approved unused directory")
+	if err != nil || len(inspections) != 2 || inspections[0] != opts.node || inspections[1] != qualified {
+		t.Fatalf("unexpected review or execution identity: %v, %v", inspections, err)
+	}
+}
+
 func TestHistoricalVolumeRetirementCompletesAndResumes(t *testing.T) {
 	for _, source := range []string{"released-pv", "orphan-directory"} {
 		for _, failure := range []string{"", "node", "completion"} {

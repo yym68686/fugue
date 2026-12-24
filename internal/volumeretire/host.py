@@ -167,11 +167,28 @@ def filesystem(path):
             "total_bytes": info.f_blocks * info.f_frsize}
 
 
+def matches_node(host, expected):
+    # A kubelet may register just the first DNS label of the OS hostname.
+    # Never shorten two different qualified names or drop the domain in the plan.
+    for key in ("machine_id", "boot_id"):
+        if not host[key] or host[key] != expected.get(key):
+            return False
+    name = expected["hostname"]
+    actual = host["hostname"]
+    if not name or not actual:
+        return False
+    if name == actual:
+        return True
+    labels = actual.split(".")
+    return (name == labels[0] and len(actual) <= 253 and
+            all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels))
+
+
 def inspect(request):
     path, root = request["path"], request["storage_root"]
     validate_path(path, root)
     host = identity()
-    if host["hostname"] != request["hostname"] or host["machine_id"] != request["machine_id"]:
+    if not matches_node(host, request):
         raise ValueError("SSH host does not match Kubernetes node identity")
     tree = scan_tree(path)
     blockers = active_users([path])
@@ -230,8 +247,7 @@ def retire(request):
         else:
             if os.path.lexists(quarantine):
                 raise ValueError("quarantine already exists without receipt")
-            current = inspect({"path": path, "storage_root": root,
-                               "hostname": host["hostname"], "machine_id": host["machine_id"]})
+            current = inspect({"path": path, "storage_root": root, **host})
             if current["blockers"] or current["tree"] != plan["tree"]:
                 raise ValueError("volume changed or became active since preview")
             receipt = {"plan_sha256": request["plan_sha256"], "pv_uid": pv_uid,
@@ -245,8 +261,7 @@ def retire(request):
             if os.path.lexists(path) and os.path.lexists(quarantine):
                 raise ValueError("source and quarantine both exist")
             if os.path.lexists(path):
-                current = inspect({"path": path, "storage_root": root,
-                                   "hostname": host["hostname"], "machine_id": host["machine_id"]})
+                current = inspect({"path": path, "storage_root": root, **host})
                 if current["blockers"] or current["tree"] != plan["tree"]:
                     raise ValueError("volume changed before quarantine")
                 os.rename(path, quarantine)

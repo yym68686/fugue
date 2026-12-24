@@ -36,7 +36,7 @@ func newRetirementFake(t *testing.T) *retirementFake {
 	f := &retirementFake{t: t}
 	f.pvc = map[string]any{"metadata": map[string]any{"name": "archive-db-2", "namespace": "test-system", "uid": "claim-uid", "resourceVersion": "1", "annotations": map[string]any{"cnpg.io/pvcStatus": "detached"}, "labels": map[string]any{"cnpg.io/cluster": "archive-db"}}, "spec": map[string]any{"volumeName": "archive-pv"}}
 	f.pv = map[string]any{"metadata": map[string]any{"name": "archive-pv", "uid": "volume-uid", "resourceVersion": "2"}, "spec": map[string]any{"persistentVolumeReclaimPolicy": "Retain", "local": map[string]any{"path": "/var/lib/storage/archive"}, "claimRef": map[string]any{"namespace": "test-system", "name": "archive-db-2", "uid": "claim-uid"}, "nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": []any{map[string]any{"matchExpressions": []any{map[string]any{"key": "kubernetes.io/hostname", "operator": "In", "values": []any{"storage-node"}}}}}}}}, "status": map[string]any{"phase": "Bound"}}
-	f.node = map[string]any{"metadata": map[string]any{"uid": "node-uid", "labels": map[string]any{"kubernetes.io/hostname": "storage-node"}}, "status": map[string]any{"nodeInfo": map[string]any{"machineID": "machine-id"}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}
+	f.node = map[string]any{"metadata": map[string]any{"uid": "node-uid", "labels": map[string]any{"kubernetes.io/hostname": "storage-node"}}, "status": map[string]any{"nodeInfo": map[string]any{"machineID": "machine-id", "bootID": "boot-id"}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}
 	f.system = map[string]any{"metadata": map[string]any{"uid": "cluster-uid"}}
 	f.cluster = map[string]any{"metadata": map[string]any{"uid": "database-uid"}, "spec": map[string]any{}, "status": map[string]any{"phase": "Cluster in healthy state", "readyInstances": json.Number("1"), "currentPrimary": "archive-db-5", "targetPrimary": "archive-db-5", "healthyPVC": []any{"archive-db-5"}}}
 	return f
@@ -153,7 +153,7 @@ func TestVolumeRetirementPreviewAndComplete(t *testing.T) {
 }
 
 func TestVolumeRetirementChangedReferencesBlockBeforeDeletion(t *testing.T) {
-	for _, kind := range []string{"workload", "hold", "node", "primary", "affinity", "overlap", "template"} {
+	for _, kind := range []string{"workload", "hold", "node", "machineID", "bootID", "primary", "affinity", "overlap", "template"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newRetirementFake(t)
 			p := f.plan()
@@ -164,6 +164,8 @@ func TestVolumeRetirementChangedReferencesBlockBeforeDeletion(t *testing.T) {
 				physicalMap(f.pv, "metadata")["annotations"] = map[string]any{"fugue.pro/retirement-protected": "legal hold"}
 			case "node":
 				physicalMap(f.node, "metadata")["uid"] = "replacement"
+			case "machineID", "bootID":
+				physicalMap(physicalMap(f.node, "status"), "nodeInfo")[kind] = "replacement"
 			case "primary":
 				physicalMap(f.cluster, "status")["currentPrimary"] = "archive-db-2"
 			case "affinity":

@@ -170,7 +170,10 @@ func executeVolumeRetirement(ctx context.Context, kube physicalKubeFunc, host vo
 		if len(blockers) != 0 {
 			return nil, fmt.Errorf("retirement blocked: %s", strings.Join(blockers, "; "))
 		}
-		observed, err := host(ctx, map[string]any{"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot, "hostname": p.Node, "machine_id": p.Host["machine_id"]})
+		observed, err := host(ctx, map[string]any{
+			"mode": "inspect", "path": p.Path, "storage_root": p.StorageRoot,
+			"hostname": p.Host["hostname"], "machine_id": p.Host["machine_id"], "boot_id": p.Host["boot_id"],
+		})
 		if err != nil {
 			return nil, err
 		}

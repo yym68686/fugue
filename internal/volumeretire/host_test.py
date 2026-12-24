@@ -35,12 +35,37 @@ class RetirementHostTest(unittest.TestCase):
 
     def test_inspect_is_read_only_and_counts_allocated_blocks(self):
         before = sorted(os.listdir(self.root))
-        result = host.inspect({"path": self.path, "storage_root": self.root,
-                               "hostname": self.identity["hostname"], "machine_id": self.identity["machine_id"]})
+        result = host.inspect({"path": self.path, "storage_root": self.root, **self.identity})
         self.assertEqual(before, sorted(os.listdir(self.root)))
         self.assertGreater(result["tree"]["allocated_bytes"], 0)
         self.assertEqual(result["tree"]["entry_count"], 2)
         self.assertEqual(result["tree"], host.scan_tree(self.path))
+
+    def test_short_node_name_requires_both_ids_and_pins_the_full_name(self):
+        expected = dict(self.identity, path=self.path, storage_root=self.root)
+        actual = dict(self.identity, hostname="node-fixture.lab.example")
+        with mock.patch.object(host, "identity", return_value=actual):
+            result = host.inspect(expected)
+            self.assertEqual(actual, result["host"])
+            for bad in ({"hostname": "node-fixture.other.example"}, {"hostname": "node"},
+                        {"machine_id": "other"}, {"boot_id": "other"}, {"boot_id": ""}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    host.inspect(dict(expected, **bad))
+            plan = dict(self.plan(), host=result["host"], pv_uid="", retirement_id="orphan-test")
+            with mock.patch.object(host, "identity", return_value=dict(actual, hostname="node-fixture.other.example")):
+                with self.assertRaisesRegex(ValueError, "identity or boot"):
+                    host.retire(self.request(plan))
+            self.assertTrue(os.path.isdir(self.path))
+            self.assertTrue(host.retire(self.request(plan))["verified_absent"])
+
+    def test_hostname_match_rejects_malformed_domains_and_missing_identity(self):
+        for name in ("node-fixture..example", "node-fixture.-example", "node-fixture.test/other",
+                     "node-fixture2.example", "node-fixture."):
+            with self.subTest(name=name):
+                self.assertFalse(host.matches_node(dict(self.identity, hostname=name), self.identity))
+        for key in ("machine_id", "boot_id"):
+            identity = dict(self.identity, **{key: ""})
+            self.assertFalse(host.matches_node(identity, identity))
 
     def test_real_deletion_is_scoped_verified_and_idempotent(self):
         other = self.root + "/other-volume"
