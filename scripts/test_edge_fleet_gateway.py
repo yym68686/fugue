@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import edge_fleet_gateway as gateway
+from scripts import reconcile_edge_fleet as fleet
 from scripts import edge_fleet_gateway_access as access
 from scripts.edge_fleet import COMPONENT, GROUP, NODE, SLOT
 
@@ -168,6 +169,41 @@ class PrivateReceiverTests(unittest.TestCase):
             last.return_value = os.environ["FUGUE_FLEET_COMMIT"]
             self.assertEqual(state(500), "gateway_sender_not_withdrawn")
             published.assert_not_called()
+
+    def test_explicit_worker_handoff_respects_the_same_private_route_as_reconciliation(self):
+        cfg = dict(self.key, namespace="control", expected={"generation": 7},
+                   candidate={"source": "b"*40, "imageDigest": "sha256:"+"c"*64, "slot": "b"},
+                   evidenceProtocol="independent_canary_v1", fixedRotation=True)
+        policy = dict(self.policy, namespace=cfg["namespace"])
+        view = dict(self.key, active=cfg["expected"])
+        slot = {"present": True, "slot": "b", "compatible": True,
+                "version": {"revision": cfg["candidate"]["source"], "digest": cfg["candidate"]["imageDigest"]}}
+        with (patch.object(fleet, "current", return_value=(view, {})) as current,
+              patch.object(access, "receiver_window") as window,
+              patch.object(fleet.workers, "slot_state", return_value=slot) as candidate):
+            for state in ("gateway_sender_not_withdrawn", "gateway_sender_draining",
+                          "gateway_sender_cache_live", "gateway_evidence_unavailable", "gateway_selection_pending"):
+                window.return_value = {"state": state}
+                with self.subTest(state=state), self.assertRaisesRegex(ValueError, state):
+                    fleet.require_handoff_window(policy, cfg)
+            candidate.assert_not_called()
+            window.return_value = {"state": "drained"}
+            fleet.require_handoff_window(policy, cfg)
+            current.assert_called_with(policy, self.key)
+            window.assert_called_with(policy, view, "handoff_worker")
+            self.assertEqual(candidate.call_count, 1)
+            for change in (dict(slot="a"), dict(compatible=False), dict(version={}), dict(present=False)):
+                with patch.dict(slot, change), self.assertRaises(ValueError):
+                    fleet.require_handoff_window(policy, cfg)
+            for change in (dict(group="wrong"), dict(namespace="old"), dict(expected={}),
+                           dict(fixedRotation=False), dict(evidenceProtocol="old")):
+                with patch.dict(cfg, change), self.assertRaises(ValueError):
+                    fleet.require_handoff_window(policy, cfg)
+
+    def test_unpaired_worker_needs_no_gateway_or_extra_cluster_read(self):
+        with patch.object(fleet, "current") as current:
+            fleet.require_handoff_window(self.policy, dict(self.key, node="other"))
+            current.assert_not_called()
 
     def test_receiver_cannot_reclaim_the_slot_still_owning_the_private_endpoint(self):
         pair = {"sender": "node-b", "receiver": self.key["node"]}

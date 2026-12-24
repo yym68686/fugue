@@ -462,8 +462,15 @@ def outcome(v, attempt, *, recovery=None, state_uid=None, generation=None):
     guardian = cluster.deployment_actor(cfg["guardian"], "release-guardian")
     raw = cluster.exec_guardian(guardian, "node-worker-status", b"", cfg["group"], attempt["commit"], attempt["input"])
     status = json.loads(raw)
-    if (status == handoff.NO_SUBMISSION and recovery and recovery["declaration"] == attempt["input"]
-            and attempt["commit"] != os.environ["FUGUE_FLEET_COMMIT"] and state_uid):
+    # Only historical attempts could persist a write intent before sealing.
+    # A native claim with an unknown outcome must stay with its journal.
+    if status == handoff.NO_SUBMISSION:
+        if "submittedJournal" in attempt or attempt["run"].startswith("native-"):
+            return None
+        if not recovery or recovery["declaration"] != attempt["input"]:
+            return None
+        if attempt["commit"] == os.environ["FUGUE_FLEET_COMMIT"] or not state_uid:
+            return None
         require(not submission_reserved(cfg["namespace"], cfg["group"], attempt["commit"]),
                 "prior Worker submission has a reservation")
         require_unsubmitted(read_failed_handoff(recovery, attempt), attempt, state_uid, generation)

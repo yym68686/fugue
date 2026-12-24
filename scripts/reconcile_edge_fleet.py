@@ -18,6 +18,7 @@ from scripts import edge_fleet_plan as planner
 from scripts import edge_fleet_host as hosts
 from scripts import edge_host_checkpoint as checkpoints
 from scripts import edge_fleet_gateway_access as private_access
+from scripts import edge_fleet_gateway as gateway
 from scripts.edge_fleet_plan import ACTIONS, COMPONENT_ACTIONS, SELECTORS
 from scripts.edge_fleet import (ANNOUNCEMENT, COMPONENT, FleetInventory, withdrawn_service, POLICY, WIRE, capabilities, eligibility, front, handoff,
                                 node_key, node_view, observed_features, participation, ready_for, release_of, require, selected,
@@ -81,6 +82,26 @@ def current(policy, key):
     svcs, endpoints = services(policy["namespace"])
     v = view_of(policy, node, svcs, endpoints)
     return v, capabilities(policy, v, svcs, endpoints)
+
+
+def require_handoff_window(policy, cfg):
+    """Explicit handoffs share the planner's receiver and withdrawal checks."""
+    if not gateway.assignment(policy, cfg):
+        return
+    require(cfg["namespace"] == policy["namespace"], "wrong gateway namespace")
+    key = {k: cfg[k] for k in ("node", "nodeUID", "group")}
+    view, _ = current(policy, key)
+    window = private_access.receiver_window(policy, view, "handoff_worker")
+    if not planner.gateway_ready(window):
+        raise ValueError(window["state"])
+    require(cfg.get("fixedRotation") is True and
+            cfg.get("evidenceProtocol") == "independent_canary_v1" and cfg["expected"] == view["active"],
+            "gateway handoff requires the active fixed Worker and independent proof")
+    candidate = cfg["candidate"]
+    slot = workers.slot_state(policy, view, history=False)
+    require(slot["present"] and slot["compatible"] and slot["slot"] == candidate["slot"] and
+            slot["version"] == {"revision": candidate["source"], "digest": candidate["imageDigest"]},
+            "candidate lacks the verified gateway identity")
 
 
 def listener_status(v, path):

@@ -158,9 +158,9 @@ def check_handoff(namespace, front, pods, workers, address):
 
 def before_handoff(cfg, commit):
     """Preflight only submissions. The Guardian remains authoritative for existing operations."""
+    from scripts import reconcile_edge_fleet as fleet
+
     candidate = cfg["candidate"]
-    if "daemonSet" not in candidate:
-        return
     cluster = handoff.ActiveCluster(cfg)
     if cfg.get("evidenceProtocol"):
         guardian = cluster.deployment_actor(cfg["guardian"], "release-guardian")
@@ -169,6 +169,10 @@ def before_handoff(cfg, commit):
         if status["phase"] in ("claimed", "archived"):
             return
         require(status["phase"] in ("not_found", "reserved"), "unknown Guardian phase")
+    policy = fleet.validate(json.loads(fleet.POLICY.read_text()))
+    fleet.require_handoff_window(policy, cfg)
+    if "daemonSet" not in candidate:
+        return
     svc = cluster.read_service(dict(cfg["front"], node=cfg["node"]))
     selected, _ = cluster.service_front(svc, cfg["node"])
     local = cluster.pods(node=cfg["node"])

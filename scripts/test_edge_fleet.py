@@ -477,6 +477,13 @@ class FleetPolicy(unittest.TestCase):
             self.assertIsNone(worker.outcome({}, old))
             with patch.dict(os.environ, FUGUE_FLEET_COMMIT=old["commit"]):
                 self.assertIsNone(worker.outcome({}, old, **resolve))
+            # Native delivery is persisted only after a sealed journal. A
+            # missing status never lets an old Actions archive reopen it.
+            native = dict(old, run="native-" + "a" * 32, runAttempt="1", submittedJournal=version("c")["digest"])
+            for prior in (native, dict(old, submittedJournal=version("c")["digest"]),
+                          dict(old, run=native["run"], runAttempt="1")):
+                with self.subTest(run=prior["run"], sealed="submittedJournal" in prior):
+                    self.assertIsNone(worker.outcome({}, prior, **resolve))
             download.assert_not_called()
             self.assertEqual(worker.outcome({}, old, **resolve), "unsubmitted")
             for change in (dict(qualification={}), dict(submitted_journal_digest=version()["digest"]),

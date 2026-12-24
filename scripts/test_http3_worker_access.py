@@ -315,6 +315,27 @@ class FixedPathRecovery(unittest.TestCase):
                     access.before_handoff(cfg, "a" * 40)
             self.assertEqual([call.args[1] for call in query.call_args_list], ["node-worker-status"] * 2)
 
+    def test_explicit_handoff_requires_withdrawal_only_before_new_submission(self):
+        cfg = {"namespace": "ns", "node": "node", "group": "group", "guardian": {"deployment": "guardian"},
+               "evidenceProtocol": "independent_canary_v1", "candidate": {"daemonSet": "next"}}
+        with (patch.object(access.handoff, "ActiveCluster") as factory,
+              patch.object(loop, "require_handoff_window", side_effect=ValueError("waiting for drain")) as gate):
+            cluster = factory.return_value
+            for phase in ("not_found", "reserved"):
+                cluster.exec_guardian.return_value = json.dumps({"phase": phase})
+                with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "waiting for drain"):
+                    access.before_handoff(cfg, "a" * 40)
+            for phase in ("claimed", "archived"):
+                cluster.exec_guardian.return_value = json.dumps({"phase": phase})
+                access.before_handoff(cfg, "a" * 40)
+            self.assertEqual(gate.call_count, 2)
+            cluster.read_service.assert_not_called()
+            self.assertEqual([call.args[1] for call in cluster.exec_guardian.call_args_list],
+                             ["node-worker-status"] * 4)
+            # A non-fixed candidate cannot bypass the receiver guard.
+            with self.assertRaisesRegex(ValueError, "waiting for drain"):
+                access.before_handoff(dict(cfg, candidate={}, evidenceProtocol=None), "b" * 40)
+
     def test_claimed_or_archived_operations_do_not_require_the_old_serving_path(self):
         cfg = {"namespace": "ns", "node": "node", "group": "group", "guardian": {"deployment": "guardian"},
                "evidenceProtocol": "independent_canary_v1", "candidate": {"daemonSet": "next"}}

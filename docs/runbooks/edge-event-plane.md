@@ -1,9 +1,12 @@
 # Dedicated Edge runtime and transport
 
-A normal push to main builds the components declared in `deploy/releases`. A
-host-related change also runs the isolated qualification in `ci.yml`. A
-successful build produces a package. Active Worker selection, the DNS
-Service targets and the decision to leave the cluster have separate proofs.
+The [native publisher](../../deploy/native/README.md) follows first-parent
+commits on main. Use a component intent to install an idle fixed Worker,
+`deploy/edge-host/package.json` to qualify and publish a Linux host package,
+and separate Fleet declarations for traffic or ownership changes. Keep
+a signed publication tied to its build job, isolated verification Pod,
+source revision and plan. Active Worker selection, DNS Service targets
+and the decision to leave the cluster each need their own live proofs.
 The ordinary cluster image does not launch HAProxy.
 
 ## Production readiness
@@ -51,7 +54,7 @@ replica or changes the billing contract.
 
 ## Release and recovery
 
-1. Use only a new main declaration through `ci.yml`. Name the enrolled
+1. Push a new declaration to main for the native publisher. Name the enrolled
    machine, role and one operation. A scheduled reconciliation cannot
    initiate the handoff. The effective role choices are Edge Worker, Edge
    HAProxy or Edge off, independently of DNS on or off. Start with the host
@@ -495,28 +498,30 @@ the node derives local credentials and launch files.
 
 ## First host enrollment
 
-The production environment stores the Ed25519 private key in
-`FUGUE_EDGE_HOST_SIGNING_KEY_V1`. Only its SPKI is declared in the API
-release. Rotate a compromised authority by disabling enrollment, replacing
-the API public key and updater trust, and rechecking the installed issuer on
-each machine before any new change. The first enrollment path cannot
-replace a manager or change a machine identity.
+The native publisher holds its Ed25519 command key under
+`keys/host.pem` on the management machine. Only its SPKI belongs in the
+API release. Check the issuer at the API, in the installed updater and
+on the machine before issuing a command. Verify that the dedicated API
+credential is available to the publisher. Keep enrollment disabled if
+any of these checks fail. The initial enrollment path cannot replace
+a running manager or change a machine identity.
 
 1. Publish the API and verify its installer advertises the expected SPKI.
    Raise the selected node's updater floor (v59 or later). Check the
    actual registration, boot and heartbeat. Enrollment is off by default.
    Advance `deploy/edge-host/package.json` one generation on the source
-   push to publish its isolated Linux build. Only this job can create a
-   non-latest prerelease at current main. It cannot access the production
-   signing key. Wait for the whole source run to succeed.
+   push. Wait for the isolated Linux qualification, signed publication
+   and verified marker. Confirm both package assets on the TLS origin
+   from the intended network. Check that the target updater supports the
+   native package origin before any ownership change.
 2. Advance `deploy/environments/production/edge-fleet/enrollment.json` one
    generation to `inspect` with the machine ID, Node UID, SHA-256 of the
-   boot ID, successful main run and attempt, source revision and the two
-   SHA-256 digests of its manifest and Linux archive. The signer has
-   read-only repository access and verifies both public assets.
+   boot ID, verified publication digest, source revision and the two
+   SHA-256 digests of its manifest and Linux archive. The signer verifies
+   the exact build, qualification and both public assets.
    The registered updater verifies the signed, expiring command and the
    archive and checks local ownership. It makes no persistent changes.
-3. Check the successful run and the matching updater result. Advance one
+3. Check the verified invocation and matching updater result. Advance one
    generation to `enroll` with all other inputs unchanged. Both records
    must agree on the previous command and the current node must still match.
    Registration installs only the machine ID, public key and host manager.
@@ -917,30 +922,51 @@ withdrawn until the separate address transfer.
 
 ### Retaining recovery evidence across updates
 
-The qualification and registration artifacts in Actions have a 30-day
-retention period. A host may still depend on its first cluster exit long
-after that. On `detach` and each standalone operation the existing signer
+A detached host may outlive its initial qualification and registration
+artifacts. Preserve the initial cluster exit for as long as that host
+can serve or roll back. On `detach` and each standalone operation the existing signer
 also signs a domain-separated checkpoint. It carries the original exit,
 the present operation and the small qualification files for the installed
 manager and the requested package. It contains no executable, signing
 key or new dispatch authority. The enrollment job checks the public key
 against the API installer and the declared API issuer before using it.
 
-The existing bindings job compares the signed checkpoint to the exact
-registration and run, stores one ConfigMap per machine in the Fleet
-namespace, then reads it back. Only an address handoff can change a
-Service. A retention-only job has no Service step. Updates require the
+The native publisher compares the signed checkpoint to the exact
+registration and invocation, stores one ConfigMap per machine in the
+Fleet namespace, then reads it back. A checkpoint update leaves Service
+ownership unchanged. Updates require the
 current main revision, a matching owner, ancestry, UID and resource version.
 Include these ConfigMaps in control-plane backups. They are unnecessary
 for a serving host to restart from its verified local generation.
 
-Fleet verifies the signature before forwarding the record. The signing
-job independently verifies it again. Both still require the successful
-original main runs, current task and live predecessor checks. Previously
-qualified releases are fetched by their exact tag and checked against the
-retained qualification bytes and the declared hashes. A new release needs
-its original CI qualification. A checkpoint never extends a lease, makes
-a failed run successful or substitutes for a fresh withdrawal.
+Fleet and the signer verify the checkpoint independently. For new host
+declarations use the SHA-256 of the signed `publication.json` with its
+`sha256:` prefix in `publication`. Pin `revision`, `manifest` and `archive`
+separately. Require the source record, successful qualification and
+verified package marker before contacting an updater. For new receipts,
+compare the invocation and registration digest with
+`records/<commit>/fleet/result.json` and both verified markers. Historical
+`run` and `attempt` references remain tied to their successful main runs,
+original tag, qualification bytes and hashes. Keep this read path until
+no live exit or rollback depends on it. Never combine both proof formats.
+
+The command issuer must match the API, updater and host. The separate
+publication key authorizes package distribution only. For a change of
+issuer, first pin the exact completed fence and selection tasks, verify
+the old signed checkpoint and prove that the installed manager can still
+restart and restore the prior selection. Preserve all original signed
+bytes. Stop before withdrawal if enrollment, the API credential, launch
+trust or the recovery path is missing. Checkpoint retention grants no
+new command or lease.
+
+Before moving a paired Worker, verify a withdrawn sender, zero active
+requests and connections, and expiry of cached discovery. Both explicit
+and scheduled handoffs check the same receiver window. Keep the old
+slot until the private Service selects the confirmed successor. A missing
+Guardian response after journal sealing leaves ownership unresolved.
+Read the original operation by commit and declaration digest. The older
+`resumeUnsubmitted` archive applies only to pre-seal historical attempts.
+Never submit a replacement based on an absent status alone.
 
 For an already detached node, use an admitted `verify-host` while the
 original evidence is still available. This also seeds retention without

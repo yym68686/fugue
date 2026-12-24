@@ -104,10 +104,14 @@ def listener_decision(check):
     return None
 
 
+def gateway_ready(sender):
+    return sender is None or sender["state"] == "drained"
+
+
 def next_transition(facts):
     reason, action = candidate(facts)
     sender = facts.get("gatewaySender")
-    if sender and sender["state"] != "drained":
+    if not gateway_ready(sender):
         return sender["state"], "wait_for_gateway"
     if action == "release_listener":
         return listener_decision(facts["listenerCheck"]) or (reason, action)
