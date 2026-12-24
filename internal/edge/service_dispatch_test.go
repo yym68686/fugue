@@ -129,6 +129,8 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 			t.Error("invalid private dispatch")
 		}
 		switch r.URL.Path {
+		case "/nonstandard":
+			return &http.Response{StatusCode: 712, Header: http.Header{"X-Fugue-Service-Outcome": {"service"}}, Body: http.NoBody}, nil
 		case "/tenant-error":
 			return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{"X-Fugue-Service-Outcome": {"transport"}}, Body: http.NoBody}, nil
 		case "/cannot-connect":
@@ -226,22 +228,29 @@ func TestGatewayProjectedDispatch(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatal("a fact batch caused an additional origin request")
 	}
-	for _, tc := range []struct{ path, outcome, class string }{
-		{"/tenant-error", "service", model.PlatformErrorClassOriginConnectedApp5xx},
-		{"/cannot-connect", "transport", model.PlatformErrorClassOriginUnavailable},
+	for _, tc := range []struct {
+		path    string
+		status  int
+		outcome string
+		class   string
+	}{
+		{"/tenant-error", 502, "service", model.PlatformErrorClassOriginConnectedApp5xx},
+		{"/cannot-connect", 502, "transport", model.PlatformErrorClassOriginUnavailable},
+		{"/nonstandard", 712, "", model.PlatformErrorClassEvidenceUnknown},
 	} {
 		req := httptest.NewRequest("POST", "https://"+dispatchHost+tc.path, strings.NewReader("exactly-once"))
 		req.Header.Set("Idempotency-Key", "single")
 		req.Header.Set(gatewayOutcome, "service")
-		checkDispatch(req, 502, "", 1)
+		checkDispatch(req, tc.status, "", 1)
 		select {
 		case b := <-lines:
 			var item map[string]any
 			mustNoErr(t, json.Unmarshal(b, &item))
 			var summary map[string]any
 			mustNoErr(t, json.Unmarshal([]byte(item["summary_json"].(string)), &summary))
-			if item["platform_error_class"] != tc.class || summary["service_outcome"] != tc.outcome {
-				t.Errorf("attribution for %s: got %v %v, want %s %s", tc.path, item["platform_error_class"], summary["service_outcome"], tc.class, tc.outcome)
+			outcome, _ := summary["service_outcome"].(string)
+			if item["status_code"] != float64(tc.status) || item["platform_error_class"] != tc.class || outcome != tc.outcome {
+				t.Errorf("attribution for %s: got %v %v, want %s %v", tc.path, item["platform_error_class"], summary["service_outcome"], tc.class, tc.outcome)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("missing failure measurement")

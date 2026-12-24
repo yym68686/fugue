@@ -736,6 +736,13 @@ is marked by the receiver before it writes the status. Missing or
 unrecognized attribution remains unknown. The private header is removed
 before Service dispatch and before the client response.
 
+Preserve the raw three-digit status in each diagnostic record. A value
+above 599 alone establishes neither a successful dispatch nor an
+application 5xx. A direct stream still completes its byte accounting
+with status zero (unknown). This keeps valid receipts in the same batch
+deliverable, including when the durable journal is reopened. The same
+ownership checks apply to all records.
+
 At startup the sender sizes the queue from the shared memory limit and
 the same measured headroom used for admission. Allow one maximum-size
 encoded record per 64 KiB Worker reservation. Limit this to one eighth of

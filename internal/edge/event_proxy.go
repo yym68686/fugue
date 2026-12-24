@@ -352,7 +352,7 @@ func (p *eventPlane) receipt(body string) bool {
 			}
 			update.stage, update.terminal = stage, true
 		case "headers":
-			if up < 200 || up > 599 || down != 0 {
+			if up < 200 || up > maxObservedStatus || down != 0 {
 				return false
 			}
 			if st.status == 0 {

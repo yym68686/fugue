@@ -410,7 +410,7 @@ func (t gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if res == nil {
 		return nil, err
 	}
-	if res.StatusCode >= 500 && t.observation != nil {
+	if edgeServerError(res.StatusCode) && t.observation != nil {
 		source := "unknown"
 		if out.Header.Get(gatewayOutcome) != "" && len(res.Header.Values(gatewayOutcome)) == 1 {
 			source = serviceFailureSource(res.Header.Get(gatewayOutcome))
@@ -496,7 +496,7 @@ func (g *serviceGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del(gatewayOutcome)
-			if report && resp.StatusCode >= 500 {
+			if report && edgeServerError(resp.StatusCode) {
 				w.Header().Set(gatewayOutcome, "service")
 			}
 			flow.headers()

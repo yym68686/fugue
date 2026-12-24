@@ -454,6 +454,7 @@ func TestFactWireContract(t *testing.T) {
 				Path                                       string
 				ContentType                                string
 				MaxBytes, MaxRecords                       int
+				Status                                     struct{ Minimum, Maximum int }
 				StringFields, IntegerFields, BooleanFields []string
 			}
 		} `json:"x-fugue-edge-peer-request-facts"`
@@ -461,6 +462,9 @@ func TestFactWireContract(t *testing.T) {
 	raw := testkit.Must(os.ReadFile("../../openapi/openapi.yaml"))(t)
 	mustNoErr(t, yaml.Unmarshal(raw, &doc))
 	request := doc.Facts.Request
+	if request.Status.Minimum != 100 || request.Status.Maximum != maxObservedStatus {
+		t.Fatalf("wire status range drifted: %+v", request.Status)
+	}
 	if request.Path != factPath || request.ContentType != factMedia || request.MaxBytes != factBodyLimit || request.MaxRecords != factBatchLimit {
 		t.Fatalf("private request envelope drifted: %+v", request)
 	}

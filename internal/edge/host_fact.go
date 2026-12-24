@@ -115,7 +115,7 @@ func reportedFailure(failed bool) string {
 
 func (f hostRequestFact) fields(pub *factScope, peer config.EdgeConfig, now time.Time) map[string]any {
 	if !eventID.MatchString(f.ID) || len(f.Method) > 32 || !eventID.MatchString(f.Method) || f.Trace != "" && !eventID.MatchString(f.Trace) ||
-		f.Status < 100 || f.Status > 599 || f.Completed.After(now.Add(5*time.Second)) || now.Sub(f.Completed) > factLifetime ||
+		f.Status < 100 || f.Status > maxObservedStatus || f.Completed.After(now.Add(5*time.Second)) || now.Sub(f.Completed) > factLifetime ||
 		f.Sent < 0 || f.Received < 0 || f.BufferedBytes < 0 || f.ReadCalls < 0 || f.SlowWrites < 0 || f.AvgBPS < 0 || f.Final > f.Read {
 		return nil
 	}
@@ -145,7 +145,7 @@ func (f hostRequestFact) fields(pub *factScope, peer config.EdgeConfig, now time
 		CacheStatus: f.Cache, SlowWrites: f.SlowWrites,
 		RequestBodyStreamFallback: f.StreamFallback, PeerFallback: f.PeerFallback, FallbackHit: f.FallbackHit,
 	}
-	if f.Status >= 500 && f.Proxied && r.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService {
+	if edgeServerError(f.Status) && f.Proxied && r.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService {
 		o.ServiceOutcome = serviceFailureSource(f.ServiceOutcome)
 	}
 	return edgeProxyObservationRequestFactFields(o, peer, "")

@@ -310,6 +310,14 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 
 const edgeReleaseEvidenceLatencyThreshold = 5 * time.Second
 
+// A proxy can observe any three digits. Only 500 through 599 carry
+// a Service failure attribution across the paired hop.
+const maxObservedStatus = 999
+
+func edgeServerError(status int) bool {
+	return status >= 500 && status < 600
+}
+
 func edgePlatformErrorClass(observed edgeProxyObservation) string {
 	if observed.ClientCanceled {
 		return model.PlatformErrorClassNone
@@ -323,7 +331,7 @@ func edgePlatformErrorClass(observed edgeProxyObservation) string {
 	if class := model.PlatformErrorClassForRouteStatus(observed.Route.Status, observed.Route.StatusReason); class != model.PlatformErrorClassNone {
 		return class
 	}
-	if observed.StatusCode >= 500 && !observed.RequestBodyStreamFallback && observed.RequestBodyBufferError != "" {
+	if edgeServerError(observed.StatusCode) && !observed.RequestBodyStreamFallback && observed.RequestBodyBufferError != "" {
 		return model.PlatformErrorClassEdgeBodyBuffer
 	}
 	if strings.TrimSpace(observed.OriginDNSError) != "" {
@@ -335,7 +343,10 @@ func edgePlatformErrorClass(observed edgeProxyObservation) string {
 	if strings.TrimSpace(observed.UpstreamError) != "" {
 		return model.PlatformErrorClassOriginUnavailable
 	}
-	if observed.StatusCode >= 500 {
+	if observed.StatusCode > 599 {
+		return model.PlatformErrorClassEvidenceUnknown
+	}
+	if edgeServerError(observed.StatusCode) {
 		switch observed.ServiceOutcome {
 		case "transport":
 			return model.PlatformErrorClassOriginUnavailable
@@ -400,7 +411,9 @@ func edgeObservationErrorType(observed edgeProxyObservation) string {
 		return "upstream_error"
 	}
 	switch {
-	case observed.StatusCode >= 500:
+	case observed.StatusCode > 599:
+		return "nonstandard_status"
+	case edgeServerError(observed.StatusCode):
 		return "server_error"
 	case observed.StatusCode >= 400:
 		return "client_error"

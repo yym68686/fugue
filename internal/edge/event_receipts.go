@@ -45,10 +45,16 @@ type usageJournal struct {
 
 func (p *eventPlane) usage(st *eventStream, token, phase string, up, down int64) eventUsage {
 	st.sequence++
+	// Keep the raw observation on the stream. The transfer protocol uses
+	// zero for an unknown status and accounts for bytes independently.
+	status := st.status
+	if status > 599 {
+		status = 0
+	}
 	return eventUsage{Sequence: st.sequence, Transaction: token, Node: p.service.Config.EdgeID, Tenant: st.pool.route.TenantID,
 		App: st.pool.route.AppID, Release: st.pool.route.Upstreams[0].ReleaseID, Generation: st.pool.route.RouteGeneration,
 		Endpoint: st.pool.endpoint.UID, Started: st.start.UTC(), Updated: time.Now().UTC(),
-		HTTPStatus: st.status, Phase: phase, RequestForwarded: up, ResponseForwarded: down}
+		HTTPStatus: status, Phase: phase, RequestForwarded: up, ResponseForwarded: down}
 }
 
 func (p *eventPlane) saveUsage(batch []eventUsage) error {
