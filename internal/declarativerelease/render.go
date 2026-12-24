@@ -159,7 +159,7 @@ func validateGuardianLKGIdentity(set ResourceSet, release PlanRelease) error {
 			Container: release.Workload.Container, ContainerType: "container",
 		}}
 	}
-	wantImage := release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest
+	wantImage := release.PredecessorRepository() + "@" + release.ExpectedPreviousImageDigest
 	edgeExpectedWorkers := 0
 	seenWorkloads := make(map[string]struct{}, len(targets))
 	for _, target := range targets {
@@ -259,7 +259,7 @@ func RenderManifests(plan Plan, componentID string, receipt ArtifactReceipt, man
 		if !lkgResourceIdentitiesSubset(forward, lkg) {
 			return RenderedManifests{}, errors.New("LKG resource identities are not a subset of forward")
 		}
-		if err := patchResourceSet(&lkg, *release, receipt.Repository+"@"+release.ExpectedPreviousImageDigest, release.ExpectedPreviousConfigSHA, release.ExpectedPreviousManifestSHA, release.ExpectedPreviousOCIRevision, plan.PlanDigest, receipt.ReceiptDigest, false); err != nil {
+		if err := patchResourceSet(&lkg, *release, release.PredecessorRepository()+"@"+release.ExpectedPreviousImageDigest, release.ExpectedPreviousConfigSHA, release.ExpectedPreviousManifestSHA, release.ExpectedPreviousOCIRevision, plan.PlanDigest, receipt.ReceiptDigest, false); err != nil {
 			return RenderedManifests{}, err
 		}
 		if err := applyRuntimeResourcesFromForward(&forward, &lkg, release.RuntimeResourcesFromForward); err != nil {

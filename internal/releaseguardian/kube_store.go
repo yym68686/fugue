@@ -169,7 +169,7 @@ func (store *KubeStore) LoadStableLKG(ctx context.Context, key Key, release decl
 		{"manifest SHA", release.ExpectedPreviousManifestSHA, prepared.Forward.ManifestSHA},
 		{"OCI revision", release.ExpectedPreviousOCIRevision, prepared.Forward.OCIRevision},
 		{"image digest", release.ExpectedPreviousImageDigest, artifact.TopDigest},
-		{"image reference", release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest, prepared.Forward.ImageRef},
+		{"image reference", release.PredecessorRepository() + "@" + release.ExpectedPreviousImageDigest, prepared.Forward.ImageRef},
 		{"forward digest", monitor.ForwardManifestDigest, digest(forward)},
 	} {
 		if field.expected != field.observed {

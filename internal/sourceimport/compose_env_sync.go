@@ -14,6 +14,7 @@ var ErrSourceTopologyNotFound = errors.New("source topology file not found")
 type ComposeServiceEnvSuggestion struct {
 	Env             map[string]string
 	SourceKind      string
+	ForceEnv        []string
 	Runtime         *model.AppComposeRuntime
 	DeployDependsOn []string
 }
@@ -153,5 +154,5 @@ func suggestComposeServiceEnvForTopology(topology NormalizedTopology, composeSer
 	if err != nil {
 		return ComposeServiceEnvSuggestion{}, err
 	}
-	return ComposeServiceEnvSuggestion{Env: env, Runtime: checks, DeployDependsOn: TopologyDeployDependencies(plan, composeService)}, nil
+	return ComposeServiceEnvSuggestion{Env: env, ForceEnv: service.ForceEnv, Runtime: checks, DeployDependsOn: TopologyDeployDependencies(plan, composeService)}, nil
 }

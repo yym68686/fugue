@@ -91,6 +91,9 @@ func (plan Plan) ValidateBound() error {
 		if err := release.ValidateWorkerTarget(); err != nil {
 			return fmt.Errorf("bound release %d Worker target: %w", index, err)
 		}
+		if repo := release.ExpectedPreviousRepository; repo != "" && (!release.ExpectedPreviousPresent || !repositoryPattern.MatchString(repo) || repo == release.Artifact.Repository || release.Transition != nil) {
+			return fmt.Errorf("bound release %d previous repository is invalid", index)
+		}
 		if release.ExpectedPreviousPresent {
 			if !shaPattern.MatchString(release.ExpectedPreviousConfigSHA) ||
 				!shaPattern.MatchString(release.ExpectedPreviousManifestSHA) ||

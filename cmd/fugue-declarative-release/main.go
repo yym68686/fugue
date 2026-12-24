@@ -270,6 +270,29 @@ func runPlan(args []string, output io.Writer) error {
 		if intentErr != nil {
 			return fmt.Errorf("load component %q intent: %w", release.ComponentID, intentErr)
 		}
+		if repo := intent.ExpectedPreviousRepository; repo != "" {
+			// Only accept a move from the actual repository recorded at the prior Git revision.
+			if !intent.ExpectedPreviousPresent || exec.Command("git", "merge-base", "--is-ancestor", intent.ExpectedPreviousConfigSHA, baseSHA).Run() != nil {
+				return errors.New("registry migration requires a trusted predecessor")
+			}
+			raw, err := exec.Command("git", "show", intent.ExpectedPreviousConfigSHA+":"+registryPath).Output()
+			if err != nil {
+				return err
+			}
+			historical, err := declarativerelease.DecodeRegistry(bytes.NewReader(raw))
+			if err != nil {
+				return err
+			}
+			found := false
+			for _, previous := range historical.Components {
+				if previous.ID == release.ComponentID && previous.Artifact.Repository == repo {
+					found = true
+				}
+			}
+			if !found {
+				return fmt.Errorf("component %q predecessor repository differs from Git", release.ComponentID)
+			}
+		}
 		current[release.ComponentID] = intent
 		prior, priorSHA, found, priorErr := loadGitIntent(baseSHA, release.IntentPath)
 		if priorErr != nil {
@@ -645,6 +668,10 @@ func runEmitGitHubOutput(args []string) error {
 	edgeWorker := matrix{Include: make([]matrixEntry, 0, 1)}
 	components := make([]string, 0, len(plan.Releases))
 	for _, release := range plan.Releases {
+		// Only the in-cluster builder may publish the native control plane.
+		if strings.HasPrefix(release.Artifact.Repository, "release-registry.fugue.internal/platform/") {
+			continue
+		}
 		repositoryDigest := sha256.Sum256([]byte(release.Artifact.Repository))
 		build := matrixEntry{Component: release.ComponentID, BuildLane: fmt.Sprintf("%x", repositoryDigest[:8])}
 		value.Include = append(value.Include, build)
@@ -704,7 +731,7 @@ func runEmitGitHubOutput(args []string) error {
 	_, writeErr := fmt.Fprintf(
 		file,
 		"release_count=%d\nrelease_matrix=%s\ncandidate_matrix=%s\nrelease_components=%s\nedge_client_count=%d\nedge_client_matrix=%s\nedge_control_count=%d\nedge_control_matrix=%s\nedge_worker_count=%d\nedge_worker_matrix=%s\n",
-		len(plan.Releases), encoded, candidateJSON, componentJSON, len(edgeClient.Include), edgeClientJSON, len(edgeControl.Include), edgeControlJSON, len(edgeWorker.Include), edgeWorkerJSON,
+		len(value.Include), encoded, candidateJSON, componentJSON, len(edgeClient.Include), edgeClientJSON, len(edgeControl.Include), edgeControlJSON, len(edgeWorker.Include), edgeWorkerJSON,
 	)
 	if writeErr == nil && plan.Host != nil {
 		_, writeErr = fmt.Fprintln(file, "host_publication=true")

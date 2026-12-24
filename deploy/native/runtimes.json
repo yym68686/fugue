@@ -1,0 +1,30 @@
+{
+  "api": {
+    "repository": "release-registry.fugue.internal/platform/fugue-api",
+    "dockerfile": "Dockerfile.api",
+    "dockerfileSHA256": "960c9021492e829d810f4b68c7a594886635015091c4099075624fcb56c3ec04",
+    "base": "release-registry.fugue.internal/runtime-recovery/yym68686/fugue-api@sha256:67384ba31e347d86f4a7785eed61a27f49e3c2997c52fbcc2f8f0ccfdaa298b9",
+    "baseRevision": "beb3a32f626301b7267fce592cc48456a7e3a785"
+  },
+  "controller": {
+    "repository": "release-registry.fugue.internal/platform/fugue-controller",
+    "dockerfile": "Dockerfile.controller",
+    "dockerfileSHA256": "89c0b0333844342b8d62bc27df1a7119b9f52c06ab7be1e6a3ecfc7134d6a470",
+    "base": "release-registry.fugue.internal/runtime-recovery/yym68686/fugue-controller@sha256:60715b0b0c5854a41d3cda96727e18f96f32ea598eab611e6b1367523e1c0b1d",
+    "baseRevision": "fd15c41f3b09b991dfeff3e1c62e3721822a9076"
+  },
+  "release-guardian": {
+    "repository": "release-registry.fugue.internal/platform/fugue-release-guardian",
+    "dockerfile": "Dockerfile.release-guardian",
+    "dockerfileSHA256": "b0fe953aa5d238aa1e27b1f03a75175de4f9bc9c3c546fefd9b2217d36eca001",
+    "base": "release-registry.fugue.internal/runtime-recovery/yym68686/fugue-release-guardian@sha256:f78c3717c7efbaddcae755dd9c0df7d1ba68bf802133fb14e19a2ce0751420b5",
+    "baseRevision": "f87466a5f348dd4319d07204bb8028e6c0f4a57c"
+  },
+  "schema": {
+    "repository": "release-registry.fugue.internal/platform/fugue-schema-migrate",
+    "dockerfile": "Dockerfile.schema-migrate",
+    "dockerfileSHA256": "534255c152e3b320b048153abdd19d2ec36ffdb2b7af2fa08802c6bff745fa32",
+    "base": "release-registry.fugue.internal/runtime-recovery/yym68686/fugue-schema-migrate@sha256:c6f6137cd59003a19eb6daf0784fecb33f6d7095876005594ac5537c82ba822b",
+    "baseRevision": "a2cfb5d562b998d2c5018f6a04df517724464f5e"
+  }
+}

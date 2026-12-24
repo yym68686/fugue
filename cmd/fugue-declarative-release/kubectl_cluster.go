@@ -2440,7 +2440,7 @@ func shouldReturnTypedPrewritePredecessorHealth(ctx context.Context, release dec
 
 func typedPrewritePredecessorHealth(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, err error) error {
 	exactPredecessor := release.ExpectedPreviousPresent && target.Present &&
-		target.ImageRef == release.Artifact.Repository+"@"+release.ExpectedPreviousImageDigest &&
+		target.ImageRef == release.PredecessorRepository()+"@"+release.ExpectedPreviousImageDigest &&
 		target.ConfigSHA == release.ExpectedPreviousConfigSHA && target.ManifestSHA == release.ExpectedPreviousManifestSHA &&
 		target.OCIRevision == release.ExpectedPreviousOCIRevision
 	if !declarativerelease.IsPrewritePredecessorHealthWait(ctx) || !exactPredecessor || err == nil {

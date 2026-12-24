@@ -5100,7 +5100,7 @@ jobs:
 
   deploy_release_guardian:
     needs: [prepush, component-build]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'release-guardian') }}
+    if: ${{ false && always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'release-guardian') }} # Native publisher owns this component.
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -5117,7 +5117,7 @@ jobs:
 
   deploy_schema:
     needs: [prepush, component-build]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema') }}
+    if: ${{ false && always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema') }} # Native publisher owns this component.
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -6552,7 +6552,7 @@ jobs:
     # mixed-version rollout. Publish new backup writers and their restricted
     # SQL before the API accepts their policies. Single-component releases still work.
     needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller, deploy_backup_execution_worker]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || (needs.deploy_schema.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema'))) && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && (needs.deploy_backup_execution_worker.result == 'success' || (needs.deploy_backup_execution_worker.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker'))) && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }}
+    if: ${{ false && always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || (needs.deploy_schema.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema'))) && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && (needs.deploy_backup_execution_worker.result == 'success' || (needs.deploy_backup_execution_worker.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker'))) && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }} # Native publisher owns this component.
     # Allow the bounded Guardian wait and authority reconciliation, plus the
     # before/after worker checks (one full storage audit interval) and uploads.
     timeout-minutes: 45
@@ -7240,7 +7240,7 @@ jobs:
 
   deploy_controller:
     needs: [prepush, component-build, deploy_schema, production_maintenance_plan, node_file_volume_fixture]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && needs.production_maintenance_plan.result == 'success' && (!contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic') || needs.node_file_volume_fixture.result == 'success') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'controller') }}
+    if: ${{ false && always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && needs.production_maintenance_plan.result == 'success' && (!contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic') || needs.node_file_volume_fixture.result == 'success') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'controller') }} # Native publisher owns this component.
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production

@@ -1,0 +1,25 @@
+[Unit]
+Description=Fugue native control-plane release
+After=network-online.target k3s.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/fugue-release-manager/cursor
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/fugue-release-manager
+ExecStart=/usr/bin/python3 -uB /opt/fugue-native-release/manager.py
+Environment=HOME=/var/lib/fugue-release-manager
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fugue-release-manager
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TimeoutStartSec=100min
+Nice=5

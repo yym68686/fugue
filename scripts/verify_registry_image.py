@@ -209,6 +209,11 @@ class RegistryClient:
                 "--config",
                 "-",
             ]
+            if self.registry == "release-registry.fugue.internal":
+                ca = os.getenv("FUGUE_ORIGIN_CA", "/etc/fugue-release/origin.pem")
+                if not os.path.isfile(ca) or self.insecure or self.basic_authorization:
+                    raise VerificationError("native origin requires its pinned CA and anonymous reader")
+                command.extend(["--cacert", ca])
             if method == "HEAD":
                 command.append("--head")
             elif method != "GET":

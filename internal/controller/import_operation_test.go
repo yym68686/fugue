@@ -27,6 +27,8 @@ type recordingImporter struct {
 	githubReq           *sourceimport.GitHubSourceImportRequest
 	githubComposeEnvReq *sourceimport.GitHubComposeServiceEnvRequest
 	githubComposeEnv    map[string]string
+	githubComposeKind   string
+	githubForce         []string
 	githubOutput        *sourceimport.GitHubSourceImportOutput
 	uploadReq           *sourceimport.UploadSourceImportRequest
 	uploadOutput        *sourceimport.GitHubSourceImportOutput
@@ -74,7 +76,7 @@ func (r *recordingImporter) SuggestGitHubComposeServiceEnv(_ context.Context, re
 	req.AppPublicHosts = cloneStringMap(req.AppPublicHosts)
 	req.ManagedPostgresByOwner = clonePostgresSpecMap(req.ManagedPostgresByOwner)
 	r.githubComposeEnvReq = &req
-	return sourceimport.ComposeServiceEnvSuggestion{Env: cloneStringMap(r.githubComposeEnv)}, nil
+	return sourceimport.ComposeServiceEnvSuggestion{Env: cloneStringMap(r.githubComposeEnv), SourceKind: r.githubComposeKind, ForceEnv: r.githubForce}, nil
 }
 
 func (r *recordingImporter) SuggestUploadedComposeServiceEnv(context.Context, sourceimport.UploadComposeServiceEnvRequest) (sourceimport.ComposeServiceEnvSuggestion, error) {
@@ -963,6 +965,38 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 	testkit.Equal(t, deployOp.DesiredSpec.Env["KEEP"], "custom-value")
 	testkit.Equal(t, deployOp.DesiredSpec.Env["NEW_KEY"], "from-compose")
 	testkit.Equal(t, deployOp.DesiredSpec.Env["PORT"], "8080")
+}
+
+func TestExecuteManagedImportOperationProtectsManifestEnvironment(t *testing.T) {
+	t.Parallel()
+	stateStore := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
+	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 30})), "raise billing cap")
+	primaryApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-api", "", model.AppSpec{Env: map[string]string{"KEEP": "custom-value", "TIMEOUT": "60", "MODE": "configured"}, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{ServiceName: "demo-api-postgres", Database: "demo", User: "demo", Password: "secret"}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyBuildpacks, ImageNameSuffix: "api", ComposeService: "api", ComposeDependsOn: []string{"web"}}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 8080}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-web", "", model.AppSpec{Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyBuildpacks, ComposeService: "web"}, model.AppRoute{})), "create sibling app")
+	specCopy := primaryApp.Spec
+	sourceCopy := *primaryApp.Source
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: primaryApp.ID, DesiredSpec: &specCopy, DesiredSource: &sourceCopy}))(t)
+	importer := &recordingImporter{githubComposeKind: sourceimport.TopologySourceKindFugue, githubForce: []string{"TIMEOUT"}, githubComposeEnv: map[string]string{"KEEP": "", "TIMEOUT": "75", "MODE": "default", "NEW_KEY": "from-compose", "PORT": "8080"}}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
+	op = queuetest.MustStart(t, stateStore.OperationQueue(), op)
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, primaryApp))
+	ops := testkit.Must(stateStore.ListOperations(tenant.ID, false))(t)
+	for _, created := range ops {
+		if created.Type == model.OperationTypeDeploy && created.DesiredSpec != nil {
+			env := created.DesiredSpec.Env
+			if env["KEEP"] != "custom-value" || env["MODE"] != "configured" || env["TIMEOUT"] != "75" || env["NEW_KEY"] != "from-compose" {
+				t.Fatal("manifest environment precedence violated")
+			}
+			completed := testkit.Must(stateStore.GetOperation(op.ID))(t)
+			if !strings.Contains(completed.ResultMessage, "values hidden") || strings.Contains(completed.ResultMessage, "custom-value") {
+				t.Fatal("missing or unsafe environment summary")
+			}
+			return
+		}
+	}
+	t.Fatal("missing deployment after manifest import")
 }
 
 func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *testing.T) {

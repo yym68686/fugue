@@ -24,7 +24,7 @@ func (c *CLI) maybeWarnTopologyCreateModeForUpload(client *Client, request impor
 		}
 		return err
 	}
-	if !uploadInspectionHasTopology(inspection) || request.UpdateExisting || request.DryRun {
+	if !uploadInspectionHasTopology(inspection) || request.DryRun {
 		return nil
 	}
 	preview := request
@@ -48,7 +48,7 @@ func (c *CLI) maybeWarnTopologyCreateModeForGitHub(client *Client, request impor
 		}
 		return err
 	}
-	if !githubInspectionHasTopology(inspection) || request.UpdateExisting || request.DryRun {
+	if !githubInspectionHasTopology(inspection) || request.DryRun {
 		return nil
 	}
 	preview := request

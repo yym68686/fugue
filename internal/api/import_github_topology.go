@@ -464,6 +464,13 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 		if _, exists := existingMatches[service.Name]; !exists {
 			s.applyNewImportedPostgresPlacement(postgres, options.RuntimeID)
 		}
+		if topology.SourceKind == sourceimport.TopologySourceKindFugue {
+			existing := existingMatches[service.Name]
+			suggestedEnv, resolveErr = sourceimport.MergeManifestEnvironment(existing.Spec.Env, suggestedEnv, service.ForceEnv)
+			if resolveErr != nil {
+				return importedGitHubTopology{}, invalidComposeImport(resolveErr)
+			}
+		}
 		suggestedEnv = mergeImportedEnv(suggestedEnv, options.Env)
 		suggestedEnv = mergeImportedEnv(suggestedEnv, options.ServiceEnv[service.Name])
 		// A newly provisioned managed Postgres cluster has no schema yet. Keep
@@ -548,6 +555,12 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 	planWarnings := append([]string(nil), topologyPlan.Warnings...)
 	planWarnings = append(planWarnings, matchWarnings...)
 	planWarnings = append(planWarnings, routeWarnings...)
+	if topology.SourceKind == sourceimport.TopologySourceKindFugue {
+		for _, p := range plans {
+			previous := existingMatches[p.Service.Name]
+			planWarnings = append(planWarnings, p.Service.Name+" "+sourceimport.EnvironmentSummary(previous.Spec.Env, p.Spec.Env))
+		}
+	}
 	if !options.UpdateExisting && len(familyApps) > 0 {
 		planWarnings = append(planWarnings, fmt.Sprintf("project %q already has %d imported service app(s) from the same topology family; this deploy will create a second copy unless you rerun with update_existing or replace", firstNonEmpty(strings.TrimSpace(projectName), strings.TrimSpace(options.ProjectID)), len(familyApps)))
 	}

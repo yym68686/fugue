@@ -441,3 +441,38 @@ func TestComposePostgresSpecRejectsReservedCNPGUser(t *testing.T) {
 	testkit.Require(t, err != nil, "expected reserved user error")
 	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }
+
+func TestImportResolvedGitHubTopologyManifestEnvironmentPreview(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	tenant := mustCreateTenant(t, s, "Manifest Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	raiseManagedTestCap(t, s, tenant.ID)
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
+	request := importGitHubRequest{ProjectID: project.ID, RepoURL: "https://github.com/example/demo", Env: map[string]string{"LOGIN": "private-manual-setting", "MODE": "custom"}}
+	topology := sourceimport.NormalizedTopology{SourceKind: sourceimport.TopologySourceKindFugue, Services: []sourceimport.ComposeService{{Name: "site", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, BuildStrategy: "dockerfile", DockerfilePath: "Dockerfile", BuildContextDir: ".", InternalPort: 8080, Published: true}}}
+	submit := func() importedGitHubTopology {
+		t.Helper()
+		return testkit.Must(server.importResolvedGitHubTopology(model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "key"}, tenant.ID, request, "runtime_managed_shared", 1, "Imported from GitHub", "demo", topology))(t)
+	}
+	first := submit()
+	request.UpdateExisting = true
+	request.Env = nil
+	request.DryRun = true
+	topology.Services[0].Environment = map[string]string{"LOGIN": "", "MODE": "production", "FEATURE": "on"}
+	topology.Services[0].ForceEnv = []string{"MODE"}
+	preview := submit()
+	summary := strings.Join(preview.Plan.Warnings, " ")
+	if strings.Contains(summary, "private-manual-setting") || !strings.Contains(summary, "1 added, 1 changed, 0 removed") {
+		t.Fatal("missing or unsafe preview")
+	}
+	request.DryRun = false
+	result := submit()
+	// Import returns the serving app and an operation with the proposed config.
+	if first.PrimaryApp.ID != result.PrimaryApp.ID || result.PrimaryOp.DesiredSpec == nil {
+		t.Fatal("reimport did not target existing app")
+	}
+	env := result.PrimaryOp.DesiredSpec.Env
+	if env["LOGIN"] != "private-manual-setting" || env["MODE"] != "production" || env["FEATURE"] != "on" {
+		t.Fatal("incorrect queued manifest settings")
+	}
+}

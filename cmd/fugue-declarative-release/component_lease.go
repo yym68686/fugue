@@ -86,6 +86,14 @@ func componentLeaseHolder(release declarativerelease.PlanRelease, configSHA stri
 		}
 		return holder, nil
 	}
+	if os.Getenv("FUGUE_COMPONENT_LEASE_OWNER") == "native" {
+		invocation := os.Getenv("INVOCATION_ID")
+		holder := "native:" + invocation + ":" + configSHA + ":" + release.ComponentID
+		if len(invocation) != 32 || len(configSHA) != 40 || strings.Trim(invocation+configSHA, "0123456789abcdef") != "" || len(holder) > 253 || release.ComponentID == "" || strings.ContainsAny(release.ComponentID, ":\r\n\x00") {
+			return "", errors.New("native component lease identity is invalid")
+		}
+		return holder, nil
+	}
 	repository := strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY"))
 	runID := strings.TrimSpace(os.Getenv("GITHUB_RUN_ID"))
 	attempt := strings.TrimSpace(os.Getenv("GITHUB_RUN_ATTEMPT"))

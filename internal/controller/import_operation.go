@@ -365,8 +365,22 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	} else if detectedPort := effectiveImportPort(output.ImportResult.DetectedPort, output.ImportResult.BuildStrategy); detectedPort > 0 {
 		finalSpec.Ports = []int{detectedPort}
 	}
+	var envSummary string
 	if !plannedGitHubTopology {
-		finalSpec.Env = mergeImportEnv(finalSpec.Env, output.ImportResult.SuggestedEnv, composeSuggestion.SourceKind == sourceimport.TopologySourceKindFugue)
+		if composeSuggestion.SourceKind == sourceimport.TopologySourceKindFugue {
+			finalSpec.Env, err = sourceimport.MergeManifestEnvironment(finalSpec.Env, output.ImportResult.SuggestedEnv, composeSuggestion.ForceEnv)
+			if err != nil {
+				return fmt.Errorf("refresh manifest environment: %w", err)
+			}
+			if err := sourceimport.ValidateNoMissingRequiredComposeEnv(op.DesiredSource.ComposeService, finalSpec.Env); err != nil {
+				return err
+			}
+			envSummary = sourceimport.EnvironmentSummary(app.Spec.Env, finalSpec.Env)
+			s.updateOperationProgress(op.ID, envSummary)
+			s.logOperationAppEvent("running", "info", op, app, envSummary, nil)
+		} else {
+			finalSpec.Env = mergeImportEnv(finalSpec.Env, output.ImportResult.SuggestedEnv)
+		}
 		finalSpec.Command = mergeImportCommand(finalSpec.Command, finalSpec.Args, output.ImportResult.SuggestedStartupCommand)
 	}
 	finalSpec.RestartToken = model.NewID("restart")
@@ -434,6 +448,9 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	s.updateOperationProgress(op.ID, fmt.Sprintf("import build completed; queued deploy operation %s", deployOp.ID))
 
 	message := fmt.Sprintf("import build completed; queued deploy operation %s", deployOp.ID)
+	if envSummary != "" {
+		message += ", " + sourceimport.EnvironmentSummary(app.Spec.Env, finalSpec.Env)
+	}
 	completed, err := s.Store.CompleteManagedOperationGuarded(op, nil, "", message, &finalSpec, &finalSource, nil)
 	if err != nil {
 		return fmt.Errorf("complete import operation %s: %w", op.ID, err)
@@ -938,7 +955,7 @@ func firstPositivePort(ports []int) int {
 	return 0
 }
 
-func mergeImportEnv(current, suggested map[string]string, authoritative bool) map[string]string {
+func mergeImportEnv(current, suggested map[string]string) map[string]string {
 	if len(current) == 0 && len(suggested) == 0 {
 		return nil
 	}
@@ -947,7 +964,7 @@ func mergeImportEnv(current, suggested map[string]string, authoritative bool) ma
 		merged[key] = value
 	}
 	for key, value := range suggested {
-		if !authoritative && strings.TrimSpace(merged[key]) != "" {
+		if strings.TrimSpace(merged[key]) != "" {
 			continue
 		}
 		merged[key] = value

@@ -1280,7 +1280,7 @@ func (plan ExecutionPlan) Validate(releasePlan Plan, forwardManifest, lkgManifes
 		return errors.New("execution LKG presence is invalid")
 	}
 	if release.ExpectedPreviousPresent {
-		if plan.LKG.ImageRef != release.Artifact.Repository+"@"+release.ExpectedPreviousImageDigest ||
+		if plan.LKG.ImageRef != release.PredecessorRepository()+"@"+release.ExpectedPreviousImageDigest ||
 			plan.LKG.ConfigSHA != release.ExpectedPreviousConfigSHA || plan.LKG.ManifestSHA != release.ExpectedPreviousManifestSHA ||
 			plan.LKG.OCIRevision != release.ExpectedPreviousOCIRevision {
 			return errors.New("execution LKG identity is invalid")
@@ -1331,7 +1331,7 @@ func (release PlanRelease) PredecessorIdentity() TargetIdentity {
 	if !release.ExpectedPreviousPresent {
 		return TargetIdentity{}
 	}
-	return TargetIdentity{Present: true, ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest,
+	return TargetIdentity{Present: true, ImageRef: release.PredecessorRepository() + "@" + release.ExpectedPreviousImageDigest,
 		ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA, OCIRevision: release.ExpectedPreviousOCIRevision}
 }
 

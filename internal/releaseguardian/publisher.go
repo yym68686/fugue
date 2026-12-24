@@ -249,7 +249,7 @@ func runtimeDriftedDesiredEdgeRecoveryEligibleWithStableBinding(snapshot Snapsho
 	return prepared.Prewrite.ValidateDegradedPredecessor(release) == nil && prepared.LKG.Present &&
 		prepared.LKG.ConfigSHA == stableRecord.ConfigSHA && prepared.LKG.ManifestSHA == stableRecord.ConfigSHA &&
 		prepared.LKG.OCIRevision == stableRecord.ConfigSHA &&
-		prepared.LKG.ImageRef == release.Artifact.Repository+"@"+stableRecord.ImageDigest
+		prepared.LKG.ImageRef == release.PredecessorRepository()+"@"+stableRecord.ImageDigest
 }
 
 // A stable monitor can re-derive a ReleaseRecord after compensation while an
@@ -314,7 +314,7 @@ func orphanedDesiredEdgeRecoveryEligible(snapshot Snapshot, bundle ExecutionBund
 		release.ExpectedPreviousImageDigest == stableRecord.ImageDigest && prepared.LKG.Present &&
 		prepared.LKG.ConfigSHA == stableRecord.ConfigSHA && prepared.LKG.ManifestSHA == stableRecord.ConfigSHA &&
 		prepared.LKG.OCIRevision == stableRecord.ConfigSHA &&
-		prepared.LKG.ImageRef == release.Artifact.Repository+"@"+stableRecord.ImageDigest
+		prepared.LKG.ImageRef == release.PredecessorRepository()+"@"+stableRecord.ImageDigest
 }
 
 // A degraded predecessor retry is admitted only when the immutable candidate
@@ -363,7 +363,7 @@ func fencedDesiredReplacementEligible(snapshot Snapshot, bundle ExecutionBundle,
 		release.ExpectedPreviousManifestSHA == stableRecord.ConfigSHA && release.ExpectedPreviousOCIRevision == stableRecord.ConfigSHA &&
 		release.ExpectedPreviousImageDigest == stableRecord.ImageDigest && prepared.LKG.Present &&
 		prepared.LKG.ConfigSHA == stableRecord.ConfigSHA && prepared.LKG.ManifestSHA == stableRecord.ConfigSHA &&
-		prepared.LKG.OCIRevision == stableRecord.ConfigSHA && prepared.LKG.ImageRef == release.Artifact.Repository+"@"+stableRecord.ImageDigest
+		prepared.LKG.OCIRevision == stableRecord.ConfigSHA && prepared.LKG.ImageRef == release.PredecessorRepository()+"@"+stableRecord.ImageDigest
 }
 
 // A failed DesiredRelease may remain fenced after its executor restored the
@@ -394,7 +394,7 @@ func failedDesiredReplacementEligible(snapshot Snapshot, bundle ExecutionBundle,
 		release.ExpectedPreviousManifestSHA == stableRecord.ConfigSHA && release.ExpectedPreviousOCIRevision == stableRecord.ConfigSHA &&
 		release.ExpectedPreviousImageDigest == stableRecord.ImageDigest && prepared.LKG.Present &&
 		prepared.LKG.ConfigSHA == stableRecord.ConfigSHA && prepared.LKG.ManifestSHA == stableRecord.ConfigSHA &&
-		prepared.LKG.OCIRevision == stableRecord.ConfigSHA && prepared.LKG.ImageRef == release.Artifact.Repository+"@"+stableRecord.ImageDigest
+		prepared.LKG.OCIRevision == stableRecord.ConfigSHA && prepared.LKG.ImageRef == release.PredecessorRepository()+"@"+stableRecord.ImageDigest
 }
 
 func knownDegradedHealth(health HealthSnapshot) bool {

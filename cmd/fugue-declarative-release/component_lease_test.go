@@ -193,3 +193,18 @@ func testLeaseObject(release declarativerelease.PlanRelease, holder string, rene
 	value.SetResourceVersion("50")
 	return value
 }
+
+func TestNativeLeaseUsesRealInvocationAndExactCommit(t *testing.T) {
+	t.Setenv("FUGUE_COMPONENT_LEASE_OWNER", "native")
+	r := declarativerelease.PlanRelease{ComponentID: "controller"}
+	rev := strings.Repeat("a", 40)
+	t.Setenv("INVOCATION_ID", "")
+	if _, err := componentLeaseHolder(r, rev); err == nil {
+		t.Fatal("missing systemd identity accepted")
+	}
+	id := strings.Repeat("b", 32)
+	t.Setenv("INVOCATION_ID", id)
+	if h, err := componentLeaseHolder(r, rev); err != nil || h != "native:"+id+":"+rev+":controller" {
+		t.Fatalf("unexpected holder %q: %v", h, err)
+	}
+}

@@ -165,6 +165,7 @@ type fugueManifestService struct {
 	NetworkPolicy          *model.AppNetworkPolicySpec     `yaml:"network_policy"`
 	StartupTCPDependencies []model.AppStartupTCPDependency `yaml:"startup_tcp_dependencies"`
 	GeneratedEnv           any                             `yaml:"generated_env"`
+	ForceEnv               []string                        `yaml:"force_env"`
 	Image                  string                          `yaml:"image"`
 	Port                   int                             `yaml:"port"`
 	Build                  any                             `yaml:"build"`
@@ -589,6 +590,7 @@ func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestServi
 		),
 		StartupTCPDependencies: raw.StartupTCPDependencies,
 		GeneratedEnv:           parseFugueManifestGeneratedEnv(raw.GeneratedEnv),
+		ForceEnv:               raw.ForceEnv,
 		Environment:            mergeComposeEnvironment(fileEnv, mergeFugueManifestEnvironment(raw.Env, raw.Environment, vars)),
 		DependsOn:              composeDependencyNames(dependencies),
 		DependencyRules:        dependencies,
@@ -608,6 +610,14 @@ func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestServi
 	}
 	if service.Name == "" {
 		return ComposeService{}, fmt.Errorf("fugue service name %q is invalid", rawName)
+	}
+	for _, key := range service.ForceEnv {
+		if _, ok := service.Environment[key]; !ok {
+			return ComposeService{}, fmt.Errorf("force_env key must be declared by service %q", service.Name)
+		}
+		if _, generated := service.GeneratedEnv[key]; generated {
+			return ComposeService{}, fmt.Errorf("service %q cannot force a generated key", service.Name)
+		}
 	}
 	service.InferenceReport = appendMissingComposeEnvFileInference(service.InferenceReport, service.Name, missingEnvFiles)
 	persistentStorage, persistentStorageSeedFiles, storageInferences, ignoredVolumeEntries, err := resolveComposePersistentStorage(repoDir, service.Name, raw.Volumes)

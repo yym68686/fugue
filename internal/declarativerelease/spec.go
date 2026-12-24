@@ -181,6 +181,7 @@ type Intent struct {
 	ExpectedPreviousConfigSHA   string                  `json:"expectedPreviousConfigSha"`
 	ExpectedPreviousManifestSHA string                  `json:"expectedPreviousManifestSha"`
 	ExpectedPreviousOCIRevision string                  `json:"expectedPreviousOciRevision"`
+	ExpectedPreviousRepository  string                  `json:"expectedPreviousRepository,omitempty"`
 	ExpectedPreviousImageDigest string                  `json:"expectedPreviousImageDigest"`
 	SupersedesFailedConfigSHA   string                  `json:"supersedesFailedConfigSha,omitempty"`
 	UnreadyFrontGuardDigest     string                  `json:"unreadyFrontGuardDigest,omitempty"`
@@ -236,6 +237,7 @@ type PlanRelease struct {
 	ExpectedPreviousConfigSHA   string                  `json:"expectedPreviousConfigSha"`
 	ExpectedPreviousManifestSHA string                  `json:"expectedPreviousManifestSha"`
 	ExpectedPreviousOCIRevision string                  `json:"expectedPreviousOciRevision"`
+	ExpectedPreviousRepository  string                  `json:"expectedPreviousRepository,omitempty"`
 	ExpectedPreviousImageDigest string                  `json:"expectedPreviousImageDigest"`
 	SupersedesFailedConfigSHA   string                  `json:"supersedesFailedConfigSha,omitempty"`
 	UnreadyFrontGuardDigest     string                  `json:"unreadyFrontGuardDigest,omitempty"`
@@ -262,6 +264,15 @@ type WorkerTarget struct {
 	Slot           string `json:"slot,omitempty"`
 	NodeUID        string `json:"nodeUID,omitempty"`
 	IdleSlotDigest string `json:"idleSlotDigest,omitempty"`
+}
+
+// PredecessorRepository keeps the Git-bound rollback identity intact when the
+// forward artifact moves to a different registry.
+func (r PlanRelease) PredecessorRepository() string {
+	if r.ExpectedPreviousRepository != "" {
+		return r.ExpectedPreviousRepository
+	}
+	return r.Artifact.Repository
 }
 
 func (r PlanRelease) ValidateWorkerTarget() error {
@@ -728,6 +739,9 @@ func (intent Intent) Validate() error {
 	if !componentIDPattern.MatchString(intent.Component) || intent.Generation < 1 {
 		return errors.New("production intent component/generation is invalid")
 	}
+	if intent.ExpectedPreviousRepository != "" && (!intent.ExpectedPreviousPresent || !repositoryPattern.MatchString(intent.ExpectedPreviousRepository)) {
+		return errors.New("production intent predecessor repository is invalid")
+	}
 	if intent.ExpectedPreviousPresent {
 		if !shaPattern.MatchString(intent.ExpectedPreviousConfigSHA) ||
 			!shaPattern.MatchString(intent.ExpectedPreviousManifestSHA) ||
@@ -1001,6 +1015,7 @@ func BindIntents(registry Registry, plan Plan, current, previous map[string]Inte
 		release.ExpectedPreviousManifestSHA = intent.ExpectedPreviousManifestSHA
 		release.ExpectedPreviousOCIRevision = intent.ExpectedPreviousOCIRevision
 		release.ExpectedPreviousImageDigest = intent.ExpectedPreviousImageDigest
+		release.ExpectedPreviousRepository = intent.ExpectedPreviousRepository
 		release.SupersedesFailedConfigSHA = intent.SupersedesFailedConfigSHA
 		release.UnreadyFrontGuardDigest = intent.UnreadyFrontGuardDigest
 		release.RuntimeResourcesFromForward = append([]RuntimeResourceTarget(nil), intent.RuntimeResourcesFromForward...)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Git for Fugue control-plane releases
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=fugue-native-release.service
+
+[Install]
+WantedBy=timers.target

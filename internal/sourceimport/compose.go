@@ -95,6 +95,7 @@ type ComposeService struct {
 	InternalPort               int
 	Published                  bool
 	Environment                map[string]string
+	ForceEnv                   []string
 	DependsOn                  []string
 	DependencyRules            map[string]ComposeDependency
 	Bindings                   []ServiceBinding
