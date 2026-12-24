@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
+	"fugue/internal/platformproducer"
 	"fugue/internal/staticedgecontract"
 	"fugue/internal/testkit"
 )
@@ -147,8 +148,8 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 	testkit.Must(s.ClaimNodeUpdateTask(observation.ID, command.Updater))(t)
 }
 
-func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
-	s := newStoreTestDatabase(t, "")
+func installSignedFleetFixture(t *testing.T, s *Store, address, group string) (hostenrollment.FleetGrant, ed25519.PrivateKey, time.Time, time.Time) {
+	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +163,6 @@ func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
 	then := time.Now().UTC().Truncate(time.Second).Add(-50 * time.Minute)
 	now := then.Add(50 * time.Minute)
 	hash := strings.Repeat("a", 64)
-	address := "192.0.2.8"
 	before := edgehost.Observation{Machine: "machine-a", Boot: "12345678-1234-1234-1234-123456789012", Role: "edge", Current: edgehost.Selection{Engine: "off"}}
 	live := edgehost.Observation{Machine: before.Machine, Boot: "12345678-1234-1234-1234-123456789013", Role: "edge",
 		Current:    edgehost.Selection{Engine: "worker", Generation: 1, Revision: hash[:40], Manifest: hash, Configuration: hash},
@@ -197,7 +197,7 @@ func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
 	}
 	proof := &hostenrollment.ClusterExit{AdvertisementExpires: then.Unix() - 6, SelectionGone: then.Unix() - 100, DNSExpires: then.Unix() - 40, Observed: then.Unix(),
 		Agent: hash, Configuration: hash, Coverage: hash, Management: hash, Mounts: hash, Predecessor: before.Digest(), Report: hash, SSH: hash, Workloads: hash}
-	inputs := &hostenrollment.LaunchInputs{Arch: "amd64", Archive: hash, CoreIP: "192.0.2.16", Engine: "worker", Gateway: hash, Generation: 1, Group: "group-a", Listen: address, Manifest: hash, Repository: "example/platform", Revision: hash[:40]}
+	inputs := &hostenrollment.LaunchInputs{Arch: "amd64", Archive: hash, CoreIP: "192.0.2.16", Engine: "worker", Gateway: hash, Generation: 1, Group: group, Listen: address, Manifest: hash, Repository: "example/platform", Revision: hash[:40]}
 	add("guard", hostenrollment.OperationStatement{Action: "fence-cluster", Boot: before.Boot, Issued: then.Unix(), Exit: proof, Inputs: inputs},
 		map[string]any{"state": "fenced", "report": hash, "fence": hash, "observed": edgehost.Status{Live: before, State: "unassigned", Digest: before.Digest()}, "previous_boot": before.Boot})
 	cmd := edgehost.Command{Action: "resolve", Machine: u.MachineID, Role: "edge", Evidence: &edgehost.Evidence{Schema: "fugue.edge-host-observation/v1", At: then.Add(295 * time.Second), Action: "confirm", Transaction: hash, Observation: live.Digest(), Report: hash}}
@@ -218,6 +218,13 @@ func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
 	_, _, err = s.CreateEdgeNodeToken(model.EdgeNode{ID: u.ClusterNodeName, EdgeGroupID: inputs.Group, PublicIPv4: address, WorkloadMode: model.EdgeWorkloadModeDynamic, CanaryState: model.EdgeCanaryStateCanary, CanaryWeight: 1})
 	testkit.NoErr(t, err)
 	g := hostenrollment.FleetGrant{Updater: u.ID, Machine: u.MachineID, Sender: u.ClusterNodeName, Receiver: "peer"}
+	return g, key, then, now
+}
+
+func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	g, _, then, now := installSignedFleetFixture(t, s, "192.0.2.8", "group-a")
+	ctx := t.Context()
 	deny := func(target hostenrollment.FleetGrant, draining bool) {
 		t.Helper()
 		if _, _, err := s.SetFleetHostDrain(target, draining); !errors.Is(err, ErrConflict) {
@@ -234,10 +241,10 @@ func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
 		t.Fatal("withdrawal changed the admission weight")
 	}
 	deny(g, true)
-	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", then, u.ID)
+	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", then, g.Updater)
 	testkit.NoErr(t, err)
 	deny(g, false)
-	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", now, u.ID)
+	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", now, g.Updater)
 	testkit.NoErr(t, err)
 	resumed, _, err := s.SetFleetHostDrain(g, false)
 	testkit.NoErr(t, err)
@@ -248,4 +255,64 @@ func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
 	_, err = s.db.ExecContext(ctx, "UPDATE fugue_edge_nodes SET canary_weight=2 WHERE id=$1", g.Sender)
 	testkit.NoErr(t, err)
 	deny(g, true)
+}
+
+func TestFleetDNSMaintenanceTransaction(t *testing.T) {
+	f := physicalDNSReconfigurationFixture(t)
+	g, key, _, now := installSignedFleetFixture(t, f.s, "8.8.8.8", "edge-group-a")
+	ctx := t.Context()
+	selected, err := f.s.BoundHostSelection(ctx, g.Sender, g)
+	testkit.NoErr(t, err)
+	p := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "publisher", Scopes: map[string]struct{}{"fleet.host:" + g.Machine + ":" + g.Updater + ":" + g.Sender + ":" + g.Receiver: {}}}
+	pre := *f.request.ProducerReconfiguration
+	pre.Operation = "edge_offline"
+	d := hostenrollment.DNSMaintenance{Schema: "fugue.edge-dns-maintenance/v1", Action: "exclude", Head: strings.Repeat("b", 40), Machine: g.Machine, Updater: g.Updater, Node: g.Sender, Receiver: g.Receiver, Boot: selected.Boot, Group: selected.Group, Address: selected.Address, Invocation: selected.Receiver.Invocation, Issued: now.Unix(), Expires: now.Unix() + 600, Precondition: pre}
+	sign := func(d hostenrollment.DNSMaintenance) map[string]string {
+		raw := testkit.Must(json.Marshal(d))(t)
+		stmt := testkit.Must(staticedgecontract.CanonicalJSON(raw))(t)
+		return map[string]string{"statement": base64.StdEncoding.EncodeToString(stmt), "signature": hex.EncodeToString(ed25519.Sign(key, stmt))}
+	}
+	previous, err := platformproducer.Decode(f.old)
+	testkit.NoErr(t, err)
+	old, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
+	testkit.NoErr(t, err)
+	content, err := platformproducer.MaintenanceDNS(old.Content, d.Action, d.Node, d.Group, d.Address, d.Head)
+	testkit.NoErr(t, err)
+	src := savePhysicalDNSTestArtifact(t, f.s, old.ArtifactKind, old.ScopeKey, content["generation"].(string), content)
+	policy := platformproducer.MaintenanceProducer(f.old.Content, src, d.Head)
+	candidate := savePhysicalDNSTestArtifact(t, f.s, f.old.ArtifactKind, f.old.ScopeKey, policy["generation"].(string), policy)
+	for _, change := range []string{"expired", "new_listener", "unrelated_hold", "wrong_binding", "unsigned", "stale_full"} {
+		t.Run(change, func(t *testing.T) {
+			changed := d
+			switch change {
+			case "expired":
+				changed.Issued -= 700
+				changed.Expires -= 700
+			case "new_listener":
+				changed.Invocation = strings.Repeat("c", 32)
+			case "unrelated_hold":
+				changed.Address = "9.9.9.9"
+			case "wrong_binding":
+				changed.Receiver = "different"
+			case "stale_full":
+				changed.Precondition.ServingFull.FencingToken++
+			}
+			envelope := sign(changed)
+			if change == "unsigned" {
+				delete(envelope, "signature")
+			}
+			if _, err := f.s.ReleaseFleetMaintenance(ctx, candidate, changed, envelope, p); err == nil {
+				t.Fatal("unauthorized DNS writer advanced the policy")
+			}
+		})
+	}
+	release, err := f.s.ReleaseFleetMaintenance(ctx, candidate, d, sign(d), p)
+	testkit.NoErr(t, err)
+	if release.ArtifactID != candidate.ID || release.ReleaseChannel != "shadow" || release.ReleasedByID != p.ActorID {
+		t.Fatal("wrong producer or audit actor")
+	}
+	full, rel, ok, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
+	if err != nil || !ok || publicationPin(full, rel) != pre.ServingFull {
+		t.Fatal("maintenance writer changed serving full")
+	}
 }

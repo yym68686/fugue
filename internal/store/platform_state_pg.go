@@ -418,6 +418,9 @@ func (s *Store) pgReleasePlatformArtifactInTransaction(ctx context.Context, tx *
 	if err := s.pgValidateInputDeferralPublication(ctx, tx, artifact, req, principal); err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("producer_input_deferral", err)
 	}
+	if err := pgCheckFleetMaintenance(ctx, tx, artifact, req, principal, now); err != nil {
+		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("fleet_maintenance", err)
+	}
 	trace.advance("reconfiguration-guard")
 	if err := s.pgProducerReconfiguration(ctx, tx, artifact, req); err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("producer_reconfiguration", err)

@@ -59,6 +59,8 @@ func (s *Server) registerGeneratedRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/admin/edge/authorities", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminListEdgeAuthorities)))
 	mux.Handle("POST /v1/admin/edge/nodes/{edge_id}/canary", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminSetEdgeNodeCanary)))
 	mux.Handle("GET /v1/admin/edge/nodes/{edge_id}/desired-state", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminGetEdgeNodeDesiredState)))
+	mux.Handle("GET /v1/admin/edge/nodes/{edge_id}/dns-maintenance", s.auth.RequireAPI(http.HandlerFunc(s.handleGetEdgeDNSMaintenance)))
+	mux.Handle("POST /v1/admin/edge/nodes/{edge_id}/dns-maintenance", s.auth.RequireAPI(http.HandlerFunc(s.handlePublishEdgeDNSMaintenance)))
 	mux.Handle("POST /v1/admin/edge/nodes/{edge_id}/drain", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminDrainEdgeNode)))
 	mux.Handle("POST /v1/admin/edge/nodes/{edge_id}/probe", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminProbeEdgeNode)))
 	mux.Handle("POST /v1/admin/edge/nodes/{edge_id}/undrain", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminUndrainEdgeNode)))

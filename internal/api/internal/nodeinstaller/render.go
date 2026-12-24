@@ -74,11 +74,19 @@ func RenderJoin(apiBase, discoveryEnvPython string) string {
 
 func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	dnsProbe, _ := json.Marshal(nodeDNSProbePython)
+	managers, err := hostenrollment.FenceManagers()
+	issuer := hostenrollment.Issuer()
+	if err != nil {
+		issuer = ""
+		managers = map[string]string{}
+	}
+	pins, _ := json.Marshal(managers)
+	host := "FENCE_MANAGERS = " + string(pins) + "\n" + strings.ReplaceAll(edgeHostPython, "__ISSUER_SPKI__", issuer)
 	return strings.NewReplacer(
 		"__FUGUE_API_BASE__", apiBase,
 		"__FUGUE_NODE_STORAGE_PYTHON__", nodeStoragePython(),
 		"__FUGUE_RUNTIME_FENCE__", runtimeFence,
-		"__FUGUE_EDGE_HOST_PYTHON__", edgeExitPython+"\n"+edgeFencePython+"\n"+edgeOperationPython+"\n"+strings.ReplaceAll(edgeHostPython, "__ISSUER_SPKI__", hostenrollment.Issuer()),
+		"__FUGUE_EDGE_HOST_PYTHON__", edgeExitPython+"\n"+edgeFencePython+"\n"+edgeOperationPython+"\n"+host,
 		"__FUGUE_AGENT_MEMORY_PYTHON__", agentMemoryPython,
 		"__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython,
 		"__FUGUE_NODE_UPDATER_SCRIPT_VERSION__", Version,

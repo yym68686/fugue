@@ -369,6 +369,9 @@ type PlatformDNSPublicationPrecondition struct {
 }
 
 type PlatformArtifactReleaseRequest struct {
+	// Only the dedicated Fleet handler may attach the original signed
+	// command for verification in the publication transaction.
+	FleetMaintenance           map[string]string                   `json:"-"`
 	DNSPublicationPrecondition *PlatformDNSPublicationPrecondition `json:"dns_publication_precondition,omitempty"`
 	ProducerReconfiguration    *PlatformProducerReconfiguration    `json:"producer_reconfiguration,omitempty"`
 	ReleaseChannel             string                              `json:"release_channel"`

@@ -52,6 +52,9 @@ func TestSelectedHostRequiresSignedFenceAndCurrentListener(t *testing.T) {
 		op.Role = "edge"
 		op.Schema = "fugue.edge-host-operation/v1"
 		op.Machine, op.Node, op.Updater, op.Manager, op.Head = u.MachineID, u.ClusterNodeName, u.ID, hash, hash[:40]
+		if task == "successor" {
+			op.Manager = strings.Repeat("c", 64)
+		}
 		op.Expires = op.Issued + 600
 		claimed := time.Unix(op.Issued+2, 0).UTC()
 		done := claimed.Add(time.Second)
@@ -136,6 +139,26 @@ func TestSelectedHostRequiresSignedFenceAndCurrentListener(t *testing.T) {
 		if got, err := Selected(u, now, read); err != nil || got != selected {
 			t.Fatalf("new selection over historical exit failed: %v", err)
 		}
+		t.Setenv(FenceManagersEnv, string(encode(map[string]string{hash: strings.Repeat("c", 64)})))
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("new command still trusted the retired manager")
+		}
+		tasks["accept"] = oldSelection
+		if got, err := Selected(u, now, read); err != nil || got != selected {
+			t.Fatalf("lost historical listener while replacing manager: %v", err)
+		}
+		add("successor", OperationStatement{Action: "resolve", Command: base64.StdEncoding.EncodeToString(encode(cmd)), Boot: live.Boot, Issued: then.Unix() + 300},
+			map[string]any{"transaction": hash, "observed": edgehost.Status{Live: live, Digest: live.Digest(), Transaction: hash, State: edgehost.Committed}})
+		u.Labels["fugue.io/host-confirm-task"] = "successor"
+		defer func() { u.Labels["fugue.io/host-confirm-task"] = "accept" }()
+		if got, err := Selected(u, now, read); err != nil || got != selected {
+			t.Fatalf("matching successor rejected: %v", err)
+		}
+		t.Setenv(FenceManagersEnv, string(encode(map[string]string{strings.Repeat("e", 64): strings.Repeat("c", 64)})))
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("accepted a different cluster exit")
+		}
+		t.Setenv(FenceManagersEnv, string(encode(map[string]string{hash: strings.Repeat("c", 64)})))
 		t.Setenv(IssuerEnv, "")
 		if _, err := Selected(u, now, read); err == nil {
 			t.Fatal("pinned evidence must not replace the active issuer")
@@ -167,5 +190,16 @@ func TestSelectedHostRequiresSignedFenceAndCurrentListener(t *testing.T) {
 			t.Errorf("accepted unauthenticated %s", id)
 		}
 		tasks[id].Payload["signature"] = before
+	}
+}
+
+func TestMalformedManagerBindingsFailClosed(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	pair := "\"" + hash + "\":\"" + hash + "\""
+	for _, bad := range []string{"null", "[]", "{bad", "{" + pair + "," + pair + "}", "{\"" + hash + "\":\"manager\"}", "{\"exit\":\"" + hash + "\"}"} {
+		t.Setenv(FenceManagersEnv, bad)
+		if _, err := FenceManagers(); err == nil || matchesFenceManager(hash, hash, hash, true) {
+			t.Fatalf("accepted ambiguous manager binding %s", bad)
+		}
 	}
 }

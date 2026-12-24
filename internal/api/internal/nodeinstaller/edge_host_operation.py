@@ -297,10 +297,11 @@ def operation_id():
 
 def selection_labels():
     """Pointers to receipts only. The API checks the original signed statements and results."""
-    record = json.loads(local_value(STATE/"cluster.fenced", 16384))
+    raw = local_value(STATE/"cluster.fenced", 16384)
+    record = json.loads(raw)
     if record["boot"] == BOOT.read_text().strip() or absent(STATE/"edge/selected"):
         return ""
-    require(record["manager"] == file_sha(MANAGER), "unverified manager")
+    require(enrolled_manager(record, sha(raw)) == file_sha(MANAGER), "unverified manager")
     req = dict(action="observe", machine=record["machine"], role="edge")
     status = json.loads(controller("fleet", data=json.dumps(req).encode()))
     if status["state"] not in ("committed", "restored") or status["live"]["current"]["engine"] == "off":

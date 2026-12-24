@@ -172,3 +172,25 @@ with patch.object(subprocess, "check_output") as fetch:
 		t.Fatalf("pinned public release: %v: %s", err, out)
 	}
 }
+
+func TestRenderedManagerBindingOnlyMatchesItsOwnExit(t *testing.T) {
+	pin := strings.Repeat("a", 64)
+	t.Setenv(hostenrollment.FenceManagersEnv, "{\""+pin+"\":\""+strings.Repeat("b", 64)+"\"}")
+	_, block, ok := strings.Cut(Render("https://control.example.org", "", ""), "<<'PY_EDGE_HOST'\n")
+	if !ok {
+		t.Fatal("missing updater host payload")
+	}
+	block, _, ok = strings.Cut(block, "\nPY_EDGE_HOST")
+	if !ok {
+		t.Fatal("unterminated host payload")
+	}
+	script := "__name__='test'\n" + block + "\n" + `record={"manager":"c"*64}
+assert enrolled_manager(record,"a"*64)=="b"*64
+assert enrolled_manager(record,"d"*64)=="c"*64
+`
+	cmd := exec.Command("python3", "-B", "-")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("host manager lookup: %v %s", err, out)
+	}
+}

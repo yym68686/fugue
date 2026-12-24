@@ -20,6 +20,7 @@ import (
 // Labels are references, never proof of authorization. Each reference must
 // resolve to the signed command and acknowledged receipt on the same updater.
 type Selection struct {
+	Boot       string
 	Receiver   Receiver
 	Group      string
 	Address    string
@@ -39,6 +40,7 @@ var errUnconfirmed = errors.New("standalone Edge selection unconfirmed")
 
 type receipt struct {
 	signer    ed25519.PublicKey
+	archived  bool
 	Action    string
 	Statement string
 	Machine   string
@@ -58,28 +60,70 @@ type receipt struct {
 // They never participate in task admission, claims or updater enrollment.
 const ReceiptIssuersEnv = "FUGUE_EDGE_HOST_RECEIPT_ISSUERS"
 
+// Bind a successor manager to the hash of one immutable cluster exit.
+// The original receipt remains signed with the actual manager at exit.
+// A retired task can attest the prior listener but cannot enroll a binary.
+const FenceManagersEnv = "FUGUE_EDGE_HOST_FENCE_MANAGERS"
+
+func FenceManagers() (map[string]string, error) {
+	raw := os.Getenv(FenceManagersEnv)
+	managers := map[string]string{}
+	if raw == "" {
+		return managers, nil
+	}
+	if json.Unmarshal([]byte(raw), &managers) != nil || managers == nil {
+		return nil, errUnconfirmed
+	}
+	canonical, err := json.Marshal(managers)
+	if err != nil || string(canonical) != raw {
+		return nil, errUnconfirmed
+	}
+	for fence, manager := range managers {
+		if !digest.MatchString(fence) || !digest.MatchString(manager) {
+			return nil, errUnconfirmed
+		}
+	}
+	return managers, nil
+}
+
+func matchesFenceManager(fence, initial, current string, archived bool) bool {
+	managers, err := FenceManagers()
+	if err != nil {
+		return false
+	}
+	successor, rotated := managers[fence]
+	if !rotated {
+		return current == initial
+	}
+	if archived {
+		return current == initial
+	}
+	return current == successor
+}
+
 func completedTaskDigest(t model.NodeUpdateTask) string {
 	binding := "fugue.completed-host-task/v1\n" + t.ID + "\x00" + t.Payload["statement"] + "\x00" + t.Payload["signature"] + "\x00" + t.ResultMessage
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(binding)))
 }
 
-func receiptIssuer(t model.NodeUpdateTask) (ed25519.PublicKey, error) {
+func receiptIssuer(t model.NodeUpdateTask) (ed25519.PublicKey, bool, error) {
 	current, err := key(os.Getenv(IssuerEnv))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	raw := os.Getenv(ReceiptIssuersEnv)
 	if raw == "" {
-		return current, nil
+		return current, false, nil
 	}
 	var pinned map[string]string
 	if json.Unmarshal([]byte(raw), &pinned) != nil || pinned == nil {
-		return nil, errUnconfirmed
+		return nil, false, errUnconfirmed
 	}
 	if issuer, ok := pinned[completedTaskDigest(t)]; ok {
-		return key(issuer)
+		pub, err := key(issuer)
+		return pub, true, err
 	}
-	return current, nil
+	return current, false, nil
 }
 
 func acknowledged(u model.NodeUpdater, task, action string, read func(string, string) (model.NodeUpdateTask, error)) (OperationStatement, receipt, error) {
@@ -98,7 +142,7 @@ func acknowledged(u model.NodeUpdater, task, action string, read func(string, st
 		return op, response, errUnconfirmed
 	}
 	// Validate as of claim time. This cannot extend the execution window.
-	signer, err := receiptIssuer(t)
+	signer, archived, err := receiptIssuer(t)
 	if err != nil {
 		return op, response, errUnconfirmed
 	}
@@ -113,6 +157,7 @@ func acknowledged(u model.NodeUpdater, task, action string, read func(string, st
 		return op, response, errUnconfirmed
 	}
 	response.signer = signer
+	response.archived = archived
 	return op, response, nil
 }
 
@@ -142,7 +187,7 @@ func Selected(u model.NodeUpdater, now time.Time, read func(string, string) (mod
 	}
 	data, _ := base64.StdEncoding.Strict().DecodeString(command.Command)
 	result, err := edgehost.DecodeCommand(bytes.NewReader(data))
-	if err != nil || result.Evidence == nil || result.Evidence.Action != "confirm" || command.Manager != guard.Manager ||
+	if err != nil || result.Evidence == nil || result.Evidence.Action != "confirm" || !matchesFenceManager(first.Fence, guard.Manager, command.Manager, receipt.archived) ||
 		command.Boot != labels["fugue.io/host-boot-id"] || guard.Boot == command.Boot || command.Issued < guard.Issued {
 		return Selection{}, errUnconfirmed
 	}
@@ -171,5 +216,5 @@ func Selected(u model.NodeUpdater, now time.Time, read func(string, string) (mod
 	}
 	instance := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d", u.MachineID, current.Generation))))
 	return Selection{Receiver: Receiver{Instance: "host-" + instance[:32], Epoch: current.Revision, Invocation: live.Invocation},
-		Credential: CredentialPrefix + observed.Digest, Group: guard.Inputs.Group, Address: guard.Inputs.Listen}, nil
+		Boot: command.Boot, Credential: CredentialPrefix + observed.Digest, Group: guard.Inputs.Group, Address: guard.Inputs.Listen}, nil
 }

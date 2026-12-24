@@ -43,7 +43,8 @@ func fleetRequestAllowed(g hostenrollment.FleetGrant, r *http.Request) bool {
 	case "GET /v1/edge/nodes/{edge_id}", "GET /v1/admin/edge/nodes/{edge_id}/desired-state",
 		"GET /v1/admin/ssh/front-acknowledgements/{edge_id}/{instance_uid}":
 		return edge == g.Sender || edge == g.Receiver
-	case "POST /v1/admin/edge/nodes/{edge_id}/drain", "POST /v1/admin/edge/nodes/{edge_id}/undrain":
+	case "GET /v1/admin/edge/nodes/{edge_id}/dns-maintenance", "POST /v1/admin/edge/nodes/{edge_id}/dns-maintenance",
+		"POST /v1/admin/edge/nodes/{edge_id}/drain", "POST /v1/admin/edge/nodes/{edge_id}/undrain":
 		return edge == g.Sender
 	}
 	return false

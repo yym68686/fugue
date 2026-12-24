@@ -110,16 +110,9 @@ func validateWithIssuer(pub ed25519.PublicKey, kind string, payload map[string]s
 	if kind == Operation {
 		limit = 16384
 	}
-	if len(payload) != 2 || len(payload["statement"]) > limit || len(payload["signature"]) != 2*ed25519.SignatureSize {
-		return errors.New("expected exactly a host statement and signature")
-	}
-	data, err := base64.StdEncoding.Strict().DecodeString(payload["statement"])
-	if err != nil || base64.StdEncoding.EncodeToString(data) != payload["statement"] {
-		return errors.New("invalid host statement encoding")
-	}
-	sig, err := hex.DecodeString(payload["signature"])
-	if err != nil || hex.EncodeToString(sig) != payload["signature"] || !ed25519.Verify(pub, data, sig) {
-		return errors.New("invalid host statement signature")
+	data, err := signedStatement(pub, payload, limit)
+	if err != nil {
+		return err
 	}
 	if kind == Operation {
 		return validateOperation(data, updater, machine, node, now)
@@ -158,4 +151,19 @@ func validateOwner(target, host, name, session string, issued, expires int64, up
 		return errors.New("host enrollment expired or outside the signing window")
 	}
 	return nil
+}
+
+func signedStatement(pub ed25519.PublicKey, payload map[string]string, limit int) ([]byte, error) {
+	if len(payload) != 2 || len(payload["statement"]) > limit || len(payload["signature"]) != 2*ed25519.SignatureSize {
+		return nil, errors.New("expected exactly a host statement and signature")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(payload["statement"])
+	if err != nil || base64.StdEncoding.EncodeToString(data) != payload["statement"] {
+		return nil, errors.New("invalid host statement encoding")
+	}
+	sig, err := hex.DecodeString(payload["signature"])
+	if err != nil || hex.EncodeToString(sig) != payload["signature"] || !ed25519.Verify(pub, data, sig) {
+		return nil, errors.New("invalid host statement signature")
+	}
+	return data, nil
 }

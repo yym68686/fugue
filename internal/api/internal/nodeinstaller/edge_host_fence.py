@@ -174,6 +174,12 @@ def cluster_transition(p, observe):
     return proof
 
 
+def enrolled_manager(record, fence):
+    # Only the API-rendered, root-installed updater can describe a successor.
+    # Never edit the original guard or read enrollment from a task.
+    return FENCE_MANAGERS.get(fence, record["manager"])
+
+
 def guarded_transition(p, status):
     fence=STATE/"cluster.fenced"
     dropin=Path("/etc/systemd/system/k3s-agent.service.d/95-fugue-host-fence.conf")
@@ -207,7 +213,8 @@ def guarded_transition(p, status):
         raw=local_value(fence,16384)
         record=json.loads(raw)
         require(sha(raw)==p["fence"] and record["schema"]=="fugue.cluster-fence/v1" and
-                all(record[k]==p[k] for k in ("machine","updater","node","manager")) and
+                all(record[k]==p[k] for k in ("machine","updater","node")) and
+                enrolled_manager(record, p["fence"]) == p["manager"] and
                 local_value(dropin)==guard and record["definition"]==agent_inputs(dropin),
                 "different execution guard or retained cluster")
         live=status["live"]

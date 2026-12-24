@@ -198,6 +198,8 @@ var (
 	opAdminListEdgeAuthorities                   = openAPIEndpoint{Method: "GET", Path: "/v1/admin/edge/authorities", Field: ""}
 	opAdminSetEdgeNodeCanary                     = openAPIEndpoint{Method: "POST", Path: "/v1/admin/edge/nodes/{edge_id}/canary", Field: ""}
 	opAdminGetEdgeNodeDesiredState               = openAPIEndpoint{Method: "GET", Path: "/v1/admin/edge/nodes/{edge_id}/desired-state", Field: "desired_state"}
+	opGetEdgeDNSMaintenance                      = openAPIEndpoint{Method: "GET", Path: "/v1/admin/edge/nodes/{edge_id}/dns-maintenance", Field: ""}
+	opPublishEdgeDNSMaintenance                  = openAPIEndpoint{Method: "POST", Path: "/v1/admin/edge/nodes/{edge_id}/dns-maintenance", Field: ""}
 	opAdminDrainEdgeNode                         = openAPIEndpoint{Method: "POST", Path: "/v1/admin/edge/nodes/{edge_id}/drain", Field: ""}
 	opAdminProbeEdgeNode                         = openAPIEndpoint{Method: "POST", Path: "/v1/admin/edge/nodes/{edge_id}/probe", Field: ""}
 	opAdminUndrainEdgeNode                       = openAPIEndpoint{Method: "POST", Path: "/v1/admin/edge/nodes/{edge_id}/undrain", Field: ""}

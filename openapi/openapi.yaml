@@ -2049,6 +2049,67 @@ paths:
                 $ref: "#/components/schemas/EdgeNodeControlResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/edge/nodes/{edge_id}/dns-maintenance:
+    get:
+      operationId: getEdgeDNSMaintenance
+      summary: Inspect a standalone sender's DNS publication fences
+      description: >-
+        A platform administrator or the sender's dedicated Fleet host key can inspect
+        the selected listener and global producer, full and gray status. No artifact
+        content or tenant route projections are returned. A verified full does not
+        establish that a particular DNS server has applied it.
+      tags: [Admin, Edge]
+      x-fugue-handler: handleGetEdgeDNSMaintenance
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: edge_id
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Current listener and selected publication metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeDNSMaintenanceStatus'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      operationId: publishEdgeDNSMaintenance
+      summary: Publish one signed maintenance change for a standalone sender
+      description: >-
+        Requires the sender's dedicated Fleet host key and a fresh signature from
+        the enrolled issuer. Only the server may derive the two policy inputs.
+        A signed exclude adds one plain maintenance hold and restore removes that
+        exact hold. No other policy, endpoint or recovery setting can change.
+        The transaction checks the signed listener and publication predecessors.
+        A successful shadow change requires separate full and serving verification.
+      tags: [Admin, Edge]
+      x-fugue-handler: handlePublishEdgeDNSMaintenance
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: edge_id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdgeDNSMaintenanceRequest'
+      responses:
+        '200':
+          description: Selected shadow producer after paired runtime previews and publication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeDNSMaintenanceRelease'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
   /v1/admin/edge/nodes/{edge_id}/drain:
     post:
       operationId: adminDrainEdgeNode
@@ -23272,6 +23333,56 @@ components:
         weight:
           type: integer
           format: int32
+    EdgeDNSMaintenanceStatus:
+      type: object
+      additionalProperties: false
+      required: [edge_id, group, address, invocation, hold, producer, full, gray_pending, verified, verification_evidence_hash]
+      properties:
+        edge_id: {type: string}
+        group: {type: string}
+        address: {type: string, format: ipv4}
+        invocation: {type: string, pattern: '^[a-f0-9]{32}$'}
+        hold: {type: string, enum: [none, maintenance, protected]}
+        producer:
+          $ref: '#/components/schemas/PlatformPublicationPrecondition'
+        full:
+          $ref: '#/components/schemas/PlatformPublicationPrecondition'
+        gray_pending: {type: boolean}
+        verified:
+          type: boolean
+          description: The full release belongs to this producer and has current positive verification evidence.
+        verification_evidence_hash: {type: string, pattern: '^(sha256:[a-f0-9]{64})?$'}
+    EdgeDNSMaintenanceRequest:
+      type: object
+      additionalProperties: false
+      required: [statement, signature]
+      properties:
+        statement:
+          type: string
+          format: byte
+          maxLength: 4096
+          description: >-
+            Standard padded base64 of compact, recursively key-sorted UTF-8 JSON.
+            Exact fields are schema (fugue.edge-dns-maintenance/v1), action (exclude
+            or restore), head (40 lowercase Git hex digits), updater, machine, node,
+            receiver, boot (current boot UUID), address, group, invocation, issued
+            and expires (Unix seconds, maximum validity 900 seconds), and precondition
+            (PlatformProducerReconfiguration for edge_offline with previous_policy,
+            serving_full and verification_evidence_hash from the current verified status).
+        signature:
+          type: string
+          pattern: '^[a-f0-9]{128}$'
+          description: Ed25519 signature of the decoded statement.
+    EdgeDNSMaintenanceRelease:
+      type: object
+      additionalProperties: false
+      required: [producer, head, action, preview_digest]
+      properties:
+        producer:
+          $ref: '#/components/schemas/PlatformPublicationPrecondition'
+        head: {type: string, pattern: '^[a-f0-9]{40}$'}
+        action: {type: string, enum: [exclude, restore]}
+        preview_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
     EdgeNodeControlResponse:
       type: object
       additionalProperties: false
@@ -33229,7 +33340,7 @@ components:
             Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
             starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
             Access is restricted to this host's signed operations, task history,
-            pair and DNS observations, and sender drain or resume.
+            pair and DNS observations, signed sender DNS maintenance, and sender drain or resume.
           type: array
           items:
             type: string
@@ -33247,7 +33358,7 @@ components:
             Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
             starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
             Access is restricted to this host's signed operations, task history,
-            pair and DNS observations, and sender drain or resume.
+            pair and DNS observations, signed sender DNS maintenance, and sender drain or resume.
           type: array
           items:
             type: string
@@ -33265,7 +33376,7 @@ components:
             Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
             starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
             Access is restricted to this host's signed operations, task history,
-            pair and DNS observations, and sender drain or resume.
+            pair and DNS observations, signed sender DNS maintenance, and sender drain or resume.
           type: array
           items:
             type: string

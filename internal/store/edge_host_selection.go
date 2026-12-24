@@ -13,7 +13,11 @@ import (
 // Exchange takes a snapshot. Heartbeat admission repeats this check inside
 // the existing consumer transaction, including the exact updater receipt.
 func (s *Store) EdgeHostSelection(ctx context.Context, node string) (hostenrollment.Selection, error) {
-	selected, standalone, err := readEdgeHostSelection(ctx, s.db, node)
+	return s.BoundHostSelection(ctx, node, hostenrollment.FleetGrant{})
+}
+
+func (s *Store) BoundHostSelection(ctx context.Context, node string, grant hostenrollment.FleetGrant) (hostenrollment.Selection, error) {
+	selected, standalone, err := readBoundHostSelection(ctx, s.db, node, grant)
 	if err != nil {
 		return selected, err
 	}
