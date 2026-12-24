@@ -3,10 +3,14 @@ package store
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"fugue/internal/edgehost"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +113,28 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 		Boot: command.Boot, Manager: hash, Issued: now, Expires: now + 900}
 	data = testkit.Must(json.Marshal(operation))(t)
 	payload = map[string]string{"statement": base64.StdEncoding.EncodeToString(data), "signature": hex.EncodeToString(ed25519.Sign(priv, data))}
-	observation := testkit.Must(s.CreateNodeUpdateTask(admin, command.Updater, "", "", hostenrollment.Operation, payload))(t)
+	fleet := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "publisher", Scopes: map[string]struct{}{"fleet.host:machine-a:updater-a:node-a:peer": {}}}
+	grant, err := hostenrollment.FleetAccess(fleet)
+	testkit.NoErr(t, err)
+	if _, _, err := s.SetFleetHostDrain(grant, true); err == nil {
+		t.Fatal("no signed listener confirmation, but grant changed traffic")
+	}
+	wrong := fleet
+	wrong.Scopes = map[string]struct{}{"fleet.host:other:updater-a:node-a:peer": {}}
+	if _, err := s.CreateNodeUpdateTask(wrong, command.Updater, "", "", hostenrollment.Operation, payload); err == nil {
+		t.Fatal("accepted mismatched Fleet binding")
+	}
+	if _, err := s.CreateNodeUpdateTask(fleet, command.Updater, "", "", "report-image-cache-inventory", nil); err == nil {
+		t.Fatal("Fleet key authorized a cluster operation")
+	}
+	tampered := map[string]string{"statement": payload["statement"], "signature": strings.Repeat("0", 128)}
+	if _, err := s.CreateNodeUpdateTask(fleet, command.Updater, "", "", hostenrollment.Operation, tampered); err == nil {
+		t.Fatal("Fleet key substituted for command signature")
+	}
+	observation := testkit.Must(s.CreateNodeUpdateTask(fleet, command.Updater, "", "", hostenrollment.Operation, payload))(t)
+	if observation.RequestedByID != fleet.ActorID {
+		t.Fatal("operation lost its publisher identity")
+	}
 	listed = testkit.Must(s.ListPendingNodeUpdateTasks(command.Updater, 20))(t)
 	if len(listed) != 1 || listed[0].ID != observation.ID {
 		t.Fatal("standalone updater did not exclusively receive manager task")
@@ -120,4 +145,107 @@ func TestHostEnrollmentNodeUpdateTask(t *testing.T) {
 	}
 	testkit.Must(s.UpdateNodeUpdaterHeartbeat(command.Updater, standalone))(t)
 	testkit.Must(s.ClaimNodeUpdateTask(observation.ID, command.Updater))(t)
+}
+
+func TestFleetHostDrainUsesSignedSelection(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hostenrollment.ReceiptIssuersEnv, "")
+	t.Setenv(hostenrollment.IssuerEnv, base64.StdEncoding.EncodeToString(spki))
+	then := time.Now().UTC().Truncate(time.Second).Add(-50 * time.Minute)
+	now := then.Add(50 * time.Minute)
+	hash := strings.Repeat("a", 64)
+	address := "192.0.2.8"
+	before := edgehost.Observation{Machine: "machine-a", Boot: "12345678-1234-1234-1234-123456789012", Role: "edge", Current: edgehost.Selection{Engine: "off"}}
+	live := edgehost.Observation{Machine: before.Machine, Boot: "12345678-1234-1234-1234-123456789013", Role: "edge",
+		Current:    edgehost.Selection{Engine: "worker", Generation: 1, Revision: hash[:40], Manifest: hash, Configuration: hash},
+		Invocation: hash[:32], Started: 123, Executable: hash, Sockets: hash}
+	u := model.NodeUpdater{ID: "updater-a", ClusterNodeName: "edge-a", MachineID: before.Machine, Status: "active", LastHeartbeatAt: &now,
+		Capabilities: []string{"heartbeat", "standalone-host", hostenrollment.Operation}, Labels: map[string]string{
+			"fugue.io/host-fence": hash, "fugue.io/host-fence-task": "guard", "fugue.io/host-confirm-task": "accept",
+			"fugue.io/host-observation": live.Digest(), "fugue.io/host-boot-id": live.Boot}}
+	encode := func(v any) []byte {
+		b, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	tasks := map[string]model.NodeUpdateTask{}
+	add := func(task string, op hostenrollment.OperationStatement, result any) {
+		op.Role = "edge"
+		op.Schema = "fugue.edge-host-operation/v1"
+		op.Machine, op.Node, op.Updater, op.Manager, op.Head = u.MachineID, u.ClusterNodeName, u.ID, hash, hash[:40]
+		op.Expires = op.Issued + 600
+		claimed := time.Unix(op.Issued+2, 0).UTC()
+		done := claimed.Add(time.Second)
+		raw, err := staticedgecontract.CanonicalJSON(encode(op))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := map[string]any{"boot": op.Boot, "head": op.Head, "machine": op.Machine, "action": op.Action, "statement": fmt.Sprintf("%x", sha256.Sum256(raw)), "result": result}
+		tasks[task] = model.NodeUpdateTask{ID: task, Type: hostenrollment.Operation, Status: "completed", NodeUpdaterID: u.ID, MachineID: u.MachineID, ClusterNodeName: u.ClusterNodeName,
+			CreatedAt: then, ClaimedAt: &claimed, CompletedAt: &done, ResultMessage: string(encode(data)),
+			Payload: map[string]string{"statement": base64.StdEncoding.EncodeToString(raw), "signature": hex.EncodeToString(ed25519.Sign(key, raw))}}
+	}
+	proof := &hostenrollment.ClusterExit{AdvertisementExpires: then.Unix() - 6, SelectionGone: then.Unix() - 100, DNSExpires: then.Unix() - 40, Observed: then.Unix(),
+		Agent: hash, Configuration: hash, Coverage: hash, Management: hash, Mounts: hash, Predecessor: before.Digest(), Report: hash, SSH: hash, Workloads: hash}
+	inputs := &hostenrollment.LaunchInputs{Arch: "amd64", Archive: hash, CoreIP: "192.0.2.16", Engine: "worker", Gateway: hash, Generation: 1, Group: "group-a", Listen: address, Manifest: hash, Repository: "example/platform", Revision: hash[:40]}
+	add("guard", hostenrollment.OperationStatement{Action: "fence-cluster", Boot: before.Boot, Issued: then.Unix(), Exit: proof, Inputs: inputs},
+		map[string]any{"state": "fenced", "report": hash, "fence": hash, "observed": edgehost.Status{Live: before, State: "unassigned", Digest: before.Digest()}, "previous_boot": before.Boot})
+	cmd := edgehost.Command{Action: "resolve", Machine: u.MachineID, Role: "edge", Evidence: &edgehost.Evidence{Schema: "fugue.edge-host-observation/v1", At: then.Add(295 * time.Second), Action: "confirm", Transaction: hash, Observation: live.Digest(), Report: hash}}
+	msg := append([]byte(cmd.Evidence.Schema+"\n"), encode(cmd.Evidence)...)
+	cmd.Evidence.Signature = hex.EncodeToString(ed25519.Sign(key, msg))
+	add("accept", hostenrollment.OperationStatement{Action: "resolve", Command: base64.StdEncoding.EncodeToString(encode(cmd)), Boot: live.Boot, Issued: then.Unix() + 300},
+		map[string]any{"transaction": hash, "observed": edgehost.Status{Live: live, Digest: live.Digest(), Transaction: hash, State: edgehost.Committed}})
+
+	ctx := t.Context()
+	_, err = s.db.ExecContext(ctx,
+		"INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,machine_id,cluster_node_name,labels_json,capabilities_json,last_heartbeat_at,created_at,updated_at) VALUES ($1,'active','test','test',$2,$3,$4,$5,$6,now(),now())", u.ID, u.MachineID, u.ClusterNodeName, encode(u.Labels), encode(u.Capabilities), now)
+	testkit.NoErr(t, err)
+	for _, item := range tasks {
+		_, err = s.db.ExecContext(ctx,
+			"INSERT INTO fugue_node_update_tasks(id,node_updater_id,machine_id,cluster_node_name,task_type,status,payload_json,result_message,created_at,updated_at,claimed_at,completed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", item.ID, item.NodeUpdaterID, item.MachineID, item.ClusterNodeName, item.Type, item.Status, encode(item.Payload), item.ResultMessage, item.CreatedAt, now, item.ClaimedAt, item.CompletedAt)
+		testkit.NoErr(t, err)
+	}
+	_, _, err = s.CreateEdgeNodeToken(model.EdgeNode{ID: u.ClusterNodeName, EdgeGroupID: inputs.Group, PublicIPv4: address, WorkloadMode: model.EdgeWorkloadModeDynamic, CanaryState: model.EdgeCanaryStateCanary, CanaryWeight: 1})
+	testkit.NoErr(t, err)
+	g := hostenrollment.FleetGrant{Updater: u.ID, Machine: u.MachineID, Sender: u.ClusterNodeName, Receiver: "peer"}
+	deny := func(target hostenrollment.FleetGrant, draining bool) {
+		t.Helper()
+		if _, _, err := s.SetFleetHostDrain(target, draining); !errors.Is(err, ErrConflict) {
+			t.Fatalf("expected a rejected handoff, got %v", err)
+		}
+	}
+	wrong := g
+	wrong.Machine = "foreign"
+	deny(wrong, true)
+	deny(g, false)
+	withdrawn, _, err := s.SetFleetHostDrain(g, true)
+	testkit.NoErr(t, err)
+	if !withdrawn.Draining || withdrawn.CanaryState != model.EdgeCanaryStateDrained || withdrawn.CanaryWeight != 1 {
+		t.Fatal("withdrawal changed the admission weight")
+	}
+	deny(g, true)
+	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", then, u.ID)
+	testkit.NoErr(t, err)
+	deny(g, false)
+	_, err = s.db.ExecContext(ctx, "UPDATE fugue_node_updaters SET last_heartbeat_at=$1 WHERE id=$2", now, u.ID)
+	testkit.NoErr(t, err)
+	resumed, _, err := s.SetFleetHostDrain(g, false)
+	testkit.NoErr(t, err)
+	if resumed.Draining || resumed.CanaryState != model.EdgeCanaryStateCanary || resumed.CanaryWeight != 1 {
+		t.Fatal("failed to restore original canary")
+	}
+	deny(g, false)
+	_, err = s.db.ExecContext(ctx, "UPDATE fugue_edge_nodes SET canary_weight=2 WHERE id=$1", g.Sender)
+	testkit.NoErr(t, err)
+	deny(g, true)
 }

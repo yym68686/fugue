@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/edgeactivation"
@@ -94,7 +95,21 @@ func (s *Store) UpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode) 
 	if edgeID == "" {
 		return model.EdgeNode{}, model.EdgeGroup{}, ErrInvalidInput
 	}
-	return s.pgUpdateEdgeNodeControlState(edgeID, patch)
+	return s.pgUpdateEdgeNodeControlState(edgeID, patch, hostenrollment.FleetGrant{})
+}
+
+// SetFleetHostDrain can only withdraw the enrolled sender or restore its
+// original canary. Check the signed selection inside the control transaction.
+func (s *Store) SetFleetHostDrain(grant hostenrollment.FleetGrant, draining bool) (model.EdgeNode, model.EdgeGroup, error) {
+	if !grant.Active() || grant.Sender == "" {
+		return model.EdgeNode{}, model.EdgeGroup{}, ErrInvalidInput
+	}
+	patch := model.EdgeNode{Draining: draining, CanaryState: model.EdgeCanaryStateDrained}
+	if !draining {
+		patch.CanaryState = model.EdgeCanaryStateCanary
+		patch.CanaryWeight = 1
+	}
+	return s.pgUpdateEdgeNodeControlState(grant.Sender, patch, grant)
 }
 
 func normalizeEdgeMetadataValue(value string) string {

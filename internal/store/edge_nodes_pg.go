@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/hostenrollment"
 	"fugue/internal/model"
 	"fugue/internal/store/internal/edgeactivation"
 	"fugue/internal/store/internal/edgeactivationpg"
@@ -184,7 +185,20 @@ func (s *Store) pgUpdateEdgeHeartbeat(node model.EdgeNode) (model.EdgeNode, mode
 	return edgeactivation.RedactNode(stored), group, nil
 }
 
-func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode) (model.EdgeNode, model.EdgeGroup, error) {
+func fleetDrainPredecessor(node model.EdgeNode, selection hostenrollment.Selection, draining bool) bool {
+	if selection.Address == "" || selection.Group == "" || node.PublicIPv4 != selection.Address || node.EdgeGroupID != selection.Group {
+		return false
+	}
+	if node.WorkloadMode != model.EdgeWorkloadModeDynamic || node.CanaryWeight != 1 {
+		return false
+	}
+	if draining {
+		return !node.Draining && node.CanaryState == model.EdgeCanaryStateCanary
+	}
+	return node.Draining && node.CanaryState == model.EdgeCanaryStateDrained
+}
+
+func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode, grant hostenrollment.FleetGrant) (model.EdgeNode, model.EdgeGroup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -196,6 +210,12 @@ func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode
 	current, err := edgeactivationpg.LockControlNode(ctx, tx, edgeID)
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, mapDBErr(err)
+	}
+	if grant.Active() {
+		selection, standalone, err := readBoundHostSelection(ctx, tx, edgeID, grant)
+		if err != nil || !standalone || !fleetDrainPredecessor(current, selection, patch.Draining) {
+			return model.EdgeNode{}, model.EdgeGroup{}, ErrConflict
+		}
 	}
 	edgeactivation.ApplyNodeControlPatch(&current, patch)
 	current.UpdatedAt = time.Now().UTC()

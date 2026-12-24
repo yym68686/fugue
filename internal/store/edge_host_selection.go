@@ -24,6 +24,10 @@ func (s *Store) EdgeHostSelection(ctx context.Context, node string) (hostenrollm
 }
 
 func readEdgeHostSelection(ctx context.Context, q sqlQueryer, node string) (hostenrollment.Selection, bool, error) {
+	return readBoundHostSelection(ctx, q, node, hostenrollment.FleetGrant{})
+}
+
+func readBoundHostSelection(ctx context.Context, q sqlQueryer, node string, grant hostenrollment.FleetGrant) (hostenrollment.Selection, bool, error) {
 	var selected hostenrollment.Selection
 	rows, err := q.QueryContext(ctx, `SELECT id, machine_id, status, labels_json, capabilities_json, last_heartbeat_at
         FROM fugue_node_updaters WHERE cluster_node_name=$1 AND status='active' FOR SHARE NOWAIT`, node)
@@ -51,7 +55,7 @@ func readEdgeHostSelection(ctx context.Context, q sqlQueryer, node string) (host
 	if err = rows.Err(); err != nil || !standalone {
 		return selected, false, err
 	}
-	if count != 1 {
+	if count != 1 || grant.Active() && !grant.Matches(updater.ID, updater.MachineID, node) {
 		return selected, true, ErrWorkerReporterChanged
 	}
 	selected, err = hostenrollment.Selected(updater, time.Now().UTC(), func(id, owner string) (model.NodeUpdateTask, error) {

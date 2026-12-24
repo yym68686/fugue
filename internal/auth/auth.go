@@ -91,7 +91,8 @@ func packageWorkerAllowed(p model.Principal, r *http.Request) bool {
 func (a *Authenticator) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.authenticateRequest(r)
-		if err == nil && packageWorkerAllowed(principal, r) {
+		grant, invalid := hostenrollment.FleetAccess(principal)
+		if err == nil && invalid == nil && !grant.Active() && packageWorkerAllowed(principal, r) {
 			r = r.WithContext(context.WithValue(r.Context(), principalContextKey, principal))
 		}
 		next.ServeHTTP(w, r)
@@ -103,6 +104,11 @@ func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
 		principal, err := a.authenticateRequest(r)
 		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		grant, invalid := hostenrollment.FleetAccess(principal)
+		if invalid != nil || grant.Active() && !fleetRequestAllowed(grant, r) {
+			rejectAuthenticatedAPIRequest(w, r, principal, "Fleet key is restricted to its host release")
 			return
 		}
 		if !packageWorkerAllowed(principal, r) {

@@ -102,11 +102,15 @@ func (s *Server) handleCreatePlatformArtifact(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleGetPlatformArtifact(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
-	if !principal.HasScope("artifact.read") {
+	fleet := auth.FleetRequest(r, principal)
+	if !fleet && !principal.HasScope("artifact.read") {
 		httpx.WriteError(w, http.StatusForbidden, "artifact.read scope required")
 		return
 	}
 	artifact, err := s.store.GetPlatformArtifactReadOnlyContext(r.Context(), r.PathValue("artifact_id"))
+	if err == nil && fleet && (artifact.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || artifact.Status != model.PlatformArtifactStatusValidated) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

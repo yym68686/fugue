@@ -950,6 +950,23 @@ compare the invocation and registration digest with
 original tag, qualification bytes and hashes. Keep this read path until
 no live exit or rollback depends on it. Never combine both proof formats.
 
+For a detached host, provision a tenantless API key with the sole scope
+`fleet.host:<machine_id>:<node_updater_id>:<sender_edge_id>:<receiver_edge_id>`.
+Use the verified machine, active registration and paired sender and receiver,
+with canonical lowercase Edge IDs. Only the platform owner can grant it.
+Keep the credential in the publisher's root-only `keys/host-api` file.
+Disable a retired key through the API key lifecycle. Never copy an operator's
+administrator credential into the publisher. A change to the pairing or
+registration requires a fresh grant. This scope does not enroll new machines.
+
+Before a host declaration, read back the exact updater, confirm there is
+no other active registration for its node or machine, and check a known
+completed operation. Verify both Edge observations and authority evidence.
+A grant can request sender withdrawal or restore its original dynamic
+weight-one canary only while the signed fence and listener still verify.
+It cannot change a peer, update cluster software or sign commands.
+An expired heartbeat or changed selection requires fresh evidence.
+
 The command issuer must match the API, updater and host. The separate
 publication key authorizes package distribution only. For a change of
 issuer, first pin the exact completed fence and selection tasks, verify

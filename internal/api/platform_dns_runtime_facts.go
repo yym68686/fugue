@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/auth"
 	"fugue/internal/cellpublication"
 	"fugue/internal/dnsfacts"
 	"fugue/internal/dnsroutesource"
@@ -22,6 +23,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -66,7 +68,7 @@ type dnsFactSource struct {
 
 func (s *Server) handleGetPlatformDNSRuntimeFacts(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
-	if !p.IsPlatformAdmin() || !p.HasScope("artifact.read") {
+	if !auth.FleetRequest(r, p) && (!p.IsPlatformAdmin() || !p.HasScope("artifact.read")) {
 		httpx.WriteError(w, http.StatusForbidden, "platform admin with artifact.read scope required")
 		return
 	}

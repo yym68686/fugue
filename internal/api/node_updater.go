@@ -231,7 +231,11 @@ func (s *Server) nodeUpdaterByPrincipal(principal model.Principal) (model.NodeUp
 
 func (s *Server) handleListNodeUpdaters(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
-	updaters, err := s.store.ListNodeUpdaters(principal.TenantID, principal.IsPlatformAdmin())
+	grant, _ := hostenrollment.FleetAccess(principal)
+	updaters, err := s.store.ListNodeUpdaters(principal.TenantID, principal.IsPlatformAdmin() || grant.Active())
+	if err == nil && grant.Active() {
+		updaters, err = fleetUpdater(grant, updaters)
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -250,6 +254,11 @@ func (s *Server) handleCreateNodeUpdateTask(w http.ResponseWriter, r *http.Reque
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	grant, _ := hostenrollment.FleetAccess(principal)
+	if grant.Active() && (req.Type != hostenrollment.Operation || req.NodeUpdaterID != grant.Updater || req.ClusterNodeName != "" || req.RuntimeID != "") {
+		httpx.WriteError(w, http.StatusForbidden, "Fleet operation must target the bound updater")
 		return
 	}
 	task, err := s.store.CreateNodeUpdateTask(principal, req.NodeUpdaterID, req.ClusterNodeName, req.RuntimeID, req.Type, req.Payload)
@@ -276,13 +285,18 @@ func (s *Server) handleListNodeUpdateTasks(w http.ResponseWriter, r *http.Reques
 		}
 		options.Limit = limit
 	}
-	tasks, err := s.store.ListNodeUpdateTasksWithOptions(
-		principal.TenantID,
-		principal.IsPlatformAdmin(),
-		r.URL.Query().Get("node_updater_id"),
-		r.URL.Query().Get("status"),
-		options,
-	)
+	grant, _ := hostenrollment.FleetAccess(principal)
+	updaterID := r.URL.Query().Get("node_updater_id")
+	if grant.Active() {
+		updaterID = grant.Updater
+		if !options.Summary {
+			options.TaskTypes = []string{hostenrollment.Operation}
+		}
+	}
+	tasks, err := s.store.ListNodeUpdateTasksWithOptions(principal.TenantID, principal.IsPlatformAdmin() || grant.Active(), updaterID, r.URL.Query().Get("status"), options)
+	if err == nil && grant.Active() {
+		err = fleetTaskResults(grant, tasks, options.Summary)
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

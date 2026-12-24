@@ -71,7 +71,7 @@ type dnsDelegationProbeResult struct {
 }
 
 func (s *Server) handleListDNSNodes(w http.ResponseWriter, r *http.Request) {
-	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect DNS nodes")
+	principal, ok := requireAdminOrFleet(w, r, "only platform admin can inspect DNS nodes")
 	if !ok {
 		return
 	}

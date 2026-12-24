@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/edgeidentity"
+	"fugue/internal/hostenrollment"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -127,7 +128,7 @@ func (s *Server) handleListEdgeNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetEdgeNode(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge nodes"); !ok {
+	if _, ok := requireAdminOrFleet(w, r, "only platform admin can inspect edge nodes"); !ok {
 		return
 	}
 	node, group, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -166,7 +167,7 @@ func (s *Server) handleGetEdgeNodeDesiredState(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleAdminGetEdgeNodeDesiredState(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge node desired state"); !ok {
+	if _, ok := requireAdminOrFleet(w, r, "only platform admin can inspect edge node desired state"); !ok {
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -376,7 +377,19 @@ func (s *Server) handleAdminUndrainEdgeNode(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleAdminSetEdgeNodeDrain(w http.ResponseWriter, r *http.Request, draining bool) {
-	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can drain edge nodes"); !ok {
+	principal, ok := requireAdminOrFleet(w, r, "platform admin or bound Fleet host key required")
+	if !ok {
+		return
+	}
+	grant, _ := hostenrollment.FleetAccess(principal)
+	if grant.Active() {
+		updated, group, err := s.store.SetFleetHostDrain(grant, draining)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+		s.appendAudit(principal, "edge_host.drain_changed", "edge_node", updated.ID, "", map[string]string{"draining": strconv.FormatBool(draining), "updater": grant.Updater})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"node": updated, "group": group, "desired_state": buildEdgeNodeDesiredState(updated)})
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))

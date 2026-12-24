@@ -272,6 +272,10 @@ func (s *Store) NodeUpdaterTargetSupportsTask(updaterID, clusterNodeName, runtim
 }
 
 func (s *Store) CreateNodeUpdateTask(principal model.Principal, updaterID, clusterNodeName, runtimeID, taskType string, payload map[string]string) (model.NodeUpdateTask, error) {
+	grant, invalid := hostenrollment.FleetAccess(principal)
+	if invalid != nil || grant.Active() && (taskType != hostenrollment.Operation || updaterID != grant.Updater) {
+		return model.NodeUpdateTask{}, ErrInvalidInput
+	}
 	if principal.ActorType == model.ActorTypeSystem && strings.TrimSpace(principal.ActorID) == localPVInventorySchedulerActor {
 		return model.NodeUpdateTask{}, fmt.Errorf("%w: scheduled LocalPV inventory requires a scoped command", ErrInvalidInput)
 	}
@@ -280,8 +284,8 @@ func (s *Store) CreateNodeUpdateTask(principal model.Principal, updaterID, clust
 		return model.NodeUpdateTask{}, fmt.Errorf("%w: storage maintenance requires a platform admin and one updater ID", ErrInvalidInput)
 	}
 	if hostenrollment.IsTask(taskType) {
-		if !principal.IsPlatformAdmin() || updaterID == "" || clusterNodeName != "" || runtimeID != "" {
-			return model.NodeUpdateTask{}, fmt.Errorf("%w: host enrollment requires platform admin and only a pinned updater ID", ErrInvalidInput)
+		if (!principal.IsPlatformAdmin() && !grant.Active()) || updaterID == "" || clusterNodeName != "" || runtimeID != "" {
+			return model.NodeUpdateTask{}, fmt.Errorf("%w: host enrollment requires an authorized issuer and one pinned updater ID", ErrInvalidInput)
 		}
 	}
 	if taskType == noderesourcepolicy.AgentMemoryTask {
@@ -781,7 +785,15 @@ func (s *Store) pgCreateNodeUpdateTask(principal model.Principal, updaterID, clu
 		if err != nil {
 			return model.NodeUpdateTask{}, err
 		}
-		if !principal.IsPlatformAdmin() && strings.TrimSpace(updater.TenantID) != strings.TrimSpace(principal.TenantID) {
+		grant, invalid := hostenrollment.FleetAccess(principal)
+		if invalid != nil {
+			return model.NodeUpdateTask{}, ErrInvalidInput
+		}
+		if grant.Active() {
+			if taskType != hostenrollment.Operation || !grant.Matches(updater.ID, updater.MachineID, updater.ClusterNodeName) {
+				return model.NodeUpdateTask{}, ErrNotFound
+			}
+		} else if !principal.IsPlatformAdmin() && strings.TrimSpace(updater.TenantID) != strings.TrimSpace(principal.TenantID) {
 			return model.NodeUpdateTask{}, ErrNotFound
 		}
 		if hostenrollment.IsTask(taskType) {

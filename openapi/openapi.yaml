@@ -1195,7 +1195,7 @@ paths:
     get:
       operationId: adminGetSSHFrontAcknowledgement
       summary: Read persisted SSH route evidence for one exact edge instance
-      description: Requires platform admin. Returns the stored acknowledgement without refreshing its timestamps. Freshness and correspondence to the currently authorized route bundle are evaluated separately. An acknowledgement is runtime evidence; it does not authorize traffic selection or prove that public traffic reaches this instance. Public transport ownership and host-key probes must be verified independently. Route derivation or evidence-store failures do not return positive evidence.
+      description: A platform administrator or a Fleet host key scoped to this Edge pair may read the acknowledgement. Returns the stored acknowledgement without refreshing its timestamps. Freshness and correspondence to the currently authorized route bundle are evaluated separately. An acknowledgement is runtime evidence; it does not authorize traffic selection or prove that public traffic reaches this instance. Public transport ownership and host-key probes must be verified independently. Route derivation or evidence-store failures do not return positive evidence.
       tags: [Admin, SSH]
       x-fugue-handler: handleAdminGetSSHFrontAcknowledgement
       security:
@@ -1324,6 +1324,7 @@ paths:
     get:
       operationId: getEdgeNode
       summary: Get Edge Node
+      description: A Fleet host key may inspect only its declared sender and paired receiver.
       tags: [Edge]
       x-fugue-handler: handleGetEdgeNode
       security:
@@ -1976,6 +1977,7 @@ paths:
     get:
       operationId: adminGetEdgeNodeDesiredState
       summary: Admin Get Edge Node Desired State
+      description: A Fleet host key may read desired state only for its declared sender and paired receiver.
       tags: [Admin, Edge]
       x-fugue-handler: handleAdminGetEdgeNodeDesiredState
       security:
@@ -2051,6 +2053,7 @@ paths:
     post:
       operationId: adminDrainEdgeNode
       summary: Admin Drain Edge Node
+      description: A Fleet host key may drain only its declared sender. Its machine, updater, verified listener, address, group and previous canary state must still match at commit. The receiver remains read-only.
       tags: [Admin, Edge]
       x-fugue-handler: handleAdminDrainEdgeNode
       security:
@@ -2074,6 +2077,7 @@ paths:
     post:
       operationId: adminUndrainEdgeNode
       summary: Admin Undrain Edge Node
+      description: A Fleet host key may resume only its declared sender. Its machine, updater, verified listener, address, group and previous canary state must still match at commit. The receiver remains read-only.
       tags: [Admin, Edge]
       x-fugue-handler: handleAdminUndrainEdgeNode
       security:
@@ -3735,6 +3739,7 @@ paths:
     get:
       operationId: getPlatformArtifact
       summary: Get Platform Artifact
+      description: A Fleet host key may read only validated dns_answer_bundle artifacts for DNS withdrawal checks.
       tags: [Admin]
       x-fugue-handler: handleGetPlatformArtifact
       security:
@@ -4517,7 +4522,7 @@ paths:
       operationId: getPlatformDNSRuntimeFacts
       summary: Read DNS observations from the current authenticated public backend
       description: >-
-        Requires platform admin and artifact.read. Resolves a fresh verified
+        Requires platform admin and artifact.read or a Fleet host key. Resolves a fresh verified
         Kubernetes DNS heartbeat, the current signed traffic assignment and the
         uniquely selected public Service backend. Reads runtime-facts through
         the Kubernetes Pod proxy using the DNS container's declared HTTP readiness
@@ -5510,6 +5515,7 @@ paths:
         remain historical inventory values, identified by serving_observation.
         Historical zone aliases of an enrolled physical node are omitted when
         its canonical inventory row exists; aliases are not separate consumers.
+        A Fleet host key may read the authority inventory without an edge_group_id filter to detect unexpected DNS receivers.
       tags: [DNS]
       x-fugue-handler: handleListDNSNodes
       security:
@@ -13919,6 +13925,7 @@ paths:
     get:
       operationId: listNodeUpdaters
       summary: List Node Updaters
+      description: A Fleet host key returns at most its pinned active updater. A conflicting active machine or node registration fails the read.
       tags: [Node Updater]
       x-fugue-handler: handleListNodeUpdaters
       security:
@@ -13976,6 +13983,7 @@ paths:
     get:
       operationId: listNodeUpdateTasks
       summary: List Node Update Tasks
+      description: A Fleet host key may read one signed host operation by task_id with limit 1, or bounded history summaries for its pinned node_updater_id with details=false and an explicit limit.
       tags: [Node Updater]
       x-fugue-handler: handleListNodeUpdateTasks
       security:
@@ -14030,6 +14038,7 @@ paths:
         compiler-input archive admission.
         A missing dependency is a conflict (409); it is distinct from a
         missing or inaccessible task target (404).
+        A Fleet host key may submit only a signed operate-edge-host request for its pinned updater, machine and sender. The API validates the signature independently at admission and claim.
       tags: [Node Updater]
       x-fugue-handler: handleCreateNodeUpdateTask
       security:
@@ -33213,6 +33222,14 @@ components:
         label:
           type: string
         scopes:
+          description: >-
+            A dedicated Fleet host credential uses the single scope
+            fleet.host:<machine_id>:<node_updater_id>:<sender_edge_id>:<receiver_edge_id>.
+            Only a platform administrator may grant it on a key without a tenant.
+            Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
+            starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
+            Access is restricted to this host's signed operations, task history,
+            pair and DNS observations, and sender drain or resume.
           type: array
           items:
             type: string
@@ -33223,6 +33240,14 @@ components:
         label:
           type: string
         scopes:
+          description: >-
+            A dedicated Fleet host credential uses the single scope
+            fleet.host:<machine_id>:<node_updater_id>:<sender_edge_id>:<receiver_edge_id>.
+            Only a platform administrator may grant it on a key without a tenant.
+            Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
+            starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
+            Access is restricted to this host's signed operations, task history,
+            pair and DNS observations, and sender drain or resume.
           type: array
           items:
             type: string
@@ -33233,6 +33258,14 @@ components:
         label:
           type: string
         scopes:
+          description: >-
+            A dedicated Fleet host credential uses the single scope
+            fleet.host:<machine_id>:<node_updater_id>:<sender_edge_id>:<receiver_edge_id>.
+            Only a platform administrator may grant it on a key without a tenant.
+            Each identifier is 1 to 160 ASCII letters, digits, dots, underscores or hyphens
+            starting with a letter or digit. The two Edge IDs must be lowercase and distinct.
+            Access is restricted to this host's signed operations, task history,
+            pair and DNS observations, and sender drain or resume.
           type: array
           items:
             type: string

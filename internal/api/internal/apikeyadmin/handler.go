@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"fugue/internal/hostenrollment"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
@@ -49,6 +50,10 @@ func (s Handler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusForbidden, "cannot create key for another tenant")
 		return
 	}
+	if !hostenrollment.MayIssueFleetKey(principal, tenantID, req.Scopes) {
+		httpx.WriteError(w, http.StatusForbidden, "invalid Fleet host grant")
+		return
+	}
 	if !principal.IsPlatformAdmin() && !scopesSubset(req.Scopes, principal) {
 		httpx.WriteError(w, http.StatusForbidden, "cannot mint scopes you do not hold")
 		return
@@ -84,6 +89,10 @@ func (s Handler) PatchAPIKey(w http.ResponseWriter, r *http.Request) {
 	if req.Scopes != nil {
 		normalized := model.NormalizeScopes(*req.Scopes)
 		req.Scopes = &normalized
+	}
+	if req.Scopes != nil && !hostenrollment.MayIssueFleetKey(principal, key.TenantID, *req.Scopes) {
+		httpx.WriteError(w, http.StatusForbidden, "invalid Fleet host grant")
+		return
 	}
 	if !principal.IsPlatformAdmin() && req.Scopes != nil && !scopesSubset(*req.Scopes, principal) {
 		httpx.WriteError(w, http.StatusForbidden, "cannot mint scopes you do not hold")
@@ -132,6 +141,10 @@ func (s Handler) RotateAPIKey(w http.ResponseWriter, r *http.Request) {
 	finalScopes := key.Scopes
 	if req.Scopes != nil {
 		finalScopes = *req.Scopes
+	}
+	if !hostenrollment.MayIssueFleetKey(principal, key.TenantID, finalScopes) {
+		httpx.WriteError(w, http.StatusForbidden, "invalid Fleet host grant")
+		return
 	}
 	if !principal.IsPlatformAdmin() && !scopesSubset(finalScopes, principal) {
 		httpx.WriteError(w, http.StatusForbidden, "cannot mint scopes you do not hold")

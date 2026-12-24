@@ -5,13 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/auth"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
 
 func (server *Server) handleAdminGetSSHFrontAcknowledgement(writer http.ResponseWriter, request *http.Request) {
-	if !mustPrincipal(request).IsPlatformAdmin() {
+	if !mustPrincipal(request).IsPlatformAdmin() && !auth.FleetRequest(request, mustPrincipal(request)) {
 		httpx.WriteError(writer, http.StatusForbidden, "platform admin required")
 		return
 	}
