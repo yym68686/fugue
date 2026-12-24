@@ -79,6 +79,68 @@ func TestSelectedHostRequiresSignedFenceAndCurrentListener(t *testing.T) {
 	if err != nil || selected.Address != address || selected.Credential != CredentialPrefix+live.Digest() || selected.Receiver.Invocation != live.Invocation {
 		t.Fatalf("selected receiver not verified: %v", err)
 	}
+	t.Run("issuer rotation retains only pinned completed tasks", func(t *testing.T) {
+		next, nextKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKIXPublicKey(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(IssuerEnv, base64.StdEncoding.EncodeToString(der))
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("old commands became trusted without pinned receipts")
+		}
+		oldIssuer := base64.StdEncoding.EncodeToString(spki)
+		oldFence, oldSelection := tasks["guard"], tasks["accept"]
+		pins := map[string]string{completedTaskDigest(oldFence): oldIssuer}
+		t.Setenv(ReceiptIssuersEnv, string(encode(pins)))
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("pinning the exit alone must not authorize an old confirmation")
+		}
+		pins[completedTaskDigest(oldSelection)] = oldIssuer
+		t.Setenv(ReceiptIssuersEnv, string(encode(pins)))
+		got, err := Selected(u, now, read)
+		if err != nil || got != selected {
+			t.Fatalf("exact old selection changed on rotation: %v", err)
+		}
+		for _, task := range []model.NodeUpdateTask{oldFence, oldSelection} {
+			if err := Validate(Operation, task.Payload, u.ID, u.MachineID, u.ClusterNodeName, *task.ClaimedAt); err == nil {
+				t.Fatalf("retired signature accepted at original command time for %s", task.ID)
+			}
+		}
+		defer func() { tasks["accept"] = oldSelection }()
+		changed := oldSelection
+		changed.ResultMessage += " "
+		tasks["accept"] = changed
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("original task signature reused on different receipt bytes")
+		}
+		tasks["accept"] = oldSelection
+		originalKey := key
+		key = nextKey
+		defer func() { key = originalKey }()
+		confirm := func() {
+			add("accept", OperationStatement{Action: "resolve", Command: base64.StdEncoding.EncodeToString(encode(cmd)), Boot: live.Boot, Issued: then.Unix() + 300},
+				map[string]any{"transaction": hash, "observed": edgehost.Status{Live: live, Digest: live.Digest(), Transaction: hash, State: edgehost.Committed}})
+		}
+		confirm()
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("accepted old probe evidence inside a new command")
+		}
+		oldSig := cmd.Evidence.Signature
+		defer func() { cmd.Evidence.Signature = oldSig }()
+		cmd.Evidence.Signature = hex.EncodeToString(ed25519.Sign(nextKey, msg))
+		confirm()
+		if got, err := Selected(u, now, read); err != nil || got != selected {
+			t.Fatalf("new selection over historical exit failed: %v", err)
+		}
+		t.Setenv(IssuerEnv, "")
+		if _, err := Selected(u, now, read); err == nil {
+			t.Fatal("pinned evidence must not replace the active issuer")
+		}
+	})
 	valid := tasks["accept"]
 	cmd.Evidence.Report = strings.Repeat("b", 64)
 	add("accept", OperationStatement{Action: "resolve", Command: base64.StdEncoding.EncodeToString(encode(cmd)), Boot: live.Boot, Issued: then.Unix() + 300},

@@ -2,11 +2,13 @@ package hostenrollment
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"time"
@@ -36,6 +38,7 @@ var invocation = regexp.MustCompile("^[a-f0-9]{32}$")
 var errUnconfirmed = errors.New("standalone Edge selection unconfirmed")
 
 type receipt struct {
+	signer    ed25519.PublicKey
 	Action    string
 	Statement string
 	Machine   string
@@ -49,6 +52,34 @@ type receipt struct {
 		Observed     edgehost.Status
 		Transaction  string
 	}
+}
+
+// Pins authorize only the exact completed record for selection readback.
+// They never participate in task admission, claims or updater enrollment.
+const ReceiptIssuersEnv = "FUGUE_EDGE_HOST_RECEIPT_ISSUERS"
+
+func completedTaskDigest(t model.NodeUpdateTask) string {
+	binding := "fugue.completed-host-task/v1\n" + t.ID + "\x00" + t.Payload["statement"] + "\x00" + t.Payload["signature"] + "\x00" + t.ResultMessage
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(binding)))
+}
+
+func receiptIssuer(t model.NodeUpdateTask) (ed25519.PublicKey, error) {
+	current, err := key(os.Getenv(IssuerEnv))
+	if err != nil {
+		return nil, err
+	}
+	raw := os.Getenv(ReceiptIssuersEnv)
+	if raw == "" {
+		return current, nil
+	}
+	var pinned map[string]string
+	if json.Unmarshal([]byte(raw), &pinned) != nil || pinned == nil {
+		return nil, errUnconfirmed
+	}
+	if issuer, ok := pinned[completedTaskDigest(t)]; ok {
+		return key(issuer)
+	}
+	return current, nil
 }
 
 func acknowledged(u model.NodeUpdater, task, action string, read func(string, string) (model.NodeUpdateTask, error)) (OperationStatement, receipt, error) {
@@ -67,7 +98,11 @@ func acknowledged(u model.NodeUpdater, task, action string, read func(string, st
 		return op, response, errUnconfirmed
 	}
 	// Validate as of claim time. This cannot extend the execution window.
-	if err = Validate(Operation, t.Payload, u.ID, u.MachineID, u.ClusterNodeName, *t.ClaimedAt); err != nil {
+	signer, err := receiptIssuer(t)
+	if err != nil {
+		return op, response, errUnconfirmed
+	}
+	if err = validateWithIssuer(signer, Operation, t.Payload, u.ID, u.MachineID, u.ClusterNodeName, *t.ClaimedAt); err != nil {
 		return op, response, errUnconfirmed
 	}
 	raw, _ := base64.StdEncoding.Strict().DecodeString(t.Payload["statement"])
@@ -77,6 +112,7 @@ func acknowledged(u model.NodeUpdater, task, action string, read func(string, st
 		response.Boot != op.Boot || response.Machine != op.Machine {
 		return op, response, errUnconfirmed
 	}
+	response.signer = signer
 	return op, response, nil
 }
 
@@ -111,8 +147,7 @@ func Selected(u model.NodeUpdater, now time.Time, read func(string, string) (mod
 		return Selection{}, errUnconfirmed
 	}
 	proof, observed := result.Evidence, receipt.Result.Observed
-	pub, err := key(Issuer())
-	if err != nil || proof.VerifySignature(pub) != nil || proof.At.Unix() < guard.Issued || proof.At.Unix() > command.Issued ||
+	if proof.VerifySignature(receipt.signer) != nil || proof.At.Unix() < guard.Issued || proof.At.Unix() > command.Issued ||
 		command.Issued-proof.At.Unix() >= 120 {
 		return Selection{}, errUnconfirmed
 	}

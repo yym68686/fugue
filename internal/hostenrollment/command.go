@@ -98,16 +98,20 @@ type Statement struct {
 }
 
 func Validate(kind string, payload map[string]string, updater, machine, node string, now time.Time) error {
+	pub, err := key(os.Getenv(IssuerEnv))
+	if err != nil {
+		return err
+	}
+	return validateWithIssuer(pub, kind, payload, updater, machine, node, now)
+}
+
+func validateWithIssuer(pub ed25519.PublicKey, kind string, payload map[string]string, updater, machine, node string, now time.Time) error {
 	limit := 4096
 	if kind == Operation {
 		limit = 16384
 	}
 	if len(payload) != 2 || len(payload["statement"]) > limit || len(payload["signature"]) != 2*ed25519.SignatureSize {
 		return errors.New("expected exactly a host statement and signature")
-	}
-	pub, err := key(os.Getenv(IssuerEnv))
-	if err != nil {
-		return err
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(payload["statement"])
 	if err != nil || base64.StdEncoding.EncodeToString(data) != payload["statement"] {
