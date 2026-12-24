@@ -80,3 +80,23 @@ and the two public transports separately.
 A transport failure after a write leaves the result uncertain. Read back
 the original operation, producer fences and actual consumers before planning
 any new action. Do not retry a push blindly or substitute an Actions job.
+
+## An observation superseded by another push
+
+A failed push remains a barrier. If main advanced after an already withdrawn
+host accepted only a short maintenance observation, first check the actual
+updater receipts, the signed prior withdrawal, the selected listener and DNS.
+If any admission, activation or unresolved task exists, do not use this path.
+
+Publish an identical `verify-host` declaration under the next generation.
+With the timer paused and service inactive, use the reviewed successor's
+`scripts/reconcile_superseded_observation.py` from the blocked management
+checkout. Verify its exact bytes against that main revision before execution.
+Pass the blocked commit and replacement commit to inspect. Only after checking
+the report, use `--apply` with those same arguments under the poll lock.
+Restore the timer. This records the expired read as superseded, leaving
+the failed evidence intact. The program cannot publish any host command,
+mark a verification as successful or advance beyond the expired read.
+The next commit still needs normal publication. The replacement observation
+must independently establish withdrawal, idle connections and discovery
+expiry before a handoff. Never apply this procedure to an ambiguous write.
