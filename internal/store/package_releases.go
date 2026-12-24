@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/model"
 	pkg "fugue/internal/packagerelease"
+	"fugue/internal/store/internal/apikeypg"
 )
 
 func (s *Store) PackageReleases(ctx context.Context, project model.Project) ([]pkg.Release, error) {
@@ -78,4 +79,8 @@ func (s *Store) MutatePackageRelease(ctx context.Context, p model.Project, fn fu
 		return empty, mapDBErr(err)
 	}
 	return result, tx.Commit()
+}
+
+func (s *Store) PackageWorkerContacts(ctx context.Context, p model.Project) ([]apikeypg.PackageWorkerContact, error) {
+	return s.apiKeys().PackageWorkerContacts(ctx, p)
 }

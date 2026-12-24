@@ -74,10 +74,24 @@ func New(store CredentialStore, bootstrapAdminKey string) *Authenticator {
 	}
 }
 
+// Worker credentials can only poll or report on their own project. Do not
+// let a scoped build identity inherit tenant-wide read access.
+func packageWorkerAllowed(p model.Principal, r *http.Request) bool {
+	for scope := range p.Scopes {
+		if !strings.HasPrefix(scope, "package.worker:") {
+			continue
+		}
+		fields := strings.Split(scope, ":")
+		return len(p.Scopes) == 1 && len(fields) == 3 && r.Method == http.MethodPost &&
+			r.PathValue("id") == fields[1] && r.URL.Path == "/v1/projects/"+fields[1]+"/package-releases/worker"
+	}
+	return true
+}
+
 func (a *Authenticator) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.authenticateRequest(r)
-		if err == nil {
+		if err == nil && packageWorkerAllowed(principal, r) {
 			r = r.WithContext(context.WithValue(r.Context(), principalContextKey, principal))
 		}
 		next.ServeHTTP(w, r)
@@ -89,6 +103,10 @@ func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
 		principal, err := a.authenticateRequest(r)
 		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if !packageWorkerAllowed(principal, r) {
+			rejectAuthenticatedAPIRequest(w, r, principal, "worker credential is restricted to one project target")
 			return
 		}
 		if principal.ActorType == model.ActorTypeRuntime {

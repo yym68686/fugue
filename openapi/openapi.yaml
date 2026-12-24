@@ -31099,8 +31099,17 @@ components:
         created_at: {type: string, format: date-time}
     PackageReleaseList:
       type: object
-      required: [releases]
+      required: [releases, workers]
       properties:
+        workers:
+          type: array
+          description: Active worker identities scoped only to this project. Last contact is approximate within a minute.
+          items:
+            type: object
+            required: [target]
+            properties:
+              target: {type: string}
+              last_contact: {type: string, format: date-time}
         releases:
           type: array
           items: {$ref: '#/components/schemas/PackageRelease'}

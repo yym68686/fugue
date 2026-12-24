@@ -43,7 +43,13 @@ func TestPackageReleaseIsolationAndLease(t *testing.T) {
 	w.Target = "publish"
 	request(worker, "POST", "/worker", w, 403)
 	request(otherKey, "GET", "", nil, 403)
+	if got := performJSONRequest(t, server, "GET", "/v1/projects", worker, nil); got.Code != 403 {
+		t.Fatal("worker reached tenant inventory", got.Code)
+	}
 	listing := request(manager, "GET", "", nil, 200)
+	if !strings.Contains(listing, "last_contact") {
+		t.Fatal("missing worker contact")
+	}
 	if strings.Contains(listing, assigned.Lease) || strings.Contains(listing, "owners") || strings.Count(listing, a.Revision) != 1 {
 		t.Fatal("lease exposure or duplicate")
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	pkg "fugue/internal/packagerelease"
 	"fugue/internal/store/contract"
 )
 
@@ -481,4 +482,33 @@ func decodeScopes(raw []byte) ([]string, error) {
 		return nil, fmt.Errorf("unmarshal json value: %w", err)
 	}
 	return scopes, nil
+}
+
+type PackageWorkerContact struct {
+	Target      string     `json:"target"`
+	LastContact *time.Time `json:"last_contact,omitempty"`
+}
+
+// Reuse the throttled key contact timestamp. This describes an authenticated
+// contact, not a guarantee of machine readiness or available resources.
+func (s Repository) PackageWorkerContacts(ctx context.Context, p model.Project) ([]PackageWorkerContact, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT split_part(scopes_json->>0, ':', 3), MAX(last_used_at)
+ FROM fugue_api_keys WHERE tenant_id=$1 AND status=$2 AND disabled_at IS NULL
+ AND jsonb_array_length(scopes_json)=1 AND split_part(scopes_json->>0, ':', 1)='package.worker'
+ AND split_part(scopes_json->>0, ':', 2)=$3 GROUP BY 1 ORDER BY 1`, p.TenantID, model.APIKeyStatusActive, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PackageWorkerContact{}
+	for rows.Next() {
+		var worker PackageWorkerContact
+		if err := rows.Scan(&worker.Target, &worker.LastContact); err != nil {
+			return nil, err
+		}
+		if (pkg.Worker{Target: worker.Target}).ValidTarget() {
+			out = append(out, worker)
+		}
+	}
+	return out, rows.Err()
 }

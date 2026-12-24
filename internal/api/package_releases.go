@@ -37,8 +37,13 @@ func (s *Server) handleListPackageReleases(w http.ResponseWriter, r *http.Reques
 		s.packageError(w, err)
 		return
 	}
+	workers, err := s.store.PackageWorkerContacts(r.Context(), project)
+	if err != nil {
+		s.packageError(w, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, 200, map[string]any{"releases": releases})
+	httpx.WriteJSON(w, 200, map[string]any{"releases": releases, "workers": workers})
 }
 func (s *Server) handleManagePackageRelease(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
