@@ -184,7 +184,7 @@ fugue app ls
 
 `fugue admin cluster node inspect` 会复用现有 `node-janitor` DaemonSet，在不 SSH 的情况下收集宿主机侧的 `df` / `du` 快照、kubelet 驱逐 journal、相关 event，以及最新 `stats/summary` 证据。`node disk`、`node journal`、`node metrics` 则是对应的聚焦视图。
 
-已发布的 CLI 现在可以直接用 `fugue upgrade` 自升级。当前二进制如果落后于最新 GitHub Release，普通 text 模式命令也会提示你从哪个版本升级到哪个版本。若你在某个 shell 会话里不想看到这个提醒，可以设置 `FUGUE_SKIP_UPDATE_CHECK=1`。
+已发布的 CLI 现在可以直接用 `fugue upgrade` 自升级。当前二进制如果落后于最新稳定版，普通 text 模式命令也会提示你从哪个版本升级到哪个版本。若你在某个 shell 会话里不想看到这个提醒，可以设置 `FUGUE_SKIP_UPDATE_CHECK=1`。
 
 `fugue admin users` 和 `fugue web diagnose` 下的 admin alias 读取的是和 `fugue-web` 管理员产品 UI 相同的 page snapshot 路径。使用这些命令前先设置 `FUGUE_WEB_BASE_URL`，或者显式传 `--web-base-url`。admin page snapshot 接受 bootstrap bearer 鉴权；如果你要排查 workspace 级 console page route，也可以通过 `--cookie` 传入浏览器 session cookie。
 
@@ -194,7 +194,7 @@ fugue app ls
 
 `fugue operation explain` 现在会展示 managed operation 的 controller lane 占用情况，包括当前占 worker 的 operation、队列位置，以及在有近期历史样本时给出的 ETA。`operation show/explain` 也会打印 controller 记录到的 timing segments，例如 billing sync 和 post-deploy cleanup。
 
-`build-cli` 会在 `main` 上的相关变更合入后打包 CLI 压缩包，`release-cli` 会在推送 `v*` tag 时把这些压缩包发布为 GitHub Release 资产。
+[Forge Actions 工作流](.forge/workflows/cli.yml) 会在同步 `main` 后自动测试和打包。推送指向主分支历史的版本标签后，工作流还会将验证过的文件发布到 [Forge Releases](https://forge.fugue.pro/yym68686/fugue/releases)。安装脚本和 CLI 默认从 Forge 获取版本，历史版本或 GitHub 分支仓库可通过 `FUGUE_INSTALL_REPO=owner/repository` 指定。详见[发布流程](docs/forge-cli-release.md)。
 
 ## 控制面发布与部署
 

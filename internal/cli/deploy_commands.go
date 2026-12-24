@@ -42,6 +42,7 @@ type deployCommonOptions struct {
 	SecretFileSpecs            []string
 	StorageScope               string
 	StorageMode                string
+	StorageWriterPolicy        string
 	StorageSize                string
 	StorageReservation         string
 	StorageClass               string
@@ -314,6 +315,7 @@ func bindCommonDeployFlags(cmd *cobra.Command, opts *deployCommonOptions, includ
 	cmd.Flags().StringVar(&opts.StartupCommand, "command", "", "Startup shell command override")
 	cmd.Flags().StringArrayVar(&opts.FileSpecs, "file", nil, "Declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
 	cmd.Flags().StringArrayVar(&opts.SecretFileSpecs, "secret-file", nil, "Secret declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
+	cmd.Flags().StringVar(&opts.StorageWriterPolicy, "storage-writer-policy", "", "Persistent volume writer policy: exclusive or allow_overlap")
 	cmd.Flags().StringVar(&opts.StorageScope, "storage-scope", "", "New storage contract, account or volume (default from workspace)")
 	cmd.Flags().StringVar(&opts.StorageMode, "storage-mode", "", "Persistent storage mode: dedicated_pvc or movable_rwo")
 	cmd.Flags().StringVar(&opts.StorageReservation, "storage-reservation", "", "New volume reservation, either 0 or its full size")
@@ -996,7 +998,7 @@ func validateDeployImageExistingAppOptions(opts deployImageOptions) error {
 		return fmt.Errorf("--command is not supported with deploy image --app")
 	case len(opts.FileSpecs) > 0 || len(opts.SecretFileSpecs) > 0:
 		return fmt.Errorf("--file and --secret-file are not supported with deploy image --app")
-	case opts.StorageScope != "" || opts.StorageReservation != "" || strings.TrimSpace(opts.StorageMode) != "" || strings.TrimSpace(opts.StorageSize) != "" || strings.TrimSpace(opts.StorageClass) != "" || len(opts.StorageMounts) > 0 || len(opts.StorageFiles) > 0:
+	case opts.StorageScope != "" || opts.StorageReservation != "" || opts.StorageWriterPolicy != "" || strings.TrimSpace(opts.StorageMode) != "" || strings.TrimSpace(opts.StorageSize) != "" || strings.TrimSpace(opts.StorageClass) != "" || len(opts.StorageMounts) > 0 || len(opts.StorageFiles) > 0:
 		return fmt.Errorf("storage flags are not supported with deploy image --app")
 	case opts.ManagedPostgres || strings.TrimSpace(opts.PostgresRuntime) != "" || strings.TrimSpace(opts.PostgresRuntimeID) != "" ||
 		strings.TrimSpace(opts.PostgresDatabase) != "" || strings.TrimSpace(opts.PostgresUser) != "" || strings.TrimSpace(opts.PostgresPassword) != "" ||

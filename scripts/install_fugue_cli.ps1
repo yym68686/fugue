@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $DefaultRepo = 'yym68686/fugue'
+$ForgeOrigin = 'https://forge.fugue.pro'
 
 function Write-Info {
   param([string]$Message)
@@ -20,15 +21,26 @@ function Get-ReleaseBaseUrl {
   $repo = if ($env:FUGUE_INSTALL_REPO) { $env:FUGUE_INSTALL_REPO } else { $DefaultRepo }
   $version = if ($env:FUGUE_VERSION) { $env:FUGUE_VERSION } else { 'latest' }
 
-  if ($version -eq 'latest') {
-    return "https://github.com/$repo/releases/latest/download"
+  if ($version -ne 'latest' -and !$version.StartsWith('v')) { $version = "v$version" }
+  if (!$env:FUGUE_INSTALL_REPO) {
+    $endpoint = if ($version -eq 'latest') { 'latest' } else { "tags/$version" }
+    try {
+      $release = Invoke-RestMethod -Uri "$ForgeOrigin/api/v1/repos/$repo/releases/$endpoint"
+    } catch {
+      $release = $null
+      Write-Warning 'Forge release metadata unavailable, checking the GitHub archive'
+    }
+    if ($release) {
+      $tag = $release.tag_name
+      if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' -or
+          ($version -ne 'latest' -and $tag -cne $version)) {
+        Fail 'unexpected Forge release tag'
+      }
+      return "$ForgeOrigin/$repo/releases/download/$tag"
+    }
   }
-
-  if ($version.StartsWith('v')) {
-    return "https://github.com/$repo/releases/download/$version"
-  }
-
-  return "https://github.com/$repo/releases/download/v$version"
+  if ($version -eq 'latest') { return "https://github.com/$repo/releases/latest/download" }
+  return "https://github.com/$repo/releases/download/$version"
 }
 
 function Get-Arch {
@@ -98,21 +110,12 @@ try {
   Write-Info "downloading $assetName"
   Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $archivePath
 
-  try {
-    Invoke-WebRequest -Uri "$baseUrl/$checksumsName" -OutFile $checksumsPath
-    $checksumLine = Get-Content $checksumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($assetName))$" } | Select-Object -First 1
-    if ($checksumLine) {
-      $expected = (($checksumLine -split '\s+') | Where-Object { $_ -ne '' })[0].ToLowerInvariant()
-      $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-      if ($expected -ne $actual) {
-        Fail "checksum mismatch for $assetName"
-      }
-    } else {
-      Write-Info "checksum entry for $assetName not found; continuing without verification"
-    }
-  } catch {
-    Write-Info "could not verify checksums: $($_.Exception.Message)"
-  }
+  Invoke-WebRequest -Uri "$baseUrl/$checksumsName" -OutFile $checksumsPath
+  $entries = @(Get-Content $checksumsPath | Where-Object { $_ -match "^[0-9a-f]{64}\s+$([regex]::Escape($assetName))$" })
+  if ($entries.Count -ne 1) { Fail "expected one checksum for $assetName" }
+  $expected = ($entries[0] -split '\s+')[0]
+  $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash
+  if ($expected -ne $actual) { Fail "checksum mismatch for $assetName" }
 
   Write-Info "extracting $assetName"
   Expand-Archive -LiteralPath $archivePath -DestinationPath $tempDir -Force

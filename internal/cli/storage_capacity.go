@@ -55,8 +55,20 @@ func topologyStorageOptions(opts deployCommonOptions) (map[string]model.ServiceP
 
 func deployStorageOptions(dir string, opts deployCommonOptions) (*model.AppPersistentStorageSpec, error) {
 	ps, err := buildDeployPersistentStorage(dir, opts.StorageMode, opts.StorageSize, opts.StorageClass, opts.StorageMounts, opts.StorageFiles)
-	if err != nil || opts.StorageReservation == "" {
-		return ps, err
+	if err != nil {
+		return nil, err
+	}
+	if opts.StorageWriterPolicy != "" {
+		if ps == nil {
+			return nil, fmt.Errorf("--storage-writer-policy requires a persistent volume")
+		}
+		ps.WriterPolicy = opts.StorageWriterPolicy
+		if err := model.ValidateAppStorageWriterPolicy(model.AppSpec{Replicas: opts.Replicas, PersistentStorage: ps}); err != nil {
+			return nil, err
+		}
+	}
+	if opts.StorageReservation == "" {
+		return ps, nil
 	}
 	if ps == nil {
 		return nil, fmt.Errorf("--storage-reservation requires the new volume's storage configuration")

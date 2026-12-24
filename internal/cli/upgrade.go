@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/spf13/cobra"
 	"io"
@@ -24,7 +25,8 @@ import (
 
 const (
 	defaultCLIReleaseRepo       = "yym68686/fugue"
-	defaultCLIReleaseAPIBaseURL = "https://api.github.com"
+	defaultCLIReleaseAPIBaseURL = "https://forge.fugue.pro/api/v1"
+	githubReleaseAPIBaseURL     = "https://api.github.com"
 	cliUpdateCheckTTL           = 12 * time.Hour
 	cliUpdateNotifyTTL          = 24 * time.Hour
 	cliReminderTimeout          = 1200 * time.Millisecond
@@ -446,16 +448,39 @@ func cliReleaseRepo() string {
 }
 
 func cliReleaseAPIBaseURL() string {
-	return firstNonEmptyTrimmed(os.Getenv("FUGUE_RELEASE_API_URL"), defaultCLIReleaseAPIBaseURL)
+	if override := strings.TrimSpace(os.Getenv("FUGUE_RELEASE_API_URL")); override != "" {
+		return strings.TrimRight(override, "/")
+	}
+	// An explicit repository has historically selected a GitHub fork.
+	if strings.TrimSpace(os.Getenv("FUGUE_INSTALL_REPO")) != "" {
+		return githubReleaseAPIBaseURL
+	}
+	return defaultCLIReleaseAPIBaseURL
 }
 
-func cliReleaseAuthToken() string {
+func cliReleaseAuthToken(endpoint *url.URL) string {
+	// GitHub credentials may coexist with a public Forge origin in user shells.
+	if endpoint.Scheme != "https" || endpoint.Host != "api.github.com" || endpoint.User != nil {
+		return ""
+	}
 	return firstNonEmptyTrimmed(os.Getenv("FUGUE_RELEASE_GITHUB_TOKEN"), os.Getenv("GITHUB_TOKEN"))
 }
 
 func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error) {
 	repo := cliReleaseRepo()
-	apiURL, err := cliReleaseEndpoint(repo, version)
+	base := cliReleaseAPIBaseURL()
+	release, err := loadCLIRelease(ctx, base, repo, version)
+	// Releases published before the migration are retained on GitHub.
+	if errors.Is(err, errReleaseNotFound) && base == defaultCLIReleaseAPIBaseURL && os.Getenv("FUGUE_RELEASE_API_URL") == "" {
+		return loadCLIRelease(ctx, githubReleaseAPIBaseURL, repo, version)
+	}
+	return release, err
+}
+
+var errReleaseNotFound = errors.New("release not found")
+
+func loadCLIRelease(ctx context.Context, base, repo, version string) (cliReleaseInfo, error) {
+	apiURL, err := cliReleaseEndpoint(base, repo, version)
 	if err != nil {
 		return cliReleaseInfo{}, err
 	}
@@ -463,16 +488,28 @@ func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error
 	if err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("build release request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "fugue-cli/"+firstNonEmptyTrimmed(currentCLIBuildInfo().Version, "dev"))
-	if token := cliReleaseAuthToken(); token != "" {
+	if token := cliReleaseAuthToken(req.URL); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: cliReleaseMetadataTimeout}).Do(req)
+	client := &http.Client{Timeout: cliReleaseMetadataTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many release redirects")
+		}
+		if req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+			return errors.New("release metadata redirected to a different origin")
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
 	if err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("lookup latest release: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return cliReleaseInfo{}, fmt.Errorf("%w: %s", errReleaseNotFound, apiURL)
+	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return cliReleaseInfo{}, fmt.Errorf("lookup latest release: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
@@ -496,13 +533,13 @@ func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error
 	return release, nil
 }
 
-func cliReleaseEndpoint(repo, version string) (string, error) {
+func cliReleaseEndpoint(baseURL, repo, version string) (string, error) {
 	repo = strings.TrimSpace(repo)
 	parts := strings.Split(repo, "/")
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 		return "", fmt.Errorf("release repo must use owner/name form")
 	}
-	baseURL := strings.TrimRight(cliReleaseAPIBaseURL(), "/")
+	baseURL = strings.TrimRight(baseURL, "/")
 	releasePath := fmt.Sprintf("/repos/%s/%s/releases/latest", url.PathEscape(parts[0]), url.PathEscape(parts[1]))
 	normalizedVersion := canonicalizeReleaseTag(version)
 	if normalizedVersion != "" && normalizedVersion != "latest" {

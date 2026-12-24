@@ -214,7 +214,7 @@ When `fugue app request` fails with a low-level error such as `connection refuse
 
 `fugue admin cluster node inspect` uses the existing `node-janitor` DaemonSet to gather host-side `df` / `du` snapshots, kubelet eviction journal lines, related events, and fresh `stats/summary` evidence without SSH. The narrower `node disk`, `node journal`, and `node metrics` subcommands expose the same data in focused views.
 
-Released CLI builds can upgrade themselves with `fugue upgrade`. When the current binary is behind the latest GitHub Release, normal text-mode commands also print a reminder telling you which version is available. Set `FUGUE_SKIP_UPDATE_CHECK=1` if you need to suppress that reminder in a shell session.
+Released CLI builds can upgrade themselves with `fugue upgrade`. When the current binary is behind the latest stable release, normal text-mode commands also print a reminder telling you which version is available. Set `FUGUE_SKIP_UPDATE_CHECK=1` if you need to suppress that reminder in a shell session.
 
 `fugue admin users` and the admin aliases under `fugue web diagnose` read the same `fugue-web` page snapshot routes that power the admin product UI. Set `FUGUE_WEB_BASE_URL` (or pass `--web-base-url`) for those commands. Admin page snapshots accept bootstrap bearer auth; workspace-scoped console page routes can also be diagnosed by passing a session cookie with `--cookie`.
 
@@ -226,7 +226,7 @@ When `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured on the API, `fugue ad
 
 `fugue operation explain` now includes controller lane occupancy for managed operations, including active worker occupants, queue position, and ETA when recent timing history is available. `operation show/explain` also prints controller timing segments such as billing sync and post-deploy cleanup when they were recorded.
 
-`build-cli` packages CLI archives on relevant pushes to `main`, and `release-cli` publishes them as GitHub Release assets when a `v*` tag is pushed.
+The [Forge Actions workflow](.forge/workflows/cli.yml) tests and packages each synced `main` commit. A version tag on that branch also publishes the verified archives to [Forge Releases](https://forge.fugue.pro/yym68686/fugue/releases). The installers and CLI now use Forge by default. For historical GitHub releases or a GitHub fork, specify `FUGUE_INSTALL_REPO=owner/repository`. See the [release procedure](docs/forge-cli-release.md).
 
 ## Reading release evidence
 

@@ -125,6 +125,7 @@ func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
 }
 
 func TestMaybeWarnAboutCLIUpdatePrintsOncePerCacheWindow(t *testing.T) {
+	t.Setenv("FUGUE_SKIP_UPDATE_CHECK", "")
 	restore := overrideCLITestBuildInfo(t, "v1.2.3", "abc123", "2026-04-15T00:00:00Z")
 	defer restore()
 	server := newCLIReleaseTestServer(t, "v1.2.4", []byte("new-binary"))
@@ -229,4 +230,38 @@ func overrideCLIExecutablePath(t *testing.T, executablePath string) func() {
 	previous := cliExecutablePath
 	cliExecutablePath = func() (string, error) { return executablePath, nil }
 	return func() { cliExecutablePath = previous }
+}
+
+func TestReleaseOriginAndCredentials(t *testing.T) {
+	t.Setenv("FUGUE_RELEASE_GITHUB_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "github-only")
+	t.Setenv("FUGUE_RELEASE_API_URL", "")
+	t.Setenv("FUGUE_INSTALL_REPO", "")
+	if cliReleaseAPIBaseURL() != defaultCLIReleaseAPIBaseURL {
+		t.Fatal("the published CLI must query Forge")
+	}
+	t.Setenv("FUGUE_INSTALL_REPO", "example/fork")
+	if cliReleaseAPIBaseURL() != githubReleaseAPIBaseURL {
+		t.Fatal("an explicit GitHub fork must continue to work")
+	}
+	endpoint, err := http.NewRequest(http.MethodGet, githubReleaseAPIBaseURL, nil)
+	mustNoErr(t, err)
+	if cliReleaseAuthToken(endpoint.URL) != "github-only" {
+		t.Fatal("GitHub token not applied to GitHub API")
+	}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("forwarded GitHub token to external release provider")
+		}
+		if r.URL.Path != "/api/v1/repos/example/fork/releases/tags/v1.0.0" {
+			t.Errorf("wrong tag URL %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"v1.0.0","assets":[]}`))
+	}))
+	defer service.Close()
+	t.Setenv("FUGUE_RELEASE_API_URL", service.URL+"/api/v1/")
+	info, err := fetchCLIRelease(t.Context(), "1.0.0")
+	if err != nil || info.TagName != "v1.0.0" {
+		t.Fatalf("expected Forge tag metadata: %+v %v", info, err)
+	}
 }

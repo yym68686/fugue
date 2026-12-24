@@ -117,6 +117,36 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	testkit.Require(t, !(strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`)), "drain observation must not select historical or uncommitted public transports")
 }
 
+func TestCLIReleaseUsesIsolatedForgeJobs(t *testing.T) {
+	files, err := os.ReadDir("../../.forge/workflows")
+	mustNoErr(t, err)
+	if len(files) != 1 || files[0].Name() != "cli.yml" {
+		t.Fatalf("unexpected Forge workflow inventory: %v", files)
+	}
+	data, err := os.ReadFile("../../.forge/workflows/cli.yml")
+	mustNoErr(t, err)
+	var doc yaml.Node
+	mustNoErr(t, yaml.Unmarshal(data, &doc))
+	root := doc.Content[0]
+	checkActionPins(t, root)
+	jobs := yamlMappingValue(t, root, "jobs")
+	if got := yamlMappingKeys(t, jobs); !reflect.DeepEqual(got, []string{"build", "release"}) {
+		t.Fatalf("unexpected jobs: %v", got)
+	}
+	release := yamlMappingValue(t, jobs, "release")
+	if yamlMappingValue(t, release, "needs").Value != "build" || yamlMappingValue(t, release, "if").Value != "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')" {
+		t.Fatal("only a tag push with a completed build may publish")
+	}
+	buildYAML, err := yaml.Marshal(yamlMappingValue(t, jobs, "build"))
+	mustNoErr(t, err)
+	testkit.ContainsAll(t, string(buildYAML), "go test ./...", "test_static_edge_isolation.sh", "package_fugue_cli.sh", "package_fugue_static_edge_manager.sh", "package_fugue_entry_failover.sh", "actions/upload-artifact@", "git merge-base --is-ancestor")
+	testkit.NotContainsAny(t, string(buildYAML), "write", "forge-release", "secrets.")
+	perms := yamlMappingValue(t, release, "permissions")
+	testkit.Equal(t, yamlMappingValue(t, perms, "releases").Value, "write", "release publication permission")
+	testkit.Equal(t, yamlMappingValue(t, perms, "code").Value, "read", "checkout permission")
+	testkit.NotContainsAny(t, string(data), "FUGUE_API_KEY", "GITHUB_TOKEN", "secrets.", "kubectl", "ssh ")
+}
+
 func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	entries, err := os.ReadDir("../../.github/workflows")
 	mustNoErr(t, err)
@@ -128,7 +158,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		workflowFiles = append(workflowFiles, entry.Name())
 	}
 	sort.Strings(workflowFiles)
-	testkit.Requiref(t, reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "edge-capacity-rehearsal.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}), "legacy or parallel production workflow remains reachable: %v", workflowFiles)
+	testkit.Requiref(t, reflect.DeepEqual(workflowFiles, []string{"ci.yml", "daily-audit.yml", "edge-capacity-rehearsal.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml"}), "legacy or parallel production workflow remains reachable: %v", workflowFiles)
 	filename := "../../.github/workflows/ci.yml"
 	raw, err := os.ReadFile(filename)
 	mustNoErr(t, err)

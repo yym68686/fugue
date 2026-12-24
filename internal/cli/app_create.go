@@ -144,6 +144,7 @@ func bindAppCreateFlags(cmd *cobra.Command, opts *appCreateOptions) {
 	cmd.Flags().StringVar(&opts.WorkloadClass, "workload-class", "", "Workload class: critical, service, demo, or batch")
 	cmd.Flags().StringArrayVar(&opts.FileSpecs, "file", nil, "Declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
 	cmd.Flags().StringArrayVar(&opts.SecretFileSpecs, "secret-file", nil, "Secret declarative app file from a local source: <absolute-path>[:mode]=<local-file>")
+	cmd.Flags().StringVar(&opts.StorageWriterPolicy, "storage-writer-policy", "", "Persistent volume writer policy: exclusive or allow_overlap")
 	cmd.Flags().StringVar(&opts.StorageScope, "storage-scope", "", "New storage contract, account or volume (default from workspace)")
 	cmd.Flags().StringVar(&opts.StorageReservation, "storage-reservation", "", "New volume reservation, either 0 or the full size")
 	cmd.Flags().StringVar(&opts.StorageSize, "storage-size", "", "Persistent storage size, for example 10Gi")

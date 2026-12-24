@@ -353,7 +353,7 @@ class CanonicalReceiptTest(unittest.TestCase):
                 return 1, "workflow contract is invalid"
             return 0, ""
 
-        for path in (".github/workflows/daily-audit.yml", ".github/workflows/build-cli.yml", ".github/workflows/extra-workflow.yml"):
+        for path in (".github/workflows/daily-audit.yml", ".forge/workflows/cli.yml", ".github/workflows/extra-workflow.yml"):
             with self.subTest(path=path):
                 status, receipt = self.run_main_with_fake(broken_policy, paths=[path])
                 self.assertNotEqual(0, status)

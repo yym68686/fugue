@@ -1,0 +1,103 @@
+name: Fugue CLI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  code: read
+
+jobs:
+  build:
+    runs-on: forge-linux
+    timeout-minutes: 110
+    steps:
+      - name: Check out the exact upstream revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q -b build .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags origin refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+            git fetch -q --no-tags origin "$GITHUB_REF:$GITHUB_REF"
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Verify dependencies and run the test suite
+        run: |
+          set -eu
+          go mod download
+          go mod verify
+          go test ./...
+
+      - name: Verify independent manager against real Caddy
+        env:
+          FUGUE_TEST_CADDY: /usr/local/bin/caddy
+        run: ./scripts/test_static_edge_isolation.sh
+
+      - name: Build and verify archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FUGUE_CLI_COMMIT="$GITHUB_SHA"
+          export FUGUE_CLI_BUILD_TIME="$(git show -s --format=%cI HEAD)"
+          out="$RUNNER_TEMP/packages"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            export FUGUE_CLI_VERSION="$GITHUB_REF_NAME"
+          else
+            export FUGUE_CLI_VERSION="dev-${GITHUB_SHA:0:12}"
+          fi
+          ./scripts/package_fugue_cli.sh "$out"
+          ./scripts/package_fugue_static_edge_manager.sh "$out"
+          bash ./scripts/package_fugue_entry_failover.sh "$out"
+          cd "$out"
+          for manifest in *_checksums.txt; do sha256sum --strict --check "$manifest"; done
+          test "$(find . -type f | wc -l)" -eq 13
+
+      - name: Store build artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-cli-dist
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: forge-linux
+    timeout-minutes: 20
+    permissions:
+      code: read
+      actions: read
+      releases: write
+    steps:
+      - name: Retrieve the tested artifacts from this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: fugue-cli-dist
+          path: ${{ runner.temp }}/packages
+
+      - name: Publish a verified release on Forge
+        shell: bash
+        env:
+          FORGE_JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/packages"
+          sha256sum --strict --check fugue_checksums.txt
+          sha256sum --strict --check fugue_static_edge_manager_checksums.txt
+          sha256sum --strict --check fugue_entry_failover_checksums.txt
+          test "$(find . -type f | wc -l)" -eq 13
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          forge-release . "${flags[@]}"
