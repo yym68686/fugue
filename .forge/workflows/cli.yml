@@ -62,11 +62,20 @@ jobs:
           for manifest in *_checksums.txt; do sha256sum --strict --check "$manifest"; done
           test "$(find . -type f | wc -l)" -eq 13
 
+          # Routine pushes produce checksums for every verified archive.
+          # A manual run or a tag retains the binaries as well.
+          mkdir "$RUNNER_TEMP/artifacts"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            cp *_checksums.txt "$RUNNER_TEMP/artifacts/"
+          else
+            mv ./* "$RUNNER_TEMP/artifacts/"
+          fi
+
       - name: Store build artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: fugue-cli-dist
-          path: ${{ runner.temp }}/packages/*
+          path: ${{ runner.temp }}/artifacts/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
