@@ -13850,6 +13850,56 @@ paths:
                 type: string
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /install/edge-host/{revision}/{asset}:
+    get:
+      operationId: downloadEdgeHostRelease
+      summary: Download a qualified public Edge host release asset
+      description: |
+        Read an immutable Linux archive, its manifest or the corresponding upstream source.
+        The publisher signs the exact asset digests. Downloading never authorizes a host
+        change. The updater independently verifies the signed command and archive.
+      tags: [System]
+      x-fugue-handler: handleEdgeHostRelease
+      security: []
+      parameters:
+        - name: revision
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{40}$'
+        - name: asset
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [edge-host-linux-amd64.tar.gz, edge-host-linux-arm64.tar.gz, manifest.json, haproxy-source.tar.gz]
+      responses:
+        '200':
+          description: Public release asset from the named revision
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Unknown revision or asset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        '503':
+          description: Release origin unavailable or verification failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /install/node-updater.sh:
     get:
       operationId: nodeUpdaterInstallScript

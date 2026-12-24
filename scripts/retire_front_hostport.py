@@ -331,7 +331,13 @@ class Cluster:
                 f"authority Lease {name} has a different binding")
         if current["spec"].get("holderIdentity"):
             raise LeaseBusy(f"authority Lease {name} is in use")
-        holder = f"{MANAGER}:{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}"
+        if os.environ.get("FUGUE_COMPONENT_LEASE_OWNER") == "native":
+            invocation = os.environ["INVOCATION_ID"]
+            require(len(invocation) == 32 and all(c in "0123456789abcdef" for c in invocation),
+                    "missing native Lease identity")
+            holder = f"{MANAGER}:native:{invocation}"
+        else:
+            holder = f"{MANAGER}:{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}"
         now = front.now().isoformat(timespec="microseconds").replace("+00:00", "Z")
         spec = dict(current["spec"], holderIdentity=holder, acquireTime=now, renewTime=now)
         self.lease_patch(current, spec)

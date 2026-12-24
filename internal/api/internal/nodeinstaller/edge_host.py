@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 ISSUER = "__ISSUER_SPKI__"
 TRUST = Path("/etc/fugue-host")
@@ -105,6 +106,36 @@ def fresh(p):
 def download(p, archive):
     # No API, registry or node credentials are sent to the distribution service.
     filename = "edge-host-linux-" + p["arch"] + ".tar.gz"
+    endpoint = os.environ.get("FUGUE_API_BASE", "").rstrip("/")
+    if endpoint:
+        origin = urlsplit(endpoint)
+        require(origin.scheme == "https" and origin.hostname and re.fullmatch("[a-z0-9][a-z0-9.-]*", origin.hostname)
+                and origin.username is None and origin.password is None
+                and not origin.path and not origin.fragment and not origin.query, "invalid package authority")
+        args = ["curl", "-q", "--silent", "--show-error", "--noproxy", "*", "--proto", "=https",
+                "--connect-timeout", "10", "--max-time", "120", "--max-filesize", str(MAX_BYTES),
+                "--write-out", "%{http_code}", "-o", str(archive)]
+        pin = TRUST / "core.resolve"
+        if pin.exists() or pin.is_symlink():
+            trusted(TRUST, True)
+            info = trusted(pin, False)
+            require(stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 1024, "unsafe management pin")
+            address = pin.read_text().strip()
+            prefix = origin.hostname + ":" + str(origin.port or 443) + ":"
+            require(address.startswith(prefix) and
+                    str(ipaddress.ip_address(address[len(prefix):])) == address[len(prefix):],
+                    "different pinned package origin")
+            args.extend(["--resolve", address])
+        url = endpoint + "/install/edge-host/" + p["revision"] + "/" + filename
+        code = subprocess.check_output([*args, url], env={"PATH": "/usr/bin:/bin"}, timeout=125)
+        if code == b"200":
+            require(0 < archive.stat().st_size <= MAX_BYTES and file_sha(archive) == p["archive"],
+                    "unverified native package")
+            return
+        # Only a missing release may predate the native origin. Never mask
+        # an origin failure, redirect or invalid publication with a fallback.
+        require(code == b"404", "native package origin unavailable")
+        archive.unlink(missing_ok=True)
     url = "https://github.com/{repository}/releases/download/edge-host-{revision}/".format(**p) + filename
     subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error", "--proto", "=https",
                     "--proto-redir", "=https", "--location", "--max-redirs", "3", "--connect-timeout",

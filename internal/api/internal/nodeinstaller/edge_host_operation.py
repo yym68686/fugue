@@ -1,6 +1,5 @@
 """Edge operation adapter, embedded alongside the updater's enrollment verifier."""
 import contextlib
-from urllib.parse import urlsplit
 
 
 def check_operation(p):

@@ -984,7 +984,7 @@ def qualify_current_ingress(cluster, selected, guardian):
 def run_independent(config, evidence_path, *, before_claim=None):
     """Submit one exact local handoff and report only Guardian readback."""
     cluster = ActiveCluster(config)
-    protocol, commit, declaration = config["evidenceProtocol"], os.environ["GITHUB_SHA"], kube.digest(config)
+    protocol, commit, declaration = config["evidenceProtocol"], os.environ["FUGUE_FLEET_COMMIT"], kube.digest(config)
     evidence = {"schema": "fugue.node-worker-handoff-evidence/v2", "source_commit": commit,
                 "declaration_digest": declaration, "evidence_protocol": protocol}
 
@@ -1197,9 +1197,13 @@ def main():
         validate_declaration(args.config)
         return
     cfg = validate(json.loads(args.config.read_text()))
-    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
-            and os.environ.get("GITHUB_REF") == "refs/heads/main" and matches(SHA, os.environ.get("GITHUB_SHA")),
-            "node Worker handoff only runs in the ordinary main GitHub Actions deployment")
+    from deploy.native.attempt import require_attempt
+    head = require_attempt(push=True)
+    from scripts.release_operations import worker_declaration
+    changes = subprocess.check_output(["git", "diff", "--name-status", "--no-renames", head+"^", head, "--"],
+                                      text=True).splitlines()
+    changed = {line.split("\t", 1)[1]: line[0] for line in changes}
+    require(str(args.config) == worker_declaration(changed), "unselected node Worker handoff")
     require(args.evidence is not None and not args.evidence.exists(), "new evidence file required")
     policy = None
     if args.participation_policy and not cfg.get("evidenceProtocol"):

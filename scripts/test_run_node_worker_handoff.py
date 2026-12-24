@@ -689,7 +689,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
             pod["containers"][0]["env"] = env
             with self.subTest(env=env), self.assertRaisesRegex(ValueError, "not enrolled"):
                 driver.require_independent_submission(pod)
-        with TemporaryDirectory() as folder, patch.dict(driver.os.environ, {"GITHUB_SHA": "a" * 40}), patch.object(driver, "ActiveCluster") as cluster:
+        with TemporaryDirectory() as folder, patch.dict(driver.os.environ, {"FUGUE_FLEET_COMMIT": "a" * 40}), patch.object(driver, "ActiveCluster") as cluster:
             c = cluster.return_value
             c.deployment_actor.return_value = {"spec": pod}
             c.exec_guardian.return_value = b'{"phase":"not_found"}'
@@ -798,7 +798,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                     raise ValueError("superseded state")
 
             with (self.subTest(stop=stop), TemporaryDirectory() as td,
-                  patch.dict(driver.os.environ, GITHUB_SHA="a" * 40), patch.object(driver, "ActiveCluster") as fake,
+                  patch.dict(driver.os.environ, FUGUE_FLEET_COMMIT="a" * 40), patch.object(driver, "ActiveCluster") as fake,
                   patch.object(driver, "require_independent_submission"),
                   patch.object(driver, "qualify_current_ingress", return_value={"samples": 2}) as qualify):
                 path = Path(td) / "guardian.json"
@@ -830,7 +830,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                     "journal": {"digest": operation, "recipient": {"group": config["group"], "node": config["node"]}},
                     "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": operation, "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
                     "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
-        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"FUGUE_FLEET_COMMIT": commit}), \
                 patch.object(driver, "ActiveCluster") as cluster, patch.object(driver.handoff, "handoff") as old_handoff:
             path = Path(td) / "receipt.json"
             c = cluster.return_value
@@ -860,7 +860,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                     pending["retained_on_node"] = True
                 with self.subTest(overlapPredecessor=retained_config.get("overlapPredecessor")), \
                         TemporaryDirectory() as pending_dir, \
-                        patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+                        patch.dict(driver.os.environ, {"FUGUE_FLEET_COMMIT": commit}), \
                         patch.object(driver, "ActiveCluster") as pending_cluster, \
                         patch.object(driver.time, "monotonic", side_effect=[0] if retained_config.get("overlapPredecessor") else [0, 18 * 60]), \
                         patch.object(driver.time, "sleep") as wait:
@@ -882,7 +882,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
         journal = {"digest": operation, "recipient": recipient, "created_at": "2026-12-01T00:00:00Z"}
         for same_journal in [True, False]:
             with self.subTest(same_journal=same_journal), TemporaryDirectory() as td, \
-                    patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), patch.object(driver, "ActiveCluster") as cluster:
+                    patch.dict(driver.os.environ, {"FUGUE_FLEET_COMMIT": commit}), patch.object(driver, "ActiveCluster") as cluster:
                 path = Path(td) / "receipt.json"
                 found = operation if same_journal else "sha256:" + "d" * 64
                 terminal = {"phase": "archived", "journal_digest": found, "journal": dict(journal, digest=found), "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": found, "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"}, "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
@@ -909,7 +909,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                 "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"}
         terminal = {"phase": "archived", "journal_digest": digest, "journal": journal, "plan": plan,
                     "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
-        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"FUGUE_FLEET_COMMIT": commit}), \
                 patch.object(driver, "ActiveCluster") as cluster, patch.object(driver.time, "sleep"):
             path = Path(td) / "receipt.json"
             call = cluster.return_value.exec_guardian

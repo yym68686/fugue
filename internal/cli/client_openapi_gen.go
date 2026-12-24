@@ -146,6 +146,7 @@ func doJSONField[T any](c *Client, method, relativePath string, requestBody any,
 var (
 	opGetDeployButton                            = openAPIEndpoint{Method: "GET", Path: "/button.svg", Field: ""}
 	opHealthz                                    = openAPIEndpoint{Method: "GET", Path: "/healthz", Field: ""}
+	opDownloadEdgeHostRelease                    = openAPIEndpoint{Method: "GET", Path: "/install/edge-host/{revision}/{asset}", Field: ""}
 	opJoinClusterInstallScript                   = openAPIEndpoint{Method: "GET", Path: "/install/join-cluster.sh", Field: ""}
 	opNodeUpdaterInstallScript                   = openAPIEndpoint{Method: "GET", Path: "/install/node-updater.sh", Field: ""}
 	opReadyz                                     = openAPIEndpoint{Method: "GET", Path: "/readyz", Field: ""}

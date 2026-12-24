@@ -120,3 +120,55 @@ with tempfile.TemporaryDirectory(dir=".") as d:
 		t.Fatal("enrollment retired cluster ownership")
 	}
 }
+
+// Exercise the same embedded shell payload, without a real listener or a token.
+func TestEdgeHostPackageOriginRequiresAnExactPinnedResponse(t *testing.T) {
+	_, body, ok := strings.Cut(Render("https://control.example.org", "", ""), "<<'PY_EDGE_HOST'\n")
+	if !ok {
+		t.Fatal("embedded installer missing")
+	}
+	body, _, ok = strings.Cut(body, "\nPY_EDGE_HOST\n")
+	if !ok {
+		t.Fatal("unterminated installer")
+	}
+	body, _, _ = strings.Cut(body, `if __name__ == "__main__":`)
+	body = strings.ReplaceAll(body, "s.st_uid == 0", "s.st_uid == os.geteuid()")
+	cmd := exec.Command("python3", "-B", "-")
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(body + `
+from unittest.mock import patch
+TRUST = Path("site")
+TRUST.mkdir(mode=0o700)
+pin = TRUST / "core.resolve"
+pin.write_text("control.example.org:443:192.0.2.1\n")
+pin.chmod(0o600)
+os.environ["FUGUE_API_BASE"] = "https://control.example.org"
+path = Path("candidate")
+subject = dict(arch="amd64", revision="a"*40, repository="test/example", archive=sha(b"sealed"))
+def response(args, **kwargs):
+    assert args[-1] == os.environ["FUGUE_API_BASE"] + "/install/edge-host/" + subject["revision"] + "/edge-host-linux-amd64.tar.gz"
+    assert args[args.index("--resolve")+1] == pin.read_text().strip()
+    assert "--location" not in args and kwargs["env"] == {"PATH": "/usr/bin:/bin"}
+    path.write_bytes(content)
+    return code
+for code, content, valid in [(b"200", b"sealed", True), (b"404", b"missing", True),
+                             (b"200", b"other", False), (b"302", b"redirect", False), (b"503", b"busy", False)]:
+    with patch.object(subprocess, "check_output", side_effect=response), patch.object(subprocess, "run") as fallback:
+        try:
+            download(subject, path)
+            assert valid
+        except ValueError:
+            assert not valid
+        assert fallback.call_count == int(code == b"404")
+pin.write_text("unrelated.example.org:443:192.0.2.1\n")
+with patch.object(subprocess, "check_output") as fetch:
+    try:
+        download(subject, path)
+        raise AssertionError("accepted unrelated management pin")
+    except ValueError:
+        fetch.assert_not_called()
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("pinned public release: %v: %s", err, out)
+	}
+}
