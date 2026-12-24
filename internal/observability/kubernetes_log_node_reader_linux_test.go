@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -195,5 +196,79 @@ func TestNodeLogDoesNotFollowSymlinksOrOpenNonRegularLogFiles(t *testing.T) {
 	target.pod.Spec.NodeName = "another-node"
 	if stream, err := reader.open(t.Context(), target, 1024); err == nil || stream != nil || logReadErrorClass(err) != "rotation_identity_invalid" {
 		t.Fatal("reader accepted metadata from another node")
+	}
+}
+
+// A local disk writer can be between batches when the next cursor lands.
+// Its handoff queue has batch capacity, not the event pipeline's capacity.
+func TestNodeCRIBurstBackpressureKeepsItsCursor(t *testing.T) {
+	for _, stall := range []bool{false, true} {
+		name := "writer_resumes"
+		if stall {
+			name = "writer_stalled"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reader, target, dir := newNodeReaderFixture(t)
+				start := time.Now()
+				at := start.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+				body := at + " stdout F first\n" + at + " stdout F second\n"
+				mustNoErr(t, os.WriteFile(filepath.Join(dir, "1.log"), []byte(body), 0600))
+				cfg := Config{Enabled: true, QueueSize: 32, BatchSize: 1, KubernetesLogSpoolWrite: true, KubernetesLogNodeName: target.pod.Spec.NodeName, KubernetesLogPollInterval: time.Minute, MemoryLimitBytes: 1 << 20}
+				p := NewPipeline(cfg, nil)
+				p.logSpoolQueue = make(chan queuedEvent, p.cfg.BatchSize)
+				c := newKubernetesLogCollectorWithClient(p, nil)
+				c.nodeReader = reader
+				c.deliveries = &logDeliveryTracker{}
+				key := logTargetKey(target)
+				var messages []string
+				persist := func(q queuedEvent) {
+					p.releaseQueueReservation(q)
+					var event Event
+					mustNoErr(t, json.Unmarshal(q.payload, &event))
+					messages = append(messages, event.Message)
+					q.delivery.finish(true)
+				}
+				first := make(chan queuedEvent, 1)
+				if !stall {
+					go func() {
+						time.Sleep(time.Second)
+						q := <-p.logSpoolQueue
+						first <- q
+					}()
+				}
+				collectStreamTarget(c, t.Context(), target)
+				if !stall {
+					persist(<-first)
+				}
+				cur := c.cursors[key]
+				if stall {
+					if time.Since(start) != logStreamTimeout || cur.PendingAt.IsZero() || p.kubernetesLogLines.Load() != 1 {
+						t.Fatalf("disk stall lost progress: elapsed=%v row=%+v", time.Since(start), p.sourceObservations[key])
+					}
+					if c.nodeRetries[target.pod.Spec.NodeName].Failures != 0 {
+						t.Fatal("a full local writer must not quarantine sibling log streams")
+					}
+					if p.kubernetesLogAdmissionDeferred.Load() != 1 || p.ordinaryQueuedSlots.Load() != 1 || p.queueDepth.Load() != 1 || p.queuedBytes.Load() <= 0 {
+						t.Fatal("failed spool send leaked its reservation or delivery")
+					}
+					persist(<-p.logSpoolQueue)
+					time.Sleep(time.Minute)
+					collectStreamTarget(c, t.Context(), target)
+				} else if time.Since(start) != time.Second || !cur.PendingAt.IsZero() || p.kubernetesLogAdmissionDeferred.Load() != 0 {
+					t.Fatalf("temporary disk pressure deferred the record: elapsed=%v row=%+v", time.Since(start), p.sourceObservations[key])
+				}
+				if len(p.logSpoolQueue) != 1 || c.deliveries.sourceDelivered(key) {
+					t.Fatal("cursor advanced past unwritten event")
+				}
+				persist(<-p.logSpoolQueue)
+				if !c.deliveries.sourceDelivered(key) || len(messages) != 2 || messages[0] != "first" || messages[1] != "second" || !c.cursors[key].PendingAt.IsZero() {
+					t.Fatalf("unexpected retained delivery after recovery: %v", messages)
+				}
+				if p.queueDepth.Load() != 0 || p.ordinaryQueuedSlots.Load() != 0 || p.queuedBytes.Load() != 0 || p.dropped.Load() != 0 {
+					t.Fatal("backpressure leaked reservations or dropped data")
+				}
+			})
+		})
 	}
 }

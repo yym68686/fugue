@@ -25,7 +25,7 @@ const (
 	telemetryAgentMemoryLimitBytes       int64 = 16 << 20
 	telemetryAgentQueueSize                    = observability.DefaultQueueSize
 	telemetryAgentBatchSize                    = 128
-	telemetryAgentKubernetesLogTailLines int64 = 1000
+	telemetryAgentKubernetesLogTailLines int64 = observability.DefaultKubernetesLogTailLines
 	telemetryAgentKubernetesLogMaxPods         = observability.DefaultKubernetesLogMaxPods
 	telemetryAgentKubernetesLogMaxLines        = observability.DefaultKubernetesLogMaxLinesPerCycle
 )

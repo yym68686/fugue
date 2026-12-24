@@ -20,6 +20,18 @@ func TestBoundTelemetryAgentMemoryCapsRetainedQueueAndBatchRisk(t *testing.T) {
 	testkit.Requiref(t, cfg.KubernetesLogMaxPods == observability.DefaultKubernetesLogMaxPods, "telemetry pod coverage drifted below the configured default: %+v", cfg)
 }
 
+func TestLogReplayUsesDeclaredSourceLimitWithinGlobalBounds(t *testing.T) {
+	for _, requested := range []int64{40, 1000, observability.DefaultKubernetesLogTailLines, 1 << 22} {
+		cfg := boundTelemetryAgentMemory(observability.Config{KubernetesLogTailLines: requested})
+		if want := min(requested, int64(observability.DefaultKubernetesLogTailLines)); cfg.KubernetesLogTailLines != want {
+			t.Fatalf("requested %d lines, got %d, want %d", requested, cfg.KubernetesLogTailLines, want)
+		}
+		if cfg.MemoryLimitBytes > 16<<20 || cfg.BatchSize > 128 || cfg.KubernetesLogMaxLinesPerCycle > observability.DefaultKubernetesLogMaxLinesPerCycle {
+			t.Fatalf("source limit expanded the per-cycle, memory or batch budget: %+v", cfg)
+		}
+	}
+}
+
 func TestConfiguredTelemetryBurstFitsWithoutIncreasingPayloadBudget(t *testing.T) {
 	cfg := boundTelemetryAgentMemory(observability.Config{Enabled: true, QueueSize: 8192, KubernetesLogMaxLinesPerCycle: 8000, MemoryLimitBytes: 128 << 20})
 	testkit.Requiref(t, !(cfg.QueueSize != 8192 || cfg.KubernetesLogMaxLinesPerCycle != 8000), "configured bounded throughput was silently reduced: queue=%d cycle=%d", cfg.QueueSize, cfg.KubernetesLogMaxLinesPerCycle)

@@ -475,57 +475,66 @@ func (p *Pipeline) ingestWithTransport(ctx context.Context, event Event, replaya
 		}
 	}
 
-	queue := p.queue
-	if queued.localCRI && p.cfg.KubernetesLogSpoolWrite && len(queued.payload)+2 <= logSpoolMaxBatch {
-		queue = p.logSpoolQueue
-	}
-	select {
-	case queue <- queued:
+	if p.offerEvent(ctx, queued) {
 		p.received.Add(1)
 		p.queueDepth.Add(1)
 		p.recordTenantMeter(event, "received")
 		return true
-	case <-ctx.Done():
-		if p.cfg.MemoryLimitBytes > 0 {
-			p.queuedBytes.Add(-size)
-		}
-		if ordinarySlotReserved {
-			p.ordinaryQueuedSlots.Add(-1)
-		}
-		reason := "context_canceled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	}
+
+	if p.cfg.MemoryLimitBytes > 0 {
+		p.queuedBytes.Add(-size)
+	}
+	if ordinarySlotReserved {
+		p.ordinaryQueuedSlots.Add(-1)
+	}
+	reason := "queue_full"
+	offerErr := ctx.Err()
+	if offerErr != nil {
+		reason = "context_canceled"
+		if errors.Is(offerErr, context.DeadlineExceeded) {
 			reason = "context_deadline"
 		}
-		p.observeLogAdmission(admission, reason, size, 0, 0)
-		if replayable {
-			p.kubernetesLogAdmissionDeferred.Add(1)
-			return false
+	} else {
+		offerErr = errors.New("telemetry queue full")
+	}
+	p.observeLogAdmission(admission, reason, size, 0, 0)
+	if replayable {
+		p.kubernetesLogAdmissionDeferred.Add(1)
+		return false
+	}
+	p.dropped.Add(1)
+	p.recordTenantMeter(event, "dropped")
+	p.recordError(offerErr)
+	if criticalDecisionEvidence {
+		p.edgeRouteDecisionDrops.Add(1)
+	}
+	return false
+}
+
+func (p *Pipeline) offerEvent(ctx context.Context, queued queuedEvent) bool {
+	queue := p.queue
+	if queued.localCRI && p.cfg.KubernetesLogSpoolWrite && len(queued.payload)+2 <= logSpoolMaxBatch {
+		// The local writer holds one batch while it persists the previous
+		// batch. Keep the existing slot and byte reservation until it can
+		// accept this record, bounded by the cursor's read deadline.
+		queue = p.logSpoolQueue
+		if _, bounded := ctx.Deadline(); bounded && queue != nil {
+			select {
+			case queue <- queued:
+				return true
+			case <-ctx.Done():
+				return false
+			}
 		}
-		p.dropped.Add(1)
-		p.recordTenantMeter(event, "dropped")
-		p.recordError(ctx.Err())
-		if criticalDecisionEvidence {
-			p.edgeRouteDecisionDrops.Add(1)
-		}
+	}
+	// Live input and callers without a deadline must never wait for a consumer.
+	select {
+	case queue <- queued:
+		return true
+	case <-ctx.Done():
 		return false
 	default:
-		if p.cfg.MemoryLimitBytes > 0 {
-			p.queuedBytes.Add(-size)
-		}
-		if ordinarySlotReserved {
-			p.ordinaryQueuedSlots.Add(-1)
-		}
-		p.observeLogAdmission(admission, "queue_full", size, 0, 0)
-		if replayable {
-			p.kubernetesLogAdmissionDeferred.Add(1)
-			return false
-		}
-		p.dropped.Add(1)
-		p.recordTenantMeter(event, "dropped")
-		p.recordError(errors.New("telemetry queue full"))
-		if criticalDecisionEvidence {
-			p.edgeRouteDecisionDrops.Add(1)
-		}
 		return false
 	}
 }

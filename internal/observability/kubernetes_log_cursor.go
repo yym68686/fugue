@@ -517,7 +517,10 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	}
 	// A canceled scan is not an observed EOF. Preserve the source budget
 	// or idle timeout even when the transport only returns context.Canceled.
-	if ctx.Err() != nil {
+	// A full local journal may consume the rest of the read deadline.
+	// That turn is already truncated with the unread record pending; it
+	// neither reached EOF nor demonstrated a transport failure.
+	if !truncated && ctx.Err() != nil {
 		err = context.Cause(ctx)
 		// An idle timeout cancels the context with a deadline cause. Only
 		// the absolute turn deadline can exhaust a progressing reader. This
