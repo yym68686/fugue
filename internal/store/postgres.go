@@ -64,6 +64,7 @@ var postgresSchemaStatements = []string{
 	`ALTER TABLE fugue_projects ADD COLUMN IF NOT EXISTS default_runtime_id TEXT NULL`,
 	`ALTER TABLE fugue_projects ADD COLUMN IF NOT EXISTS delete_requested_at TIMESTAMPTZ NULL`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_projects_tenant_slug ON fugue_projects (tenant_id, slug)`,
+	schemamigrate.PackageReleasesSQL,
 	`CREATE TABLE IF NOT EXISTS fugue_project_route_tables (
 		project_id TEXT PRIMARY KEY REFERENCES fugue_projects(id) ON DELETE CASCADE,
 		tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,

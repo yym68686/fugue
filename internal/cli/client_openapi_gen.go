@@ -683,6 +683,9 @@ var (
 	opListProjectImageUsage                      = openAPIEndpoint{Method: "GET", Path: "/v1/projects/image-usage", Field: ""}
 	opPatchProject                               = openAPIEndpoint{Method: "PATCH", Path: "/v1/projects/{id}", Field: "project"}
 	opDeleteProject                              = openAPIEndpoint{Method: "DELETE", Path: "/v1/projects/{id}", Field: ""}
+	opListPackageReleases                        = openAPIEndpoint{Method: "GET", Path: "/v1/projects/{id}/package-releases", Field: "releases"}
+	opManagePackageRelease                       = openAPIEndpoint{Method: "POST", Path: "/v1/projects/{id}/package-releases", Field: ""}
+	opRunPackageJob                              = openAPIEndpoint{Method: "POST", Path: "/v1/projects/{id}/package-releases/worker", Field: ""}
 	opGetProjectRoutes                           = openAPIEndpoint{Method: "GET", Path: "/v1/projects/{id}/routes", Field: ""}
 	opPutProjectRoutes                           = openAPIEndpoint{Method: "PUT", Path: "/v1/projects/{id}/routes", Field: ""}
 	opDeleteProjectRoutes                        = openAPIEndpoint{Method: "DELETE", Path: "/v1/projects/{id}/routes", Field: ""}

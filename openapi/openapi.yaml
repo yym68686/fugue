@@ -6475,6 +6475,74 @@ paths:
                 $ref: "#/components/schemas/ProjectDeleteResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/projects/{id}/package-releases:
+    get:
+      operationId: listPackageReleases
+      summary: List the latest 30 project software releases
+      tags: [Projects]
+      x-fugue-handler: handleListPackageReleases
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageReleaseList"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: managePackageRelease
+      summary: Queue or manage an immutable software version
+      tags: [Projects]
+      x-fugue-handler: handleManagePackageRelease
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackageReleaseAction"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageRelease"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/projects/{id}/package-releases/worker:
+    post:
+      operationId: runPackageJob
+      summary: Claim or report a project and target scoped build or publication job
+      tags: [Projects]
+      x-fugue-handler: handleRunPackageJob
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackageWorkerAction"
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackageAssignment"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/projects/{id}/routes:
     get:
       operationId: getProjectRoutes
@@ -30986,6 +31054,94 @@ components:
           type: boolean
         rewrite:
           type: string
+    PackageArtifact:
+      type: object
+      additionalProperties: false
+      required: [name, size, sha256, url]
+      properties:
+        name: {type: string, maxLength: 180}
+        size: {type: integer, format: int64, minimum: 1}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        url: {type: string, format: uri, maxLength: 1024}
+    PackageJob:
+      type: object
+      required: [target, state, attempt]
+      properties:
+        target: {type: string}
+        state: {type: string, enum: [queued, running, expired, failed, succeeded, cancelled]}
+        attempt: {type: integer}
+        expires_at: {type: string, format: date-time}
+        artifacts:
+          type: array
+          items: {$ref: '#/components/schemas/PackageArtifact'}
+    PackageEvent:
+      type: object
+      required: [at, event]
+      properties:
+        at: {type: string, format: date-time}
+        event: {type: string}
+        target: {type: string}
+    PackageRelease:
+      type: object
+      required: [repository, revision, version, automatic, state, jobs, events, created_at]
+      properties:
+        repository: {type: string}
+        revision: {type: string}
+        version: {type: string}
+        automatic: {type: boolean}
+        state: {type: string, enum: [building, ready, publishing, published, failed, cancelled]}
+        jobs:
+          type: array
+          items: {$ref: '#/components/schemas/PackageJob'}
+        events:
+          type: array
+          items: {$ref: '#/components/schemas/PackageEvent'}
+        created_at: {type: string, format: date-time}
+    PackageReleaseList:
+      type: object
+      required: [releases]
+      properties:
+        releases:
+          type: array
+          items: {$ref: '#/components/schemas/PackageRelease'}
+    PackageReleaseAction:
+      type: object
+      additionalProperties: false
+      required: [action, version]
+      properties:
+        action: {type: string, enum: [enqueue, publish, retry, cancel]}
+        version: {type: string, description: 'Unique increasing major.minor.patch'}
+        repository: {type: string, description: 'GitHub owner/repository. Required for enqueue.'}
+        revision: {type: string, pattern: '^[0-9a-f]{40}$'}
+        automatic: {type: boolean, default: false}
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: {type: string, pattern: '^(linux|windows|darwin)-(x64|arm64)$'}
+    PackageWorkerAction:
+      type: object
+      additionalProperties: false
+      required: [action, repository, target]
+      description: Claim requires a matching configured repository and target. Other actions require the leased version and token. Complete records verified HTTPS artifacts. Fail accepts a fixed reason code only.
+      properties:
+        action: {type: string, enum: [claim, heartbeat, complete, fail]}
+        repository: {type: string}
+        target: {type: string, pattern: '^(publish|(linux|windows|darwin)-(x64|arm64))$'}
+        version: {type: string}
+        lease: {type: string, writeOnly: true}
+        reason: {type: string, enum: [source, build, test, verify, upload, publish, timeout, interrupted]}
+        artifacts:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PackageArtifact'}
+    PackageAssignment:
+      type: object
+      description: Empty when idle. Only the successful claimant receives the lease.
+      properties:
+        release: {$ref: '#/components/schemas/PackageRelease'}
+        lease: {type: string, readOnly: true}
     ProjectRouteTable:
       type: object
       additionalProperties: false
