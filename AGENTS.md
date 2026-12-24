@@ -31,7 +31,7 @@
 ## Control Plane Updates
 
 - Do not use `./scripts/install_fugue_ha.sh` to update the existing remote Fugue control plane for normal code changes or verification.
-- For this repository, every production component update must go through `git push` to `main` with a declarative component intent. API, Controller, Schema and Guardian are owned exclusively by the native publisher in deploy/native. Other component lanes remain in the existing CI workflow.
+- For this repository, every production component update must go through `git push` to `main` with a declarative component intent. API, Controller, Schema, Guardian, telemetry, fixed-slot Workers, host qualification and Fleet transitions are owned exclusively by the native publisher in deploy/native. Other component lanes retain their declared writer.
 - Do not bypass the normal deployment path with manual reinstall or upgrade commands unless the user explicitly asks for that recovery path.
 - Use one writer per component. Never submit a native release through an Actions runner.
 - Fugue is operated by one owner. Do not design an Edge/DNS release or recovery that requires a second human, a second account, or an independent environment reviewer. An unmerged proposal is not production policy. If such a proposal conflicts with the owner's operating model, replace the design; do not ask the owner to recruit a reviewer or change repository governance to satisfy it.

@@ -9,7 +9,6 @@ import re
 import subprocess
 import time
 
-from scripts.bootstrap_cell_producer import selected
 from scripts.edge_fleet import ANNOUNCEMENT
 from scripts.edge_fleet_host import DIGEST
 from scripts.edge_gateway_pair import canonical
@@ -353,14 +352,25 @@ def exclusion(api, row, listen, *, drained=True):
     return dict(reason=intent["reason"], confirmed=int(time.time()))
 
 
+def maintenance_path(row):
+    return "/v1/admin/edge/nodes/" + row["node"] + "/dns-maintenance"
+
+
+def maintenance_status(api, row, listen):
+    state = api("GET", maintenance_path(row))
+    require(state["edge_id"] == row["node"] and state["group"] == row["group"] and
+            state["address"] == listen and type(state["verified"]) is bool and
+            type(state["gray_pending"]) is bool, "different maintenance endpoint")
+    return state
+
+
 def prepare_switch(api, row, listen):
     """Avoid opening the short host window during an undecided DNS rollout."""
     def ready():
         exclusion(api, row, listen)
-        gray = selected(api, "global", "gray", "release_set").get("release")
-        full = selected(api, "global", "full", "release_set")["release"]
-        if (gray and gray["artifact_id"] != full["artifact_id"] and
-                moment(gray["released_at"]) > moment(full["released_at"])):
+        state = maintenance_status(api, row, listen)
+        require(state["hold"] == "maintenance", "sender policy no longer held")
+        if state["gray_pending"] or not state["verified"]:
             raise DNSObservationPending("waiting for gray promotion or rollback")
 
     # A failed gray and the rollback full each have their own watch

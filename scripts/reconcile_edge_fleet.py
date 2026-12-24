@@ -726,7 +726,10 @@ def plan(policy, state, cm, args, *, push_base=None, previous=None, extra=None):
         gateway_plan = private_access.prepare(policy, state, views, args.tool, base=push_base,
                                               head=os.environ["FUGUE_FLEET_COMMIT"], list_items=list_items)
         changing_host = not gateway_plan and hosts.changed(push_base)
-        if changing_host:
+        from scripts.edge_host_enrollment import CONFIG as enrollment_path, HOST_ADMIN
+        admin = (os.environ.get("FUGUE_HOST_DECLARATION") == str(enrollment_path) and
+                 json.loads(enrollment_path.read_bytes())["action"] in HOST_ADMIN)
+        if changing_host or admin:
             intent = hosts.transition(json.loads(hosts.HOSTS.read_bytes()))
             if intent["action"] in hosts.TRAFFIC | hosts.STANDALONE:
                 from scripts.edge_host_bindings import witness

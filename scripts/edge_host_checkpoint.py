@@ -28,11 +28,17 @@ LABELS = {"app.kubernetes.io/managed-by": "fugue-edge-fleet",
           "app.kubernetes.io/component": "edge-host-checkpoint"}
 
 
-def issuer():
+def host_setting(name, default=None):
     deployment = enrollment.read("deploy/releases/api/deployment.json")
-    key, = [e["value"] for obj in deployment["items"] if obj["kind"] == "Deployment"
-            for c in obj["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])
-            if e["name"] == "FUGUE_EDGE_HOST_ISSUER_SPKI"]
+    values = [e["value"] for obj in deployment["items"] if obj["kind"] == "Deployment"
+              for c in obj["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])
+              if e["name"] == name]
+    require(len(values) == 1 or (not values and default is not None), "ambiguous host trust setting")
+    return values[0] if values else default
+
+
+def issuer():
+    key = host_setting("FUGUE_EDGE_HOST_ISSUER_SPKI")
     spki = base64.b64decode(key, validate=True)
     require(len(spki) == 44, "missing declared Fleet issuer")
     return spki

@@ -239,15 +239,9 @@ class Coverage(unittest.TestCase):
                 if 88 <= now < 232:
                     intent["serving_evidence"] = "not_evaluated"
                 return dict(node=node)
-            self.assertTrue(path.startswith("/v1/platform-state/artifacts/release_set?scope_key=global&channel="))
-            channel = path.split("=")[-1]
-            self.assertIn(channel, ("gray", "full"))
-            artifact = dict(artifact_kind="release_set", scope_key="global",
-                            id="candidate" if channel == "gray" else "previous")
-            at = -46 if channel == "gray" else (88 if now >= 88 else -322)
-            stamp = datetime.fromtimestamp(1900000000 + at, timezone.utc).isoformat()
-            release = dict(artifact, artifact_id=artifact["id"], release_channel=channel, released_at=stamp)
-            return dict(release=release, artifact=artifact)
+            self.assertEqual(path, "/v1/admin/edge/nodes/edge-a/dns-maintenance")
+            return dict(edge_id=self.row["node"], group=self.row["group"], address=self.address,
+                        verified=True, hold="maintenance", gray_pending=now < 88)
 
         sleep.side_effect = advance
         traffic.prepare_switch(api, self.row, self.address)

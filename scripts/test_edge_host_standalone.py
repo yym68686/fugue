@@ -340,6 +340,14 @@ class RuntimeUpdate(unittest.TestCase):
         updated["files"]["bin/fugue-edge-host"] = "6"*64
         host.validate_release(old, start, manager, manager)
         host.validate_release(old, target, manager, updated)
+        enrolled = dict(target, manager="6"*64)
+        with patch("scripts.edge_host_checkpoint.host_setting", return_value='{"%s":"%s"}' % (target["fence"],enrolled["manager"])):
+            host.validate_release(old, enrolled, manager, updated)
+            with self.assertRaises(ValueError):
+                host.validate_release(old, target, manager, updated)
+            with self.assertRaises(ValueError):
+                host.validate_release(old, dict(enrolled, fence="5"*64), manager, updated)
+            self.assertEqual(host.enrolled_manager(old, manager), old["manager"])
         host.validate_release(old, dict(start, action="switch-engine", generation=5), manager, manager)
         for change in (dict(manager="6"*64),dict(action="start-worker"),dict(listen="192.0.2.2"),
                        dict(machine="different"),dict(gateway="7"*64),dict(platform=None),

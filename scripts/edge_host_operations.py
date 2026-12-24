@@ -16,6 +16,15 @@ from scripts.edge_host_enrollment import (HOSTS, PAIRING, completed, digest, dis
                                           registration, require, sign, sign_bytes, submit)
 
 
+def enrolled_manager(intent, initial):
+    current = initial["files"]["bin/fugue-edge-host"]
+    if "fence" not in intent:
+        return current
+    from scripts.edge_host_checkpoint import host_setting
+    managers = json.loads(host_setting("FUGUE_EDGE_HOST_FENCE_MANAGERS", "{}"))
+    return managers.get(intent["fence"], current)
+
+
 def launch_inputs(intent, row, pair, installed, repo):
     require(pair["action"] == "bind-peer" and intent["gateway"] == digest(canonical(pair["pair"])) and
             pair["pair"]["sender"] == row["node"] and pair["pair"]["group"] == row["group"] and
@@ -26,7 +35,7 @@ def launch_inputs(intent, row, pair, installed, repo):
         ip = ip_address(raw)
         require(str(ip) == raw and "%" not in raw and not ip.is_unspecified and not ip.is_multicast and
                 not ip.is_loopback and not ip.is_link_local, "unusable bootstrap address")
-    require(intent["listen"] != intent["core_ip"] and intent["manager"] == installed["files"]["bin/fugue-edge-host"],
+    require(intent["listen"] != intent["core_ip"] and intent["manager"] == enrolled_manager(intent, installed),
             "self bootstrap or different host manager")
     return {**{k:intent[k] for k in ("engine","generation","gateway","revision","manifest","archive","listen","core_ip")},
             **({"platform":intent["platform"]} if "platform" in intent else {}),

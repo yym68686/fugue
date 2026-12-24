@@ -13,13 +13,15 @@ from scripts.edge_gateway_pair import canonical
 from scripts.edge_host_enrollment import (HOSTS, PAIRING, digest, distribute, gh, invoke, observed_task,
                                           previous_receipt, published_receipt, qualified, read, registered_updater, require)
 from scripts.edge_host_handoff import TASK_MINIMUM, check_isolation, independent_boot, resolve_command, task
-from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs,
+from scripts.edge_host_operations import (check_cold, check_stage, confirm, fields, inspection, launch_inputs, enrolled_manager,
                                           ordered, release, timestamp)
 
 
 def validate_release(old, intent, baseline, target):
     """A runtime update cannot install a new manager or service unit."""
-    variable = {"action", "generation", "engine", "platform", "detachment", "fence"}
+    require(intent["manager"] == enrolled_manager(intent, baseline),
+            "manager differs from the enrollment for this cluster exit")
+    variable = {"action", "generation", "engine", "platform", "detachment", "fence", "manager"}
     if intent["action"] != "start-worker":
         variable.update(("revision", "manifest", "archive", "run", "attempt", "publication"))
     if intent["action"] == "restore-host":
@@ -32,7 +34,7 @@ def validate_release(old, intent, baseline, target):
                 intent.get("platform") == dict(platform, source="selected"),
                 "different platform certificate or source")
     unit = "units/fugue-host-edge.service"
-    require(baseline["files"]["bin/fugue-edge-host"] == intent["manager"] and
+    require(baseline["files"]["bin/fugue-edge-host"] == old["manager"] and
             baseline["arch"] == target["arch"] and baseline["files"][unit] == target["files"][unit],
             "installed host manager, architecture or unit differs")
 

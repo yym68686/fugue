@@ -53,6 +53,11 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
+# These push-only enrollment declarations also need an inventory of the
+# detached host. Never run them from the periodic reconciliation loop.
+HOST_ADMIN = {"rebind-host", "exclude-dns", "restore-dns"}
+
+
 def selected(paths):
     updates = [path for path in (CONFIG, PAIRING, HOSTS) if str(path) in paths]
     require(len(updates) <= 1, "only one host action per release")
@@ -440,6 +445,12 @@ def main():
     installer = api("GET", "/install/node-updater.sh")
     require(len(spki) == 44 and ('ISSUER = "' + base64.b64encode(spki).decode()+'"') in installer,
             "API issuer differs from production signer")
+    if path == CONFIG and d["action"] in HOST_ADMIN:
+        from scripts.edge_host_admin import operate
+        host_api = ArtifactAPI(api.origin, token, response_limit=64 << 20, timeout=120)
+        result = operate(host_api, d, snapshot, repo, head, private, spki, installer)
+        Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True)+"\n")
+        return
     if path == HOSTS:
         from scripts.edge_fleet_host import STANDALONE, TRAFFIC, transition
         from scripts.edge_host_checkpoint import History, issuer
