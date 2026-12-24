@@ -212,10 +212,11 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	// An independent I/O timeout must expire before the shared cycle deadline.
 	// Otherwise a hung kubelet is canceled as a scheduling deferral on every
 	// poll and never opens its node circuit. Keep room to visit healthy nodes.
-	readTimeout := min(5*time.Second, c.pipeline.cfg.KubernetesLogPollInterval/3)
-	ctx, cancel := context.WithTimeout(parent, readTimeout)
+	share := c.pipeline.cfg.KubernetesLogPollInterval / 3
+	deadline := time.Now().Add(share)
+	traced := context.WithValue(parent, logReadTransportKey{}, readTrace)
+	ctx, cancel := context.WithTimeout(traced, min(logStreamTimeout, share))
 	defer cancel()
-	ctx = context.WithValue(ctx, logReadTransportKey{}, readTrace)
 	// Opening response headers is not a completed read. Keep a half-open
 	// node probe leased until its body (including rotation recovery) finishes,
 	// and report transport failures from every stage exactly once.
@@ -325,8 +326,12 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	invalid := false
 	rotationAttempted, rotationGap := false, false
 	var rotationReplay *rotationLogReader
+	var stopRecovery context.CancelFunc
 	var admission logAdmissionObservation
 	defer func() {
+		if stopRecovery != nil {
+			stopRecovery()
+		}
 		if rotationReplay != nil {
 			observation.RotationBytes = rotationReplay.decodedBytes
 			rotationReplay.Close()
@@ -343,7 +348,15 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		if local {
 			replay, recoveryErr = c.nodeReader.open(ctx, target, c.pipeline.cfg.KubernetesLogMaxLineBytes)
 		} else {
-			replay, recoveryErr = c.openRotationLogs(ctx, target)
+			var idle *time.Timer
+			if share > logStreamTimeout {
+				cancel()
+				ctx, idle, stopRecovery = remoteRotationBudget(traced, deadline)
+			}
+			replay, recoveryErr = c.openRotationLogs(ctx, target, idle)
+			if recoveryErr != nil && ctx.Err() != nil {
+				recoveryErr = context.Cause(ctx)
+			}
 		}
 		if recoveryErr != nil {
 			observation.Outcome = "rotation_recovery_error"
@@ -502,8 +515,16 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	if scanner != nil {
 		err = scanner.Err()
 	}
-	if err == nil {
-		err = ctx.Err() // a canceled scan is not an observed EOF
+	// A canceled scan is not an observed EOF. Preserve the source budget
+	// or idle timeout even when the transport only returns context.Canceled.
+	if ctx.Err() != nil {
+		err = context.Cause(ctx)
+		// An idle timeout cancels the context with a deadline cause. Only
+		// the absolute turn deadline can exhaust a progressing reader. This
+		// also covers short polls with no room for a separate idle timer.
+		if ctx.Err() == context.DeadlineExceeded && rotationReplay != nil && !local && rotationReplay.decodedBytes > 0 {
+			err = rotationFailure("rotation_time_limit", "retained log recovery reached its source budget")
+		}
 	}
 	if err != nil && parent.Err() == nil {
 		observation.Outcome = "scan_error"

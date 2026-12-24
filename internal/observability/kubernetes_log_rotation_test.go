@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -106,7 +107,7 @@ func TestRotationInventoryChangeCannotReturnMixedFiles(t *testing.T) {
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
 	mustNoErr(t, err)
 	c.client = client
-	reader, err := c.openRotationLogs(t.Context(), target)
+	reader, err := c.openRotationLogs(t.Context(), target, nil)
 	if reader != nil {
 		reader.Close()
 	}
@@ -429,4 +430,111 @@ func TestRotationCRIRejectsTruncatedMalformedAndOversizedSources(t *testing.T) {
 	r = rawRotationReader(t, "", at+" stdout F complete\n"+at+" stdout F cut", 128)
 	got, err := io.ReadAll(r)
 	testkit.Requiref(t, !(!errors.Is(err, errIncompleteKubernetesLogRecord) || string(got) != at+" complete\n"), "safe prefix/truncation lost: %q %v", got, err)
+}
+
+func TestRemoteRetainedReadsDistinguishProgressStallAndSchedulerBudget(t *testing.T) {
+	for _, mode := range []string{"progress", "stall", "budget", "short", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now().UTC()
+				at := start.Add(-time.Minute)
+				line := func(n int) string {
+					return fmt.Sprintf("%s stdout F item-%d\n", at.Add(time.Duration(n)*time.Second).Format(time.RFC3339Nano), n)
+				}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				delivered := 0
+				retry := false
+				c, p := streamBackoffCollector(t, func(r *http.Request) io.Reader {
+					switch {
+					case strings.HasSuffix(r.URL.Path, "/"):
+						return strings.NewReader("<a href=\"0.log\">active</a><a href=\"0.log.20260101-010000\">old</a>")
+					case strings.HasSuffix(r.URL.Path, "/0.log"):
+						return strings.NewReader(line(4))
+					case strings.HasSuffix(r.URL.Path, "/0.log.20260101-010000"):
+						if retry {
+							return strings.NewReader(line(0) + line(1) + line(2) + line(3))
+						}
+						return logStreamReader(func(b []byte) (int, error) {
+							if delivered == 4 {
+								return 0, io.EOF
+							}
+							delay := 2 * time.Second
+							if mode == "stall" && delivered == 1 {
+								delay = 8 * time.Second
+							}
+							if mode == "budget" {
+								delay = 4 * time.Second
+							}
+							if mode == "cancel" && delivered == 1 {
+								stop()
+							}
+							select {
+							case <-r.Context().Done():
+								return 0, r.Context().Err()
+							case <-time.After(delay):
+								n := copy(b, line(delivered))
+								delivered++
+								return n, nil
+							}
+						})
+					default:
+						t.Fatalf("unexpected stream %s", r.URL.Path)
+						return nil
+					}
+				})
+				if mode != "short" {
+					p.cfg.KubernetesLogPollInterval = 30 * time.Second
+				}
+				pod := runningLogPod("retained")
+				pod.UID = "retained-uid"
+				target := kubernetesLogTarget{pod: pod, container: "app"}
+				key := logTargetKey(target)
+				c.cursors = map[string]kubernetesLogCursor{key: {Time: at, Boundary: map[[32]byte]int{}, RecoveringRotation: true}}
+				collectStreamTarget(c, ctx, target)
+				row, cur := p.sourceObservations[key], c.cursors[key]
+				elapsed, lines := time.Since(start), p.kubernetesLogLines.Load()
+				backedOff := c.nodeRetries["node"].blocksRead(time.Now())
+				t.Logf("elapsed=%s lines=%d outcome=%q error=%q nodeBackoff=%t", elapsed, lines, row.Outcome, row.ErrorClass, backedOff)
+				switch mode {
+				case "progress":
+					if elapsed != 8*time.Second || lines != 5 || row.Outcome != "rotation_recovered" || backedOff || !cur.PendingAt.IsZero() {
+						t.Fatal("active retained recovery blocked a reachable node or skipped a log")
+					}
+				case "stall":
+					if elapsed != 7*time.Second || lines != 1 || row.ErrorClass != "deadline" || !backedOff {
+						t.Fatal("idle timeout must still protect siblings after the last successful read")
+					}
+				case "budget", "short":
+					if elapsed != p.cfg.KubernetesLogPollInterval/3 || lines != 2 || backedOff || row.ErrorClass != "rotation_time_limit" {
+						t.Fatal("a progressing source must yield the rest of the cycle without quarantining its siblings")
+					}
+				case "cancel":
+					if elapsed != 2*time.Second || lines != 1 || backedOff || row.Outcome != "canceled" {
+						t.Fatal("parent cancellation must stop the read without penalizing the node")
+					}
+				}
+				if mode == "progress" {
+					return
+				}
+				if !cur.RecoveringRotation || cur.PendingAt.IsZero() || !cur.Time.Equal(at.Add(time.Duration(lines-1)*time.Second)) {
+					t.Fatal("lost the resume cursor for an unfinished rotation")
+				}
+
+				// Retry the same inclusive archive after any source and node
+				// delays. Each admitted line must appear exactly once.
+				time.Sleep(time.Minute)
+				retry = true
+				collectStreamTarget(c, t.Context(), target)
+				cur = c.cursors[key]
+				if cur.RecoveringRotation || !cur.PendingAt.IsZero() || c.nodeRetries["node"].Failures != 0 || len(p.queue) != 5 {
+					t.Fatalf("recovery did not converge: pending=%v queued=%d", cur.PendingAt, len(p.queue))
+				}
+				want := []string{"item-0", "item-1", "item-2", "item-3", "item-4"}
+				if got := rotationMessages(t, p); !reflect.DeepEqual(got, want) {
+					t.Fatalf("retry skipped or replayed a record: %v", got)
+				}
+			})
+		})
+	}
 }

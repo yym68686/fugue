@@ -23,7 +23,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-const rotationReadLimit = 64 << 20
+const (
+	rotationReadLimit = 64 << 20
+	logStreamTimeout  = 5 * time.Second
+)
 
 var rotationUID = regexp.MustCompile("^[a-zA-Z0-9-]+$")
 var rotationSuffix = regexp.MustCompile("^[0-9]{8}-[0-9]{6}$")
@@ -159,19 +162,51 @@ func selectRotationLogFiles(names []string, prefix string) ([]rotationLogFile, e
 	return out, nil
 }
 
+// A remote replay may open several files before reaching its cursor. Bound
+// silence across the whole chain, including opens, and keep the source's
+// share of the cycle as a separate, non-renewable ceiling. Exhausting that
+// share is not evidence that sibling streams on the node are unreachable.
+func remoteRotationBudget(parent context.Context, deadline time.Time) (context.Context, *time.Timer, context.CancelFunc) {
+	bounded, stop := context.WithDeadline(parent, deadline)
+	ctx, cancel := context.WithCancelCause(bounded)
+	idle := time.AfterFunc(logStreamTimeout, func() { cancel(context.DeadlineExceeded) })
+	return ctx, idle, func() {
+		idle.Stop()
+		cancel(context.Canceled)
+		stop()
+	}
+}
+
+type retainedLogBody struct {
+	io.ReadCloser
+	idle *time.Timer
+}
+
+func (b retainedLogBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.idle.Reset(logStreamTimeout)
+	}
+	return n, err
+}
+
 // Open the current raw file between two inventory reads. A concurrent rotation
 // retries without moving the cursor. Once open, its file descriptor retains
 // that generation even if a later rotation renames it. Compression renames are
 // equivalent; a fetch retries only the same basename's compressed variant.
-func (c *kubernetesLogCollector) openRotationLogs(ctx context.Context, target kubernetesLogTarget) (*rotationLogReader, error) {
+func (c *kubernetesLogCollector) openRotationLogs(ctx context.Context, target kubernetesLogTarget, idle *time.Timer) (*rotationLogReader, error) {
 	directory, prefix, ok := rotationLogDirectory(target)
 	if !ok {
 		return nil, rotationFailure("rotation_identity_invalid", "retained log source identity is unavailable")
 	}
 	get := func(name, phase string) (io.ReadCloser, error) {
-		return observedLogStream(ctx, phase, func(ctx context.Context) (io.ReadCloser, error) {
+		body, err := observedLogStream(ctx, phase, func(ctx context.Context) (io.ReadCloser, error) {
 			return c.client.CoreV1().RESTClient().Get().AbsPath(directory + name).Stream(ctx)
 		})
+		if err != nil || idle == nil {
+			return body, err
+		}
+		return retainedLogBody{body, idle}, nil
 	}
 	list := func(phase string) ([]rotationLogFile, error) {
 		body, err := get("", phase)
