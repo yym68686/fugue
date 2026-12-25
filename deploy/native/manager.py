@@ -14,12 +14,12 @@ from pathlib import Path
 if __package__:
     from . import fleet, publication
     from .image import Origin
-    from .selection import ORDER, scope as plan_scope, verification_names
+    from .selection import ORDER, fleet_change, scope as plan_scope, verification_names
 else:
     import fleet
     import publication
     from image import Origin
-    from selection import ORDER, scope as plan_scope, verification_names
+    from selection import ORDER, fleet_change, scope as plan_scope, verification_names
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/var/lib/fugue-release-manager")
@@ -27,6 +27,7 @@ CA = Path("/etc/rancher/k3s/fugue-release-origin-ca.crt")
 RUNTIMES = json.loads((HERE / "runtimes.json").read_text())
 KUBE = ["kubectl", "-n", "fugue-release-build"]
 TOOL = ROOT / "bin/fugue-declarative-release"
+FLEET_PACKAGES = ("cmd/fugue-declarative-release", "cmd/fugue-edge-fleet-probe", "internal/declarativerelease")
 
 
 def run(*cmd, output=None, data=None, timeout=1200):
@@ -239,19 +240,54 @@ def publish_host(work, plan, *, preview):
         atomic(folder / "verified", plan["headSha"])
 
 
-def run_fleet(work, rev, base, selected, *, preview=False, event="push"):
+def fleet_inputs(commit):
+    """All installed files and direct tool sources, except ordinary Go tests.
+
+    Compare tree entries (including type and mode). An exclusion by filename
+    alone would also hide symlinks, subpackages and files shipped with Python.
+    """
+    tree = sp.check_output(["git", "ls-tree", "-rz", revision(commit), "--", "deploy/native", *FLEET_PACKAGES])
+    inputs = {}
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        metadata, raw = entry.split(b"\t", 1)
+        path = os.fsdecode(raw)
+        parent, _, name = path.rpartition("/")
+        if parent in FLEET_PACKAGES and metadata.startswith(b"100644 blob ") and name.endswith("_test.go"):
+            continue
+        inputs[path] = metadata
+    return inputs
+
+
+def require_fleet_checkout(head):
+    installed = revision((HERE / "installed-commit").read_text().strip())
+    if run("git", "rev-parse", "HEAD") != head:
+        raise RuntimeError("Fleet checkout no longer matches the requested revision")
+    run("git", "diff", "--quiet", "HEAD", "--")
+    old, new = fleet_inputs(installed), fleet_inputs(head)
+    if old != new:
+        changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+        evidence = dict(reason="fleet_publisher_changed", installed=installed, head=head,
+                        observedAt=int(time.time()), changed=changed[:20], count=len(changed),
+                        next="review and install the matching publisher before dispatch")
+        raise RuntimeError(json.dumps(evidence, sort_keys=True))
+
+
+def run_fleet(work, rev, base, selected, *, preview=False, schedule=None):
     if preview:
         return "preview"
     # Runs exclusively under the poll lock, with a durable attempt before
     # any writer. An interrupted step is never retried by cursor recovery.
-    installed = revision((HERE / "installed-commit").read_text().strip())
-    run("git", "diff", "--quiet", installed, rev, "--", "deploy/native", "cmd/fugue-declarative-release",
-        "cmd/fugue-edge-fleet-probe", "internal/declarativerelease")
-    run("git", "diff", "--quiet", "HEAD", "--")
-    if event == "push":
+    require_fleet_checkout(rev)
+    if schedule is None:
+        event = "push"
         atomic(work / "state", "executing fleet")
         folder = work / "fleet"
     else:
+        event = "schedule"
+        schedule.update(status="running", invocation=os.environ["INVOCATION_ID"])
+        atomic(ROOT / "fleet-schedule.json", json.dumps(schedule))
         folder = work
     result = fleet.run(folder, rev, base, selected, RUNTIMES["api"]["base"], event=event)
     if (result["commit"] != rev or result["event"] != event or result["declaration"] != selected
@@ -277,10 +313,8 @@ def scheduled_round(head):
     if not re.fullmatch("[a-f0-9]{32}", invocation):
         raise ValueError("missing scheduled execution identity")
     folder = ROOT / "rounds" / invocation
-    state.update(status="running", invocation=invocation)
-    atomic(schedule, json.dumps(state))
     run_fleet(folder, head, revision(run("git", "rev-parse", head + "^")),
-              {"action": "schedule"}, event="schedule")
+              {"action": "schedule"}, schedule=state)
     state.update(status="ready", after=int(time.time()) + 300)
     atomic(schedule, json.dumps(state))
 
@@ -428,6 +462,12 @@ def process_next(preview):
     if not preview and work.exists():
         return resume_cursor(work, rev, base, pointer)
     run("git", "checkout", "-q", "--detach", rev)
+    # A known publisher mismatch must not consume an attempt or launch
+    # a cluster build. Recheck just before dispatch after the build.
+    if not preview:
+        changed = run("git", "diff", "--name-only", "--no-renames", base, rev, "--").splitlines()
+        if fleet_change(changed):
+            require_fleet_checkout(rev)
     work.mkdir(parents=True)
     atomic(work / "state", "building")
     job = dispatch(rev, base)

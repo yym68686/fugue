@@ -100,3 +100,64 @@ mark a verification as successful or advance beyond the expired read.
 The next commit still needs normal publication. The replacement observation
 must independently establish withdrawal, idle connections and discovery
 expiry before a handoff. Never apply this procedure to an ambiguous write.
+
+## A test-only change blocked a native inspection before dispatch
+
+The installed coordinator checks its tree and both tools' direct package
+inputs before recording a Fleet attempt. A regular, non-executable Go test
+file in one of those packages is outside the installed program. Git modes,
+symlinks, subdirectories, embedded assets and the entire installed publisher
+tree remain pinned. Keep Go test files out of runtime embed patterns. The
+cluster build still runs package tests. If the publisher reports
+`fleet_publisher_changed`, review its installed and requested commits and
+the reported files before a controlled upgrade.
+
+For an older coordinator that stopped at this check, inspect the native
+record, the actual process, the last successful task and the signed host
+checkpoint. The following procedure is restricted to a withdrawn Edge with
+an unchanged, repeated `verify-host` observation. It cannot recover a
+partial writer, activate a slot, grant discovery or attest a drain.
+
+1. Confirm the direct child of the failed commit is current main. It must
+   pair the reviewed coordinator correction with a new observation of the
+   identical host generation. The old record must contain only the complete
+   preflight build and the validating marker. A scheduled run with even an
+   empty attempt directory requires separate investigation.
+2. In an owner-authorized management window, pause the timer and wait for
+   the service to exit. Leave the management checkout at the blocked revision.
+   Fetch and verify the exact successor from origin. Extract the following
+   Git inputs into an empty root-only directory outside the checkout and
+   verify the files against that revision. The API helpers and versioned
+   wire contract are imported by the standard Fleet validators.
+
+   ~~~sh
+   git archive "$successor" -- deploy/native scripts 'internal/api/*.py' \
+     internal/releasequery/edge_v1.json deploy/releases/edge-groups.json |
+     tar -xf - -C "$reviewed"
+   ~~~
+
+   Run the following command from the blocked checkout with
+   `reviewed` set to the root of that directory. The isolated interpreter
+   loads only the reviewed modules and standard system packages.
+
+   ~~~sh
+   python3 -I -B -c 'import runpy,sys
+   sys.path.insert(0, sys.argv.pop(1))
+   runpy.run_module("scripts.recover_native_fleet_preflight", run_name="__main__")' \
+     "$reviewed" "$installed" "$blocked" "$successor"
+   ~~~
+
+3. Compare the printed hashes, job and policy to the intended predecessor.
+   Only for that approved repair, run the same command with `--apply`.
+   The existing poll lock protects the exchange. The original tool hashes,
+   keys, units and release records stay in place. Keep the previous publisher
+   directory and the repair record under `publisher-upgrades`.
+4. Before restarting the timer, check the installed tree, cursor, schedule
+   and supersession readback. The old observation has outcome
+   `superseded preflight`. A stopped process or partial exchange requires
+   inspection of the saved directory and cursor before restarting. Never
+   roll a committed cursor back. A failure before cursor commit restores
+   the predecessor on a normal exception.
+5. The timer builds and verifies the successor. Require a fresh signed
+   receipt, discovery expiry and live traffic checks as usual. The
+   coordinator-only exchange provides no verification of the successor.

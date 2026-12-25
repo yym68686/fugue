@@ -100,6 +100,89 @@ class NativeScopeTests(unittest.TestCase):
         self.assertEqual((folder / "state").read_text().strip(), "preview")
         self.assertEqual(self.pointer.read_text().strip(), self.base)
 
+    def install_fixture(self):
+        home = self.root / "publisher"
+        home.mkdir()
+        manager.atomic(home / "installed-commit", self.base)
+        self.enterContext(patch.object(manager, "HERE", home))
+        self.enterContext(patch.dict(os.environ, INVOCATION_ID="c" * 32))
+
+    def test_test_only_revision_preserves_schedule_and_checks_actual_fleet_result(self):
+        self.install_fixture()
+        for package in manager.FLEET_PACKAGES:
+            self.write(package + "/contract_test.go", {})
+        head = self.commit()
+        manager.atomic(self.pointer, head)
+        schedule = self.root / "fleet-schedule.json"
+        self.write(schedule, dict(status="ready", after=1, policy=self.base))
+
+        def finish(folder, rev, base, selected, image, *, event):
+            state = json.loads(schedule.read_text())
+            self.assertEqual(state["status"], "running")
+            self.assertEqual((rev, base, event), (head, self.base, "schedule"))
+            self.assertEqual(selected, {"action": "schedule"})
+            result = dict(commit=rev, event=event, declaration=selected, invocation="native-" + state["invocation"])
+            self.write(folder / "result.json", result)
+            return result
+
+        with patch.object(manager.fleet, "run", side_effect=finish) as lane:
+            manager.scheduled_round(head)
+        lane.assert_called_once()
+        self.assertEqual(json.loads(schedule.read_text())["status"], "ready")
+        self.assertEqual((self.root / "rounds" / ("c" * 32) / "verified").read_text().strip(), head)
+
+    def test_test_only_change_cannot_hide_changed_code_embedded_data_or_nonregular_entries(self):
+        self.install_fixture()
+        package = manager.FLEET_PACKAGES[-1]
+        self.write(package + "/validation_test.go", {})
+        self.write(package + "/writer.go", {})
+        self.write(package + "/assets.json", {})
+        self.write(package + "/plugin/more_test.go", {})
+        self.write("deploy/native/tool_test.go", {})
+        self.write("deploy/native/manager.py", {})
+        Path(package + "/link_test.go").symlink_to("writer.go")
+        head = self.commit()
+        schedule = self.root / "fleet-schedule.json"
+        old = dict(status="ready", after=1, policy=self.base)
+        self.write(schedule, old)
+        with patch.object(manager.fleet, "run") as lane, self.assertRaises(RuntimeError) as blocked:
+            manager.scheduled_round(head)
+        lane.assert_not_called()
+        reason = json.loads(str(blocked.exception))
+        self.assertEqual(reason["reason"], "fleet_publisher_changed")
+        self.assertEqual(reason["installed"], self.base)
+        self.assertEqual(reason["head"], head)
+        self.assertEqual(sorted(reason["changed"]), sorted([
+            package + "/writer.go", package + "/assets.json", package + "/plugin/more_test.go",
+            package + "/link_test.go", "deploy/native/tool_test.go", "deploy/native/manager.py",
+        ]))
+        self.assertEqual(json.loads(schedule.read_text()), old)
+        self.assertFalse((self.root / "rounds").exists())
+
+    def test_mismatched_push_never_builds_or_begins_a_fleet_attempt(self):
+        self.install_fixture()
+        self.write("deploy/environments/production/edge-fleet/hosts.json", {})
+        self.write("cmd/fugue-edge-fleet-probe/probe.go", {})
+        head = self.commit()
+        with patch.object(manager, "dispatch") as build, self.assertRaisesRegex(RuntimeError, "fleet_publisher_changed"):
+            manager.process_next(None)
+        build.assert_not_called()
+        self.assertFalse((self.root / "records" / head).exists())
+        self.assertEqual(self.pointer.read_text().strip(), self.base)
+
+    def test_recheck_after_build_keeps_identity_and_worktree_fences(self):
+        self.install_fixture()
+        path = manager.FLEET_PACKAGES[0] + "/helper_test.go"
+        self.write(path, {})
+        head = self.commit()
+        manager.require_fleet_checkout(head)
+        with self.assertRaisesRegex(RuntimeError, "checkout"):
+            manager.require_fleet_checkout(self.base)
+        self.write(path, {"uncommitted": True})
+        with patch.object(manager.fleet, "run") as dispatch, self.assertRaises(subprocess.CalledProcessError):
+            manager.run_fleet(self.root, head, self.base, {"action": "host"})
+        dispatch.assert_not_called()
+
     def test_no_cursor_advance_for_unverified_host_or_fleet(self):
         plan = self.plan(host=True)
         self.write(self.work / "plan.json", plan)
