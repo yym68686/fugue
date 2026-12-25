@@ -101,6 +101,23 @@ The next commit still needs normal publication. The replacement observation
 must independently establish withdrawal, idle connections and discovery
 expiry before a handoff. Never apply this procedure to an ambiguous write.
 
+An inspection can also follow a previous signed, withdrawn inspection.
+An archived preflight between them is admissible only when both copies of
+the coordinator exchange agree, the exact installed tree, first-parent
+history and unissued build verify, and the sealed inventory, last completed
+task and current signed checkpoint refer to the same predecessor. An
+expired `maintain` must return that identical selection. Require a newer
+independent heartbeat, the same boot and listener, and a continuing DNS
+hold. This settlement writes only the original attempt and its cursor.
+It neither replaces the installed publisher nor signs a result.
+
+The artifact client can read updater registration or a task again once
+on timeout, temporary DNS failure or disconnect. Only a bodyless GET is
+eligible. Both socket timeouts and the pause share the configured budget.
+The diagnostic records the phase and failure category without the URL
+query or response. Certificate, HTTP, payload and identity failures stop
+that read. A command POST has one attempt, even on a lost response.
+
 ## A test-only change blocked a native inspection before dispatch
 
 The installed coordinator checks its tree and both tools' direct package

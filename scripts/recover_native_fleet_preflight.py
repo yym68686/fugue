@@ -63,11 +63,13 @@ def checked_history(installed, blocked, successor):
     return base, intent
 
 
-def preflight_record(work, base, blocked):
+def preflight_record(work, base, blocked, *, archived=False):
     expected = {"state", "checksums", "build.log", "job-id", "plan.json", *upgrade.TOOLS}
+    if archived:
+        expected.add("superseded.json")
     require(work.resolve() == work and {f.name for f in work.iterdir()} == expected
             and all(f.is_file() and not f.is_symlink() and f.stat().st_nlink == 1 for f in work.iterdir())
-            and (work / "state").read_text().strip() == "validating",
+            and (work / "state").read_text().strip() == (OUTCOME if archived else "validating"),
             "an execution may have started, inspect the original evidence")
     lines = (work / "checksums").read_text().splitlines()
     require(sorted(lines) == sorted(upgrade.sha(work / name) + "  " + name for name in (*upgrade.TOOLS, "plan.json")),

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import recover_native_fleet_preflight as repair
+from scripts import reconcile_superseded_observation as observation
 from deploy.native import manager, upgrade
 
 TEST_ENVIRONMENT = "unit"
@@ -140,6 +141,60 @@ class NativePreflightRecovery(unittest.TestCase):
         self.assertEqual((self.work / "state").read_text().strip(), "validating")
         self.assertFalse((self.work / "superseded.json").exists())
         self.assertEqual(self.pointer.read_text().strip(), self.base)
+
+    def test_expired_read_after_exchange_must_join_both_archives_and_the_live_checkpoint(self):
+        snapshot = {"record": "test checkpoint"}
+        predecessor = dict(head=self.installed, task="inspect", checkpoint=repair.host.digest(repair.canonical(snapshot)))
+        repair.install(self.work, dict(self.evidence(), predecessor=predecessor))
+        self.git("checkout", "-q", "--detach", self.successor)
+        self.write(repair.HOSTS, dict(self.doc, generation=7))
+        replacement = self.commit()
+        self.git("update-ref", "refs/heads/main", replacement)
+        self.git("checkout", "-q", "--detach", self.successor)
+
+        work = self.root / "records" / self.successor
+        lane = work / "fleet"
+        stage = lane / "parent"
+        self.write(work / "plan.json", dict(headSha=self.successor, baseSha=self.blocked, releases=[]))
+        manager.atomic(work / "state", "executing fleet")
+        self.write(lane / "attempt.json", dict(revision=self.successor, base=self.blocked,
+                                                event="push", invocation="b" * 32))
+        self.write(stage / "host-inventory.json", dict(revision=self.successor, checkpoint=snapshot))
+        self.write(stage / "observations.json", dict(commit=self.successor, attempts={}))
+        for name in ("summary.md", "plan.log", "enroll.log"):
+            (lane / name).touch()
+        manager.fleet.seal(stage)
+        self.enterContext(patch.object(observation, "ROOT", self.root))
+        self.enterContext(patch.object(observation, "os", wraps=os))
+        observation.os.getuid.return_value = 0
+        observed = dict(previousTask="inspect", checkpoint=predecessor["checkpoint"])
+        check = self.enterContext(patch.object(observation, "check_live", return_value=observed))
+        with patch.dict(observed, previousTask="new"):
+            with self.assertRaisesRegex(ValueError, "changed preflight predecessor"):
+                observation.settle(self.successor, replacement, True)
+        with patch.dict(observed, checkpoint="different"):
+            with self.assertRaisesRegex(ValueError, "changed preflight predecessor"):
+                observation.settle(self.successor, replacement, True)
+        original = (self.work / "superseded.json").read_bytes()
+        self.write(self.work / "superseded.json", {})
+        with self.assertRaisesRegex(ValueError, "different preflight archive"):
+            observation.settle(self.successor, replacement, True)
+        (self.work / "superseded.json").write_bytes(original)
+        (self.work / "fleet").mkdir()
+        with self.assertRaisesRegex(ValueError, "may have started"):
+            observation.settle(self.successor, replacement, True)
+        (self.work / "fleet").rmdir()
+        self.assertFalse((work / "superseded.json").exists())
+        self.assertEqual(self.pointer.read_text().strip(), self.blocked)
+        observation.settle(self.successor, replacement, False)
+        check.assert_called_with(str(self.repo), self.successor, self.installed, self.intent)
+        self.assertEqual(self.pointer.read_text().strip(), self.blocked)
+        observation.settle(self.successor, replacement, True)
+        self.assertEqual(self.pointer.read_text().strip(), self.successor)
+        self.assertEqual((work / "state").read_text().strip(), observation.TERMINAL)
+        self.assertFalse((lane / "verified").exists())
+        self.assertFalse((self.root / "records" / replacement).exists())
+        self.assertEqual((self.work / "superseded.json").read_bytes(), original)
 
     def test_post_commit_interruption_never_restores_a_stale_publisher(self):
         evidence = self.evidence()

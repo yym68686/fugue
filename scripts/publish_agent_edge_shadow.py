@@ -6,10 +6,15 @@ creates, validates and releases only the declared immutable shadow policy.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,8 +57,25 @@ class ArtifactHTTPError(RuntimeError):
 
 
 class ArtifactTransportError(RuntimeError):
-    def __init__(self):
+    def __init__(self, phase="unknown", kind="unknown"):
+        self.phase, self.kind = phase, kind
         super().__init__("artifact API transport unavailable")
+
+
+def transport_kind(error):
+    # Discard the exception text, URLs and response content. A trust failure
+    # or malformed response must never be treated as a temporary disconnect.
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return "certificate"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN:
+        return "temporary_dns"
+    if isinstance(error, (ConnectionError, http.client.IncompleteRead, ssl.SSLEOFError)):
+        return "disconnected"
+    return "unknown"
 
 
 class API:
@@ -73,22 +95,51 @@ class API:
             handlers.append(ExplicitAddressHTTPSHandler(origin, connect_address))
         self.opener = urllib.request.build_opener(*handlers)
 
+    def _updater_read(self, request):
+        if request.get_method() != "GET" or request.data is not None or self.timeout < 3:
+            return False
+        return request.selector.partition("?")[0] in ("/v1/node-updaters", "/v1/node-update-tasks")
+
     def _open(self, request):
-        return self.opener.open(request, timeout=self.timeout)
+        timeout = (self.timeout - 1) / 2 if self._updater_read(request) else self.timeout
+        return self.opener.open(request, timeout=timeout)
 
     def __call__(self, method, path, body=None):
         if not path.startswith("/v1/") or "\n" in path:
             raise ValueError("invalid artifact API path")
         request = urllib.request.Request(self.origin + path, method=method, data=None if body is None else canonical(body).encode(), headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+        # Only updater registration and task readback are repeatable here.
+        # Share the socket budget. Never re-enter the task submission loop.
+        if not self._updater_read(request):
+            return self._request(request)
+        resource = path.partition("?")[0]
+        for attempt in (1, 2):
+            try:
+                return self._request(request)
+            except ArtifactTransportError as error:
+                transient = error.kind in ("timeout", "temporary_dns", "disconnected")
+                again = transient and attempt == 1
+                print(json.dumps(dict(resource=resource, attempt=attempt, phase=error.phase, reason=error.kind,
+                                      observedAt=int(time.time()), next="read_again" if again else "stop")),
+                      file=sys.stderr, flush=True)
+                if not again:
+                    raise
+            time.sleep(1)
+
+    def _request(self, request):
+        phase = "before_response"
         try:
             with self._open(request) as response:
+                phase = "response_body"
                 raw = response.read(self.response_limit + 1)
+                if isinstance(response, http.client.HTTPResponse) and response.length and len(raw) <= self.response_limit:
+                    raise http.client.IncompleteRead(raw)
         except urllib.error.HTTPError as error:
             status = error.code
             error.close()
             raise ArtifactHTTPError(status) from None
-        except Exception:
-            raise ArtifactTransportError() from None
+        except Exception as error:
+            raise ArtifactTransportError(phase, transport_kind(error)) from None
         if len(raw) > self.response_limit:
             raise ValueError("artifact API response exceeds bound")
         return json.loads(raw)

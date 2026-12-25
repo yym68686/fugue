@@ -1,5 +1,8 @@
 import copy
 import io
+import json
+import socket
+import ssl
 import unittest
 import urllib.error
 from pathlib import Path
@@ -48,6 +51,59 @@ class FakeAPI:
 
 
 class ShadowPolicyTests(unittest.TestCase):
+    def test_updater_readback_reconnects_once_without_replaying_the_operation(self):
+        api = policy.API("https://api.example.test", "synthetic-key")
+        calls = [io.BytesIO(b'{"task":{"id":"op"}}'), TimeoutError("sensitive detail"),
+                 io.BytesIO(b'{"tasks":[{"id":"op"}]}')]
+        with patch.object(api.opener, "open", side_effect=calls) as opened, \
+                patch.object(policy.time, "sleep") as sleep, patch.object(policy.sys, "stderr", io.StringIO()) as log:
+            created = api("POST", "/v1/node-update-tasks", dict(action="maintain"))
+            result = api("GET", "/v1/node-update-tasks?task_id=op")
+        self.assertEqual(result["tasks"], [created["task"]])
+        requests = [call.args[0] for call in opened.call_args_list]
+        self.assertEqual([req.get_method() for req in requests], ["POST", "GET", "GET"])
+        self.assertEqual(requests[1].full_url, requests[2].full_url)
+        self.assertEqual([call.kwargs["timeout"] for call in opened.call_args_list], [30, 14.5, 14.5])
+        sleep.assert_called_once_with(1)
+        error = json.loads(log.getvalue())
+        self.assertEqual((error["phase"], error["reason"], error["next"]), ("before_response", "timeout", "read_again"))
+        for private in ("synthetic-key", "task_id", "sensitive detail"):
+            self.assertNotIn(private, log.getvalue())
+
+    def test_registration_disconnect_and_temporary_dns_get_only_one_new_read(self):
+        api = policy.API("https://api.example.test", "synthetic-key")
+        errors = [ConnectionResetError(), urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "temporary"))]
+        with patch.object(api.opener, "open", side_effect=errors) as opened, \
+                patch.object(policy.time, "sleep") as sleep, patch.object(policy.sys, "stderr", io.StringIO()) as log:
+            with self.assertRaises(policy.ArtifactTransportError):
+                api("GET", "/v1/node-updaters")
+        self.assertEqual(opened.call_count, 2)
+        sleep.assert_called_once_with(1)
+        rows = [json.loads(line) for line in log.getvalue().splitlines()]
+        self.assertEqual([(i["reason"], i["next"]) for i in rows],
+                         [("disconnected", "read_again"), ("temporary_dns", "stop")])
+
+    def test_no_replay_of_writes_bad_identity_http_response_or_ambiguous_input(self):
+        api = policy.API("https://api.example.test", "synthetic-key")
+        path = "/v1/node-update-tasks"
+        cases = [("POST", path, {}, TimeoutError()), ("POST", path, None, TimeoutError()),
+                 ("GET", path, {}, TimeoutError()), ("GET", path + "-other", None, TimeoutError()),
+                 ("GET", path, None, urllib.error.URLError(ssl.SSLCertVerificationError())),
+                 ("GET", path, None, ValueError("unknown")),
+                 ("GET", path, None, urllib.error.HTTPError(api.origin, 503, "busy", {}, io.BytesIO()))]
+        for method, url, body, failure in cases:
+            with self.subTest(method=method, url=url, failure=failure), \
+                    patch.object(api.opener, "open", side_effect=failure) as opened, \
+                    patch.object(policy.time, "sleep") as sleep, patch.object(policy.sys, "stderr", io.StringIO()):
+                with self.assertRaises((policy.ArtifactTransportError, policy.ArtifactHTTPError)):
+                    api(method, url, body)
+                self.assertEqual(opened.call_count, 1)
+                sleep.assert_not_called()
+        with patch.object(api.opener, "open", return_value=io.BytesIO(b"not JSON")) as opened:
+            with self.assertRaises(json.JSONDecodeError):
+                api("GET", path)
+            self.assertEqual(opened.call_count, 1)
+
     def test_transport_failure_is_typed_and_never_discloses_credentials(self):
         api = policy.API("https://api.example.test", "synthetic-key")
         with patch.object(api.opener, "open", side_effect=TimeoutError("confidential-transport-detail")):
